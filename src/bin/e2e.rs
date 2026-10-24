@@ -174,6 +174,30 @@ fn main() {
         wait(&h, &format!("SoundCloud playlist '{}' yüklendi", pl.name), 30, |s| s.lists.get(&id).is_some_and(|l| !l.tracks.is_empty()));
     }
 
+    // 9) Karışık playlist: iki servisten parça aynı listede, sıra korunuyor
+    let (sp_t, sc_t) = {
+        let st = h.state.lock().unwrap();
+        let sp = st.lists[&ListId::Liked(Source::Spotify)].tracks.iter().find(|t| t.is_loaded()).cloned().unwrap();
+        (sp, st.lists[&ListId::Liked(Source::SoundCloud)].tracks[2].clone())
+    };
+    h.send(Cmd::CreateLocal { name: "e2e karışık".into(), add: vec![sp_t.clone(), sc_t.clone()] });
+    wait(&h, "karışık playlist oluşturuldu", 5, |s| s.local_playlists.iter().any(|p| p.name == "e2e karışık" && p.len == 2));
+    let pid = h.state.lock().unwrap().local_playlists.iter().find(|p| p.name == "e2e karışık").unwrap().id;
+    h.send(Cmd::AddToLocal(pid, vec![sp_t.clone()]));
+    h.send(Cmd::LoadList(ListId::Local(pid)));
+    wait(&h, "karışık liste: Spotify, SoundCloud, Spotify sırasıyla", 5, |s| {
+        s.lists.get(&ListId::Local(pid)).is_some_and(|l| {
+            l.tracks.iter().map(|t| t.source).collect::<Vec<_>>() == vec![Source::Spotify, Source::SoundCloud, Source::Spotify]
+                && l.tracks.iter().all(|t| t.is_loaded())
+        })
+    });
+    h.send(Cmd::RemoveFromLocal(pid, 1));
+    wait(&h, "ortadaki SoundCloud parçası çıkarıldı", 5, |s| {
+        s.lists.get(&ListId::Local(pid)).is_some_and(|l| l.tracks.len() == 2 && l.tracks.iter().all(|t| t.source == Source::Spotify))
+    });
+    h.send(Cmd::DeleteLocal(pid));
+    wait(&h, "karışık playlist silindi", 5, |s| s.local_playlists.iter().all(|p| p.id != pid));
+
     h.send(Cmd::TogglePlay);
     std::thread::sleep(Duration::from_millis(500));
     println!("bitti | RAM {:.1} MB", rss_mb());

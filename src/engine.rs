@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
-    db::Db,
+    db::{Db, LocalPlaylist},
     model::{ListId, PlaylistInfo, Source, Track},
     queue::{Queue, Repeat},
     soundcloud::SoundCloud,
@@ -44,6 +44,10 @@ pub struct State {
     pub spotify: Conn,
     pub soundcloud: Conn,
     pub playlists: Vec<PlaylistInfo>,
+    /// Soundify'ın kendi karışık playlist'leri.
+    pub local_playlists: Vec<LocalPlaylist>,
+    /// Çalan parçanın büyük kapağı ("Şimdi çalıyor", tema arka planları).
+    pub now_art: Option<String>,
     pub lists: HashMap<ListId, ListState>,
     pub queue: Queue,
     pub playing: bool,
@@ -97,6 +101,11 @@ pub enum Cmd {
     PlayNext(Track),
     Enqueue(Track),
     JumpQueue(usize),
+    CreateLocal { name: String, add: Vec<Track> },
+    AddToLocal(i64, Vec<Track>),
+    RemoveFromLocal(i64, usize),
+    RenameLocal(i64, String),
+    DeleteLocal(i64),
 }
 
 enum Ev {
@@ -110,6 +119,8 @@ enum Ev {
     Meta(Vec<Track>),
     Audio { deck: usize, seq: u64, id: String, data: anyhow::Result<Vec<u8>> },
     Prefetched(String, Vec<u8>),
+    /// (parça kimliği, büyük kapak adresi)
+    NowArt(String, Option<String>),
     Tick,
 }
 
@@ -231,6 +242,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
             _ => Repeat::Off,
         };
     }
+    st.local_playlists = db.playlists().unwrap_or_default();
     let volume = st.volume;
     let crossfade_ms = st.crossfade_secs as u64 * 1000;
     let state = Arc::new(Mutex::new(st));
@@ -355,6 +367,12 @@ impl Engine {
             Ev::Meta(tracks) => self.apply_meta(tracks),
             Ev::Sp(deck, ev) => self.spotify_event(deck, ev),
             Ev::Audio { deck, seq, id, data } => self.sc_audio_ready(deck, seq, id, data),
+            Ev::NowArt(id, art) => {
+                let mut st = self.st();
+                if st.queue.current().is_some_and(|t| t.id == id) {
+                    st.now_art = art;
+                }
+            }
             Ev::Prefetched(id, data) => {
                 self.prefetching = None;
                 self.prefetch = Some((id, data));
@@ -425,7 +443,54 @@ impl Engine {
                     self.play_current(0);
                 }
             }
+            Cmd::CreateLocal { name, add } => {
+                let r = self.db.create_playlist(&name).and_then(|id| self.db.add_to_playlist(id, &add));
+                self.local_changed(r, None);
+            }
+            Cmd::AddToLocal(id, tracks) => {
+                let r = self.db.add_to_playlist(id, &tracks);
+                self.local_changed(r, Some(id));
+            }
+            Cmd::RemoveFromLocal(id, index) => {
+                let r = self.db.playlist_tracks(id).and_then(|tracks| {
+                    let order: Vec<(Source, String)> = tracks
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != index)
+                        .map(|(_, t)| (t.source, t.id))
+                        .collect();
+                    self.db.set_playlist_order(id, &order)
+                });
+                self.local_changed(r, Some(id));
+            }
+            Cmd::RenameLocal(id, name) => {
+                let r = self.db.rename_playlist(id, &name);
+                self.local_changed(r, None);
+            }
+            Cmd::DeleteLocal(id) => {
+                let r = self.db.delete_playlist(id);
+                self.st().lists.remove(&ListId::Local(id));
+                self.local_changed(r, None);
+            }
         }
+    }
+
+    /// Karışık playlist değişti: listeyi tazele, açıksa içeriğini yeniden yükle.
+    fn local_changed(&mut self, r: anyhow::Result<()>, reload: Option<i64>) {
+        if let Err(e) = r {
+            self.st().toast(format!("Playlist kaydedilemedi: {e:#}"));
+        }
+        self.refresh_local();
+        if let Some(id) = reload {
+            if self.st().lists.contains_key(&ListId::Local(id)) {
+                self.load_list(ListId::Local(id));
+            }
+        }
+    }
+
+    fn refresh_local(&mut self) {
+        let pls = self.db.playlists().unwrap_or_default();
+        self.st().local_playlists = pls;
     }
 
     // ---------- kütüphane ----------
@@ -495,6 +560,22 @@ impl Engine {
                 });
             }
             ListId::Search => {}
+            // Yerel kaynaklar: veritabanından anında; meta verisi olmayan Spotify satırları
+            // görünür olunca NeedMeta ile dolar.
+            ListId::Local(_) | ListId::Recent | ListId::Top => {
+                let r = match &id {
+                    ListId::Local(pid) => self.db.playlist_tracks(*pid),
+                    ListId::Recent => self.db.recent_tracks(50),
+                    _ => self.db.top_tracks(50).map(|v| v.into_iter().map(|(t, _)| t).collect()),
+                };
+                let r = r.map(|tracks| {
+                    tracks
+                        .into_iter()
+                        .map(|t| if t.is_loaded() { t } else { meta.get(&t.id).cloned().unwrap_or(t) })
+                        .collect()
+                });
+                let _ = tx.send(Ev::List(id, r));
+            }
         }
     }
 
@@ -703,7 +784,9 @@ impl Engine {
             st.playing = false;
             st.buffering = true;
             st.set_position(start_ms);
+            st.now_art = None;
         }
+        self.fetch_now_art(&track);
         if !track.is_loaded() && track.source == Source::Spotify {
             self.fetch_meta(vec![track.id.clone()]);
         }
@@ -783,6 +866,24 @@ impl Engine {
             st.buffering = false;
         }
         self.maybe_prefetch();
+    }
+
+    fn fetch_now_art(&self, track: &Track) {
+        match track.source {
+            // SoundCloud kapak adresinde boyut yazıyor: "-large" (100 px) yerine 500 px.
+            Source::SoundCloud => {
+                let art = track.artwork.as_ref().map(|a| a.replace("-large.", "-t500x500."));
+                let _ = self.tx.send(Ev::NowArt(track.id.clone(), art));
+            }
+            Source::Spotify => {
+                let Some(sp) = self.spotify.clone() else { return };
+                let (tx, id) = (self.tx.clone(), track.id.clone());
+                tokio::spawn(async move {
+                    let art = sp.cover_large(&id).await;
+                    let _ = tx.send(Ev::NowArt(id, art));
+                });
+            }
+        }
     }
 
     /// Sıradaki SoundCloud parçasını önden indir: geçiş anında bekleme olmasın.

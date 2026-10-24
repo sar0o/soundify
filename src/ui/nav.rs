@@ -1,0 +1,86 @@
+//! Sayfalar arası gezinme: geçerli sayfa + geri/ileri yığınları (tarayıcı gibi).
+
+use crate::model::ListId;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Route {
+    Home,
+    Search,
+    Library,
+    List(ListId),
+    NowPlaying,
+    Stats,
+    Settings,
+}
+
+pub struct Nav {
+    pub cur: Route,
+    back: Vec<Route>,
+    fwd: Vec<Route>,
+}
+
+impl Nav {
+    pub fn new(start: Route) -> Self {
+        Self { cur: start, back: Vec::new(), fwd: Vec::new() }
+    }
+
+    /// Yeni sayfaya git; aynı sayfaya tekrar gitmek geçmişe eklenmez.
+    pub fn go(&mut self, r: Route) {
+        if r != self.cur {
+            self.back.push(std::mem::replace(&mut self.cur, r));
+            self.fwd.clear();
+        }
+    }
+
+    pub fn back(&mut self) -> bool {
+        match self.back.pop() {
+            Some(r) => {
+                self.fwd.push(std::mem::replace(&mut self.cur, r));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn forward(&mut self) -> bool {
+        match self.fwd.pop() {
+            Some(r) => {
+                self.back.push(std::mem::replace(&mut self.cur, r));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_forward(&self) -> bool {
+        !self.fwd.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_forward_like_a_browser() {
+        let mut n = Nav::new(Route::Home);
+        n.go(Route::Library);
+        n.go(Route::Stats);
+        n.go(Route::Stats);
+        assert!(n.back());
+        assert_eq!(n.cur, Route::Library);
+        assert!(n.forward());
+        assert_eq!(n.cur, Route::Stats);
+        n.back();
+        n.go(Route::Settings);
+        assert!(!n.can_forward(), "yeni sayfa ileri geçmişini siler");
+        n.back();
+        n.back();
+        assert_eq!(n.cur, Route::Home);
+        assert!(!n.back());
+    }
+}

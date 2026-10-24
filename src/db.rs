@@ -272,6 +272,32 @@ impl Db {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
+    /// Son çalınan farklı parçalar, en yeni önce.
+    pub fn recent_tracks(&self, limit: usize) -> Result<Vec<Track>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork
+             FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
+             GROUP BY p.source, p.track_id ORDER BY m DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            let source = src_parse(&r.get::<_, String>(0)?);
+            let id: String = r.get(1)?;
+            Ok(match r.get::<_, Option<String>>(3)? {
+                Some(title) => Track {
+                    source,
+                    id,
+                    title,
+                    artist: r.get(4)?,
+                    duration_ms: r.get::<_, i64>(5)? as u64,
+                    artwork: r.get(6)?,
+                },
+                None => Track::stub(source, id),
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     // ---------- anahtar/değer ----------
 
     pub fn get(&self, key: &str) -> Result<Option<String>> {
@@ -345,6 +371,8 @@ mod tests {
         db.play_finished(p, 31_000).unwrap();
         let top = db.top_tracks(10).unwrap();
         assert_eq!(top.iter().map(|(t, n)| (t.title.as_str(), *n)).collect::<Vec<_>>(), vec![("A", 2), ("B", 1)]);
+        let recent: Vec<String> = db.recent_tracks(10).unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(recent.len(), 2, "aynı parça bir kez listelenmeli");
     }
 
     #[test]

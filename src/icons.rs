@@ -14,6 +14,16 @@ pub enum Icon {
     RepeatOne,
     Volume,
     Wait,
+    Home,
+    Search,
+    Library,
+    Stats,
+    Settings,
+    Back,
+    Forward,
+    Plus,
+    Expand,
+    Close,
 }
 
 fn tri(p: &egui::Painter, a: Pos2, b: Pos2, c: Pos2, col: Color32) {
@@ -70,6 +80,55 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, col: Color32) {
                     .collect();
                 p.add(Shape::line(pts, st));
             }
+        }
+        Icon::Home => {
+            let roof = [c + vec2(-r * 0.75, -r * 0.05), c + vec2(0.0, -r * 0.75), c + vec2(r * 0.75, -r * 0.05)];
+            p.add(Shape::line(roof.to_vec(), st));
+            let body = Rect::from_min_max(c + vec2(-r * 0.55, -r * 0.2), c + vec2(r * 0.55, r * 0.7));
+            p.rect_stroke(body, 1.0, st, egui::StrokeKind::Middle);
+        }
+        Icon::Search => {
+            p.circle_stroke(c + vec2(-r * 0.15, -r * 0.15), r * 0.48, st);
+            p.line_segment([c + vec2(r * 0.2, r * 0.2), c + vec2(r * 0.7, r * 0.7)], st);
+        }
+        Icon::Library => {
+            for x in [-0.55, -0.2] {
+                p.line_segment([c + vec2(r * x, -r * 0.65), c + vec2(r * x, r * 0.65)], st);
+            }
+            p.line_segment([c + vec2(r * 0.15, -r * 0.6), c + vec2(r * 0.6, r * 0.65)], st);
+        }
+        Icon::Stats => {
+            for (x, h) in [(-0.5, 0.45), (0.0, 0.9), (0.5, 0.65)] {
+                p.line_segment([c + vec2(r * x, r * 0.7), c + vec2(r * x, r * (0.7 - h * 1.3))], Stroke::new(st.width * 1.6, col));
+            }
+        }
+        Icon::Settings => {
+            p.circle_stroke(c, r * 0.42, st);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let d = vec2(a.cos(), a.sin());
+                p.line_segment([c + d * r * 0.5, c + d * r * 0.78], Stroke::new(st.width * 1.4, col));
+            }
+        }
+        Icon::Back | Icon::Forward => {
+            let s = if matches!(icon, Icon::Forward) { 1.0 } else { -1.0 };
+            p.add(Shape::line(
+                vec![c + vec2(-r * 0.2 * s, -r * 0.55), c + vec2(r * 0.3 * s, 0.0), c + vec2(-r * 0.2 * s, r * 0.55)],
+                st,
+            ));
+        }
+        Icon::Plus => {
+            p.line_segment([c + vec2(0.0, -r * 0.6), c + vec2(0.0, r * 0.6)], st);
+            p.line_segment([c + vec2(-r * 0.6, 0.0), c + vec2(r * 0.6, 0.0)], st);
+        }
+        Icon::Close => {
+            p.line_segment([c + vec2(-r * 0.5, -r * 0.5), c + vec2(r * 0.5, r * 0.5)], st);
+            p.line_segment([c + vec2(r * 0.5, -r * 0.5), c + vec2(-r * 0.5, r * 0.5)], st);
+        }
+        Icon::Expand => {
+            p.line_segment([c + vec2(-r * 0.6, r * 0.6), c + vec2(r * 0.6, -r * 0.6)], st);
+            p.add(Shape::line(vec![c + vec2(r * 0.05, -r * 0.6), c + vec2(r * 0.6, -r * 0.6), c + vec2(r * 0.6, -r * 0.05)], st));
+            p.add(Shape::line(vec![c + vec2(-r * 0.05, r * 0.6), c + vec2(-r * 0.6, r * 0.6), c + vec2(-r * 0.6, r * 0.05)], st));
         }
         Icon::Wait => {
             for (i, x) in [-0.45, 0.0, 0.45].iter().enumerate() {

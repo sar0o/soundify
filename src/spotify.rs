@@ -185,6 +185,19 @@ impl Spotify {
             .collect())
     }
 
+    /// "Şimdi çalıyor" ve temaların arka planı için büyük kapak (listelerde küçüğü tutuyoruz).
+    pub async fn cover_large(&self, uri: &str) -> Option<String> {
+        let t = librespot::metadata::Track::get(&self.session, &SpotifyUri::from_uri(uri).ok()?).await.ok()?;
+        let covers = &t.album.covers;
+        covers
+            .iter()
+            .find(|c| c.size == ImageSize::LARGE)
+            .or_else(|| covers.iter().find(|c| c.size == ImageSize::DEFAULT))
+            .or_else(|| covers.first())
+            .and_then(|c| c.id.to_base16().ok())
+            .map(|hex| format!("https://i.scdn.co/image/{hex}"))
+    }
+
     /// Birden çok parçanın meta verisi, paralel. Başarısız olanlar atlanır.
     pub async fn tracks_meta(&self, uris: Vec<String>) -> Vec<Track> {
         stream::iter(uris)

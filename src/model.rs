@@ -52,6 +52,11 @@ pub enum ListId {
     Liked(Source),
     Playlist(Source, String),
     Search,
+    /// Soundify'ın kendi (karışık) playlist'i; veritabanı kimliği.
+    Local(i64),
+    /// Yerel geçmişten: son çalınanlar ve en çok dinlenenler.
+    Recent,
+    Top,
 }
 
 #[derive(Debug, Clone)]
