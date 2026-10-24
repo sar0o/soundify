@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
+    db::Db,
     model::{ListId, PlaylistInfo, Source, Track},
     queue::{Queue, Repeat},
     soundcloud::SoundCloud,
@@ -139,6 +140,10 @@ struct Deck {
     fade_to: f32,
     /// Saniyedeki değişim.
     fade_rate: f32,
+    /// Çalma geçmişi: kayıt kimliği ve duraklatmalar hariç dinlenen süre.
+    play_id: Option<i64>,
+    listened: Duration,
+    resumed_at: Option<Instant>,
 }
 
 impl Deck {
@@ -147,16 +152,38 @@ impl Deck {
     }
 }
 
-fn settings_path() -> std::path::PathBuf {
-    crate::config_dir().join("settings.json")
-}
-
-fn meta_path() -> std::path::PathBuf {
-    crate::config_dir().join("spotify_meta.json")
+/// Veritabanını açar; eski JSON dosyalarını (ilk sürümden kalan) bir kez içeri aktarır.
+fn open_db() -> Arc<Db> {
+    let dir = crate::config_dir();
+    let db = match Db::open(&dir.join("soundify.db")) {
+        Ok(db) => db,
+        Err(e) => {
+            log::error!("veritabanı açılamadı ({e:#}); bu oturum bellekte çalışacak");
+            Db::in_memory().expect("bellek içi veritabanı")
+        }
+    };
+    let old_meta = dir.join("spotify_meta.json");
+    if let Ok(json) = std::fs::read_to_string(&old_meta) {
+        if let Ok(map) = serde_json::from_str::<HashMap<String, Track>>(&json) {
+            let tracks: Vec<Track> = map.into_values().collect();
+            if db.upsert_tracks(&tracks).is_ok() {
+                let _ = std::fs::rename(&old_meta, dir.join("spotify_meta.json.aktarildi"));
+                log::info!("{} parçalık eski önbellek veritabanına aktarıldı", tracks.len());
+            }
+        }
+    }
+    let old_settings = dir.join("settings.json");
+    if let Ok(json) = std::fs::read_to_string(&old_settings) {
+        if db.get("settings").ok().flatten().is_none() && db.set("settings", &json).is_ok() {
+            let _ = std::fs::rename(&old_settings, dir.join("settings.json.aktarildi"));
+        }
+    }
+    Arc::new(db)
 }
 
 pub struct Handle {
     pub state: Arc<Mutex<State>>,
+    pub db: Arc<Db>,
     tx: UnboundedSender<Ev>,
 }
 
@@ -183,16 +210,15 @@ struct Engine {
     prefetching: Option<String>,
     meta: HashMap<String, Track>,
     meta_inflight: HashSet<String>,
-    meta_dirty: Option<Instant>,
+    db: Arc<Db>,
     volume: f32,
 }
 
 /// Motoru tokio çalışma zamanında başlatır. `mixer` ana thread'de açılan ses akışından gelir.
 pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() + Send>) -> Handle {
-    let settings: Option<Settings> =
-        std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
-    let meta: HashMap<String, Track> =
-        std::fs::read_to_string(meta_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let db = open_db();
+    let settings: Option<Settings> = db.get("settings").ok().flatten().and_then(|s| serde_json::from_str(&s).ok());
+    let meta = db.tracks_of(Source::Spotify).unwrap_or_default();
 
     let mut st = State { volume: 0.7, ..Default::default() };
     if let Some(s) = &settings {
@@ -226,7 +252,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         prefetching: None,
         meta,
         meta_inflight: HashSet::new(),
-        meta_dirty: None,
+        db: db.clone(),
         volume,
     };
 
@@ -270,7 +296,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         });
     }
     rt.spawn(engine.run(rx));
-    Handle { state, tx }
+    Handle { state, db, tx }
 }
 
 impl Engine {
@@ -311,6 +337,13 @@ impl Engine {
                 st.playlists.sort_by_key(|p| p.source == Source::SoundCloud);
             }
             Ev::List(id, res) => {
+                // SoundCloud parçaları tam meta veriyle geliyor: karışık listeler için önbelleğe yaz.
+                if let Ok(tracks) = &res {
+                    let sc: Vec<Track> = tracks.iter().filter(|t| t.source == Source::SoundCloud).cloned().collect();
+                    if let Err(e) = self.db.upsert_tracks(&sc) {
+                        log::warn!("önbellek yazılamadı: {e:#}");
+                    }
+                }
                 let mut st = self.st();
                 let list = st.lists.entry(id).or_default();
                 list.loading = false;
@@ -554,7 +587,17 @@ impl Engine {
             st.queue.fill_meta(t);
         }
         drop(st);
-        self.meta_dirty.get_or_insert_with(Instant::now);
+        // Destelerdeki kopyalar da: crossfade "sona ne kadar kaldı"yı süreden hesaplıyor.
+        for d in self.decks.iter_mut() {
+            if let Some(slot) = d.track.as_mut().filter(|s| s.source == Source::Spotify && !s.is_loaded()) {
+                if let Some(t) = by_id.get(slot.id.as_str()) {
+                    *slot = (*t).clone();
+                }
+            }
+        }
+        if let Err(e) = self.db.upsert_tracks(&tracks) {
+            log::warn!("önbellek yazılamadı: {e:#}");
+        }
     }
 
     // ---------- oynatma ----------
@@ -589,6 +632,13 @@ impl Engine {
     }
 
     fn stop_deck(&mut self, i: usize) {
+        if let Some(id) = self.decks[i].play_id {
+            let d = &self.decks[i];
+            let listened = d.listened + d.resumed_at.map_or(Duration::ZERO, |t| t.elapsed());
+            if let Err(e) = self.db.play_finished(id, listened.as_millis() as u64) {
+                log::warn!("çalma kaydı güncellenemedi: {e:#}");
+            }
+        }
         match self.decks[i].source() {
             Some(Source::Spotify) => {
                 if let Some(sp) = &self.spotify {
@@ -643,6 +693,8 @@ impl Engine {
             d.track = Some(track.clone());
             d.start_ms = start_ms;
             d.seq = seq;
+            d.play_id = self.db.play_started(&track).ok();
+            d.resumed_at = Some(Instant::now());
             d.fade = if fade_in_ms > 0 { 0.0 } else { 1.0 };
         }
         self.fade(new, 1.0, fade_in_ms);
@@ -775,6 +827,14 @@ impl Engine {
         }
         let playing = self.st().playing;
         for i in 0..DECKS {
+            let d = &mut self.decks[i];
+            if playing {
+                if let Some(t) = d.resumed_at.take() {
+                    d.listened += t.elapsed();
+                }
+            } else if d.track.is_some() {
+                d.resumed_at = Some(Instant::now());
+            }
             match self.decks[i].source() {
                 Some(Source::Spotify) => {
                     if let Some(sp) = &self.spotify {
@@ -916,12 +976,6 @@ impl Engine {
             }
         }
 
-        if self.meta_dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
-            self.meta_dirty = None;
-            if let Ok(json) = serde_json::to_string(&self.meta) {
-                let _ = std::fs::write(meta_path(), json);
-            }
-        }
         let expired = self.st().toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6));
         if expired {
             self.st().toast = None;
@@ -943,7 +997,9 @@ impl Engine {
         };
         drop(st);
         if let Ok(json) = serde_json::to_string(&s) {
-            let _ = std::fs::write(settings_path(), json);
+            if let Err(e) = self.db.set("settings", &json) {
+                log::warn!("ayarlar kaydedilemedi: {e:#}");
+            }
         }
     }
 }

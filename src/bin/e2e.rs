@@ -47,7 +47,23 @@ fn now_is(st: &State, src: Source) -> bool {
     st.queue.current().is_some_and(|t| t.source == src)
 }
 
+/// Test kendi geçici ayar dizininde çalışır: kullanıcının ses seviyesi, geçmişi ve önbelleği
+/// değişmesin. Spotify token'ı sembolik bağla paylaşılır; yenilenen token gerçek dosyaya yazılır.
+fn isolate_config() -> std::path::PathBuf {
+    let real = soundify::config_dir();
+    let dir = std::env::temp_dir().join(format!("soundify-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real.join("spotify_refresh_token"), dir.join("spotify_refresh_token")).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(real.join("spotify_refresh_token"), dir.join("spotify_refresh_token")).unwrap();
+    // SAFETY: henüz başka thread yok.
+    unsafe { std::env::set_var("SOUNDIFY_CONFIG_DIR", &dir) };
+    dir
+}
+
 fn main() {
+    let test_dir = isolate_config();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let mut stream = rodio::OutputStreamBuilder::open_default_stream().unwrap();
     stream.log_on_drop(false);
@@ -161,5 +177,6 @@ fn main() {
     h.send(Cmd::TogglePlay);
     std::thread::sleep(Duration::from_millis(500));
     println!("bitti | RAM {:.1} MB", rss_mb());
+    let _ = std::fs::remove_dir_all(&test_dir);
     std::process::exit(0);
 }

@@ -1,6 +1,7 @@
 //! Soundify — Spotify (Premium) ve SoundCloud'u tek pencerede çalan hafif, native istemci.
 
 pub mod audio;
+pub mod db;
 pub mod engine;
 pub mod icons;
 pub mod model;
@@ -13,7 +14,13 @@ pub mod ui;
 use std::path::{Path, PathBuf};
 
 /// Ayar dizini: macOS'ta `~/Library/Application Support/soundify`, Windows'ta `%APPDATA%\soundify`.
+/// `SOUNDIFY_CONFIG_DIR` verilirse o kullanılır (testler gerçek ayarlara dokunmasın diye).
 pub fn config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SOUNDIFY_CONFIG_DIR") {
+        let dir = PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
     let base = dirs::config_dir().expect("config dizini yok");
     let dir = base.join("soundify");
     // Uygulamanın eski adı "ikiz"di; token ve önbellek kaybolmasın diye bir kez taşı.
