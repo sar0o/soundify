@@ -1,8 +1,10 @@
 //! Soundify — Spotify (Premium) ve SoundCloud'u tek pencerede çalan hafif, native istemci.
 
 pub mod audio;
+pub mod backdrop;
 pub mod db;
 pub mod engine;
+pub mod fonts;
 pub mod icons;
 pub mod model;
 pub mod queue;

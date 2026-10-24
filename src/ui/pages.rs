@@ -249,7 +249,7 @@ impl App {
             }
         });
         if before != self.theme {
-            self.themes[self.theme].apply(ui.ctx());
+            self.applied_accent = None; // sync_skin bir sonraki karede yeni temayı uygular
             let _ = std::fs::write(crate::config_dir().join("theme"), &self.themes[self.theme].name);
         }
 

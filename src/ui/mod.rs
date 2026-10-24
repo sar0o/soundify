@@ -9,11 +9,12 @@ mod pages;
 mod player;
 mod queue;
 mod sidebar;
+mod skin;
 mod tracks;
 
 use std::collections::{HashSet, VecDeque};
 
-use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense, Vec2};
+use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense, TextureHandle, Vec2};
 pub use nav::Route;
 
 use crate::{
@@ -43,8 +44,14 @@ pub struct App {
     pub(crate) renaming: Option<(i64, String)>,
     /// Arama sayfasında kaynak süzgeci (None = hepsi).
     pub(crate) search_source: Option<Source>,
+    /// Kapaktan üretilen bulanık arka plan dokusu (nesil, doku).
+    backdrop_tex: Option<(u64, TextureHandle)>,
+    /// egui görünümüne en son uygulanan vurgu; değişince yeniden uygulanır.
+    applied_accent: Option<Color32>,
     /// Geliştirme: `SOUNDIFY_SHOT=yol.png` verilirse açılıştan 8 sn sonra pencerenin görüntüsünü kaydeder.
     shot: Option<(std::path::PathBuf, std::time::Instant)>,
+    /// Geliştirme: `SOUNDIFY_DEMO_PLAY` verilirse beğeniler yüklenince kısık sesle çalmaya başlar.
+    demo_play: bool,
 }
 
 impl App {
@@ -54,10 +61,13 @@ impl App {
         rt: tokio::runtime::Runtime,
         stream: rodio::OutputStream,
     ) -> Self {
+        crate::fonts::install(&cc.egui_ctx);
         let themes = Theme::load_all();
-        let saved = std::fs::read_to_string(crate::config_dir().join("theme")).unwrap_or_default();
+        // Geliştirme: SOUNDIFY_THEME kayıtlı temayı bu oturum için geçersiz kılar.
+        let saved = std::env::var("SOUNDIFY_THEME")
+            .unwrap_or_else(|_| std::fs::read_to_string(crate::config_dir().join("theme")).unwrap_or_default());
         let theme = themes.iter().position(|t| t.name == saved.trim()).unwrap_or(0);
-        themes[theme].apply(&cc.egui_ctx);
+        themes[theme].apply(&cc.egui_ctx, None);
         // Geliştirme: belirli bir sayfayla açılış (ekran görüntüsü almak için).
         let start = match std::env::var("SOUNDIFY_ROUTE").as_deref() {
             Ok("library") => Route::Library,
@@ -82,7 +92,10 @@ impl App {
             seek_drag: None,
             renaming: None,
             search_source: None,
+            backdrop_tex: None,
+            applied_accent: None,
             shot: std::env::var_os("SOUNDIFY_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+            demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
         }
     }
 
@@ -250,34 +263,31 @@ impl App {
     }
 
     /// Klasik yerleşim: üst çubuk, sol kenar, orta sayfa, alt oynatıcı, isteğe bağlı sağ kuyruk.
+    /// Pencere arka planı temadan; paneller saydam çerçeveli, yüzeylerini malzeme çiziyor.
     fn shell(&mut self, ui: &mut egui::Ui) {
-        let panel_fill = hex(&self.t().panel);
-        let bg = hex(&self.t().bg);
+        let screen = ui.max_rect();
+        self.paint_background(ui.painter(), screen);
 
-        egui::Panel::top("ust").frame(egui::Frame::new().fill(bg).inner_margin(8)).show(ui, |ui| self.top_bar(ui));
+        egui::Panel::top("ust").frame(Self::clear_frame(8)).show(ui, |ui| self.top_bar(ui));
 
-        egui::Panel::bottom("oynatici")
-            .exact_size(84.0)
-            .frame(egui::Frame::new().fill(panel_fill).inner_margin(10))
-            .show(ui, |ui| self.player_bar(ui));
+        egui::Panel::bottom("oynatici").exact_size(84.0).frame(Self::clear_frame(10)).show(ui, |ui| {
+            self.paint_surface(ui.painter(), ui.max_rect().expand(10.0), screen, false);
+            self.player_bar(ui);
+        });
 
-        egui::Panel::left("kenar")
-            .resizable(true)
-            .default_size(230.0)
-            .frame(egui::Frame::new().fill(panel_fill).inner_margin(10))
-            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::left("kenar").resizable(true).default_size(230.0).frame(Self::clear_frame(10)).show(ui, |ui| {
+            self.paint_surface(ui.painter(), ui.max_rect().expand(10.0), screen, false);
+            self.sidebar(ui);
+        });
 
         if self.show_queue {
-            egui::Panel::right("kuyruk")
-                .resizable(true)
-                .default_size(280.0)
-                .frame(egui::Frame::new().fill(panel_fill).inner_margin(10))
-                .show(ui, |ui| self.queue_panel(ui));
+            egui::Panel::right("kuyruk").resizable(true).default_size(280.0).frame(Self::clear_frame(10)).show(ui, |ui| {
+                self.paint_surface(ui.painter(), ui.max_rect().expand(10.0), screen, false);
+                self.queue_panel(ui);
+            });
         }
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(bg).inner_margin(12))
-            .show(ui, |ui| self.page(ui));
+        egui::CentralPanel::default().frame(Self::clear_frame(12)).show(ui, |ui| self.page(ui));
     }
 
     fn page(&mut self, ui: &mut egui::Ui) {
@@ -289,6 +299,25 @@ impl App {
             Route::NowPlaying => self.now_playing_page(ui),
             Route::Stats => self.stats_page(ui),
             Route::Settings => self.settings_page(ui),
+        }
+    }
+
+    fn demo_hook(&mut self) {
+        if !self.demo_play {
+            return;
+        }
+        let ready = self
+            .engine
+            .state
+            .lock()
+            .unwrap()
+            .lists
+            .get(&ListId::Liked(Source::Spotify))
+            .is_some_and(|l| !l.tracks.is_empty());
+        if ready {
+            self.demo_play = false;
+            self.engine.send(Cmd::SetVolume(0.12));
+            self.engine.send(Cmd::PlayFrom(ListId::Liked(Source::Spotify), 0));
         }
     }
 
@@ -314,6 +343,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.screenshot_hook(&ctx);
+        self.demo_hook();
+        self.sync_skin(&ctx);
         self.shortcuts(&ctx);
         self.shell(ui);
 

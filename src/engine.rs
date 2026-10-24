@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
+    backdrop::{self, Backdrop},
     db::{Db, LocalPlaylist},
     model::{ListId, PlaylistInfo, Source, Track},
     queue::{Queue, Repeat},
@@ -48,6 +49,8 @@ pub struct State {
     pub local_playlists: Vec<LocalPlaylist>,
     /// Çalan parçanın büyük kapağı ("Şimdi çalıyor", tema arka planları).
     pub now_art: Option<String>,
+    /// Kapaktan üretilen bulanık arka plan ve renk paleti (cam malzemesi, dinamik vurgu).
+    pub backdrop: Option<Backdrop>,
     pub lists: HashMap<ListId, ListState>,
     pub queue: Queue,
     pub playing: bool,
@@ -121,6 +124,7 @@ enum Ev {
     Prefetched(String, Vec<u8>),
     /// (parça kimliği, büyük kapak adresi)
     NowArt(String, Option<String>),
+    Backdrop(String, Backdrop),
     Tick,
 }
 
@@ -222,6 +226,8 @@ struct Engine {
     meta: HashMap<String, Track>,
     meta_inflight: HashSet<String>,
     db: Arc<Db>,
+    http: reqwest::Client,
+    backdrop_gen: u64,
     volume: f32,
 }
 
@@ -265,6 +271,8 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         meta,
         meta_inflight: HashSet::new(),
         db: db.clone(),
+        http: reqwest::Client::new(),
+        backdrop_gen: 0,
         volume,
     };
 
@@ -368,9 +376,18 @@ impl Engine {
             Ev::Sp(deck, ev) => self.spotify_event(deck, ev),
             Ev::Audio { deck, seq, id, data } => self.sc_audio_ready(deck, seq, id, data),
             Ev::NowArt(id, art) => {
+                let current = self.st().queue.current().is_some_and(|t| t.id == id);
+                if current {
+                    self.st().now_art = art.clone();
+                    if let Some(url) = art {
+                        self.fetch_backdrop(id, url);
+                    }
+                }
+            }
+            Ev::Backdrop(id, b) => {
                 let mut st = self.st();
                 if st.queue.current().is_some_and(|t| t.id == id) {
-                    st.now_art = art;
+                    st.backdrop = Some(b);
                 }
             }
             Ev::Prefetched(id, data) => {
@@ -866,6 +883,20 @@ impl Engine {
             st.buffering = false;
         }
         self.maybe_prefetch();
+    }
+
+    /// Kapağı indirip bulanık arka plan ve paleti üret (iş parçacığında; çözme CPU işi).
+    fn fetch_backdrop(&mut self, id: String, url: String) {
+        self.backdrop_gen += 1;
+        let (tx, http, generation) = (self.tx.clone(), self.http.clone(), self.backdrop_gen);
+        tokio::spawn(async move {
+            let Ok(resp) = http.get(&url).send().await else { return };
+            let Ok(bytes) = resp.bytes().await else { return };
+            let analyzed = tokio::task::spawn_blocking(move || backdrop::analyze(&bytes, generation)).await;
+            if let Ok(Some(b)) = analyzed {
+                let _ = tx.send(Ev::Backdrop(id, b));
+            }
+        });
     }
 
     fn fetch_now_art(&self, track: &Track) {
