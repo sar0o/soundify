@@ -1,0 +1,24 @@
+[package]
+name = "soundify"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.104"
+dirs = "7.0.0"
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "wayland", "x11"] }
+egui_extras = { version = "0.37", default-features = false, features = ["http", "image"] }
+env_logger = "0.11.11"
+futures = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+librespot = { version = "0.8.0", default-features = false, features = ["native-tls", "rodio-backend"] }
+log = "0.4.34"
+protobuf = "3.7.2"
+protobuf-json-mapping = "3.7.2"
+rand = "0.10.3"
+regex = "1.13.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls"] }
+rodio = { version = "0.21.1", default-features = false, features = ["playback", "mp4"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
