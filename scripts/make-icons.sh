@@ -4,7 +4,8 @@
 #   assets/soundify.ico        Windows exe (PNG gömülü ICO)
 #   assets/icon-256.png        pencere/dock ikonu (çalışma anında)
 #   assets/icon-lol-256.png    Hextech teması seçilince pencere ikonu
-#   assets/mark-96.png         kenar çubuğundaki logo
+#   assets/mark-96.png         kenar çubuğundaki logo (koyu temalar)
+#   assets/mark-dark-96.png    kenar çubuğundaki logo (açık temalar)
 # Gerekenler: python3, resvg (`cargo install resvg`), macOS'ta sips + iconutil.
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,6 +19,7 @@ resvg -w 1024 -h 1024 design/logo/soundify-icon.svg "$TMP/icon-1024.png"
 resvg -w 256 -h 256 design/logo/soundify-icon.svg assets/icon-256.png
 resvg -w 256 -h 256 design/logo/soundify-icon-lol.svg assets/icon-lol-256.png
 resvg -w 96 -h 96 design/logo/soundify-mark.svg assets/mark-96.png
+resvg -w 96 -h 96 design/logo/soundify-mark-dark.svg assets/mark-dark-96.png
 
 # macOS .icns
 SET="$TMP/Soundify.iconset"

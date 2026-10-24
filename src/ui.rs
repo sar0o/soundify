@@ -98,10 +98,13 @@ impl App {
         let st = state.lock().unwrap();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.add(
+            // Açık temada C koyu, koyu temada açık çizilmiş işaret.
+            let logo = if self.t().is_light() {
+                egui::Image::from_bytes("bytes://soundify-mark-dark.png", include_bytes!("../assets/mark-dark-96.png"))
+            } else {
                 egui::Image::from_bytes("bytes://soundify-mark.png", include_bytes!("../assets/mark-96.png"))
-                    .fit_to_exact_size(Vec2::splat(30.0)),
-            );
+            };
+            ui.add(logo.fit_to_exact_size(Vec2::splat(30.0)));
             ui.label(RichText::new("Soundify").size(22.0).strong());
         });
         ui.add_space(6.0);

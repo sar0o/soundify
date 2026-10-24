@@ -82,7 +82,7 @@ impl Theme {
         all
     }
 
-    fn is_light(&self) -> bool {
+    pub fn is_light(&self) -> bool {
         let c = hex(&self.bg);
         (c.r() as u32 + c.g() as u32 + c.b() as u32) > 3 * 128
     }

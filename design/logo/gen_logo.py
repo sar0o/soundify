@@ -1,4 +1,6 @@
-"""Soundify logo konseptleri: "dalgadan S" yönünde üç varyasyon.
+"""ESKİ — reddedilen ilk logo konseptleri ("dalgadan S"). Son logo için gen_final.py.
+
+Soundify logo konseptleri: "dalgadan S" yönünde üç varyasyon.
 
 Çalıştır:  python3 -I design/logo/gen_logo.py
 Çıktı: design/logo/{akis,ekolayzer,dalga}.svg + karsilastirma.svg
