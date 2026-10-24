@@ -53,6 +53,7 @@ fn main() {
     stream.log_on_drop(false);
     let h = engine::start(&rt, stream.mixer().clone(), Box::new(|| {}));
     h.send(Cmd::SetVolume(0.25));
+    h.send(Cmd::SetCrossfade(0));
 
     wait(&h, "iki servis bağlandı", 30, |s| matches!((&s.spotify, &s.soundcloud), (Conn::Ready, Conn::Ready)));
     let liked_len = |s: &State, src| s.lists.get(&ListId::Liked(src)).map_or(0, |l| l.tracks.len());
@@ -98,7 +99,36 @@ fn main() {
     h.send(Cmd::Next);
     wait(&h, "Spotify'a geri dönüldü", 30, |s| now_is(s, Source::Spotify) && s.playing && s.position_ms() > 1000);
 
-    // 6) Birleşik arama
+    // 6) Crossfade: Spotify → SoundCloud, sonra SoundCloud → Spotify (ortak ses hattı)
+    h.send(Cmd::SetCrossfade(4));
+    let sc2 = h.state.lock().unwrap().lists[&ListId::Liked(Source::SoundCloud)].tracks[1].clone();
+    println!("  crossfade (4 sn) ile sıradaki: {} — {}", sc2.title, sc2.artist);
+    h.send(Cmd::PlayNext(sc2));
+    wait(&h, "SoundCloud sıradaki parça önden indirildi", 1, |_| true);
+    std::thread::sleep(Duration::from_secs(3));
+    let dur = h.state.lock().unwrap().queue.current().map_or(0, |t| t.duration_ms);
+    h.send(Cmd::Seek(dur.saturating_sub(7000)));
+    wait(&h, "S→SC crossfade başladı (eski Spotify kısılıyor)", 15, |s| {
+        now_is(s, Source::SoundCloud) && s.fading_out == Some(Source::Spotify)
+    });
+    let t0 = Instant::now();
+    wait(&h, "eski Spotify parçası kısılıp durdu", 10, |s| s.fading_out.is_none());
+    let took = t0.elapsed().as_secs_f32();
+    println!("  kısılma süresi {took:.1} sn (hedef ~4)");
+    assert!((3.0..6.0).contains(&took), "crossfade süresi beklenen aralıkta değil: {took}");
+    wait(&h, "SoundCloud tek başına çalıyor", 5, |s| now_is(s, Source::SoundCloud) && s.playing && s.position_ms() > 1000);
+
+    let dur = h.state.lock().unwrap().queue.current().map_or(0, |t| t.duration_ms);
+    h.send(Cmd::Seek(dur.saturating_sub(7000)));
+    wait(&h, "SC→S crossfade başladı (eski SoundCloud kısılıyor)", 15, |s| {
+        now_is(s, Source::Spotify) && s.fading_out == Some(Source::SoundCloud)
+    });
+    wait(&h, "eski SoundCloud parçası kısılıp durdu, Spotify çalıyor", 10, |s| {
+        s.fading_out.is_none() && s.playing && now_is(s, Source::Spotify)
+    });
+    h.send(Cmd::SetCrossfade(0));
+
+    // 7) Birleşik arama
     h.send(Cmd::Search("young thug".into()));
     wait(&h, "arama iki servisten sonuç getirdi", 30, |s| {
         s.lists.get(&ListId::Search).is_some_and(|l| {
@@ -114,7 +144,7 @@ fn main() {
         }
     }
 
-    // 7) Bir Spotify playlist'i aç
+    // 8) Bir Spotify playlist'i aç
     let pl = h.state.lock().unwrap().playlists.iter().find(|p| p.source == Source::Spotify).cloned();
     if let Some(pl) = pl {
         let id = ListId::Playlist(Source::Spotify, pl.id.clone());

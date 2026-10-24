@@ -6,23 +6,25 @@
 
 use std::{fs, path::PathBuf, sync::Arc};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use futures::{StreamExt, stream};
 use librespot::{
     core::{SpotifyUri, authentication::Credentials, config::SessionConfig, session::Session},
     metadata::{Metadata, Playlist, image::ImageSize},
     oauth::OAuthClientBuilder,
     playback::{
-        audio_backend,
-        config::{AudioFormat, PlayerConfig},
-        mixer::{Mixer, MixerConfig, softmixer::SoftMixer},
+        config::PlayerConfig,
+        mixer::NoOpVolume,
         player::{Player, PlayerEventChannel},
     },
     protocol::playlist4_external::SelectedListContent,
 };
 use protobuf::Message;
 
-use crate::model::{PlaylistInfo, Source, Track};
+use crate::{
+    audio::{self, Bus},
+    model::{PlaylistInfo, Source, Track},
+};
 
 const REDIRECT: &str = "http://127.0.0.1:5588/login";
 const SCOPES: &[&str] = &["streaming", "user-library-read", "playlist-read-private", "user-read-private"];
@@ -53,14 +55,53 @@ async fn access_token(client_id: &str) -> Result<String> {
     Ok(token.access_token)
 }
 
+/// Bir desteye ait librespot oynatıcısı ve onun ses şeridi.
+pub struct Lane {
+    pub player: Arc<Player>,
+    pub bus: Arc<Bus>,
+}
+
+impl Lane {
+    /// Yeni parça: önce tampondaki eski sesi at, sonra yükle.
+    pub fn load(&self, uri: &str, position_ms: u32) -> Result<()> {
+        let uri = SpotifyUri::from_uri(uri)?;
+        self.bus.flush();
+        self.bus.set_paused(false);
+        self.player.load(uri, true, position_ms);
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        self.player.stop();
+        self.bus.flush();
+        self.bus.set_paused(false);
+    }
+
+    pub fn pause(&self) {
+        self.bus.set_paused(true);
+        self.player.pause();
+    }
+
+    pub fn resume(&self) {
+        self.bus.set_paused(false);
+        self.player.play();
+    }
+
+    pub fn seek(&self, ms: u32) {
+        self.bus.flush();
+        self.player.seek(ms);
+    }
+}
+
 pub struct Spotify {
     pub session: Session,
-    pub player: Arc<Player>,
-    mixer: Arc<SoftMixer>,
+    /// Her deste için bir oynatıcı: crossfade'de iki Spotify parçası aynı anda çözülebilsin.
+    pub lanes: Vec<Lane>,
 }
 
 impl Spotify {
-    pub async fn connect() -> Result<(Self, PlayerEventChannel)> {
+    /// `decks` kadar oynatıcı kurar; sesleri `mixer`'a akar (librespot kendi çıkışını açmaz).
+    pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize) -> Result<(Self, Vec<PlayerEventChannel>)> {
         let config = SessionConfig::default();
         let token = access_token(&config.client_id).await?;
         let session = Session::new(config, None);
@@ -69,28 +110,20 @@ impl Spotify {
             .await
             .context("Spotify oturumu açılamadı (Premium gerekli)")?;
 
-        let mixer = Arc::new(SoftMixer::open(MixerConfig::default())?);
-        let backend = audio_backend::find(None).ok_or_else(|| anyhow!("ses çıkışı bulunamadı"))?;
-        let player = Player::new(PlayerConfig::default(), session.clone(), mixer.get_soft_volume(), move || {
-            backend(None, AudioFormat::default())
-        });
-        let events = player.get_player_event_channel();
-        Ok((Self { session, player, mixer }, events))
+        let mut lanes = Vec::new();
+        let mut events = Vec::new();
+        for _ in 0..decks {
+            let (bus, sink_builder) = audio::lane(mixer);
+            // Ses seviyesini şerit kazancı yapıyor; librespot'un kendi yazılım mikseri gereksiz.
+            let player = Player::new(PlayerConfig::default(), session.clone(), Box::new(NoOpVolume), sink_builder);
+            events.push(player.get_player_event_channel());
+            lanes.push(Lane { player, bus });
+        }
+        Ok((Self { session, lanes }, events))
     }
 
     pub fn is_invalid(&self) -> bool {
         self.session.is_invalid()
-    }
-
-    /// 0.0–1.0 arası; librespot u16 bekliyor.
-    pub fn set_volume(&self, v: f32) {
-        self.mixer.set_volume((v.clamp(0.0, 1.0) * u16::MAX as f32) as u16);
-    }
-
-    pub fn load(&self, uri: &str, position_ms: u32) -> Result<()> {
-        let uri = SpotifyUri::from_uri(uri)?;
-        self.player.load(uri, true, position_ms);
-        Ok(())
     }
 
     /// Beğenilen parçalar, en yeni en üstte. Sadece URI'ler; meta veri ayrı çekilir.

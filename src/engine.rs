@@ -51,6 +51,10 @@ pub struct State {
     position_ms: u64,
     position_at: Option<Instant>,
     pub volume: f32,
+    /// 0 = kapalı.
+    pub crossfade_secs: u32,
+    /// Crossfade sırasında kısılmakta olan eski parçanın kaynağı.
+    pub fading_out: Option<Source>,
     pub toast: Option<(String, Instant)>,
 }
 
@@ -86,6 +90,7 @@ pub enum Cmd {
     Prev,
     Seek(u64),
     SetVolume(f32),
+    SetCrossfade(u32),
     ToggleShuffle,
     CycleRepeat,
     PlayNext(Track),
@@ -97,11 +102,12 @@ enum Ev {
     Cmd(Cmd),
     SpotifyReady(anyhow::Result<Spotify>),
     SoundCloudReady(anyhow::Result<SoundCloud>),
-    Sp(PlayerEvent),
+    /// Hangi destenin oynatıcısından geldiği ile birlikte.
+    Sp(usize, PlayerEvent),
     Playlists(Vec<PlaylistInfo>),
     List(ListId, anyhow::Result<Vec<Track>>),
     Meta(Vec<Track>),
-    Audio { seq: u64, id: String, data: anyhow::Result<Vec<u8>> },
+    Audio { deck: usize, seq: u64, id: String, data: anyhow::Result<Vec<u8>> },
     Prefetched(String, Vec<u8>),
     Tick,
 }
@@ -111,6 +117,34 @@ struct Settings {
     volume: f32,
     shuffle: bool,
     repeat: u8,
+    #[serde(default)]
+    crossfade: u32,
+}
+
+/// İki deste: biri çalarken öbürüne sıradaki yüklenir; geçişte biri kısılır, öbürü açılır.
+const DECKS: usize = 2;
+/// Elle geçişte eski parçanın kısılma süresi: kesme "tık"ı duyulmasın diye.
+const MANUAL_FADE_OUT_MS: u64 = 150;
+
+#[derive(Default)]
+struct Deck {
+    track: Option<Track>,
+    /// SoundCloud parçası çalıyorsa onun rodio sesi.
+    sc: Option<Sink>,
+    start_ms: u64,
+    /// SoundCloud indirmesinin hangi çalma isteğine ait olduğu.
+    seq: u64,
+    /// Geçiş çarpanı (0..1); duyulan ses = ana ses × fade.
+    fade: f32,
+    fade_to: f32,
+    /// Saniyedeki değişim.
+    fade_rate: f32,
+}
+
+impl Deck {
+    fn source(&self) -> Option<Source> {
+        self.track.as_ref().map(|t| t.source)
+    }
 }
 
 fn settings_path() -> std::path::PathBuf {
@@ -139,9 +173,11 @@ struct Engine {
     spotify: Option<Arc<Spotify>>,
     soundcloud: Option<Arc<SoundCloud>>,
     mixer: Mixer,
-    sink: Option<Sink>,
-    /// Hangi servis şu an ses çıkarıyor.
-    active: Option<Source>,
+    decks: [Deck; DECKS],
+    /// Şu an "asıl" çalan deste; durum (konum, oynuyor) onu yansıtır.
+    cur: usize,
+    crossfade_ms: u64,
+    last_tick: Instant,
     play_seq: u64,
     prefetch: Option<(String, Vec<u8>)>,
     prefetching: Option<String>,
@@ -161,6 +197,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
     let mut st = State { volume: 0.7, ..Default::default() };
     if let Some(s) = &settings {
         st.volume = s.volume;
+        st.crossfade_secs = s.crossfade;
         st.queue.shuffle = s.shuffle;
         st.queue.repeat = match s.repeat {
             1 => Repeat::All,
@@ -169,6 +206,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         };
     }
     let volume = st.volume;
+    let crossfade_ms = st.crossfade_secs as u64 * 1000;
     let state = Arc::new(Mutex::new(st));
     let (tx, rx) = unbounded_channel();
 
@@ -178,9 +216,11 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         repaint,
         spotify: None,
         soundcloud: None,
-        mixer,
-        sink: None,
-        active: None,
+        mixer: mixer.clone(),
+        decks: Default::default(),
+        cur: 0,
+        crossfade_ms,
+        last_tick: Instant::now(),
         play_seq: 0,
         prefetch: None,
         prefetching: None,
@@ -193,16 +233,18 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
     {
         let tx = tx.clone();
         rt.spawn(async move {
-            let r = Spotify::connect().await;
-            let r = r.map(|(sp, mut events)| {
-                let tx2 = tx.clone();
-                tokio::spawn(async move {
-                    while let Some(ev) = events.recv().await {
-                        if tx2.send(Ev::Sp(ev)).is_err() {
-                            break;
+            let r = Spotify::connect(&mixer, DECKS).await;
+            let r = r.map(|(sp, channels)| {
+                for (deck, mut events) in channels.into_iter().enumerate() {
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        while let Some(ev) = events.recv().await {
+                            if tx2.send(Ev::Sp(deck, ev)).is_err() {
+                                break;
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 sp
             });
             let _ = tx.send(Ev::SpotifyReady(r));
@@ -217,7 +259,8 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
     {
         let tx = tx.clone();
         rt.spawn(async move {
-            let mut iv = tokio::time::interval(Duration::from_millis(250));
+            // 50 ms: geçişler akıcı ilerlesin. Boştayken iş yok denecek kadar az.
+            let mut iv = tokio::time::interval(Duration::from_millis(50));
             loop {
                 iv.tick().await;
                 if tx.send(Ev::Tick).is_err() {
@@ -249,7 +292,6 @@ impl Engine {
         match ev {
             Ev::Cmd(cmd) => self.command(cmd),
             Ev::SpotifyReady(Ok(sp)) => {
-                sp.set_volume(self.volume);
                 self.spotify = Some(Arc::new(sp));
                 self.st().spotify = Conn::Ready;
                 self.load_playlists(Source::Spotify);
@@ -278,8 +320,8 @@ impl Engine {
                 }
             }
             Ev::Meta(tracks) => self.apply_meta(tracks),
-            Ev::Sp(ev) => self.spotify_event(ev),
-            Ev::Audio { seq, id, data } => self.sc_audio_ready(seq, id, data),
+            Ev::Sp(deck, ev) => self.spotify_event(deck, ev),
+            Ev::Audio { deck, seq, id, data } => self.sc_audio_ready(deck, seq, id, data),
             Ev::Prefetched(id, data) => {
                 self.prefetching = None;
                 self.prefetch = Some((id, data));
@@ -311,12 +353,14 @@ impl Engine {
             Cmd::SetVolume(v) => {
                 self.volume = v;
                 self.st().volume = v;
-                if let Some(sp) = &self.spotify {
-                    sp.set_volume(v);
+                for i in 0..DECKS {
+                    self.apply_gain(i);
                 }
-                if let Some(s) = &self.sink {
-                    s.set_volume(v);
-                }
+                self.save_settings();
+            }
+            Cmd::SetCrossfade(secs) => {
+                self.crossfade_ms = secs as u64 * 1000;
+                self.st().crossfade_secs = secs;
                 self.save_settings();
             }
             Cmd::ToggleShuffle => {
@@ -515,22 +559,93 @@ impl Engine {
 
     // ---------- oynatma ----------
 
-    fn stop_all(&mut self) {
-        if let Some(sp) = &self.spotify {
-            if self.active == Some(Source::Spotify) {
-                sp.player.stop();
+    fn apply_gain(&self, i: usize) {
+        let g = self.volume * self.decks[i].fade;
+        match self.decks[i].source() {
+            Some(Source::Spotify) => {
+                if let Some(sp) = &self.spotify {
+                    sp.lanes[i].bus.set_gain(g);
+                }
             }
+            Some(Source::SoundCloud) => {
+                if let Some(s) = &self.decks[i].sc {
+                    s.set_volume(g);
+                }
+            }
+            None => {}
         }
-        if let Some(s) = self.sink.take() {
-            s.stop();
-        }
-        self.active = None;
     }
 
+    /// Desteyi `to` hedefine `ms` içinde götür (0 = hemen).
+    fn fade(&mut self, i: usize, to: f32, ms: u64) {
+        let d = &mut self.decks[i];
+        d.fade_to = to;
+        if ms == 0 {
+            d.fade = to;
+        } else {
+            d.fade_rate = (to - d.fade).abs().max(0.01) / (ms as f32 / 1000.0);
+        }
+        self.apply_gain(i);
+    }
+
+    fn stop_deck(&mut self, i: usize) {
+        match self.decks[i].source() {
+            Some(Source::Spotify) => {
+                if let Some(sp) = &self.spotify {
+                    sp.lanes[i].stop();
+                }
+            }
+            Some(Source::SoundCloud) => {
+                if let Some(s) = self.decks[i].sc.take() {
+                    s.stop();
+                }
+            }
+            None => {}
+        }
+        self.decks[i] = Deck::default();
+        if i != self.cur {
+            self.st().fading_out = None;
+        }
+    }
+
+    fn stop_all(&mut self) {
+        for i in 0..DECKS {
+            self.stop_deck(i);
+        }
+    }
+
+    /// Elle başlatılan çalma: yeni parça hemen, eski kısa bir kısılmayla.
     fn play_current(&mut self, start_ms: u64) {
+        self.play_current_with(start_ms, 0, MANUAL_FADE_OUT_MS);
+    }
+
+    /// Kuyruğun mevcut parçasını boştaki destede başlatır. Eski deste `fade_out_ms` içinde
+    /// kısılıp durur; yeni deste `fade_in_ms` içinde açılır (crossfade'de ikisi eşit).
+    fn play_current_with(&mut self, start_ms: u64, fade_in_ms: u64, fade_out_ms: u64) {
         let Some(track) = self.st().queue.current().cloned() else { return };
-        self.stop_all();
+        let old = self.cur;
+        let new = (old + 1) % DECKS;
+        // Önceki bir geçişten kalan ses varsa hemen sustur; yeni parça o desteye gelecek.
+        self.stop_deck(new);
+        if self.decks[old].track.is_some() {
+            if fade_out_ms > 0 {
+                self.fade(old, 0.0, fade_out_ms);
+                self.st().fading_out = self.decks[old].source();
+            } else {
+                self.stop_deck(old);
+            }
+        }
+        self.cur = new;
         self.play_seq += 1;
+        let seq = self.play_seq;
+        {
+            let d = &mut self.decks[new];
+            d.track = Some(track.clone());
+            d.start_ms = start_ms;
+            d.seq = seq;
+            d.fade = if fade_in_ms > 0 { 0.0 } else { 1.0 };
+        }
+        self.fade(new, 1.0, fade_in_ms);
         {
             let mut st = self.st();
             st.playing = false;
@@ -549,17 +664,17 @@ impl Engine {
                     self.st().toast("Spotify oturumu düştü, uygulamayı yeniden başlat");
                     return;
                 }
-                if let Err(e) = sp.load(&track.id, start_ms as u32) {
+                self.apply_gain(new);
+                if let Err(e) = sp.lanes[new].load(&track.id, start_ms as u32) {
                     self.st().toast(format!("Spotify: {e}"));
                 }
-                self.active = Some(Source::Spotify);
             }
             Source::SoundCloud => {
-                let seq = self.play_seq;
                 if let Some((id, data)) = self.prefetch.take() {
                     if id == track.id {
-                        return self.sc_audio_ready(seq, id, Ok(data));
+                        return self.sc_audio_ready(new, seq, id, Ok(data));
                     }
+                    self.prefetch = Some((id, data));
                 }
                 let Some(sc) = self.soundcloud.clone() else {
                     return self.st().toast("SoundCloud bağlı değil");
@@ -567,15 +682,15 @@ impl Engine {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let data = sc.fetch_audio(&track.id).await;
-                    let _ = tx.send(Ev::Audio { seq, id: track.id, data });
+                    let _ = tx.send(Ev::Audio { deck: new, seq, id: track.id, data });
                 });
             }
         }
     }
 
-    fn sc_audio_ready(&mut self, seq: u64, id: String, data: anyhow::Result<Vec<u8>>) {
+    fn sc_audio_ready(&mut self, deck: usize, seq: u64, id: String, data: anyhow::Result<Vec<u8>>) {
         // Kullanıcı bu arada başka parçaya geçtiyse eski indirmeyi önbelleğe at, çalma.
-        if seq != self.play_seq {
+        if self.decks[deck].seq != seq || self.decks[deck].track.as_ref().is_none_or(|t| t.id != id) {
             if let Ok(d) = data {
                 self.prefetch = Some((id, d));
             }
@@ -585,7 +700,7 @@ impl Engine {
             Ok(d) => d,
             Err(e) => {
                 self.st().toast(format!("SoundCloud: {e:#}"));
-                return self.next(true);
+                return if deck == self.cur { self.next(true) } else { self.stop_deck(deck) };
             }
         };
         let len = data.len() as u64;
@@ -599,19 +714,18 @@ impl Engine {
             Ok(s) => s,
             Err(e) => {
                 self.st().toast(format!("SoundCloud çözülemedi: {e}"));
-                return self.next(true);
+                return if deck == self.cur { self.next(true) } else { self.stop_deck(deck) };
             }
         };
         let sink = Sink::connect_new(&self.mixer);
-        sink.set_volume(self.volume);
         sink.append(src);
-        let start = self.st().position_ms();
+        let start = self.decks[deck].start_ms;
         if start > 0 {
             let _ = sink.try_seek(Duration::from_millis(start));
         }
-        self.sink = Some(sink);
-        self.active = Some(Source::SoundCloud);
-        {
+        self.decks[deck].sc = Some(sink);
+        self.apply_gain(deck);
+        if deck == self.cur {
             let mut st = self.st();
             st.playing = true;
             st.buffering = false;
@@ -638,9 +752,10 @@ impl Engine {
         });
     }
 
+    /// `auto`: parça kendiliğinden bitti (eski deste zaten sustu, kısma yok).
     fn next(&mut self, auto: bool) {
         if self.st().queue.advance(auto).is_some() {
-            self.play_current(0);
+            self.play_current_with(0, 0, if auto { 0 } else { MANUAL_FADE_OUT_MS });
         } else {
             self.stop_all();
             let mut st = self.st();
@@ -651,40 +766,50 @@ impl Engine {
     }
 
     fn toggle_play(&mut self) {
-        let playing = self.st().playing;
-        match self.active {
-            Some(Source::Spotify) => {
-                if let Some(sp) = &self.spotify {
-                    if playing { sp.player.pause() } else { sp.player.play() }
-                }
-            }
-            Some(Source::SoundCloud) => {
-                if let Some(s) = &self.sink {
-                    if playing { s.pause() } else { s.play() }
-                    let pos = s.get_pos().as_millis() as u64;
-                    let mut st = self.st();
-                    st.playing = !playing;
-                    st.set_position(pos);
-                }
-            }
+        if self.decks.iter().all(|d| d.track.is_none()) {
             // Hiçbir şey çalmıyorsa ama kuyrukta parça varsa baştan başlat.
-            None => {
-                if self.st().queue.current().is_some() {
-                    self.play_current(0);
+            if self.st().queue.current().is_some() {
+                self.play_current(0);
+            }
+            return;
+        }
+        let playing = self.st().playing;
+        for i in 0..DECKS {
+            match self.decks[i].source() {
+                Some(Source::Spotify) => {
+                    if let Some(sp) = &self.spotify {
+                        if playing { sp.lanes[i].pause() } else { sp.lanes[i].resume() }
+                    }
                 }
+                Some(Source::SoundCloud) => {
+                    if let Some(s) = &self.decks[i].sc {
+                        if playing { s.pause() } else { s.play() }
+                    }
+                }
+                None => {}
             }
         }
+        let pos = self.st().position_ms();
+        let mut st = self.st();
+        st.playing = !playing;
+        st.set_position(pos);
     }
 
     fn seek(&mut self, ms: u64) {
-        match self.active {
+        // Geçiş sürerken atlanırsa eski parçayı beklemeden kes.
+        let old = (self.cur + 1) % DECKS;
+        if self.decks[old].track.is_some() {
+            self.stop_deck(old);
+        }
+        let i = self.cur;
+        match self.decks[i].source() {
             Some(Source::Spotify) => {
                 if let Some(sp) = &self.spotify {
-                    sp.player.seek(ms as u32);
+                    sp.lanes[i].seek(ms as u32);
                 }
             }
             Some(Source::SoundCloud) => {
-                if let Some(s) = &self.sink {
+                if let Some(s) = &self.decks[i].sc {
                     let _ = s.try_seek(Duration::from_millis(ms));
                 }
             }
@@ -693,20 +818,26 @@ impl Engine {
         self.st().set_position(ms);
     }
 
-    fn spotify_event(&mut self, ev: PlayerEvent) {
-        let current = self.st().queue.current().map(|t| (t.source, t.id.clone()));
-        let is_current = |uri: &librespot::core::SpotifyUri| {
-            self.active == Some(Source::Spotify)
-                && current.as_ref().is_some_and(|(s, id)| *s == Source::Spotify && uri.to_uri().ok().as_deref() == Some(id))
-        };
+    fn spotify_event(&mut self, deck: usize, ev: PlayerEvent) {
+        let deck_track = self.decks[deck].track.as_ref().filter(|t| t.source == Source::Spotify).map(|t| t.id.clone());
+        let mine = |uri: &librespot::core::SpotifyUri| deck_track.is_some() && uri.to_uri().ok() == deck_track;
+        // Kısılmakta olan eski deste: sadece bittiğini dinle.
+        if deck != self.cur {
+            if let PlayerEvent::EndOfTrack { track_id, .. } | PlayerEvent::Unavailable { track_id, .. } = &ev {
+                if mine(track_id) {
+                    self.stop_deck(deck);
+                }
+            }
+            return;
+        }
         match ev {
-            PlayerEvent::Playing { track_id, position_ms, .. } if is_current(&track_id) => {
+            PlayerEvent::Playing { track_id, position_ms, .. } if mine(&track_id) => {
                 let mut st = self.st();
                 st.playing = true;
                 st.buffering = false;
                 st.set_position(position_ms as u64);
             }
-            PlayerEvent::Paused { track_id, position_ms, .. } if is_current(&track_id) => {
+            PlayerEvent::Paused { track_id, position_ms, .. } if mine(&track_id) => {
                 let mut st = self.st();
                 st.playing = false;
                 st.set_position(position_ms as u64);
@@ -714,21 +845,22 @@ impl Engine {
             PlayerEvent::Seeked { track_id, position_ms, .. }
             | PlayerEvent::PositionCorrection { track_id, position_ms, .. }
             | PlayerEvent::PositionChanged { track_id, position_ms, .. }
-                if is_current(&track_id) =>
+                if mine(&track_id) =>
             {
                 self.st().set_position(position_ms as u64);
             }
-            PlayerEvent::EndOfTrack { track_id, .. } if is_current(&track_id) => self.next(true),
-            PlayerEvent::Unavailable { track_id, .. } if is_current(&track_id) => {
+            PlayerEvent::EndOfTrack { track_id, .. } if mine(&track_id) => self.next(true),
+            PlayerEvent::Unavailable { track_id, .. } if mine(&track_id) => {
                 self.st().toast("Spotify: parça çalınamıyor (bölge kısıtı ya da audio key hatası)");
                 self.next(true);
             }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
                 let next = self.st().queue.peek_next().cloned();
                 match next {
+                    // Sıradaki parça diğer destede çalacak: önyüklemeyi oraya yap.
                     Some(t) if t.source == Source::Spotify => {
                         if let (Some(sp), Ok(uri)) = (&self.spotify, librespot::core::SpotifyUri::from_uri(&t.id)) {
-                            sp.player.preload(uri);
+                            sp.lanes[(deck + 1) % DECKS].player.preload(uri);
                         }
                     }
                     _ => self.maybe_prefetch(),
@@ -739,17 +871,51 @@ impl Engine {
     }
 
     fn tick(&mut self) {
-        // SoundCloud parçası bitti mi? rodio olay yollamıyor, yoklamamız gerekiyor.
-        if self.active == Some(Source::SoundCloud) {
-            let ended = self.sink.as_ref().is_some_and(|s| s.empty());
+        let dt = self.last_tick.elapsed().as_secs_f32();
+        self.last_tick = Instant::now();
+
+        // Geçiş çarpanlarını ilerlet; sıfıra inen eski desteyi durdur.
+        for i in 0..DECKS {
+            let d = &mut self.decks[i];
+            if d.track.is_none() || d.fade == d.fade_to {
+                continue;
+            }
+            let step = d.fade_rate * dt;
+            d.fade = if d.fade < d.fade_to { (d.fade + step).min(d.fade_to) } else { (d.fade - step).max(d.fade_to) };
+            let done_out = d.fade == 0.0 && d.fade_to == 0.0;
+            self.apply_gain(i);
+            if done_out && i != self.cur {
+                self.stop_deck(i);
+            }
+        }
+
+        let cur = self.cur;
+        // SoundCloud: rodio olay yollamıyor; bitişi ve konumu yokla.
+        if self.decks[cur].source() == Some(Source::SoundCloud) {
+            let ended = self.decks[cur].sc.as_ref().is_some_and(|s| s.empty());
             if ended && self.st().playing {
                 self.next(true);
                 (self.repaint)();
-            } else if let Some(s) = &self.sink {
+                return;
+            } else if let Some(s) = &self.decks[cur].sc {
                 let pos = s.get_pos().as_millis() as u64;
                 self.st().set_position(pos);
             }
         }
+
+        // Crossfade: sona `crossfade` kadar kala sıradakini diğer destede başlat.
+        let other_busy = self.decks[(cur + 1) % DECKS].track.is_some();
+        if self.crossfade_ms > 0 && !other_busy && self.st().playing {
+            let dur = self.decks[cur].track.as_ref().map_or(0, |t| t.duration_ms);
+            let pos = self.st().position_ms();
+            let xf = self.crossfade_ms;
+            if dur > 2 * xf && pos + xf >= dur && pos < dur && self.st().queue.peek_next().is_some() {
+                self.st().queue.advance(true);
+                self.play_current_with(0, xf, xf);
+                (self.repaint)();
+            }
+        }
+
         if self.meta_dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
             self.meta_dirty = None;
             if let Ok(json) = serde_json::to_string(&self.meta) {
@@ -773,6 +939,7 @@ impl Engine {
                 Repeat::All => 1,
                 Repeat::One => 2,
             },
+            crossfade: st.crossfade_secs,
         };
         drop(st);
         if let Ok(json) = serde_json::to_string(&s) {
