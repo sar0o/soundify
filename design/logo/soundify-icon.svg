@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#bg)"/>
+  <g filter="url(#glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#rim)" stroke-width="2"/>
+</svg>

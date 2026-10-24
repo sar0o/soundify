@@ -1,0 +1,225 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200">
+<rect width="1200" height="1200" fill="#f4f2ee"/>
+<svg x="40" y="40" width="540" height="540" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p1bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="p1sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="p1rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="p1glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1bg)"/>
+  <g filter="url(#p1glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#p1rim)" stroke-width="2"/></svg>
+<svg x="620" y="40" width="540" height="540" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p2bg" cx="0.5" cy="0.38" r="0.8">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="0.6" stop-color="#091428"/><stop offset="1" stop-color="#010a13"/>
+    </radialGradient>
+    <linearGradient id="p2gold" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="80">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <radialGradient id="p2magic" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.28"/><stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p2bg)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#p2magic)"/>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#p2gold)" stroke-width="7"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#0a323c" stroke-width="2"/>
+  <circle cx="167.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="167.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="345.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="345.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="#010a13" stroke="url(#p2gold)" stroke-width="4"/>
+  <circle cx="256.0" cy="88.0" r="7" fill="#0ac8b9"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="url(#p2magic)"/>
+  <g transform="translate(256 256) scale(0.74) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+  </g></svg>
+<text x="310" y="610" text-anchor="middle" font-family="-apple-system, Helvetica" font-size="26" font-weight="600" fill="#222">Uygulama ikonu</text>
+<text x="890" y="610" text-anchor="middle" font-family="-apple-system, Helvetica" font-size="26" font-weight="600" fill="#222">LoL (Hextech) teması</text>
+<rect x="40" y="660" width="540" height="200" rx="18" fill="#ffffff"/>
+<svg x="60" y="680" width="160" height="160" viewBox="96 96 320 320"><path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/></svg>
+<text x="236" y="785" font-family="-apple-system, Helvetica" font-size="62" font-weight="700" letter-spacing="-1" fill="#14141f">Soundify</text>
+<rect x="620" y="660" width="540" height="200" rx="18" fill="#101018"/>
+<svg x="640" y="680" width="160" height="160" viewBox="96 96 320 320"><path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/></svg>
+<text x="816" y="785" font-family="-apple-system, Helvetica" font-size="62" font-weight="700" letter-spacing="-1" fill="#f2f2f5">Soundify</text>
+<text x="600" y="910" text-anchor="middle" font-family="-apple-system, Helvetica" font-size="24" font-weight="600" fill="#222">Küçük boyutlar</text>
+<svg x="300" y="940.0" width="128" height="128" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p1bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="p1sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="p1rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="p1glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1bg)"/>
+  <g filter="url(#p1glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#p1rim)" stroke-width="2"/></svg>
+<svg x="468" y="972.0" width="64" height="64" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p1bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="p1sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="p1rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="p1glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1bg)"/>
+  <g filter="url(#p1glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#p1rim)" stroke-width="2"/></svg>
+<svg x="572" y="988.0" width="32" height="32" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p1bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="p1sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="p1rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="p1glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1bg)"/>
+  <g filter="url(#p1glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#p1rim)" stroke-width="2"/></svg>
+<svg x="644" y="996.0" width="16" height="16" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p1bg" cx="0.32" cy="0.18" r="1.05">
+      <stop offset="0" stop-color="#26263f"/><stop offset="0.55" stop-color="#13131f"/><stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="p1sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="p1rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="p1glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1bg)"/>
+  <g filter="url(#p1glow)" opacity="0.98" transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="#3BE8B0" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="#FFB23E" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="#FF5E3A" stroke-width="19" stroke-linecap="butt"/>
+  </g>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p1sheen)"/>
+  <rect x="51" y="51" width="410" height="410" rx="91" fill="none" stroke="url(#p1rim)" stroke-width="2"/></svg>
+<svg x="700" y="972.0" width="64" height="64" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p2bg" cx="0.5" cy="0.38" r="0.8">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="0.6" stop-color="#091428"/><stop offset="1" stop-color="#010a13"/>
+    </radialGradient>
+    <linearGradient id="p2gold" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="80">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <radialGradient id="p2magic" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.28"/><stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p2bg)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#p2magic)"/>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#p2gold)" stroke-width="7"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#0a323c" stroke-width="2"/>
+  <circle cx="167.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="167.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="345.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="345.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="#010a13" stroke="url(#p2gold)" stroke-width="4"/>
+  <circle cx="256.0" cy="88.0" r="7" fill="#0ac8b9"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="url(#p2magic)"/>
+  <g transform="translate(256 256) scale(0.74) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+  </g></svg>
+<svg x="804" y="988.0" width="32" height="32" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p2bg" cx="0.5" cy="0.38" r="0.8">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="0.6" stop-color="#091428"/><stop offset="1" stop-color="#010a13"/>
+    </radialGradient>
+    <linearGradient id="p2gold" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="80">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <radialGradient id="p2magic" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.28"/><stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p2bg)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#p2magic)"/>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#p2gold)" stroke-width="7"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#0a323c" stroke-width="2"/>
+  <circle cx="167.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="167.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="345.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="345.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="#010a13" stroke="url(#p2gold)" stroke-width="4"/>
+  <circle cx="256.0" cy="88.0" r="7" fill="#0ac8b9"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="url(#p2magic)"/>
+  <g transform="translate(256 256) scale(0.74) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+  </g></svg>
+<svg x="876" y="996.0" width="16" height="16" viewBox="0 0 512 512"><defs>
+    <radialGradient id="p2bg" cx="0.5" cy="0.38" r="0.8">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="0.6" stop-color="#091428"/><stop offset="1" stop-color="#010a13"/>
+    </radialGradient>
+    <linearGradient id="p2gold" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="80">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <radialGradient id="p2magic" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.28"/><stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient></defs><rect x="50" y="50" width="412" height="412" rx="92" fill="url(#p2bg)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#p2magic)"/>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#p2gold)" stroke-width="7"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#0a323c" stroke-width="2"/>
+  <circle cx="167.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="167.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="345.0" cy="398.5" r="22" fill="#010a13" stroke="url(#p2gold)" stroke-width="5"/>
+  <circle cx="345.0" cy="398.5" r="11" fill="#0a323c"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="#010a13" stroke="url(#p2gold)" stroke-width="4"/>
+  <circle cx="256.0" cy="88.0" r="7" fill="#0ac8b9"/>
+  <circle cx="256.0" cy="88.0" r="14" fill="url(#p2magic)"/>
+  <g transform="translate(256 256) scale(0.74) translate(-256 -256)">
+    <path d="M286.90,177.57 A35,35 0 1 0 256.00,229.00 A89,89 0 1 1 177.42,359.78" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M310.74,164.89 A62,62 0 1 0 256.00,256.00 A62,62 0 1 1 201.26,347.11" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+    <path d="M334.58,152.22 A89,89 0 1 0 256.00,283.00 A35,35 0 1 1 225.10,334.43" fill="none" stroke="url(#p2gold)" stroke-width="19" stroke-linecap="butt"/>
+  </g></svg>
+</svg>

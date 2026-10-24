@@ -97,7 +97,13 @@ impl App {
         let state = self.engine.state.clone();
         let st = state.lock().unwrap();
         ui.add_space(8.0);
-        ui.label(RichText::new("Soundify").size(22.0).strong());
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Image::from_bytes("bytes://soundify-mark.png", include_bytes!("../assets/mark-96.png"))
+                    .fit_to_exact_size(Vec2::splat(30.0)),
+            );
+            ui.label(RichText::new("Soundify").size(22.0).strong());
+        });
         ui.add_space(6.0);
         for (src, conn) in [(Source::Spotify, &st.spotify), (Source::SoundCloud, &st.soundcloud)] {
             let (txt, col) = match conn {

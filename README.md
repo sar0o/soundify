@@ -14,6 +14,14 @@ Kişisel kullanım içindir. İki servisin de resmi olmayan istemci kullanımın
 cargo run --release
 ```
 
+Mac'te gerçek bir uygulama olarak (`target/release/Soundify.app`, ikonlu):
+
+```bash
+./scripts/bundle-macos.sh
+```
+
+Windows ve macOS derlemeleri her push'ta GitHub Actions'ta üretilir (Actions → çalıştırma → Artifacts).
+
 İlk açılışta tarayıcıda Spotify girişi açılır; refresh token ayar dizinine (macOS: `~/Library/Application Support/soundify/`, Windows: `%APPDATA%\soundify\`) `0600` izniyle kaydedilir.
 SoundCloud token'ı ayar dizinindeki `soundcloud.json` (`{"token": "2-…"}`) içinden, yoksa sc-likes-bot'un ayarından okunur.
 
@@ -41,3 +49,9 @@ cargo run --release --bin e2e
 ```
 
 `e2e` gerçek hesaplarla Spotify → SoundCloud → Spotify geçişini, seek'i, duraklatmayı ve birleşik aramayı kısık seste doğrular.
+
+## Tasarım
+
+- `design/refs/`: tema referansları (5 örnek tasarım, `lol/`, `logo/`).
+- `design/logo/gen_final.py`: logo ("Akış" S). İkonları yeniden üretmek için `./scripts/make-icons.sh` (gerekli: `cargo install resvg`).
+- `design/lol/`: Hextech (LoL) teması stil rehberi (`STIL.md`) ve ikon seti (`gen_icons.py`, önizleme `ikonlar.png`).

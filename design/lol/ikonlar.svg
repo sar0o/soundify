@@ -1,0 +1,1014 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1100" viewBox="0 0 1100 1100">
+<defs>
+    <linearGradient id="pgold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="pteal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a5b66"/><stop offset="1" stop-color="#0a323c"/>
+    </linearGradient>
+  </defs>
+<rect width="1100" height="1100" fill="#010a13"/>
+<text x="60" y="58" font-family="Optima, Marcellus, Georgia, serif" font-size="26" font-weight="700" letter-spacing="3" fill="#f0e6d2">SOUNDIFY · HEXTECH İKON SETİ</text>
+<text x="60" y="86" font-family="Avenir Next, Helvetica" font-size="14" fill="#a09b8c">Eski sürümün mavi zeminli kabartma ikonları yeni istemcinin diline taşındı: koyu teal karo, ince altın çerçeve, düz glif.</text>
+<svg x="60" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="home-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="home-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="home-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="home-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="home-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.home-normal-square-s{fill:none;stroke:url(#home-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.home-normal-square-f{fill:url(#home-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#home-normal-square-bg)" stroke="url(#home-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#home-normal-square-shadow)"><path class="home-normal-square-s" d="M3 11 L12 3.5 L21 11 M5.5 9.3 V20.5 H18.5 V9.3 M10 20.5 V15 H14 V20.5"/></g>
+</g></svg>
+<text x="92" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Ana sayfa</text>
+<svg x="152" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="search-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="search-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="search-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="search-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="search-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.search-normal-square-s{fill:none;stroke:url(#search-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.search-normal-square-f{fill:url(#search-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#search-normal-square-bg)" stroke="url(#search-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#search-normal-square-shadow)"><circle class="search-normal-square-s" cx="10.5" cy="10.5" r="6.5"/><path class="search-normal-square-s" d="M15.4 15.4 L21 21"/></g>
+</g></svg>
+<text x="184" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Ara</text>
+<svg x="244" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="library-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="library-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="library-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="library-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="library-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.library-normal-square-s{fill:none;stroke:url(#library-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.library-normal-square-f{fill:url(#library-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#library-normal-square-bg)" stroke="url(#library-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#library-normal-square-shadow)"><path class="library-normal-square-s" d="M4.5 4 V20 M9.5 4 V20 M14.2 4.6 L19.4 19.4"/></g>
+</g></svg>
+<text x="276" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Kütüphane</text>
+<svg x="336" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="heart-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="heart-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="heart-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="heart-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="heart-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.heart-normal-square-s{fill:none;stroke:url(#heart-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.heart-normal-square-f{fill:url(#heart-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#heart-normal-square-bg)" stroke="url(#heart-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#heart-normal-square-shadow)"><path class="heart-normal-square-f" d="M12 20.3 C5 15.3 2.5 11.8 2.5 8.4 C2.5 5.6 4.6 3.6 7.2 3.6 C9.1 3.6 10.8 4.7 12 6.5 C13.2 4.7 14.9 3.6 16.8 3.6 C19.4 3.6 21.5 5.6 21.5 8.4 C21.5 11.8 19 15.3 12 20.3 Z"/></g>
+</g></svg>
+<text x="368" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Beğen</text>
+<svg x="428" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="queue-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="queue-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="queue-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="queue-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="queue-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.queue-normal-square-s{fill:none;stroke:url(#queue-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.queue-normal-square-f{fill:url(#queue-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#queue-normal-square-bg)" stroke="url(#queue-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#queue-normal-square-shadow)"><path class="queue-normal-square-s" d="M3 6 H16 M3 11.5 H16 M3 17 H10"/><path class="queue-normal-square-f" d="M14 14 V21.5 L20.5 17.75 Z"/></g>
+</g></svg>
+<text x="460" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Kuyruk</text>
+<svg x="520" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="note-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="note-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="note-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="note-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="note-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.note-normal-square-s{fill:none;stroke:url(#note-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.note-normal-square-f{fill:url(#note-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#note-normal-square-bg)" stroke="url(#note-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#note-normal-square-shadow)"><path class="note-normal-square-s" d="M8.7 17.5 V5.2 L19.3 3.2 V15.5"/><circle class="note-normal-square-f" cx="6.2" cy="17.6" r="2.6"/><circle class="note-normal-square-f" cx="16.8" cy="15.6" r="2.6"/></g>
+</g></svg>
+<text x="552" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Nota</text>
+<svg x="612" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="play-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="play-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="play-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="play-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="play-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.play-normal-square-s{fill:none;stroke:url(#play-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.play-normal-square-f{fill:url(#play-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#play-normal-square-bg)" stroke="url(#play-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#play-normal-square-shadow)"><path class="play-normal-square-f" d="M7 4 L20 12 L7 20 Z"/></g>
+</g></svg>
+<text x="644" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Oynat</text>
+<svg x="704" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="pause-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="pause-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="pause-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="pause-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="pause-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.pause-normal-square-s{fill:none;stroke:url(#pause-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.pause-normal-square-f{fill:url(#pause-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#pause-normal-square-bg)" stroke="url(#pause-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#pause-normal-square-shadow)"><path class="pause-normal-square-f" d="M6.5 4.5 H10 V19.5 H6.5 Z M14 4.5 H17.5 V19.5 H14 Z"/></g>
+</g></svg>
+<text x="736" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Duraklat</text>
+<svg x="796" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="lightning-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="lightning-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="lightning-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="lightning-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="lightning-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.lightning-normal-square-s{fill:none;stroke:url(#lightning-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.lightning-normal-square-f{fill:url(#lightning-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#lightning-normal-square-bg)" stroke="url(#lightning-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#lightning-normal-square-shadow)"><path class="lightning-normal-square-f" d="M13.6 2 L4.8 13.6 H11 L9.6 22 L19.2 9.6 H13 Z"/></g>
+</g></svg>
+<text x="828" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">DJ geçişi</text>
+<svg x="888" y="120" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="pulse-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="pulse-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="pulse-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="pulse-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="pulse-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.pulse-normal-square-s{fill:none;stroke:url(#pulse-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.pulse-normal-square-f{fill:url(#pulse-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#pulse-normal-square-bg)" stroke="url(#pulse-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#pulse-normal-square-shadow)"><path class="pulse-normal-square-s" d="M2 12.5 H6.3 L8.9 5 L13 19.5 L15.6 12.5 H22"/></g>
+</g></svg>
+<text x="920" y="206" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Görselleştirici</text>
+<svg x="60" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="folder-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="folder-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="folder-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="folder-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="folder-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.folder-normal-square-s{fill:none;stroke:url(#folder-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.folder-normal-square-f{fill:url(#folder-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#folder-normal-square-bg)" stroke="url(#folder-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#folder-normal-square-shadow)"><path class="folder-normal-square-s" d="M3 7 C3 6 3.7 5.3 4.6 5.3 H9.4 L11.4 7.6 H19.4 C20.3 7.6 21 8.3 21 9.2 V17.8 C21 18.7 20.3 19.4 19.4 19.4 H4.6 C3.7 19.4 3 18.7 3 17.8 Z"/></g>
+</g></svg>
+<text x="92" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Klasör</text>
+<svg x="152" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="gamepad-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="gamepad-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="gamepad-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="gamepad-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="gamepad-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.gamepad-normal-square-s{fill:none;stroke:url(#gamepad-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.gamepad-normal-square-f{fill:url(#gamepad-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#gamepad-normal-square-bg)" stroke="url(#gamepad-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#gamepad-normal-square-shadow)"><path class="gamepad-normal-square-s" d="M7.2 8 H16.8 C19.6 8 21.3 10.4 21.6 13.4 L21.8 16.3 C21.9 18.1 19.8 19 18.6 17.7 L16.4 15.4 H7.6 L5.4 17.7 C4.2 19 2.1 18.1 2.2 16.3 L2.4 13.4 C2.7 10.4 4.4 8 7.2 8 Z M6.2 10.6 V13.8 M4.6 12.2 H7.8"/><circle class="gamepad-normal-square-f" cx="16" cy="11.3" r="1.05"/><circle class="gamepad-normal-square-f" cx="18" cy="13.4" r="1.05"/></g>
+</g></svg>
+<text x="184" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Oyun modu</text>
+<svg x="244" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="disc-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="disc-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="disc-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="disc-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="disc-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.disc-normal-square-s{fill:none;stroke:url(#disc-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.disc-normal-square-f{fill:url(#disc-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#disc-normal-square-bg)" stroke="url(#disc-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#disc-normal-square-shadow)"><circle class="disc-normal-square-s" cx="12" cy="12" r="9"/><circle class="disc-normal-square-f" cx="12" cy="12" r="2.4"/><path class="disc-normal-square-s" d="M12 6.2 A5.8 5.8 0 0 1 17.8 12"/></g>
+</g></svg>
+<text x="276" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Albüm</text>
+<svg x="336" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="devices-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="devices-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="devices-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="devices-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="devices-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.devices-normal-square-s{fill:none;stroke:url(#devices-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.devices-normal-square-f{fill:url(#devices-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#devices-normal-square-bg)" stroke="url(#devices-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#devices-normal-square-shadow)"><path class="devices-normal-square-s" d="M2.5 5 H16.5 V14.8 H2.5 Z M6.5 19 H12.5 M9.5 14.8 V19 M19 8.8 H21.8 V20 H19 Z"/></g>
+</g></svg>
+<text x="368" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Cihazlar</text>
+<svg x="428" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="radio-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="radio-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="radio-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="radio-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="radio-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.radio-normal-square-s{fill:none;stroke:url(#radio-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.radio-normal-square-f{fill:url(#radio-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#radio-normal-square-bg)" stroke="url(#radio-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#radio-normal-square-shadow)"><circle class="radio-normal-square-f" cx="12" cy="12" r="1.9"/><path class="radio-normal-square-s" d="M8.5 15.5 A5 5 0 0 1 8.5 8.5 M15.5 8.5 A5 5 0 0 1 15.5 15.5 M5.6 18.4 A9 9 0 0 1 5.6 5.6 M18.4 5.6 A9 9 0 0 1 18.4 18.4"/></g>
+</g></svg>
+<text x="460" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Radyo / istasyon</text>
+<svg x="520" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="merge-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="merge-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="merge-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="merge-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="merge-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.merge-normal-square-s{fill:none;stroke:url(#merge-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.merge-normal-square-f{fill:url(#merge-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#merge-normal-square-bg)" stroke="url(#merge-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#merge-normal-square-shadow)"><path class="merge-normal-square-s" d="M4.5 3.5 C4.5 9.5 12 9.5 12 14.5 V19 M19.5 3.5 C19.5 9.5 12 9.5 12 14.5"/><path class="merge-normal-square-f" d="M8.8 18.2 H15.2 L12 22 Z"/></g>
+</g></svg>
+<text x="552" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Mash (birleştir)</text>
+<svg x="612" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="shuffle-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="shuffle-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="shuffle-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="shuffle-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shuffle-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.shuffle-normal-square-s{fill:none;stroke:url(#shuffle-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.shuffle-normal-square-f{fill:url(#shuffle-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#shuffle-normal-square-bg)" stroke="url(#shuffle-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#shuffle-normal-square-shadow)"><path class="shuffle-normal-square-s" d="M3 7 H6.8 C10.8 7 12.8 17 16.8 17 H20 M3 17 H6.8 C8.8 17 10 15 11 12.7 M13 11.3 C14 9 15.2 7 16.8 7 H20 M17.8 4.6 L20.4 7 L17.8 9.4 M17.8 14.6 L20.4 17 L17.8 19.4"/></g>
+</g></svg>
+<text x="644" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Karıştır</text>
+<svg x="704" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="repeat-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="repeat-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="repeat-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="repeat-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="repeat-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.repeat-normal-square-s{fill:none;stroke:url(#repeat-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.repeat-normal-square-f{fill:url(#repeat-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#repeat-normal-square-bg)" stroke="url(#repeat-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#repeat-normal-square-shadow)"><path class="repeat-normal-square-s" d="M4 11.5 V9.5 C4 7.6 5.5 6 7.4 6 H19.5 M16.8 3.4 L19.5 6 L16.8 8.6 M20 12.5 V14.5 C20 16.4 18.5 18 16.6 18 H4.5 M7.2 20.6 L4.5 18 L7.2 15.4"/></g>
+</g></svg>
+<text x="736" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Tekrar</text>
+<svg x="796" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="volume-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="volume-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="volume-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="volume-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="volume-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.volume-normal-square-s{fill:none;stroke:url(#volume-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.volume-normal-square-f{fill:url(#volume-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#volume-normal-square-bg)" stroke="url(#volume-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#volume-normal-square-shadow)"><path class="volume-normal-square-f" d="M3 9 H7 L12 5 V19 L7 15 H3 Z"/><path class="volume-normal-square-s" d="M15.3 9.2 A4 4 0 0 1 15.3 14.8 M18.2 6.4 A8 8 0 0 1 18.2 17.6"/></g>
+</g></svg>
+<text x="828" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Ses</text>
+<svg x="888" y="240" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="lyrics-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="lyrics-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="lyrics-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="lyrics-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="lyrics-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.lyrics-normal-square-s{fill:none;stroke:url(#lyrics-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.lyrics-normal-square-f{fill:url(#lyrics-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#lyrics-normal-square-bg)" stroke="url(#lyrics-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#lyrics-normal-square-shadow)"><path class="lyrics-normal-square-s" d="M9 3.5 H15 V12 C15 13.7 13.7 15 12 15 C10.3 15 9 13.7 9 12 Z M5.6 11 C5.6 14.8 8.5 17.8 12 17.8 C15.5 17.8 18.4 14.8 18.4 11 M12 17.8 V21 M8.6 21 H15.4"/></g>
+</g></svg>
+<text x="920" y="326" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Şarkı sözü</text>
+<svg x="60" y="360" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="settings-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="settings-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="settings-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="settings-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="settings-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.settings-normal-square-s{fill:none;stroke:url(#settings-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.settings-normal-square-f{fill:url(#settings-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#settings-normal-square-bg)" stroke="url(#settings-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#settings-normal-square-shadow)"><circle class="settings-normal-square-s" cx="12" cy="12" r="6.6"/><circle class="settings-normal-square-s" cx="12" cy="12" r="2.6"/><path class="settings-normal-square-s" style="stroke-width:2.6" d="M19.20 12.00 L21.60 12.00 M17.09 17.09 L18.79 18.79 M12.00 19.20 L12.00 21.60 M6.91 17.09 L5.21 18.79 M4.80 12.00 L2.40 12.00 M6.91 6.91 L5.21 5.21 M12.00 4.80 L12.00 2.40 M17.09 6.91 L18.79 5.21"/></g>
+</g></svg>
+<text x="92" y="446" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Ayarlar</text>
+<svg x="152" y="360" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="plus-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="plus-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="plus-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="plus-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="plus-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.plus-normal-square-s{fill:none;stroke:url(#plus-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.plus-normal-square-f{fill:url(#plus-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#plus-normal-square-bg)" stroke="url(#plus-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#plus-normal-square-shadow)"><path class="plus-normal-square-s" d="M12 4.5 V19.5 M4.5 12 H19.5"/></g>
+</g></svg>
+<text x="184" y="446" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">Yeni playlist</text>
+<text x="60" y="520" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">DURUMLAR</text>
+<svg x="60" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="heart-normal-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="heart-normal-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="heart-normal-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="heart-normal-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="heart-normal-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.heart-normal-square-s{fill:none;stroke:url(#heart-normal-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.heart-normal-square-f{fill:url(#heart-normal-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#heart-normal-square-bg)" stroke="url(#heart-normal-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#heart-normal-square-shadow)"><path class="heart-normal-square-f" d="M12 20.3 C5 15.3 2.5 11.8 2.5 8.4 C2.5 5.6 4.6 3.6 7.2 3.6 C9.1 3.6 10.8 4.7 12 6.5 C13.2 4.7 14.9 3.6 16.8 3.6 C19.4 3.6 21.5 5.6 21.5 8.4 C21.5 11.8 19 15.3 12 20.3 Z"/></g>
+</g></svg>
+<text x="92" y="626" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">normal</text>
+<svg x="152" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="heart-hover-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="heart-hover-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="heart-hover-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="heart-hover-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="heart-hover-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.heart-hover-square-s{fill:none;stroke:#deca7b;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.heart-hover-square-f{fill:#deca7b}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#heart-hover-square-bg)" stroke="url(#heart-hover-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#heart-hover-square-shadow)"><path class="heart-hover-square-f" d="M12 20.3 C5 15.3 2.5 11.8 2.5 8.4 C2.5 5.6 4.6 3.6 7.2 3.6 C9.1 3.6 10.8 4.7 12 6.5 C13.2 4.7 14.9 3.6 16.8 3.6 C19.4 3.6 21.5 5.6 21.5 8.4 C21.5 11.8 19 15.3 12 20.3 Z"/></g>
+</g></svg>
+<text x="184" y="626" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">hover</text>
+<svg x="244" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="heart-active-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="heart-active-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="heart-active-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="heart-active-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="heart-active-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.heart-active-square-s{fill:none;stroke:#f0e6d2;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.heart-active-square-f{fill:#f0e6d2}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#heart-active-square-bg)" stroke="url(#heart-active-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  <rect x="4" y="4" width="56" height="56" fill="url(#heart-active-square-magic)"/>
+  <g transform="translate(17 17) scale(1.25)" filter="url(#heart-active-square-shadow)"><path class="heart-active-square-f" d="M12 20.3 C5 15.3 2.5 11.8 2.5 8.4 C2.5 5.6 4.6 3.6 7.2 3.6 C9.1 3.6 10.8 4.7 12 6.5 C13.2 4.7 14.9 3.6 16.8 3.6 C19.4 3.6 21.5 5.6 21.5 8.4 C21.5 11.8 19 15.3 12 20.3 Z"/></g>
+</g></svg>
+<text x="276" y="626" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">active</text>
+<svg x="336" y="540" width="64" height="64" viewBox="0 0 64 64"><g opacity="0.35">
+  <defs>
+    <linearGradient id="heart-disabled-square-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="heart-disabled-square-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="heart-disabled-square-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="heart-disabled-square-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="heart-disabled-square-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.heart-disabled-square-s{fill:none;stroke:url(#heart-disabled-square-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.heart-disabled-square-f{fill:url(#heart-disabled-square-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#heart-disabled-square-bg)" stroke="url(#heart-disabled-square-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#heart-disabled-square-shadow)"><path class="heart-disabled-square-f" d="M12 20.3 C5 15.3 2.5 11.8 2.5 8.4 C2.5 5.6 4.6 3.6 7.2 3.6 C9.1 3.6 10.8 4.7 12 6.5 C13.2 4.7 14.9 3.6 16.8 3.6 C19.4 3.6 21.5 5.6 21.5 8.4 C21.5 11.8 19 15.3 12 20.3 Z"/></g>
+</g></svg>
+<text x="368" y="626" text-anchor="middle" font-family="Avenir Next, Helvetica" font-size="11.5" fill="#a09b8c">disabled</text>
+<text x="470" y="520" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">OYNATICI (DAİRE)</text>
+<svg x="470" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="shuffle-normal-circle-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="shuffle-normal-circle-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="shuffle-normal-circle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="shuffle-normal-circle-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shuffle-normal-circle-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.shuffle-normal-circle-s{fill:none;stroke:url(#shuffle-normal-circle-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.shuffle-normal-circle-f{fill:url(#shuffle-normal-circle-glyph)}</style>
+  <circle cx="32" cy="32" r="29" fill="url(#shuffle-normal-circle-bg)" stroke="url(#shuffle-normal-circle-gold)" stroke-width="2.4"/><circle cx="32" cy="32" r="25.6" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#shuffle-normal-circle-shadow)"><path class="shuffle-normal-circle-s" d="M3 7 H6.8 C10.8 7 12.8 17 16.8 17 H20 M3 17 H6.8 C8.8 17 10 15 11 12.7 M13 11.3 C14 9 15.2 7 16.8 7 H20 M17.8 4.6 L20.4 7 L17.8 9.4 M17.8 14.6 L20.4 17 L17.8 19.4"/></g>
+</g></svg>
+<svg x="562" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="play-active-circle-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="play-active-circle-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="play-active-circle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="play-active-circle-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="play-active-circle-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.play-active-circle-s{fill:none;stroke:#f0e6d2;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.play-active-circle-f{fill:#f0e6d2}</style>
+  <circle cx="32" cy="32" r="29" fill="url(#play-active-circle-bg)" stroke="url(#play-active-circle-gold)" stroke-width="2.4"/><circle cx="32" cy="32" r="25.6" fill="none" stroke="#0a323c" stroke-width="1"/>
+  <circle cx="32" cy="32" r="27" fill="url(#play-active-circle-magic)"/>
+  <g transform="translate(17 17) scale(1.25)" filter="url(#play-active-circle-shadow)"><path class="play-active-circle-f" d="M7 4 L20 12 L7 20 Z"/></g>
+</g></svg>
+<svg x="654" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="pause-normal-circle-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="pause-normal-circle-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="pause-normal-circle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="pause-normal-circle-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="pause-normal-circle-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.pause-normal-circle-s{fill:none;stroke:url(#pause-normal-circle-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.pause-normal-circle-f{fill:url(#pause-normal-circle-glyph)}</style>
+  <circle cx="32" cy="32" r="29" fill="url(#pause-normal-circle-bg)" stroke="url(#pause-normal-circle-gold)" stroke-width="2.4"/><circle cx="32" cy="32" r="25.6" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#pause-normal-circle-shadow)"><path class="pause-normal-circle-f" d="M6.5 4.5 H10 V19.5 H6.5 Z M14 4.5 H17.5 V19.5 H14 Z"/></g>
+</g></svg>
+<svg x="746" y="540" width="64" height="64" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="repeat-hover-circle-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="repeat-hover-circle-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="repeat-hover-circle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="repeat-hover-circle-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="repeat-hover-circle-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.repeat-hover-circle-s{fill:none;stroke:#deca7b;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.repeat-hover-circle-f{fill:#deca7b}</style>
+  <circle cx="32" cy="32" r="29" fill="url(#repeat-hover-circle-bg)" stroke="url(#repeat-hover-circle-gold)" stroke-width="2.4"/><circle cx="32" cy="32" r="25.6" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#repeat-hover-circle-shadow)"><path class="repeat-hover-circle-s" d="M4 11.5 V9.5 C4 7.6 5.5 6 7.4 6 H19.5 M16.8 3.4 L19.5 6 L16.8 8.6 M20 12.5 V14.5 C20 16.4 18.5 18 16.6 18 H4.5 M7.2 20.6 L4.5 18 L7.2 15.4"/></g>
+</g></svg>
+<text x="850" y="520" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">GERÇEK BOYUT (28 px)</text>
+<svg x="850" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="home-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="home-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="home-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="home-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="home-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.home-small-s{fill:none;stroke:url(#home-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.home-small-f{fill:url(#home-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#home-small-bg)" stroke="url(#home-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#home-small-shadow)"><path class="home-small-s" d="M3 11 L12 3.5 L21 11 M5.5 9.3 V20.5 H18.5 V9.3 M10 20.5 V15 H14 V20.5"/></g>
+</g></svg>
+<svg x="884" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="search-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="search-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="search-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="search-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="search-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.search-small-s{fill:none;stroke:url(#search-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.search-small-f{fill:url(#search-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#search-small-bg)" stroke="url(#search-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#search-small-shadow)"><circle class="search-small-s" cx="10.5" cy="10.5" r="6.5"/><path class="search-small-s" d="M15.4 15.4 L21 21"/></g>
+</g></svg>
+<svg x="918" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="library-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="library-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="library-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="library-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="library-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.library-small-s{fill:none;stroke:url(#library-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.library-small-f{fill:url(#library-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#library-small-bg)" stroke="url(#library-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#library-small-shadow)"><path class="library-small-s" d="M4.5 4 V20 M9.5 4 V20 M14.2 4.6 L19.4 19.4"/></g>
+</g></svg>
+<svg x="952" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="queue-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="queue-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="queue-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="queue-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="queue-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.queue-small-s{fill:none;stroke:url(#queue-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.queue-small-f{fill:url(#queue-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#queue-small-bg)" stroke="url(#queue-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#queue-small-shadow)"><path class="queue-small-s" d="M3 6 H16 M3 11.5 H16 M3 17 H10"/><path class="queue-small-f" d="M14 14 V21.5 L20.5 17.75 Z"/></g>
+</g></svg>
+<svg x="986" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="lyrics-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="lyrics-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="lyrics-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="lyrics-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="lyrics-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.lyrics-small-s{fill:none;stroke:url(#lyrics-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.lyrics-small-f{fill:url(#lyrics-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#lyrics-small-bg)" stroke="url(#lyrics-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#lyrics-small-shadow)"><path class="lyrics-small-s" d="M9 3.5 H15 V12 C15 13.7 13.7 15 12 15 C10.3 15 9 13.7 9 12 Z M5.6 11 C5.6 14.8 8.5 17.8 12 17.8 C15.5 17.8 18.4 14.8 18.4 11 M12 17.8 V21 M8.6 21 H15.4"/></g>
+</g></svg>
+<svg x="1020" y="558" width="28" height="28" viewBox="0 0 64 64"><g>
+  <defs>
+    <linearGradient id="settings-small-gold" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#785a28"/><stop offset="0.35" stop-color="#c89b3c"/>
+      <stop offset="0.7" stop-color="#c8aa6e"/><stop offset="1" stop-color="#deca7b"/>
+    </linearGradient>
+    <linearGradient id="settings-small-glyph" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b8945a"/><stop offset="1" stop-color="#f0e6d2"/>
+    </linearGradient>
+    <linearGradient id="settings-small-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a323c"/><stop offset="1" stop-color="#091428"/>
+    </linearGradient>
+    <radialGradient id="settings-small-magic" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#3ef5f4" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#0ac8b9" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0ac8b9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="settings-small-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.6" flood-color="#000" flood-opacity="0.7"/>
+    </filter>
+  </defs>
+  <style>.settings-small-s{fill:none;stroke:url(#settings-small-glyph);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.settings-small-f{fill:url(#settings-small-glyph)}</style>
+  <rect x="3" y="3" width="58" height="58" fill="url(#settings-small-bg)" stroke="url(#settings-small-gold)" stroke-width="2.2"/><rect x="6.5" y="6.5" width="51" height="51" fill="none" stroke="#0a323c" stroke-width="1"/>
+  
+  <g transform="translate(17 17) scale(1.25)" filter="url(#settings-small-shadow)"><circle class="settings-small-s" cx="12" cy="12" r="6.6"/><circle class="settings-small-s" cx="12" cy="12" r="2.6"/><path class="settings-small-s" style="stroke-width:2.6" d="M19.20 12.00 L21.60 12.00 M17.09 17.09 L18.79 18.79 M12.00 19.20 L12.00 21.60 M6.91 17.09 L5.21 18.79 M4.80 12.00 L2.40 12.00 M6.91 6.91 L5.21 5.21 M12.00 4.80 L12.00 2.40 M17.09 6.91 L18.79 5.21"/></g>
+</g></svg>
+<text x="60" y="720" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">DÜĞMELER</text>
+<path d="M60 744 H264.0 L290 770.0 L264.0 796 H60 Z" fill="#010a13" stroke="url(#pgold)" stroke-width="2"/>
+  <path d="M64 748 H262.0 L285 770.0 L262.0 792 H64 Z" fill="url(#pteal)" stroke="#0ac8b9" stroke-width="1.6"/>
+  <text x="168.0" y="776.0" text-anchor="middle" font-family="Optima, Marcellus, Georgia, serif" font-weight="700" font-size="17" letter-spacing="2" fill="#f0e6d2">ÇAL</text>
+<rect x="320" y="750" width="200" height="42" fill="#1e2328" stroke="url(#pgold)" stroke-width="2"/>
+  <text x="420.0" y="776.0" text-anchor="middle" font-family="Optima, Marcellus, Georgia, serif" font-weight="700" font-size="14" letter-spacing="1.6" fill="#cdbe91">KUYRUĞA EKLE</text>
+<rect x="540" y="750" width="170" height="42" fill="#1e2328" stroke="url(#pgold)" stroke-width="2"/>
+  <text x="625.0" y="776.0" text-anchor="middle" font-family="Optima, Marcellus, Georgia, serif" font-weight="700" font-size="14" letter-spacing="1.6" fill="#cdbe91">MASHLE</text>
+<text x="60" y="860" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">KASA (PENCERE / KART)</text>
+<path d="M72 890 H480 V1040 H60 V902 A12 12 0 0 0 72 890 Z" fill="#010a13" stroke="url(#pgold)" stroke-width="2"/>
+  <path d="M77 895 H475 V1035 H65 V907" fill="none" stroke="#0a323c" stroke-width="1"/>
+  <circle cx="480" cy="890" r="13" fill="#010a13" stroke="url(#pgold)" stroke-width="2"/>
+  <path d="M475.5 885.5 L484.5 894.5 M484.5 885.5 L475.5 894.5" stroke="#c8aa6e" stroke-width="2" stroke-linecap="round"/>
+<text x="90" y="940" font-family="Optima, Marcellus, Georgia, serif" font-size="20" font-weight="700" letter-spacing="2.5" fill="#f0e6d2">ŞİMDİ ÇALIYOR</text><text x="90" y="968" font-family="Avenir Next, Helvetica" font-size="14" fill="#a09b8c">Kasa köşesindeki içbükey çentik ve daire kapatma düğmesi</text><rect x="90" y="992" width="360" height="4" fill="#1e2328"/><rect x="90" y="992" width="150" height="4" fill="#0ac8b9"/><circle cx="240" cy="994" r="6" fill="#3ef5f4" opacity="0.35"/><circle cx="240" cy="994" r="3" fill="#f0e6d2"/>
+<text x="560" y="860" font-family="Optima, Marcellus, Georgia, serif" font-size="16" font-weight="700" letter-spacing="2" fill="#c8aa6e">PALET</text>
+<rect x="560" y="885" width="84" height="44" fill="#010a13" stroke="#1e2328"/>
+<text x="560" y="945" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">bg-0 #010a13</text>
+<rect x="656" y="885" width="84" height="44" fill="#091428" stroke="#1e2328"/>
+<text x="656" y="945" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">bg-1 #091428</text>
+<rect x="752" y="885" width="84" height="44" fill="#0a323c" stroke="#1e2328"/>
+<text x="752" y="945" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">bg-2 #0a323c</text>
+<rect x="848" y="885" width="84" height="44" fill="#785a28" stroke="#1e2328"/>
+<text x="848" y="945" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">gold-1 #785a28</text>
+<rect x="944" y="885" width="84" height="44" fill="#c89b3c" stroke="#1e2328"/>
+<text x="944" y="945" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">gold-2 #c89b3c</text>
+<rect x="560" y="967" width="84" height="44" fill="#c8aa6e" stroke="#1e2328"/>
+<text x="560" y="1027" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">gold-3 #c8aa6e</text>
+<rect x="656" y="967" width="84" height="44" fill="#deca7b" stroke="#1e2328"/>
+<text x="656" y="1027" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">gold-4 #deca7b</text>
+<rect x="752" y="967" width="84" height="44" fill="#f0e6d2" stroke="#1e2328"/>
+<text x="752" y="1027" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">gold-text #f0e6d2</text>
+<rect x="848" y="967" width="84" height="44" fill="#0ac8b9" stroke="#1e2328"/>
+<text x="848" y="1027" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">teal #0ac8b9</text>
+<rect x="944" y="967" width="84" height="44" fill="#3ef5f4" stroke="#1e2328"/>
+<text x="944" y="1027" font-family="Avenir Next, Helvetica" font-size="11" fill="#a09b8c">magic #3ef5f4</text>
+</svg>

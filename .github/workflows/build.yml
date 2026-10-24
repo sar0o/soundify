@@ -14,10 +14,10 @@ jobs:
         include:
           - os: macos-latest
             artifact: soundify-macos
-            bin: target/release/soundify
+            out: Soundify-macos.zip
           - os: windows-latest
             artifact: soundify-windows
-            bin: target/release/soundify.exe
+            out: target/release/soundify.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,9 +25,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Birim testler
         run: cargo test --release --lib
-      - name: Derle
+      - name: Derle (Windows, ikon exe'ye gömülü)
+        if: runner.os == 'Windows'
         run: cargo build --release --bin soundify
+      - name: Soundify.app paketle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./scripts/bundle-macos.sh
+          ditto -c -k --keepParent target/release/Soundify.app Soundify-macos.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.bin }}
+          path: ${{ matrix.out }}
