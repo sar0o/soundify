@@ -1,0 +1,33 @@
+# Her push'ta macOS ve Windows için derler, birim testleri koşar ve çalıştırılabilir dosyayı yükler.
+# Artefaktlar: Actions → ilgili çalıştırma → "Artifacts".
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: soundify-macos
+            bin: target/release/soundify
+          - os: windows-latest
+            artifact: soundify-windows
+            bin: target/release/soundify.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Birim testler
+        run: cargo test --release --lib
+      - name: Derle
+        run: cargo build --release --bin soundify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.bin }}

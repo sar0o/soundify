@@ -1,5 +1,8 @@
 //! Pencereyi açar; asıl iş `soundify::engine` ve `soundify::ui` içinde.
 
+// Windows'ta yayın derlemesi pencerenin arkasında boş bir konsol açmasın.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use eframe::egui;
 use soundify::{engine, ui};
 
