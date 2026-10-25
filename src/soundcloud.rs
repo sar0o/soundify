@@ -20,6 +20,8 @@ pub struct SoundCloud {
     token: String,
     client_id: RwLock<String>,
     user_id: u64,
+    pub username: String,
+    pub avatar: Option<String>,
 }
 
 fn read_json(path: std::path::PathBuf) -> Option<Value> {
@@ -72,6 +74,33 @@ fn to_track(t: &Value) -> Option<Track> {
         artist: t["user"]["username"].as_str().unwrap_or("").to_string(),
         duration_ms: t["full_duration"].as_u64().or(t["duration"].as_u64()).unwrap_or(0),
         artwork,
+        album: t["publisher_metadata"]["album_title"].as_str().unwrap_or("").to_string(),
+        added_at: None,
+        artist_id: t["user"]["id"].as_u64().map(|i| format!("sc-user:{i}")).unwrap_or_default(),
+    })
+}
+
+/// "2024-06-22T10:00:00Z" → ms.
+fn parse_time(v: &Value) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(v.as_str()?).ok().map(|d| d.timestamp_millis())
+}
+
+fn to_playlist(p: &Value, made_for_you: bool) -> Option<PlaylistInfo> {
+    // Sistem listelerinin (Daily Drops vb.) kimliği URN; normal listelerin sayısal id.
+    let id = p["urn"].as_str().filter(|u| u.contains("system-playlists")).map(String::from).or_else(|| p["id"].as_u64().map(|i| i.to_string()))?;
+    let image = p["artwork_url"]
+        .as_str()
+        .or_else(|| p["calculated_artwork_url"].as_str())
+        .map(|a| a.replace("-large.", "-t500x500."));
+    Some(PlaylistInfo {
+        source: Source::SoundCloud,
+        id,
+        name: p["title"].as_str()?.to_string(),
+        description: p["short_description"].as_str().or(p["description"].as_str()).unwrap_or("").to_string(),
+        image,
+        owner: p["user"]["username"].as_str().or(p["made_for"]["username"].as_str()).unwrap_or("").to_string(),
+        len: p["track_count"].as_u64().unwrap_or(0) as u32,
+        made_for_you,
     })
 }
 
@@ -83,10 +112,65 @@ impl SoundCloud {
             Some(c) => c,
             None => scrape_client_id(&http).await?,
         };
-        let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0 };
+        let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0, username: String::new(), avatar: None };
         let me = sc.get(&format!("{API}/me")).await?;
         sc.user_id = me["id"].as_u64().ok_or_else(|| anyhow!("/me yanıtı beklenmedik"))?;
+        sc.username = me["username"].as_str().unwrap_or("").to_string();
+        sc.avatar = me["avatar_url"].as_str().map(|a| a.replace("-large.", "-t200x200."));
         Ok(sc)
+    }
+
+    /// Yazma isteği (PUT/DELETE). Yalnızca beğenme gibi kullanıcının kendi hesabındaki işlemler.
+    async fn write(&self, method: reqwest::Method, url: &str) -> Result<()> {
+        let cid = self.client_id.read().unwrap().clone();
+        let resp = self
+            .http
+            .request(method, format!("{url}?client_id={cid}"))
+            .header("Authorization", format!("OAuth {}", self.token))
+            .header("Origin", "https://soundcloud.com")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            bail!("SoundCloud HTTP {}", resp.status());
+        }
+        Ok(())
+    }
+
+    pub async fn set_liked(&self, track_id: &str, liked: bool) -> Result<()> {
+        let url = format!("{API}/users/{}/track_likes/{track_id}", self.user_id);
+        self.write(if liked { reqwest::Method::PUT } else { reqwest::Method::DELETE }, &url).await
+    }
+
+    /// "Fans also like": web oynatıcının otomatik devam (autoplay) kaynağı.
+    pub async fn related(&self, track_id: &str) -> Result<Vec<Track>> {
+        let r = self.get(&format!("{API}/tracks/{track_id}/related?user_id={}&limit=50", self.user_id)).await?;
+        Ok(r["collection"].as_array().map(|a| a.iter().filter_map(to_track).collect()).unwrap_or_default())
+    }
+
+    /// Parçanın gerçek dalga formu: `waveform_url` → `{width, height, samples[]}`; 0..1'e
+    /// normalize edilip `n` çubuğa indirgenir. Yetki gerektirmeyen sabit bir dosya.
+    pub async fn waveform(&self, track_id: &str, n: usize) -> Result<Vec<f32>> {
+        let t = self.get(&format!("{API}/tracks/{track_id}")).await?;
+        let url = t["waveform_url"].as_str().ok_or_else(|| anyhow!("dalga formu yok"))?.replace(".png", ".json");
+        let w: Value = self.http.get(url).send().await?.json().await?;
+        let h = w["height"].as_f64().unwrap_or(140.0) as f32;
+        let samples: Vec<f32> = w["samples"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).map(|v| v as f32 / h).collect()).unwrap_or_default();
+        if samples.is_empty() {
+            bail!("dalga formu boş");
+        }
+        Ok((0..n)
+            .map(|i| {
+                let a = i * samples.len() / n;
+                let b = ((i + 1) * samples.len() / n).max(a + 1).min(samples.len());
+                samples[a..b].iter().cloned().fold(0.0, f32::max)
+            })
+            .collect())
+    }
+
+    /// Sanatçının (yükleyicinin) avatarı, büyük boy.
+    pub async fn user_avatar(&self, user_id: &str) -> Option<String> {
+        let u = self.get(&format!("{API}/users/{user_id}")).await.ok()?;
+        u["avatar_url"].as_str().map(|a| a.replace("-large.", "-t300x300."))
     }
 
     /// Tek GET. 401/403'te önce client_id'yi tazeleyip bir kez daha dener:
@@ -137,29 +221,42 @@ impl SoundCloud {
         let items = self
             .paginate(format!("{API}/users/{}/track_likes?limit=200&linked_partitioning=1", self.user_id))
             .await?;
-        Ok(items.iter().filter_map(|i| to_track(&i["track"])).collect())
+        Ok(items
+            .iter()
+            .filter_map(|i| {
+                let mut t = to_track(&i["track"])?;
+                t.added_at = parse_time(&i["created_at"]);
+                Some(t)
+            })
+            .collect())
+    }
+
+    /// Ana sayfadaki "senin için" rafı: Daily Drops, Weekly Wave, Your Mix'ler.
+    pub async fn made_for_you(&self) -> Result<Vec<PlaylistInfo>> {
+        let v = self.get(&format!("{API}/mixed-selections?limit=20")).await?;
+        let shelves = v["collection"].as_array().cloned().unwrap_or_default();
+        Ok(shelves
+            .iter()
+            .filter(|sh| matches!(sh["tracking_feature_name"].as_str(), Some("made-for-you" | "your-moods")))
+            .flat_map(|sh| sh["items"]["collection"].as_array().cloned().unwrap_or_default())
+            .filter_map(|p| to_playlist(&p, true))
+            .collect())
     }
 
     /// Kendi playlist'lerin ve beğendiğin playlist'ler.
     pub async fn playlists(&self) -> Result<Vec<PlaylistInfo>> {
         let items = self.paginate(format!("{API}/me/library/all?limit=200&linked_partitioning=1")).await?;
-        Ok(items
-            .iter()
-            .filter_map(|i| {
-                let p = &i["playlist"];
-                Some(PlaylistInfo {
-                    source: Source::SoundCloud,
-                    id: p["id"].as_u64()?.to_string(),
-                    name: p["title"].as_str()?.to_string(),
-                })
-            })
-            .collect())
+        Ok(items.iter().filter_map(|i| to_playlist(&i["playlist"], false)).collect())
     }
 
     /// Playlist yanıtında sadece ilk birkaç parça tam geliyor; kalanı id olarak.
     /// Eksikleri /tracks?ids= ile 50'şer tamamlıyoruz, sırayı koruyarak.
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<Track>> {
-        let pl = self.get(&format!("{API}/playlists/{id}")).await?;
+        let pl = if id.contains("system-playlists") {
+            self.get(&format!("{API}/system-playlists/{id}")).await?
+        } else {
+            self.get(&format!("{API}/playlists/{id}")).await?
+        };
         let raw = pl["tracks"].as_array().cloned().unwrap_or_default();
         let missing: Vec<u64> = raw.iter().filter(|t| t["title"].is_null()).filter_map(|t| t["id"].as_u64()).collect();
         let mut filled: std::collections::HashMap<u64, Value> = std::collections::HashMap::new();

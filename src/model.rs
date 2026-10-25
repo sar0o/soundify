@@ -2,8 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Source {
+    #[default]
     Spotify,
     SoundCloud,
 }
@@ -29,11 +30,29 @@ pub struct Track {
     pub artist: String,
     pub duration_ms: u64,
     pub artwork: Option<String>,
+    #[serde(default)]
+    pub album: String,
+    /// Listeye eklenme zamanı (ms); listeye özgü, parça kimliğinin parçası değil.
+    #[serde(default)]
+    pub added_at: Option<i64>,
+    /// Ana sanatçının kimliği: Spotify'da `spotify:artist:…`, SoundCloud'da `sc-user:<id>`.
+    #[serde(default)]
+    pub artist_id: String,
 }
 
 impl Track {
     pub fn stub(source: Source, id: String) -> Self {
-        Self { source, id, title: String::new(), artist: String::new(), duration_ms: 0, artwork: None }
+        Self {
+            source,
+            id,
+            title: String::new(),
+            artist: String::new(),
+            duration_ms: 0,
+            artwork: None,
+            album: String::new(),
+            added_at: None,
+            artist_id: String::new(),
+        }
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -43,6 +62,16 @@ impl Track {
     /// Kuyruk ve listelerde aynı parçayı tanımak için.
     pub fn key(&self) -> (Source, &str) {
         (self.source, &self.id)
+    }
+
+    /// Beğeni kümesindeki anahtar.
+    pub fn like_key(&self) -> String {
+        format!("{}:{}", self.source.label(), self.id)
+    }
+
+    /// Sanatçıyı gruplamak için: kimlik yoksa ad.
+    pub fn artist_key(&self) -> String {
+        if self.artist_id.is_empty() { format!("ad:{}", self.artist) } else { self.artist_id.clone() }
     }
 }
 
@@ -57,16 +86,50 @@ pub enum ListId {
     /// Yerel geçmişten: son çalınanlar ve en çok dinlenenler.
     Recent,
     Top,
+    /// Çalan parçadan başlatılan radyo.
+    Radio,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PlaylistInfo {
     pub source: Source,
     pub id: String,
     pub name: String,
+    pub description: String,
+    pub image: Option<String>,
+    pub owner: String,
+    pub len: u32,
+    /// Servisin kullanıcıya özel ürettiği liste (Spotify daylist/Top Songs, SoundCloud Daily Drops…).
+    pub made_for_you: bool,
+}
+
+/// Arkadaşın şu an / en son dinlediği (Spotify arkadaş etkinliği).
+#[derive(Debug, Clone)]
+pub struct Friend {
+    pub name: String,
+    pub image: Option<String>,
+    pub track_id: String,
+    pub track: String,
+    pub artist: String,
+    pub context: String,
+    pub cover: Option<String>,
+    /// Son dinleme zamanı (ms).
+    pub at: i64,
 }
 
 pub fn fmt_duration(ms: u64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Kütüphaneden çıkarılan sanatçı özeti ("Top Artists", "Popular artists").
+#[derive(Debug, Clone)]
+pub struct ArtistInfo {
+    pub key: String,
+    pub name: String,
+    pub source: Source,
+    pub image: Option<String>,
+    /// Kütüphanedeki parça ve albüm sayısı.
+    pub tracks: u32,
+    pub albums: u32,
 }

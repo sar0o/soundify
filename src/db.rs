@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     duration_ms INTEGER NOT NULL,
     artwork     TEXT,
     updated_at  INTEGER NOT NULL,
+    album       TEXT NOT NULL DEFAULT '',
+    artist_id   TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source, id)
 );
 CREATE TABLE IF NOT EXISTS playlists (
@@ -65,6 +67,52 @@ fn src_parse(s: &str) -> Source {
     if s == "soundcloud" { Source::SoundCloud } else { Source::Spotify }
 }
 
+/// Şema sürümleri (PRAGMA user_version). İlk sürümde `tracks.album` yoktu.
+fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        let has_album = conn
+            .prepare("PRAGMA table_info(tracks)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|c| c.ok())
+            .any(|c| c == "album");
+        if !has_album {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN album TEXT NOT NULL DEFAULT ''")?;
+        }
+        conn.execute_batch("PRAGMA user_version = 1")?;
+    }
+    if version < 2 {
+        let has = conn
+            .prepare("PRAGMA table_info(tracks)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|c| c.ok())
+            .any(|c| c == "artist_id");
+        if !has {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN artist_id TEXT NOT NULL DEFAULT ''")?;
+        }
+        conn.execute_batch("PRAGMA user_version = 2")?;
+    }
+    Ok(())
+}
+
+/// `LEFT JOIN tracks` sonucundan parça: meta verisi yoksa boş satır (stub).
+fn joined_track(r: &rusqlite::Row, source: Source, id: String, first: usize) -> rusqlite::Result<Track> {
+    Ok(match r.get::<_, Option<String>>(first)? {
+        Some(title) => Track {
+            source,
+            id,
+            title,
+            artist: r.get(first + 1)?,
+            duration_ms: r.get::<_, i64>(first + 2)? as u64,
+            artwork: r.get(first + 3)?,
+            album: r.get::<_, Option<String>>(first + 4)?.unwrap_or_default(),
+            added_at: None,
+            artist_id: r.get::<_, Option<String>>(first + 5)?.unwrap_or_default(),
+        },
+        None => Track::stub(source, id),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalPlaylist {
     pub id: i64,
@@ -90,6 +138,7 @@ impl Db {
         // WAL: arayüz okurken motor yazabilsin; foreign_keys: playlist silinince öğeleri de gitsin.
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -100,13 +149,15 @@ impl Db {
         let tx = conn.transaction()?;
         {
             let mut st = tx.prepare_cached(
-                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(source, id) DO UPDATE SET title=?3, artist=?4, duration_ms=?5, artwork=?6, updated_at=?7",
+                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at, album, artist_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(source, id) DO UPDATE SET title=?3, artist=?4, duration_ms=?5, artwork=?6, updated_at=?7,
+                     album = CASE WHEN ?8 = '' THEN album ELSE ?8 END,
+                     artist_id = CASE WHEN ?9 = '' THEN artist_id ELSE ?9 END",
             )?;
             let now = now_ms();
             for t in tracks.iter().filter(|t| t.is_loaded()) {
-                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now])?;
+                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now, t.album, t.artist_id])?;
             }
         }
         tx.commit()?;
@@ -116,17 +167,8 @@ impl Db {
     /// Bir kaynağın önbellekteki tüm parçaları (Spotify meta verisini açılışta belleğe almak için).
     pub fn tracks_of(&self, source: Source) -> Result<HashMap<String, Track>> {
         let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork FROM tracks WHERE source = ?1")?;
-        let rows = st.query_map([src_str(source)], |r| {
-            Ok(Track {
-                source,
-                id: r.get(0)?,
-                title: r.get(1)?,
-                artist: r.get(2)?,
-                duration_ms: r.get::<_, i64>(3)? as u64,
-                artwork: r.get(4)?,
-            })
-        })?;
+        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork, album, artist_id FROM tracks WHERE source = ?1")?;
+        let rows = st.query_map([src_str(source)], |r| joined_track(r, source, r.get(0)?, 1))?;
         Ok(rows.filter_map(|r| r.ok()).map(|t| (t.id.clone(), t)).collect())
     }
 
@@ -201,24 +243,14 @@ impl Db {
     pub fn playlist_tracks(&self, id: i64) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork
+            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, i.added_at
              FROM playlist_items i LEFT JOIN tracks t ON t.source = i.source AND t.id = i.track_id
              WHERE i.playlist_id = ?1 ORDER BY i.pos",
         )?;
         let rows = st.query_map([id], |r| {
-            let source = src_parse(&r.get::<_, String>(0)?);
-            let id: String = r.get(1)?;
-            Ok(match r.get::<_, Option<String>>(2)? {
-                Some(title) => Track {
-                    source,
-                    id,
-                    title,
-                    artist: r.get(3)?,
-                    duration_ms: r.get::<_, i64>(4)? as u64,
-                    artwork: r.get(5)?,
-                },
-                None => Track::stub(source, id),
-            })
+            let mut t = joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 2)?;
+            t.added_at = r.get(8)?;
+            Ok(t)
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
@@ -247,27 +279,14 @@ impl Db {
     pub fn top_tracks(&self, limit: usize) -> Result<Vec<(Track, u32)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork
+            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.listened_ms >= 30000
              GROUP BY p.source, p.track_id ORDER BY n DESC LIMIT ?1",
         )?;
         let rows = st.query_map([limit as i64], |r| {
-            let source = src_parse(&r.get::<_, String>(0)?);
-            let id: String = r.get(1)?;
             let n: u32 = r.get(2)?;
-            let track = match r.get::<_, Option<String>>(3)? {
-                Some(title) => Track {
-                    source,
-                    id,
-                    title,
-                    artist: r.get(4)?,
-                    duration_ms: r.get::<_, i64>(5)? as u64,
-                    artwork: r.get(6)?,
-                },
-                None => Track::stub(source, id),
-            };
-            Ok((track, n))
+            Ok((joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 3)?, n))
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
@@ -276,24 +295,14 @@ impl Db {
     pub fn recent_tracks(&self, limit: usize) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork
+            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              GROUP BY p.source, p.track_id ORDER BY m DESC LIMIT ?1",
         )?;
         let rows = st.query_map([limit as i64], |r| {
-            let source = src_parse(&r.get::<_, String>(0)?);
-            let id: String = r.get(1)?;
-            Ok(match r.get::<_, Option<String>>(3)? {
-                Some(title) => Track {
-                    source,
-                    id,
-                    title,
-                    artist: r.get(4)?,
-                    duration_ms: r.get::<_, i64>(5)? as u64,
-                    artwork: r.get(6)?,
-                },
-                None => Track::stub(source, id),
-            })
+            let mut t = joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 3)?;
+            t.added_at = r.get(2)?; // son çalınma
+            Ok(t)
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
@@ -323,7 +332,7 @@ mod tests {
     use super::*;
 
     fn t(source: Source, id: &str, title: &str) -> Track {
-        Track { source, id: id.into(), title: title.into(), artist: "a".into(), duration_ms: 1000, artwork: None }
+        Track { title: title.into(), artist: "a".into(), duration_ms: 1000, album: "alb".into(), ..Track::stub(source, id.into()) }
     }
 
     #[test]
@@ -334,6 +343,7 @@ mod tests {
         let sp = db.tracks_of(Source::Spotify).unwrap();
         assert_eq!(sp.len(), 1, "meta verisi olmayan stub yazılmamalı");
         assert_eq!(sp["s1"].title, "yeni");
+        assert_eq!(sp["s1"].album, "alb");
         assert_eq!(db.tracks_of(Source::SoundCloud).unwrap().len(), 1);
     }
 
@@ -373,6 +383,21 @@ mod tests {
         assert_eq!(top.iter().map(|(t, n)| (t.title.as_str(), *n)).collect::<Vec<_>>(), vec![("A", 2), ("B", 1)]);
         let recent: Vec<String> = db.recent_tracks(10).unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(recent.len(), 2, "aynı parça bir kez listelenmeli");
+    }
+
+    #[test]
+    fn migrates_v0_database_without_album_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tracks (source TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL,
+             duration_ms INTEGER NOT NULL, artwork TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY (source, id));
+             INSERT INTO tracks VALUES ('spotify', 'x', 'eski', 'a', 1, NULL, 0);",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let tr = db.tracks_of(Source::Spotify).unwrap();
+        assert_eq!(tr["x"].title, "eski");
+        assert_eq!(tr["x"].album, "");
     }
 
     #[test]

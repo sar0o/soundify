@@ -8,7 +8,16 @@ pub enum Route {
     Search,
     Library,
     List(ListId),
+    /// Servislerin sana özel ürettiği listeler (daylist, Daily Drops…).
+    MadeForYou,
+    /// Beğenilerden çıkarılan albümler.
+    Albums,
+    Album(String),
+    Artists,
+    /// Sanatçı anahtarı (`Track::artist_key`).
+    Artist(String),
     NowPlaying,
+    Queue,
     Stats,
     Settings,
 }

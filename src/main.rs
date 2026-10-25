@@ -18,14 +18,23 @@ fn main() -> eframe::Result {
     stream.log_on_drop(false);
     let mixer = stream.mixer().clone();
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Soundify")
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).expect("ikon"))
-            .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([760.0, 480.0]),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Soundify")
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).expect("ikon"))
+        .with_inner_size([1440.0, 940.0])
+        .with_min_inner_size([1040.0, 680.0]);
+    // Ayrı bir sistem başlık çubuğu yok: macOS'ta trafik ışıkları içeriğin üstünde (sol üst),
+    // diğer sistemlerde çerçeve kapalı ve küçült/büyüt/kapat düğmelerini uygulama çiziyor.
+    if cfg!(target_os = "macos") {
+        viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
+    } else {
+        viewport = viewport.with_decorations(false);
+    }
+    // Geliştirme: ekran görüntüsü alınırken pencere arkada kalıp çizilmeden beklemesin.
+    if std::env::var_os("SOUNDIFY_SHOT").is_some() {
+        viewport = viewport.with_always_on_top();
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "Soundify",
         options,

@@ -8,16 +8,23 @@
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 use serde::Deserialize;
 
-/// Bileşenlerin ekrandaki dizilişi. Klasik dışındakiler Faz 2'de geliyor; o zamana dek Klasik çizilir.
+/// Bileşenlerin ekrandaki dizilişi; her biri bir referans tasarımın birebir karşılığı
+/// (design/refs/). Hepsi aynı veriyi ve aynı ortak sayfaları kullanır.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LayoutKind {
+    /// Koyu "Made for you" (varsayılan): kenar çubuğu, büyük kartlar, yüzen Etkinlik paneli.
     #[default]
-    Classic,
-    Editorial,
+    Gece,
+    /// Pastel "Chill Vibes": üst sekmeler, kahraman başlıklı tablo, Top Artists.
+    Chill,
+    /// visionOS cam: yüzen cam pencere, ikon rayı, Now Playing + Queue, hap oynatıcı.
     Glass,
-    Pastel,
-    Device,
+    /// Muzes: mor kahraman bant, sanatçı kartları, dalga formlu oynatıcı.
+    Muzes,
+    /// Radyo cihazı: neumorphic, LCD ekran, ses düğmesi, vinil öneriler.
+    Radio,
+    /// Odak: tam ekran akışkan arka plan, sayaç, sade kontroller.
     Focus,
 }
 
@@ -92,17 +99,18 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
+        // Varsayılan "Gece": design/refs/0-varsayilan.md
         Self {
             name: "Gece".into(),
-            bg: "#121214".into(),
-            panel: "#18181b".into(),
-            surface: "#26262b".into(),
-            text: "#ececf1".into(),
-            subtext: "#9a9aa5".into(),
-            accent: "#7c9cff".into(),
+            bg: "#0b0b0c".into(),
+            panel: "#121212".into(),
+            surface: "#1c1c1c".into(),
+            text: "#ffffff".into(),
+            subtext: "#9a9a9a".into(),
+            accent: "#1ed760".into(),
             spotify: "#1ed760".into(),
             soundcloud: "#ff7a1a".into(),
-            layout: LayoutKind::Classic,
+            layout: LayoutKind::Gece,
             player: PlayerSkin::Bar,
             material: Material::Flat,
             background: Background::Solid,
@@ -118,36 +126,65 @@ pub fn hex(s: &str) -> Color32 {
 
 impl Theme {
     pub fn builtins() -> Vec<Theme> {
-        let t = |name: &str, bg: &str, panel: &str, surface: &str, text: &str, sub: &str, accent: &str| Theme {
-            name: name.into(),
-            bg: bg.into(),
-            panel: panel.into(),
-            surface: surface.into(),
-            text: text.into(),
-            subtext: sub.into(),
-            accent: accent.into(),
-            ..Default::default()
-        };
+        let base = |name: &str, layout: LayoutKind| Theme { name: name.into(), layout, ..Default::default() };
         vec![
             Theme::default(),
-            t("Kömür", "#0b0b0b", "#101010", "#1c1c1c", "#f2f2f2", "#8c8c8c", "#e0e0e0"),
-            t("Gün batımı", "#1a1016", "#22141c", "#34202b", "#fbe9ef", "#c59aab", "#ff8a65"),
-            t("Orman", "#0e1512", "#131d18", "#1f2e26", "#e6f2ea", "#8fb09b", "#7bd88f"),
-            t("Kâğıt", "#f4f1ea", "#ebe6db", "#ded7c8", "#2a2620", "#7a7266", "#b4532a"),
-            // Motorun cam malzemesi ve kapak arka planı için deneme; Faz 2'de visionOS teması bunu tamamlar.
             Theme {
-                name: "Buzlu cam (deneme)".into(),
-                bg: "#101016".into(),
-                panel: "#1c1c26".into(),
-                surface: "#ffffff22".into(),
-                text: "#f5f5fa".into(),
-                subtext: "#c6c6d4".into(),
-                accent: "#9fb4ff".into(),
+                bg: "#f3e3e2".into(),
+                panel: "#ffffff73".into(),
+                surface: "#ffffff99".into(),
+                text: "#17171c".into(),
+                subtext: "#6e6a78".into(),
+                accent: "#7c5cff".into(),
+                spotify: "#1aa34a".into(),
+                soundcloud: "#e8650f".into(),
+                background: Background::Gradient { from: "#f8d8c8".into(), to: "#d6d2f7".into(), angle: 35.0 },
+                radius: 16.0,
+                ..base("Chill Vibes", LayoutKind::Chill)
+            },
+            Theme {
+                bg: "#2a2a2e".into(),
+                panel: "#6e6e7466".into(),
+                surface: "#ffffff1f".into(),
+                text: "#ffffff".into(),
+                subtext: "#d4d4dc".into(),
+                accent: "#ffffff".into(),
                 material: Material::Glass,
-                background: Background::AlbumArt { dim: 0.35 },
+                background: Background::AlbumArt { dim: 0.25 },
+                radius: 28.0,
+                dynamic_accent: false,
+                ..base("Cam", LayoutKind::Glass)
+            },
+            Theme {
+                bg: "#1c1f3c".into(),
+                panel: "#141631".into(),
+                surface: "#262a4f".into(),
+                text: "#ffffff".into(),
+                subtext: "#a9abc9".into(),
+                accent: "#9d3fd6".into(),
                 radius: 14.0,
-                dynamic_accent: true,
-                ..Default::default()
+                ..base("Muzes", LayoutKind::Muzes)
+            },
+            Theme {
+                bg: "#ebebee".into(),
+                panel: "#f2f2f4".into(),
+                surface: "#e3e3e8".into(),
+                text: "#1b1b22".into(),
+                subtext: "#8d8d98".into(),
+                accent: "#f25022".into(),
+                material: Material::Neumorphic,
+                radius: 22.0,
+                ..base("Radyo", LayoutKind::Radio)
+            },
+            Theme {
+                bg: "#190f22".into(),
+                panel: "#24152f".into(),
+                surface: "#ffffff1a".into(),
+                text: "#ffffff".into(),
+                subtext: "#cbbfd8".into(),
+                accent: "#ff5c93".into(),
+                radius: 12.0,
+                ..base("Odak", LayoutKind::Focus)
             },
         ]
     }
@@ -215,7 +252,7 @@ mod tests {
     #[test]
     fn old_color_only_themes_still_parse() {
         let t: Theme = serde_json::from_str(r##"{"name": "Mor", "accent": "#a970ff"}"##).unwrap();
-        assert_eq!(t.layout, LayoutKind::Classic);
+        assert_eq!(t.layout, LayoutKind::Gece);
         assert_eq!(t.material, Material::Flat);
         assert_eq!(t.background, Background::Solid);
         assert_eq!(t.bg, Theme::default().bg, "eksik renkler varsayılandan gelmeli");

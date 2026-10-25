@@ -23,7 +23,7 @@ use protobuf::Message;
 
 use crate::{
     audio::{self, Bus},
-    model::{PlaylistInfo, Source, Track},
+    model::{Friend, PlaylistInfo, Source, Track},
 };
 
 const REDIRECT: &str = "http://127.0.0.1:5588/login";
@@ -126,24 +126,27 @@ impl Spotify {
         self.session.is_invalid()
     }
 
-    /// Beğenilen parçalar, en yeni en üstte. Sadece URI'ler; meta veri ayrı çekilir.
-    pub async fn liked(&self) -> Result<Vec<String>> {
+    /// Beğenilen parçalar, en yeni en üstte: (URI, eklenme ms). Meta veri ayrı çekilir.
+    pub async fn liked(&self) -> Result<Vec<(String, Option<i64>)>> {
         let uri = format!("spotify:user:{}:collection", self.session.username());
         let ctx = self.session.spclient().get_context(&uri).await?;
-        let mut out: Vec<String> = Vec::new();
+        let added = |t: &librespot::protocol::context_track::ContextTrack| {
+            (t.uri().to_string(), t.metadata.get("added_at").and_then(|v| v.parse::<i64>().ok()))
+        };
+        let mut out: Vec<(String, Option<i64>)> = Vec::new();
         for page in &ctx.pages {
-            out.extend(page.tracks.iter().map(|t| t.uri().to_string()));
+            out.extend(page.tracks.iter().map(added));
             // Sayfalar bazen sadece adres olarak geliyor; büyük kütüphanelerde takip et.
             let mut next = page.next_page_url.clone();
             while let Some(url) = next.filter(|u| !u.is_empty()) {
                 let bytes = self.session.spclient().get_next_page(&url).await?;
                 let p: librespot::protocol::context_page::ContextPage =
                     protobuf_json_mapping::parse_from_str(std::str::from_utf8(&bytes)?)?;
-                out.extend(p.tracks.iter().map(|t| t.uri().to_string()));
+                out.extend(p.tracks.iter().map(added));
                 next = p.next_page_url.clone();
             }
         }
-        Ok(out.into_iter().filter(|u| u.starts_with("spotify:track:")).collect())
+        Ok(out.into_iter().filter(|(u, _)| u.starts_with("spotify:track:")).collect())
     }
 
     pub async fn playlists(&self) -> Result<Vec<PlaylistInfo>> {
@@ -155,22 +158,130 @@ impl Spotify {
             .zip(c.meta_items.iter())
             // Klasör başlangıç/bitiş işaretleri de listede geliyor; sadece playlist'ler.
             .filter(|(it, _)| it.uri().starts_with("spotify:playlist:"))
-            .map(|(it, meta)| PlaylistInfo {
-                source: Source::Spotify,
-                id: it.uri().to_string(),
-                name: meta.attributes.name().to_string(),
+            .map(|(it, meta)| {
+                let a = &meta.attributes;
+                // Kapak: kullanıcının yüklediği görsel ya da Spotify'ın ürettiği hazır adres.
+                // İkisi de yoksa liste açılınca ilk albümlerden mozaik üretilir.
+                let image = a
+                    .picture
+                    .as_ref()
+                    .map(|p| format!("https://i.scdn.co/image/{}", hex(p)))
+                    .or_else(|| {
+                        ["large", "default", "small"]
+                            .iter()
+                            .find_map(|want| a.picture_size.iter().find(|p| p.target_name() == *want))
+                            .map(|p| p.url().to_string())
+                    });
+                PlaylistInfo {
+                    source: Source::Spotify,
+                    id: it.uri().to_string(),
+                    name: a.name().to_string(),
+                    description: html_unescape(a.description()),
+                    image,
+                    owner: meta.owner_username().to_string(),
+                    len: meta.length().max(0) as u32,
+                    made_for_you: meta.owner_username() == "spotify",
+                }
             })
             .collect())
     }
 
-    pub async fn playlist_tracks(&self, uri: &str) -> Result<Vec<String>> {
+    /// Kapaksız playlist için Spotify'ın yaptığı gibi ilk dört farklı albümden 2×2 mozaik.
+    pub async fn mosaic(&self, uri: &str) -> Option<String> {
+        let tracks = self.playlist_tracks(uri).await.ok()?;
+        let mut ids: Vec<String> = Vec::new();
+        for (t, _) in tracks.iter().take(40) {
+            let Ok(id) = SpotifyUri::from_uri(t) else { continue };
+            let Ok(meta) = librespot::metadata::Track::get(&self.session, &id).await else { continue };
+            let Some(cover) = meta.album.covers.iter().find(|c| c.size == ImageSize::DEFAULT).or(meta.album.covers.first()) else {
+                continue;
+            };
+            let Ok(h) = cover.id.to_base16() else { continue };
+            if !ids.contains(&h) {
+                ids.push(h);
+            }
+            if ids.len() == 4 {
+                return Some(format!("https://mosaic.scdn.co/640/{}", ids.concat()));
+            }
+        }
+        ids.first().map(|h| format!("https://i.scdn.co/image/{h}"))
+    }
+
+    /// Beğen / beğeniyi kaldır ("Beğenilen Şarkılar" koleksiyonu).
+    pub async fn set_liked(&self, uri: &str, liked: bool) -> Result<()> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let body = collection_write(&self.session.username(), "collection", uri, now as u32, !liked);
+        let mut h = http::HeaderMap::new();
+        h.insert("content-type", http::HeaderValue::from_static("application/vnd.collection-v2.spotify.proto"));
+        self.session.spclient().request(&http::Method::POST, "/collection/v2/write", Some(h), Some(&body)).await?;
+        Ok(())
+    }
+
+    /// Parçadan radyo: Spotify'ın "inspired by" listesi, URI'ler olarak.
+    pub async fn radio(&self, track_uri: &str) -> Result<Vec<String>> {
+        let bytes = self.session.spclient().get_radio_for_track(&SpotifyUri::from_uri(track_uri)?).await?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let pl = v["mediaItems"][0]["uri"].as_str().ok_or_else(|| anyhow::anyhow!("radyo listesi yok"))?.to_string();
+        Ok(self.playlist_tracks(&pl).await?.into_iter().map(|(u, _)| u).collect())
+    }
+
+    /// Profil adı ve fotoğrafı.
+    pub async fn profile(&self) -> Result<(String, Option<String>)> {
+        let bytes = self.session.spclient().get_user_profile(&self.session.username(), Some(0), Some(0)).await?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes)?;
+        Ok((
+            v["name"].as_str().unwrap_or(&self.session.username()).to_string(),
+            v["image_url"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        ))
+    }
+
+    /// Sanatçı portresi (orta boy).
+    pub async fn artist_image(&self, artist_uri: &str) -> Option<String> {
+        let a = librespot::metadata::Artist::get(&self.session, &SpotifyUri::from_uri(artist_uri).ok()?).await.ok()?;
+        let imgs = &a.portraits;
+        imgs.iter()
+            .find(|i| i.size == ImageSize::DEFAULT)
+            .or_else(|| imgs.first())
+            .or_else(|| a.portrait_group.first())
+            .and_then(|i| i.id.to_base16().ok())
+            .map(|h| format!("https://i.scdn.co/image/{h}"))
+    }
+
+    /// Arkadaşların en son dinledikleri (masaüstü uygulamasının "Friend Activity" paneli).
+    pub async fn friends(&self) -> Result<Vec<Friend>> {
+        let bytes = self.session.spclient().request(&http::Method::GET, "/presence-view/v1/buddylist", None, None).await?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let list = v["friends"].as_array().cloned().unwrap_or_default();
+        Ok(list
+            .iter()
+            .filter_map(|f| {
+                let t = &f["track"];
+                Some(Friend {
+                    name: f["user"]["name"].as_str()?.to_string(),
+                    image: f["user"]["imageUrl"].as_str().map(String::from),
+                    track_id: t["uri"].as_str()?.to_string(),
+                    track: t["name"].as_str()?.to_string(),
+                    artist: t["artist"]["name"].as_str().unwrap_or("").to_string(),
+                    context: t["context"]["name"].as_str().or(t["album"]["name"].as_str()).unwrap_or("").to_string(),
+                    cover: t["imageUrl"].as_str().map(String::from),
+                    at: f["timestamp"].as_i64().unwrap_or(0),
+                })
+            })
+            .collect())
+    }
+
+    /// Playlist parçaları: (URI, eklenme ms).
+    pub async fn playlist_tracks(&self, uri: &str) -> Result<Vec<(String, Option<i64>)>> {
         let pl = Playlist::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
         Ok(pl
             .contents
             .items
             .iter()
-            .map(|i| i.id.to_uri().unwrap_or_default())
-            .filter(|u| u.starts_with("spotify:track:"))
+            .map(|i| {
+                let ts = i.attributes.timestamp.as_timestamp_ms();
+                (i.id.to_uri().unwrap_or_default(), (ts > 0).then_some(ts))
+            })
+            .filter(|(u, _)| u.starts_with("spotify:track:"))
             .collect())
     }
 
@@ -214,6 +325,7 @@ impl Spotify {
                         .and_then(|c| c.id.to_base16().ok())
                         .map(|hex| format!("https://i.scdn.co/image/{hex}"));
                     let artist = t.artists_with_role.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+                    let artist_id = t.artists_with_role.first().and_then(|a| a.id.to_uri().ok()).unwrap_or_default();
                     Some(Track {
                         source: Source::Spotify,
                         id: uri,
@@ -221,6 +333,9 @@ impl Spotify {
                         artist,
                         duration_ms: t.duration.max(0) as u64,
                         artwork: cover,
+                        album: t.album.name,
+                        added_at: None,
+                        artist_id,
                     })
                 }
             })
@@ -229,5 +344,60 @@ impl Spotify {
             .filter_map(|t| async { t })
             .collect()
             .await
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Spotify açıklamaları HTML kaçışlı geliyor ("ain&#x27;t").
+fn html_unescape(s: &str) -> String {
+    s.replace("&#x27;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+/// `collection2v2.WriteRequest` elle kodlanmış protobuf (librespot bu .proto'yu derlemiyor):
+/// 1 username, 2 set, 3 items { 1 uri, 2 added_at, 3 is_removed }, 4 client_update_id.
+fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed: bool) -> Vec<u8> {
+    fn varint(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push((v as u8) | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    fn bytes_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
+        varint(out, (field << 3) | 2);
+        varint(out, data.len() as u64);
+        out.extend_from_slice(data);
+    }
+    let mut item = Vec::new();
+    bytes_field(&mut item, 1, uri.as_bytes());
+    varint(&mut item, 2 << 3);
+    varint(&mut item, added_at as u64);
+    if removed {
+        varint(&mut item, 3 << 3);
+        varint(&mut item, 1);
+    }
+    let mut out = Vec::new();
+    bytes_field(&mut out, 1, username.as_bytes());
+    bytes_field(&mut out, 2, set.as_bytes());
+    bytes_field(&mut out, 3, &item);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn collection_write_encodes_like_and_unlike() {
+        let like = super::collection_write("u", "collection", "spotify:track:x", 300, false);
+        // 0a 01 'u' | 12 0a "collection" | 1a <len> { 0a 0f "spotify:track:x" 10 ac 02 }
+        assert_eq!(&like[..3], &[0x0a, 0x01, b'u']);
+        let item_start = like.iter().position(|&b| b == 0x1a).unwrap();
+        let item = &like[item_start + 2..];
+        assert_eq!(item[0], 0x0a);
+        assert_eq!(&item[item.len() - 3..], &[0x10, 0xac, 0x02], "300 varint olarak ac 02");
+        let unlike = super::collection_write("u", "collection", "spotify:track:x", 300, true);
+        assert_eq!(&unlike[unlike.len() - 2..], &[0x18, 0x01], "is_removed = true");
     }
 }
