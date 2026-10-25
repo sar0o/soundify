@@ -23,7 +23,7 @@ use protobuf::Message;
 
 use crate::{
     audio::{self, Bus},
-    model::{Friend, PlaylistInfo, Source, Track},
+    model::{AlbumCard, AlbumPage, ArtistPage, ArtistRef, Friend, PlaylistInfo, Source, Track},
 };
 
 const REDIRECT: &str = "http://127.0.0.1:5588/login";
@@ -309,6 +309,94 @@ impl Spotify {
             .map(|hex| format!("https://i.scdn.co/image/{hex}"))
     }
 
+    /// Sanatçı sayfası: popüler parçalar (hesabın ülkesine göre), albümler, single/EP'ler,
+    /// benzer sanatçılar ve biyografi. Alt istekler paralel gider.
+    pub async fn artist_page(&self, uri: &str) -> Result<ArtistPage> {
+        let a = librespot::metadata::Artist::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
+        let top: Vec<String> = a.top_tracks.for_country(&self.session.country()).iter().take(10).filter_map(|u| u.to_uri().ok()).collect();
+        let albums: Vec<SpotifyUri> = a.albums_current().take(24).cloned().collect();
+        let singles: Vec<SpotifyUri> = a.singles_current().take(24).cloned().collect();
+        let related: Vec<(String, String, Option<String>)> =
+            a.related.iter().take(12).filter_map(|r| Some((r.id.to_uri().ok()?, r.name.clone(), img(&r.portraits, ImageSize::DEFAULT)))).collect();
+        let need_img: Vec<String> = related.iter().filter(|r| r.2.is_none()).map(|r| r.0.clone()).collect();
+        let (top, mut albums, mut singles, imgs) = futures::join!(
+            self.tracks_meta(top),
+            self.album_cards(albums),
+            self.album_cards(singles),
+            stream::iter(need_img).map(|u| async move { (u.clone(), self.artist_image(&u).await) }).buffered(6).collect::<Vec<_>>()
+        );
+        // En yeni önce (Spotify'ın diskografi sırası).
+        albums.sort_by_key(|c| std::cmp::Reverse(c.year));
+        singles.sort_by_key(|c| std::cmp::Reverse(c.year));
+        let imgs: std::collections::HashMap<String, Option<String>> = imgs.into_iter().collect();
+        Ok(ArtistPage {
+            key: uri.to_string(),
+            source: Source::Spotify,
+            name: a.name.clone(),
+            image: img(&a.portrait_group, ImageSize::LARGE).or_else(|| img(&a.portraits, ImageSize::LARGE)),
+            banner: None,
+            followers: None,
+            bio: a.biographies.first().map(|b| html_unescape(&b.text)).unwrap_or_default(),
+            top,
+            latest: Vec::new(),
+            albums,
+            singles,
+            related: related
+                .into_iter()
+                .map(|(key, name, image)| {
+                    let image = image.or_else(|| imgs.get(&key).cloned().flatten());
+                    ArtistRef { key, name, image }
+                })
+                .collect(),
+        })
+    }
+
+    async fn album_cards(&self, uris: Vec<SpotifyUri>) -> Vec<AlbumCard> {
+        stream::iter(uris)
+            .map(|u| async move {
+                let a = librespot::metadata::Album::get(&self.session, &u).await.ok()?;
+                Some(AlbumCard {
+                    source: Source::Spotify,
+                    id: u.to_uri().ok()?,
+                    name: a.name.clone(),
+                    year: Some(a.date.year()),
+                    kind: album_kind(a.album_type),
+                    image: img(&a.covers, ImageSize::DEFAULT),
+                })
+            })
+            .buffered(8)
+            .filter_map(|c| async { c })
+            .collect()
+            .await
+    }
+
+    /// Albümün bütün parçaları (disk sırasıyla), künye bilgileriyle.
+    pub async fn album_page(&self, uri: &str) -> Result<AlbumPage> {
+        let a = librespot::metadata::Album::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
+        let uris: Vec<String> = a.tracks().filter_map(|u| u.to_uri().ok()).collect();
+        let tracks = self.tracks_meta(uris).await;
+        const AYLAR: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+        let d = &a.date;
+        Ok(AlbumPage {
+            id: uri.to_string(),
+            name: a.name.clone(),
+            artist: a.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "),
+            artist_key: a.artists.first().and_then(|x| x.id.to_uri().ok()).unwrap_or_default(),
+            kind: album_kind(a.album_type),
+            year: Some(d.year()),
+            date: format!("{} {} {}", d.day(), AYLAR[(u8::from(d.month()) as usize).clamp(1, 12) - 1], d.year()),
+            label: a.label.clone(),
+            image: img(&a.covers, ImageSize::LARGE),
+            tracks,
+        })
+    }
+
+    /// Parçanın albümü ("spotify:album:…"); kütüphaneden açılan albümleri servise bağlar.
+    pub async fn album_of_track(&self, track_uri: &str) -> Result<String> {
+        let t = librespot::metadata::Track::get(&self.session, &SpotifyUri::from_uri(track_uri)?).await?;
+        Ok(t.album.id.to_uri()?)
+    }
+
     /// Birden çok parçanın meta verisi, paralel. Başarısız olanlar atlanır.
     pub async fn tracks_meta(&self, uris: Vec<String>) -> Vec<Track> {
         stream::iter(uris)
@@ -347,13 +435,44 @@ impl Spotify {
     }
 }
 
+/// Tercih edilen boyuttaki görsel; yoksa en genişi.
+fn img(images: &[librespot::metadata::image::Image], prefer: ImageSize) -> Option<String> {
+    images
+        .iter()
+        .find(|i| i.size == prefer)
+        .or_else(|| images.iter().max_by_key(|i| i.width))
+        .and_then(|i| i.id.to_base16().ok())
+        .map(|h| format!("https://i.scdn.co/image/{h}"))
+}
+
+fn album_kind(t: librespot::metadata::album::AlbumType) -> &'static str {
+    use librespot::metadata::album::AlbumType as T;
+    match t {
+        T::SINGLE => "Single",
+        T::EP => "EP",
+        T::COMPILATION => "Derleme",
+        _ => "Albüm",
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Spotify açıklamaları HTML kaçışlı geliyor ("ain&#x27;t").
 fn html_unescape(s: &str) -> String {
-    s.replace("&#x27;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    // Playlist açıklamalarında <a href="spotify:…">…</a> bağlantıları geliyor; etiketleri at, metni tut.
+    let mut plain = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    plain.replace("&#x27;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
 }
 
 /// `collection2v2.WriteRequest` elle kodlanmış protobuf (librespot bu .proto'yu derlemiyor):

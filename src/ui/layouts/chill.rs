@@ -5,6 +5,8 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Vec2, pos2, vec2};
 
+use super::PopStyle;
+
 use crate::{
     engine::Cmd,
     fonts::bold,
@@ -51,8 +53,9 @@ impl App {
         match self.nav.cur.clone() {
             Route::Home => {
                 let (recent, _, _) = self.tracks_of(&ListId::Recent);
+                // Son çalınanlar ana sayfaya girerken yükleniyor (go/ilk açılış); burada her
+                // karede istemek motoru sürekli yeniden çizdiriyordu.
                 let id = if recent.is_empty() { ListId::Liked(Source::Spotify) } else { ListId::Recent };
-                self.ensure_list(&id);
                 self.chill_list(ui, center, &id);
             }
             Route::List(id) => self.chill_list(ui, center, &id),
@@ -78,13 +81,13 @@ impl App {
         let cur = self.nav.cur.clone();
         let tabs: [(&str, Route); 4] = [
             ("Ana sayfa", Route::Home),
-            ("Playlist'ler", Route::List(ListId::Liked(Source::Spotify))),
+            ("Playlist'ler", Route::Library),
             ("Albümler", Route::Albums),
             ("Sanatçılar", Route::Artists),
         ];
         for (i, (label, route)) in tabs.iter().enumerate() {
             let sel = match (i, &cur) {
-                (1, Route::List(_)) => true,
+                (1, Route::List(_) | Route::Library) => true,
                 (2, Route::Album(_) | Route::Albums) => true,
                 (3, Route::Artist(_) | Route::Artists) => true,
                 _ => *route == cur,
@@ -98,12 +101,8 @@ impl App {
                 ui.painter().rect_filled(r, 10.0, Color32::from_rgba_unmultiplied(255, 255, 255, 70));
             }
             text(ui, r.center(), Align2::CENTER_CENTER, label, if sel { bold(17.0) } else { FontId::proportional(17.0) }, if sel { INK } else { GRAY }, 200.0);
-            if resp.clicked() {
-                // "Playlist'ler" sekmesi soldaki listeden seçili olanı (yoksa beğenileri) açar.
-                if i == 1 && matches!(cur, Route::List(_)) {
-                } else {
-                    self.go(route.clone());
-                }
+            if resp.clicked() && !sel {
+                self.go(route.clone());
             }
             x = r.right() + 8.0;
         }
@@ -123,8 +122,15 @@ impl App {
             ui.painter().circle_filled(bell.center() + vec2(7.0, -8.0), 4.0, Color32::from_rgb(240, 70, 90));
         }
         if b.on_hover_text("Arkadaş etkinliği").clicked() {
-            self.show_activity = !self.show_activity;
+            self.friends_pop = !self.friends_pop;
         }
+        self.friends_popover(ui, bell, PopStyle {
+            bg: Color32::from_rgb(252, 249, 253),
+            fg: INK,
+            sub: Color32::from_rgb(130, 120, 140),
+            accent: Color32::from_rgb(232, 90, 150),
+            hover: Color32::from_rgb(240, 232, 244),
+        });
         let dots = Rect::from_center_size(pos2(bell.left() - 30.0, cy), Vec2::splat(42.0));
         let d = click(ui, dots, "chill-menu");
         ui.painter().rect_filled(dots, 10.0, Color32::from_rgba_unmultiplied(0, 0, 0, if d.hovered() { 22 } else { 12 }));
@@ -145,8 +151,8 @@ impl App {
             text(ui, pos2(head.left() + 30.0, head.center().y), Align2::LEFT_CENTER, "Son", FontId::proportional(17.0), GRAY, 120.0);
             let plus = Rect::from_center_size(pos2(head.right() - 50.0, head.center().y), Vec2::splat(26.0));
             if icons::button_at(ui, plus, "chill-yeni", Icon::Plus, GRAY, None).on_hover_text("Yeni karışık playlist").clicked() {
-                let n = self.locals().len() + 1;
-                self.engine.send(Cmd::CreateLocal { name: format!("Karışık playlist {n}"), add: vec![] });
+                let name = self.new_local_name();
+                self.engine.send(Cmd::CreateLocal { name, add: vec![] });
             }
         }
         let col = Rect::from_center_size(pos2(head.right() - 8.0, head.center().y), Vec2::splat(26.0));
@@ -185,14 +191,15 @@ impl App {
                 match img {
                     Some(_) => self.image(ui, img.as_deref(), cover, 10.0, *tint),
                     None => {
-                        widgets::vgradient(ui, cover, widgets::lighten(*tint, 0.35), *tint);
+                        widgets::round_gradient(ui, cover, 10.0, widgets::lighten(*tint, 0.35), *tint, true);
                         ui.painter().rect_stroke(cover, 10.0, egui::Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 30)), egui::StrokeKind::Inside);
                         icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(26.0)), if matches!(id, ListId::Local(_)) { Icon::Layers } else { Icon::HeartFill }, Color32::WHITE);
                     }
                 }
                 // Kapak altında "♪ sayı"
                 let shade = Rect::from_min_max(pos2(cover.left(), cover.bottom() - 22.0), cover.max);
-                widgets::vgradient(ui, shade, Color32::TRANSPARENT, Color32::from_black_alpha(140));
+                let bottom = egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+                widgets::round_gradient(ui, shade, bottom, Color32::TRANSPARENT, Color32::from_black_alpha(140), true);
                 icons::paint(ui.painter(), Rect::from_center_size(shade.left_center() + vec2(12.0, 0.0), Vec2::splat(11.0)), Icon::Note, Color32::WHITE);
                 text(ui, shade.left_center() + vec2(19.0, 0.0), Align2::LEFT_CENTER, &n.to_string(), bold(12.0), Color32::WHITE, 50.0);
                 if !collapsed {
@@ -229,10 +236,12 @@ impl App {
         let mut hero_child = ui.new_child(egui::UiBuilder::new().max_rect(hero));
         hero_child.set_clip_rect(hero);
         self.image(&hero_child, image.as_deref(), hero, 16.0, Color32::from_rgb(214, 160, 200));
-        widgets::hgradient(&hero_child, hero, Color32::from_rgba_unmultiplied(214, 120, 170, 120), Color32::from_rgba_unmultiplied(150, 110, 200, 60));
-        widgets::vgradient(&hero_child, hero, Color32::from_black_alpha(10), Color32::from_black_alpha(60));
+        widgets::round_gradient(&hero_child, hero, 16.0, Color32::from_rgba_unmultiplied(214, 120, 170, 120), Color32::from_rgba_unmultiplied(150, 110, 200, 60), false);
+        widgets::round_gradient(&hero_child, hero, 16.0, Color32::from_black_alpha(10), Color32::from_black_alpha(60), true);
+        // Sağda oynat düğmesi (merkez right-132, dış halka 74 px) var; yazılar onun soluna sığsın.
+        let text_w = (hero.width() * 0.62).min(hero.width() - 30.0 - 132.0 - 74.0 - 16.0).max(120.0);
         let title = if *id == ListId::Recent && self.nav.cur == Route::Home { super::super::data::greeting().to_string() } else { self.list_title(id) };
-        widgets::text_wrapped(ui, hero.min + vec2(30.0, 40.0), &title, bold(64.0), Color32::WHITE, hero.width() * 0.62, 1);
+        widgets::text_wrapped(ui, hero.min + vec2(30.0, 40.0), &title, bold(64.0), Color32::WHITE, text_w, 1);
         let mut meta = format!("{} · {} parça", if matches!(id, ListId::Local(_)) { "Karışık playlist" } else { "Playlist" }, tracks.len());
         if total > 0 {
             meta.push_str(&format!(" · {}", fmt_long(total)));
@@ -240,7 +249,7 @@ impl App {
         if loading {
             meta.push_str(" · yükleniyor…");
         }
-        text(ui, hero.min + vec2(32.0, 132.0), Align2::LEFT_TOP, &meta, FontId::proportional(15.0), Color32::WHITE, hero.width() * 0.6);
+        text(ui, hero.min + vec2(32.0, 132.0), Align2::LEFT_TOP, &meta, FontId::proportional(15.0), Color32::WHITE, text_w);
         let dots = Rect::from_center_size(hero.left_bottom() + vec2(42.0, -38.0), Vec2::splat(26.0));
         let pin = Rect::from_center_size(dots.center() + vec2(46.0, 0.0), Vec2::splat(24.0));
         let d = icons::button_at(ui, dots, "chill-hero-menu", Icon::Dots, Color32::WHITE, None).on_hover_text("İlk parçadan radyo");
@@ -249,7 +258,12 @@ impl App {
         {
             self.engine.send(Cmd::StartRadio(t.clone()));
         }
-        if icons::button_at(ui, pin, "chill-hero-pin", Icon::Pin, Color32::WHITE, None).on_hover_text("Karıştır").clicked() {
+        let shuffle = self.now().shuffle;
+        let pin_col = if shuffle { Color32::from_rgb(255, 214, 240) } else { Color32::WHITE };
+        if icons::button_at(ui, pin, "chill-hero-pin", Icon::Pin, pin_col, if shuffle { Some(Color32::from_white_alpha(40)) } else { None })
+            .on_hover_text(if shuffle { "Karıştırma açık" } else { "Karıştır" })
+            .clicked()
+        {
             self.engine.send(Cmd::ToggleShuffle);
         }
         // Parlayan gradyan oynat düğmesi.
@@ -276,26 +290,32 @@ impl App {
         if pr.hovered() {
             ui.painter().circle_filled(pc, 38.0, Color32::from_white_alpha(20));
         }
-        icons::paint(ui.painter(), Rect::from_center_size(pc + vec2(3.0, 0.0), Vec2::splat(28.0)), Icon::Play, Color32::WHITE);
+        let now = self.now();
+        let this_list = now.track.is_some() && self.engine.state.lock().unwrap().context.as_ref() == Some(id);
+        let (icon, nudge) = if this_list && now.playing { (Icon::Pause, 0.0) } else { (Icon::Play, 3.0) };
+        icons::paint(ui.painter(), Rect::from_center_size(pc + vec2(nudge, 0.0), Vec2::splat(28.0)), icon, Color32::WHITE);
         if pr.clicked() {
-            self.engine.send(Cmd::PlayFrom(id.clone(), 0));
+            self.engine.send(if this_list { Cmd::TogglePlay } else { Cmd::PlayFrom(id.clone(), 0) });
         }
 
         // Tablo
         let table = Rect::from_min_max(pos2(center.left(), hero.bottom()), center.max);
         let w = table.width();
         let col_album = w * 0.47;
-        let col_added = w * 0.78;
         let col_time = w - 92.0;
+        // Tarih ~120 px; sığmıyorsa sütun gizlenir, albüm genişler.
+        let show_added = col_time - w * 0.78 >= 130.0;
+        let col_added = if show_added { w * 0.78 } else { col_time };
         let head = Rect::from_min_size(table.min + vec2(0.0, 8.0), vec2(w, 40.0));
         let hf = FontId::proportional(15.0);
         text(ui, pos2(head.left() + 34.0, head.center().y), Align2::CENTER_CENTER, "#", hf.clone(), GRAY, 30.0);
         text(ui, pos2(head.left() + 72.0, head.center().y), Align2::LEFT_CENTER, "Başlık", hf.clone(), GRAY, 200.0);
         text(ui, pos2(head.left() + col_album, head.center().y), Align2::LEFT_CENTER, "Albüm", hf.clone(), GRAY, 200.0);
-        text(ui, pos2(head.left() + col_added, head.center().y), Align2::LEFT_CENTER, "Eklenme", hf.clone(), GRAY, 120.0);
+        if show_added {
+            text(ui, pos2(head.left() + col_added, head.center().y), Align2::LEFT_CENTER, "Eklenme", hf.clone(), GRAY, 120.0);
+        }
         text(ui, pos2(head.left() + col_time, head.center().y), Align2::LEFT_CENTER, "Süre", hf, GRAY, 60.0);
         let rows_rect = Rect::from_min_max(pos2(table.left(), head.bottom() + 4.0), table.max - vec2(0.0, 6.0));
-        let now = self.now();
         let playing = now.track.as_ref().map(|t| (t.source, t.id.clone()));
         let rows = self.chill_filter(&tracks);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_rect).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -310,14 +330,21 @@ impl App {
                 }
                 let (r, resp) = widgets::alloc(ui, vec2(w - 10.0, 62.0));
                 let this = playing.as_ref().is_some_and(|(s, tid)| *s == t.source && *tid == t.id);
+                // Satırın üstündeki düğmeler (▶, …) hover'ı alınca satır "hovered" sayılmıyor;
+                // geometriye bakmak titremeyi önler.
+                let over = resp.contains_pointer();
                 if this {
                     ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 16));
-                } else if resp.hovered() {
+                } else if over {
                     ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60));
                 }
                 let cy = r.center().y;
-                if this || resp.hovered() {
-                    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 34.0, cy), Vec2::splat(15.0)), if this && now.playing { Icon::Pause } else { Icon::Play }, INK);
+                if this || over {
+                    let pr = Rect::from_center_size(pos2(r.left() + 34.0, cy), Vec2::splat(30.0));
+                    icons::paint(ui.painter(), Rect::from_center_size(pr.center(), Vec2::splat(15.0)), if this && now.playing { Icon::Pause } else { Icon::Play }, INK);
+                    if click(ui, pr, ("chill-satir-cal", i)).clicked() {
+                        action = Some((i, true));
+                    }
                 } else {
                     text(ui, pos2(r.left() + 34.0, cy), Align2::CENTER_CENTER, &(i + 1).to_string(), FontId::proportional(16.0), GRAY, 40.0);
                 }
@@ -328,13 +355,13 @@ impl App {
                 text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, FontId::proportional(17.0), INK, tw);
                 text(ui, pos2(tx, cy + 1.0), Align2::LEFT_TOP, &t.artist, FontId::proportional(14.5), GRAY, tw);
                 text(ui, pos2(r.left() + col_album, cy), Align2::LEFT_CENTER, &t.album, FontId::proportional(15.0), GRAY, col_added - col_album - 16.0);
-                if let Some(a) = t.added_at {
+                if let (true, Some(a)) = (show_added, t.added_at) {
                     text(ui, pos2(r.left() + col_added, cy), Align2::LEFT_CENTER, &fmt_date(a), FontId::proportional(15.0), GRAY, 120.0);
                 }
                 if t.duration_ms > 0 {
                     text(ui, pos2(r.left() + col_time, cy), Align2::LEFT_CENTER, &fmt_duration(t.duration_ms), FontId::proportional(15.0), GRAY, 60.0);
                 }
-                if this || resp.hovered() {
+                if this || over {
                     let more = Rect::from_center_size(pos2(r.right() - 26.0, cy), Vec2::splat(22.0));
                     if icons::button_at(ui, more, ("chill-satir-menu", i), Icon::Dots, INK, None).clicked() {
                         action = Some((i, false));
@@ -347,7 +374,10 @@ impl App {
             }
         });
         if let Some((i, play)) = action {
-            if play {
+            let is_current = playing.as_ref().is_some_and(|(s, tid)| *s == tracks[i].source && *tid == tracks[i].id);
+            if play && is_current {
+                self.engine.send(Cmd::TogglePlay);
+            } else if play {
                 self.engine.send(Cmd::PlayFrom(id.clone(), i));
             } else {
                 self.engine.send(Cmd::StartRadio(tracks[i].clone()));
@@ -364,7 +394,7 @@ impl App {
         let promo_h = 170.0;
         let artists_rect = Rect::from_min_max(right.min, pos2(right.right(), right.bottom() - promo_h - 12.0));
         ui.painter().rect_filled(artists_rect, 16.0, Color32::from_rgba_unmultiplied(232, 230, 238, 130));
-        text(ui, artists_rect.min + vec2(28.0, 34.0), Align2::LEFT_CENTER, "Top Artists", FontId::proportional(18.0), GRAY, 220.0);
+        text(ui, artists_rect.min + vec2(28.0, 34.0), Align2::LEFT_CENTER, "Sık dinlediklerin", FontId::proportional(18.0), GRAY, 220.0);
         let more = Rect::from_center_size(pos2(artists_rect.right() - 34.0, artists_rect.top() + 34.0), Vec2::splat(24.0));
         if icons::button_at(ui, more, "chill-sanatci-menu", Icon::Dots, GRAY, None).on_hover_text("Tüm sanatçılar").clicked() {
             self.go(Route::Artists);
@@ -399,14 +429,14 @@ impl App {
         let promo = Rect::from_min_max(pos2(right.left(), right.bottom() - promo_h), right.max);
         ui.painter().rect_filled(promo, 16.0, Color32::from_rgba_unmultiplied(250, 214, 236, 150));
         text(ui, promo.min + vec2(28.0, 26.0), Align2::LEFT_TOP, "İki servis, tek liste", bold(21.0), INK, promo.width() - 40.0);
-        text(ui, promo.min + vec2(28.0, 58.0), Align2::LEFT_TOP, "Spotify ve SoundCloud'dan parçaları karışık playlist'te birleştir.", FontId::proportional(13.5), GRAY, promo.width() - 40.0);
+        widgets::text_wrapped(ui, promo.min + vec2(28.0, 56.0), "Spotify ve SoundCloud'dan parçaları karışık playlist'te birleştir.", FontId::proportional(13.5), GRAY, promo.width() - 56.0, 2);
         let btn = Rect::from_min_max(pos2(promo.left() + 28.0, promo.bottom() - 62.0), pos2(promo.right() - 28.0, promo.bottom() - 22.0));
         let b = click(ui, btn, "chill-olustur");
         ui.painter().rect_filled(btn, 8.0, if b.hovered() { Color32::from_rgb(250, 250, 252) } else { Color32::WHITE });
         text(ui, btn.center(), Align2::CENTER_CENTER, "Karışık playlist oluştur", FontId::proportional(16.0), INK, btn.width());
         if b.clicked() {
-            let n = self.locals().len() + 1;
-            self.engine.send(Cmd::CreateLocal { name: format!("Karışık playlist {n}"), add: vec![] });
+            let name = self.new_local_name();
+            self.engine.send(Cmd::CreateLocal { name, add: vec![] });
             self.go(Route::Library);
         }
     }
@@ -432,7 +462,9 @@ impl App {
             }
         }
         // Kontroller: önceki, siyah daire oynat, sonraki; süre + ince çizgi + süre.
-        let x0 = bar.left() + bar.width() * 0.27;
+        // Kalbin sağı ~314 px; dar pencerede kontroller ona yaslanır, süreler gizlenir.
+        let narrow = bar.width() < 1250.0;
+        let x0 = (bar.left() + bar.width() * 0.27).max(bar.left() + 352.0);
         let prev = Rect::from_center_size(pos2(x0, cy), Vec2::splat(28.0));
         let play = Rect::from_center_size(pos2(x0 + 68.0, cy), Vec2::splat(52.0));
         let next = Rect::from_center_size(pos2(x0 + 136.0, cy), Vec2::splat(28.0));
@@ -447,13 +479,17 @@ impl App {
             self.engine.send(Cmd::Next);
         }
         let t0 = next.right() + 34.0;
-        let right_ctrl = bar.right() - 450.0;
-        text(ui, pos2(t0, cy), Align2::LEFT_CENTER, &fmt_duration(self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos)), FontId::proportional(15.0), GRAY, 60.0);
-        let line = Rect::from_min_max(pos2(t0 + 54.0, cy - 6.0), pos2(right_ctrl - 64.0, cy + 6.0));
-        if let Some(f) = widgets::slider(ui, line, "chill-ilerleme", now.frac(), Color32::from_rgba_unmultiplied(0, 0, 0, 30), Color32::from_rgb(40, 38, 46), Some((Color32::from_rgb(40, 38, 46), 0.0)), 3.0) {
-            self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
+        let right_ctrl = bar.right() - if narrow { 360.0 } else { 450.0 };
+        let line = if narrow {
+            Rect::from_min_max(pos2(next.right() + 24.0, cy - 6.0), pos2(right_ctrl - 20.0, cy + 6.0))
+        } else {
+            Rect::from_min_max(pos2(t0 + 54.0, cy - 6.0), pos2(right_ctrl - 64.0, cy + 6.0))
+        };
+        if !narrow {
+            text(ui, pos2(t0, cy), Align2::LEFT_CENTER, &fmt_duration(self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos)), FontId::proportional(15.0), GRAY, 60.0);
+            text(ui, pos2(line.right() + 12.0, cy), Align2::LEFT_CENTER, &fmt_duration(now.dur), FontId::proportional(15.0), GRAY, 60.0);
         }
-        text(ui, pos2(line.right() + 12.0, cy), Align2::LEFT_CENTER, &fmt_duration(now.dur), FontId::proportional(15.0), GRAY, 60.0);
+        self.seek_bar(ui, line, "chill-ilerleme", &now, Color32::from_rgba_unmultiplied(0, 0, 0, 30), Color32::from_rgb(40, 38, 46), Some((Color32::from_rgb(40, 38, 46), 0.0)), 3.0);
         let ctrl_x = right_ctrl + 30.0;
         let sh = Rect::from_center_size(pos2(ctrl_x, cy), Vec2::splat(26.0));
         let rp = Rect::from_center_size(pos2(ctrl_x + 52.0, cy), Vec2::splat(26.0));
@@ -470,7 +506,7 @@ impl App {
         if v.clicked() {
             self.toggle_mute(now.volume);
         }
-        let vs = Rect::from_min_size(pos2(vol.right() + 10.0, cy - 6.0), vec2(110.0, 12.0));
+        let vs = Rect::from_min_size(pos2(vol.right() + 10.0, cy - 6.0), vec2(if narrow { 60.0 } else { 110.0 }, 12.0));
         if let Some(nv) = widgets::slider(ui, vs, "chill-ses-cizgi", now.volume, Color32::from_rgba_unmultiplied(0, 0, 0, 30), INK, Some((INK, 0.0)), 3.0) {
             self.muted_from = None;
             self.engine.send(Cmd::SetVolume(nv));

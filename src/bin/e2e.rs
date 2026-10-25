@@ -160,6 +160,49 @@ fn main() {
         }
     }
 
+    // 7b) Sanatçı ve albüm sayfaları: aramadaki ilk iki sanatçının servis sayfası, albüm.
+    let (sp_artist, sc_artist, sp_track) = {
+        let st = h.state.lock().unwrap();
+        let r = &st.lists[&ListId::Search].tracks;
+        let sp = r.iter().find(|t| t.source == Source::Spotify && t.artist_id.starts_with("spotify:artist:")).cloned();
+        let sc = r.iter().find(|t| t.source == Source::SoundCloud && t.artist_id.starts_with("sc-user:")).cloned();
+        (sp.as_ref().map(|t| t.artist_id.clone()), sc.map(|t| t.artist_id.clone()), sp.map(|t| t.id.clone()))
+    };
+    if let Some(key) = sp_artist {
+        h.send(Cmd::LoadArtist(key.clone()));
+        wait(&h, "Spotify sanatçı sayfası geldi (popüler + diskografi)", 30, |s| {
+            s.artist_pages.get(&key).is_some_and(|p| !p.top.is_empty() && !(p.albums.is_empty() && p.singles.is_empty())) || s.pages_failed.contains_key(&key)
+        });
+        let st = h.state.lock().unwrap();
+        match (st.artist_pages.get(&key), st.pages_failed.get(&key)) {
+            (Some(p), _) => println!("  {}: {} popüler, {} albüm, {} single, {} benzer", p.name, p.top.len(), p.albums.len(), p.singles.len(), p.related.len()),
+            (_, Some(e)) => panic!("sanatçı sayfası alınamadı: {e}"),
+            _ => {}
+        }
+    }
+    if let Some(key) = sc_artist {
+        h.send(Cmd::LoadArtist(key.clone()));
+        wait(&h, "SoundCloud sanatçı sayfası geldi", 30, |s| s.artist_pages.contains_key(&key) || s.pages_failed.contains_key(&key));
+        let st = h.state.lock().unwrap();
+        match (st.artist_pages.get(&key), st.pages_failed.get(&key)) {
+            (Some(p), _) => println!("  {}: {} popüler, {} son, {} albüm, {} playlist, {} benzer", p.name, p.top.len(), p.latest.len(), p.albums.len(), p.singles.len(), p.related.len()),
+            (_, Some(e)) => panic!("SoundCloud sanatçı sayfası alınamadı: {e}"),
+            _ => {}
+        }
+    }
+    if let Some(t) = sp_track {
+        // Kütüphane anahtarıyla açılan albüm: parçadan albüme çözülür.
+        let key = "e2e-album".to_string();
+        h.send(Cmd::LoadAlbum { key: key.clone(), track: Some(t) });
+        wait(&h, "albüm sayfası parçadan çözülüp geldi", 30, |s| s.album_pages.get(&key).is_some_and(|a| !a.tracks.is_empty()) || s.pages_failed.contains_key(&key));
+        let st = h.state.lock().unwrap();
+        match (st.album_pages.get(&key), st.pages_failed.get(&key)) {
+            (Some(a), _) => println!("  {} — {} ({}, {} parça, {})", a.name, a.artist, a.kind, a.tracks.len(), a.date),
+            (_, Some(e)) => panic!("albüm sayfası alınamadı: {e}"),
+            _ => {}
+        }
+    }
+
     // 8) Bir Spotify playlist'i aç
     let pl = h.state.lock().unwrap().playlists.iter().find(|p| p.source == Source::Spotify).cloned();
     if let Some(pl) = pl {

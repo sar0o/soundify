@@ -6,25 +6,28 @@
 
 mod chrome;
 mod data;
+pub(crate) mod detail;
+mod settings;
+pub(crate) mod images;
 mod layouts;
 mod nav;
 mod pages;
 mod skin;
 mod widgets;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, Key, PointerButton, TextureHandle};
 pub use nav::Route;
 
 use crate::{
     engine::{Cmd, Handle},
-    model::{ListId, Source},
-    theme::{Theme, hex},
+    model::{ListId, Source, Track},
+    theme::{LayoutKind, Theme, hex},
 };
 
 /// Bellekte tutulacak en fazla kapak sayısı; fazlası unutulur (RAM sabit kalsın diye).
-const MAX_IMAGES: usize = 220;
+const MAX_IMAGES: usize = 400;
 
 pub struct App {
     pub(crate) engine: Handle,
@@ -39,7 +42,8 @@ pub struct App {
     pub(crate) theme: usize,
     requested_meta: HashSet<String>,
     requested_art: HashSet<String>,
-    images: VecDeque<String>,
+    /// Bellekteki görseller ve en son çizildikleri kare (LRU).
+    images: HashMap<String, u64>,
     pub(crate) seek_drag: Option<f32>,
     /// Kütüphane sayfasında adı düzenlenen karışık playlist.
     pub(crate) renaming: Option<(i64, String)>,
@@ -52,6 +56,10 @@ pub struct App {
     // ---- yerleşimlere özgü durum ----
     /// Gece: sağdaki yüzen Etkinlik paneli.
     pub(crate) show_activity: bool,
+    /// Gece dışındaki temalarda zil/arkadaş düğmesinin açtığı açılır pencere.
+    pub(crate) friends_pop: bool,
+    /// Cam: sağdaki "Şimdi çalıyor" paneli açık mı (kalıcı).
+    pub(crate) now_panel: bool,
     /// Chill: soldaki listeyi daralt.
     pub(crate) collapsed: bool,
     /// Muzes üst sekmesi ve kahraman bandının hangi listede olduğu.
@@ -80,7 +88,12 @@ impl App {
         stream: rodio::OutputStream,
     ) -> Self {
         crate::fonts::install(&cc.egui_ctx);
-        let themes = Theme::load_all();
+        // Ağdan görseller: sınırlı eşzamanlılık + disk önbelleği (bkz. images.rs).
+        cc.egui_ctx.add_bytes_loader(std::sync::Arc::new(images::CachedHttpLoader::new(rt.handle().clone())));
+        // Şimdilik yalnız Gece ve Cam: diğer yerleşimler (Chill, Muzes, Radyo, Odak) kodda
+        // duruyor ama Spotify/SoundCloud özellikleri tamamlanana dek seçilemez.
+        let mut themes = Theme::load_all();
+        themes.retain(|t| matches!(t.layout, LayoutKind::Gece | LayoutKind::Glass));
         // Geliştirme: SOUNDIFY_THEME kayıtlı temayı bu oturum için geçersiz kılar.
         let saved = std::env::var("SOUNDIFY_THEME")
             .unwrap_or_else(|_| std::fs::read_to_string(crate::config_dir().join("theme")).unwrap_or_default());
@@ -95,7 +108,7 @@ impl App {
             Ok("albums") => Route::Albums,
             _ => Route::Home,
         };
-        let app = Self {
+        let mut app = Self {
             engine,
             _rt: rt,
             _stream: stream,
@@ -107,13 +120,15 @@ impl App {
             theme,
             requested_meta: HashSet::new(),
             requested_art: HashSet::new(),
-            images: VecDeque::new(),
+            images: HashMap::new(),
             seek_drag: None,
             renaming: None,
             search_source: None,
             backdrop_tex: None,
             applied_accent: None,
             show_activity: true,
+            friends_pop: false,
+            now_panel: false,
             collapsed: false,
             muzes_tab: 1,
             hero_index: 0,
@@ -125,6 +140,7 @@ impl App {
             shot: std::env::var_os("SOUNDIFY_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
         };
+        app.now_panel = app.engine.db.get("cam_panel").ok().flatten().as_deref() == Some("1");
         app.engine.send(Cmd::LoadList(ListId::Recent));
         app.engine.send(Cmd::LoadList(ListId::Top));
         app
@@ -161,9 +177,25 @@ impl App {
                 self.engine.send(Cmd::LoadList(ListId::Top));
             }
             Route::Stats => self.engine.send(Cmd::LoadList(ListId::Top)),
-            Route::Albums | Route::Album(_) | Route::Artists | Route::Artist(_) => {
+            Route::Albums | Route::Artists => {
                 self.ensure_list(&ListId::Liked(Source::Spotify));
                 self.ensure_list(&ListId::Liked(Source::SoundCloud));
+            }
+            // Servis sayfaları: anahtar servise aitse çek ("ad:" kimliksiz, sadece kütüphane).
+            Route::Artist(key) => {
+                if !key.starts_with("ad:") {
+                    self.engine.send(Cmd::LoadArtist(key.clone()));
+                }
+            }
+            Route::Album(key) => {
+                let track = if key.starts_with("spotify:album:") {
+                    None
+                } else {
+                    self.albums().iter().find(|a| a.key == *key).and_then(|a| a.tracks.iter().find(|t| t.source == Source::Spotify).map(|t| t.id.clone()))
+                };
+                if key.starts_with("spotify:album:") || track.is_some() {
+                    self.engine.send(Cmd::LoadAlbum { key: key.clone(), track });
+                }
             }
             _ => {}
         }
@@ -189,6 +221,12 @@ impl App {
         if !ids.is_empty() {
             self.engine.send(Cmd::NeedMeta(ids));
         }
+    }
+
+    /// Ekranda "…" olarak duran (meta verisi gelmemiş) Spotify parçalarını iste.
+    pub(crate) fn want_meta<'a>(&mut self, tracks: impl IntoIterator<Item = &'a Track>) {
+        let ids = tracks.into_iter().filter(|t| t.source == Source::Spotify && !t.is_loaded()).map(|t| t.id.clone()).collect();
+        self.request_meta(ids);
     }
 
     /// Kapağı olmayan playlist görününce mozaik iste.

@@ -6,6 +6,8 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, TextureOptions, Vec2, pos2, vec2};
 
+use super::PopStyle;
+
 use crate::{
     engine::Cmd,
     fonts::{bold, lcd},
@@ -293,8 +295,9 @@ impl App {
         self.raised(ui, bell, 12.0, CARD);
         icons::paint(ui.painter(), Rect::from_center_size(bell.center(), Vec2::splat(18.0)), Icon::Bell, INK);
         if click(ui, bell, "radyo-zil").on_hover_text("Arkadaş etkinliği").clicked() {
-            self.show_activity = !self.show_activity;
+            self.friends_pop = !self.friends_pop;
         }
+        self.friends_popover(ui, bell, PopStyle { bg: CARD, fg: INK, sub: GRAY, accent: ORANGE, hover: Color32::from_rgb(230, 230, 234) });
         let mail = Rect::from_center_size(pos2(bell.left() - 34.0, chip.center().y), Vec2::splat(42.0));
         self.raised(ui, mail, 12.0, CARD);
         icons::paint(ui.painter(), Rect::from_center_size(mail.center(), Vec2::splat(18.0)), Icon::Mail, INK);
@@ -478,9 +481,7 @@ impl App {
                 self.engine.send(Cmd::TogglePlay);
             }
             let line = Rect::from_min_max(pos2(tx, mini.bottom() - 30.0), pos2(mini.right() - 20.0, mini.bottom() - 22.0));
-            if let Some(f) = widgets::slider(ui, line, "radyo-mini-ilerleme", now.frac(), Color32::from_rgb(40, 46, 70), ORANGE, Some((ORANGE, 6.0)), 4.0) {
-                self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
-            }
+            self.seek_bar(ui, line, "radyo-mini-ilerleme", &now, Color32::from_rgb(40, 46, 70), ORANGE, Some((ORANGE, 6.0)), 4.0);
             text(ui, pos2(tx, mini.bottom() - 10.0), Align2::LEFT_CENTER, &fmt_duration(now.pos), FontId::proportional(9.5), ORANGE, 40.0);
             text(ui, pos2(line.right(), mini.bottom() - 10.0), Align2::RIGHT_CENTER, &fmt_duration(now.dur), FontId::proportional(9.5), Color32::from_rgb(196, 202, 222), 40.0);
         } else {

@@ -200,6 +200,17 @@ impl App {
     }
 
     /// Bir liste dışı parça kümesini kuyruğa alıp çal (albüm, sanatçı, kartlar).
+    /// Arkadaş etkinliğindeki parçayı çal (Spotify; meta yüklenene dek arkadaş akışındaki adlar).
+    pub(crate) fn play_friend(&self, f: &Friend) {
+        let t = Track {
+            title: f.track.clone(),
+            artist: f.artist.clone(),
+            artwork: f.cover.clone(),
+            ..Track::stub(Source::Spotify, f.track_id.clone())
+        };
+        self.play_tracks(vec![t], 0);
+    }
+
     pub(crate) fn play_tracks(&self, tracks: Vec<Track>, start: usize) {
         if tracks.is_empty() {
             return;

@@ -90,7 +90,7 @@ pub enum ListId {
     Radio,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlaylistInfo {
     pub source: Source,
     pub id: String,
@@ -120,6 +120,65 @@ pub struct Friend {
 pub fn fmt_duration(ms: u64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Sanatçı ya da albüm sayfasındaki bir yayın kartı.
+#[derive(Debug, Clone)]
+pub struct AlbumCard {
+    pub source: Source,
+    /// Spotify: "spotify:album:…"; SoundCloud: playlist kimliği.
+    pub id: String,
+    pub name: String,
+    pub year: Option<i32>,
+    /// "Albüm", "Single", "EP", "Playlist"…
+    pub kind: &'static str,
+    pub image: Option<String>,
+}
+
+/// Başka bir sanatçıya bağlantı (benzer sanatçılar).
+#[derive(Debug, Clone)]
+pub struct ArtistRef {
+    pub key: String,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+/// Servisten çekilen sanatçı sayfası.
+#[derive(Debug, Clone, Default)]
+pub struct ArtistPage {
+    pub key: String,
+    pub source: Source,
+    pub name: String,
+    /// Kare portre (avatar).
+    pub image: Option<String>,
+    /// Geniş başlık görseli (SoundCloud kapak bandı); yoksa portre kullanılır.
+    pub banner: Option<String>,
+    pub followers: Option<u64>,
+    pub bio: String,
+    /// Popüler parçalar.
+    pub top: Vec<Track>,
+    /// SoundCloud: son yüklenenler.
+    pub latest: Vec<Track>,
+    pub albums: Vec<AlbumCard>,
+    /// Spotify: single ve EP'ler; SoundCloud: playlist'ler.
+    pub singles: Vec<AlbumCard>,
+    pub related: Vec<ArtistRef>,
+}
+
+/// Servisten çekilen albüm sayfası (albümün bütün parçaları, sırasıyla).
+#[derive(Debug, Clone, Default)]
+pub struct AlbumPage {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub artist_key: String,
+    pub kind: &'static str,
+    pub year: Option<i32>,
+    /// "12 Mart 2021"
+    pub date: String,
+    pub label: String,
+    pub image: Option<String>,
+    pub tracks: Vec<Track>,
 }
 
 /// Kütüphaneden çıkarılan sanatçı özeti ("Top Artists", "Popular artists").

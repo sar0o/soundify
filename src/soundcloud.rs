@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow, bail};
 use futures::{StreamExt, stream};
 use serde_json::Value;
 
-use crate::model::{PlaylistInfo, Source, Track};
+use crate::model::{AlbumCard, ArtistPage, ArtistRef, PlaylistInfo, Source, Track};
 
 const API: &str = "https://api-v2.soundcloud.com";
 const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -165,6 +165,52 @@ impl SoundCloud {
                 samples[a..b].iter().cloned().fold(0.0, f32::max)
             })
             .collect())
+    }
+
+    /// Sanatçı (yükleyici) sayfası: profil, popüler ve son parçalar, albümler, playlist'ler,
+    /// benzer sanatçılar. Alt istekler paralel; biri başarısız olursa o bölüm boş kalır.
+    pub async fn artist_page(&self, user_id: &str) -> Result<ArtistPage> {
+        let u = format!("{API}/users/{user_id}");
+        let urls = [
+            u.clone(),
+            format!("{u}/toptracks?limit=10"),
+            format!("{u}/tracks?limit=20"),
+            format!("{u}/albums?limit=24"),
+            format!("{u}/playlists_without_albums?limit=24"),
+            format!("{u}/relatedartists?limit=12"),
+        ];
+        let (user, top, latest, albums, lists, related) =
+            futures::join!(self.get(&urls[0]), self.get(&urls[1]), self.get(&urls[2]), self.get(&urls[3]), self.get(&urls[4]), self.get(&urls[5]));
+        let user = user?;
+        let coll = |v: Result<Value>| v.ok().and_then(|v| v["collection"].as_array().cloned()).unwrap_or_default();
+        let big = |v: &Value| v.as_str().map(|a| a.replace("-large.", "-t500x500."));
+        let card = |p: &Value, kind: &'static str| {
+            Some(AlbumCard {
+                source: Source::SoundCloud,
+                id: p["id"].as_u64()?.to_string(),
+                name: p["title"].as_str()?.to_string(),
+                year: p["release_date"].as_str().or(p["created_at"].as_str()).and_then(|d| d.get(0..4)?.parse().ok()),
+                kind,
+                image: big(&p["artwork_url"]).or_else(|| big(&p["tracks"][0]["artwork_url"])),
+            })
+        };
+        Ok(ArtistPage {
+            key: format!("sc-user:{user_id}"),
+            source: Source::SoundCloud,
+            name: user["username"].as_str().unwrap_or("").to_string(),
+            image: big(&user["avatar_url"]),
+            banner: user["visuals"]["visuals"][0]["visual_url"].as_str().map(String::from),
+            followers: user["followers_count"].as_u64(),
+            bio: user["description"].as_str().unwrap_or("").to_string(),
+            top: coll(top).iter().filter_map(to_track).take(10).collect(),
+            latest: coll(latest).iter().filter_map(to_track).collect(),
+            albums: coll(albums).iter().filter_map(|p| card(p, "Albüm")).collect(),
+            singles: coll(lists).iter().filter_map(|p| card(p, "Playlist")).collect(),
+            related: coll(related)
+                .iter()
+                .filter_map(|u| Some(ArtistRef { key: format!("sc-user:{}", u["id"].as_u64()?), name: u["username"].as_str()?.to_string(), image: big(&u["avatar_url"]) }))
+                .collect(),
+        })
     }
 
     /// Sanatçının (yükleyicinin) avatarı, büyük boy.

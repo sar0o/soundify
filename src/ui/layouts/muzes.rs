@@ -5,6 +5,8 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Vec2, pos2, vec2};
 
+use super::PopStyle;
+
 use crate::{
     engine::Cmd,
     fonts::bold,
@@ -106,8 +108,8 @@ impl App {
             icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 9.0, r.center().y), Vec2::splat(13.0)), Icon::Plus, WHITE);
             text(ui, pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, "Playlist oluştur", FontId::proportional(15.5), WHITE, w);
             if resp.clicked() {
-                let n = locals.len() + 1;
-                self.engine.send(Cmd::CreateLocal { name: format!("Karışık playlist {n}"), add: vec![] });
+                let name = self.new_local_name();
+                self.engine.send(Cmd::CreateLocal { name, add: vec![] });
                 clicked = Some(Route::Library);
             }
             let (r, resp) = widgets::alloc(ui, vec2(w, 38.0));
@@ -184,15 +186,26 @@ impl App {
         }
         let bell = Rect::from_center_size(pos2(avatar.x - 58.0, cy), Vec2::splat(26.0));
         if icons::button_at(ui, bell, "muzes-zil", Icon::Bell, WHITE, None).on_hover_text("Arkadaş etkinliği").clicked() {
-            self.show_activity = !self.show_activity;
+            self.friends_pop = !self.friends_pop;
         }
+        self.friends_popover(ui, bell, PopStyle {
+            bg: Color32::from_rgb(34, 28, 58),
+            fg: WHITE,
+            sub: Color32::from_rgb(170, 160, 200),
+            accent: Color32::from_rgb(170, 60, 240),
+            hover: Color32::from_rgb(48, 40, 78),
+        });
         let n = self.friends().len();
         if n > 0 {
             ui.painter().circle_filled(bell.center() + vec2(-6.0, -10.0), 7.0, Color32::from_rgb(170, 60, 240));
             text(ui, bell.center() + vec2(-6.0, -10.0), Align2::CENTER_CENTER, &n.min(9).to_string(), bold(9.5), WHITE, 20.0);
         }
-        let search = Rect::from_min_size(pos2(bell.left() - 32.0 - 310.0, cy - 23.0), vec2(310.0, 46.0));
-        self.search_field(ui, search, "Ara", PILL, WHITE, GRAY, 23.0, FontId::proportional(15.5));
+        // Dar pencerede sekmelerin bittiği yerden başlar, en az 140 px; o da sığmazsa çizilmez.
+        let left = (bell.left() - 32.0 - 310.0).max(x);
+        if bell.left() - 32.0 - left >= 140.0 {
+            let search = Rect::from_min_max(pos2(left, cy - 23.0), pos2(bell.left() - 32.0, cy + 23.0));
+            self.search_field(ui, search, "Ara", PILL, WHITE, GRAY, 23.0, FontId::proportional(15.5));
+        }
     }
 
     fn muzes_heroes(&mut self) -> Vec<Hero> {
@@ -256,6 +269,7 @@ impl App {
         let heroes = self.muzes_heroes();
         let artists = self.top_artists();
         let (recent, _, _) = self.tracks_of(&ListId::Recent);
+        self.want_meta(recent.iter().take(8));
         widgets::vscroll(ui, body, "muzes-ana", |ui| {
             let w = body.width();
             // Kahraman bant
@@ -265,15 +279,19 @@ impl App {
             if let Some(h) = heroes.get(hi) {
                 let c = pos2(band.right() - band.width() * 0.3, band.center().y + 4.0);
                 let mut clip = ui.new_child(egui::UiBuilder::new().max_rect(band));
-                clip.set_clip_rect(band);
+                // Kaydırma alanının kırpmasıyla kesiştir: sayfa kayınca daire üst çubuğa taşmasın.
+                clip.set_clip_rect(band.intersect(ui.clip_rect()));
                 clip.painter().circle_filled(c, 360.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
                 // Görsel dairenin içinde (referanstaki sanatçı fotoğrafının yerinde).
                 self.image(&clip, h.image.as_deref(), Rect::from_center_size(c + vec2(0.0, 36.0), Vec2::splat(380.0)), 190.0, PURPLE_L);
                 let x = band.left() + 70.0;
-                text(ui, pos2(x, band.top() + 82.0), Align2::LEFT_CENTER, h.kicker, FontId::proportional(18.0), WHITE, 500.0);
-                widgets::text_wrapped(ui, pos2(x, band.top() + 112.0), &h.title, bold(64.0), WHITE, band.width() * 0.5, 1);
-                widgets::text_wrapped(ui, pos2(x, band.top() + 222.0), &h.line, FontId::proportional(25.0), WHITE, band.width() * 0.45, 2);
-                text(ui, pos2(x, band.top() + 336.0), Align2::LEFT_CENTER, &h.meta, FontId::proportional(18.0), WHITE, 600.0);
+                // Yazılar görselin (daire c'de, yarıçap 190) soluna sığsın.
+                let tw = (c.x - 190.0 - 24.0 - x).clamp(220.0, band.width() * 0.5);
+                text(ui, pos2(x, band.top() + 82.0), Align2::LEFT_CENTER, h.kicker, FontId::proportional(18.0), WHITE, tw);
+                widgets::text_wrapped(ui, pos2(x, band.top() + 112.0), &h.title, bold(64.0), WHITE, tw, 1);
+                widgets::text_wrapped(ui, pos2(x, band.top() + 222.0), &h.line, FontId::proportional(25.0), WHITE, tw.min(band.width() * 0.45), 2);
+                let meta_x = if h.play.is_some() { x + 62.0 } else { x };
+                text(ui, pos2(meta_x, band.top() + 336.0), Align2::LEFT_CENTER, &h.meta, FontId::proportional(18.0), WHITE, tw);
                 // Karusel noktaları
                 for i in 0..heroes.len().clamp(1, 4) {
                     let p = pos2(x + 4.0 + i as f32 * 15.0, band.top() + 406.0);
@@ -283,12 +301,21 @@ impl App {
                         self.hero_index = i;
                     }
                 }
+                // Bant tıklaması sayfayı açar; çalma ayrı düğmede (çift tık, ilk tıkta sayfa
+                // değiştiği için hiç gelmiyordu).
                 let open = click(ui, Rect::from_min_max(band.min, pos2(band.left() + band.width() * 0.55, band.top() + 380.0)), "muzes-bant");
-                if open.double_clicked() {
-                    if let Some(id) = &h.play {
+                let mut started = false;
+                if let Some(id) = &h.play {
+                    let pc = pos2(x + 22.0, band.top() + 336.0);
+                    let pr = click(ui, Rect::from_center_size(pc, Vec2::splat(44.0)), "muzes-bant-cal").on_hover_text("Çal");
+                    ui.painter().circle_filled(pc, 22.0, if pr.hovered() { WHITE } else { Color32::from_rgb(236, 230, 250) });
+                    icons::paint(ui.painter(), Rect::from_center_size(pc + vec2(1.5, 0.0), Vec2::splat(16.0)), Icon::Play, PURPLE);
+                    if pr.clicked() {
                         self.engine.send(Cmd::PlayFrom(id.clone(), 0));
+                        started = true;
                     }
-                } else if open.clicked() {
+                }
+                if open.clicked() && !started {
                     let r = h.route.clone();
                     if let Route::List(id) = &r {
                         self.ensure_list(id);
@@ -296,7 +323,12 @@ impl App {
                     self.go(r);
                 }
             } else {
-                text(ui, band.center(), Align2::CENTER_CENTER, "Kütüphanen yükleniyor…", FontId::proportional(20.0), WHITE, w);
+                let msg = match self.muzes_tab {
+                    0 => "Kütüphanen yükleniyor…",
+                    1 => "Spotify'da sana özel liste bulunamadı.",
+                    _ => "Sık dinlediğin sanatçılar beğenilerinden hesaplanıyor…",
+                };
+                text(ui, band.center(), Align2::CENTER_CENTER, msg, FontId::proportional(20.0), WHITE, w);
             }
 
             // Selamlama + sanatçı kartları
@@ -341,17 +373,19 @@ impl App {
                 let (r, _) = widgets::alloc(ui, vec2(w, 40.0));
                 text(ui, r.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, "Henüz bir şey çalmadın.", FontId::proportional(15.0), GRAY, w);
             }
-            let card_w = ((w - pad * 2.0 - 3.0 * 34.0) / 4.0).max(220.0);
+            let cols = (((w - pad * 2.0 + 34.0) / (220.0 + 34.0)).floor() as usize).clamp(1, 4);
+            let card_w = (w - pad * 2.0 - (cols - 1) as f32 * 34.0) / cols as f32;
             let mut play = None;
-            for chunk in recent.iter().take(8).enumerate().collect::<Vec<_>>().chunks(4) {
+            for chunk in recent.iter().take(cols * 2).enumerate().collect::<Vec<_>>().chunks(cols) {
                 let (row, _) = widgets::alloc(ui, vec2(w, 112.0));
                 for (j, (i, t)) in chunk.iter().enumerate() {
                     let r = Rect::from_min_size(pos2(row.left() + pad + j as f32 * (card_w + 34.0), row.top()), vec2(card_w, 92.0));
                     let resp = click(ui, r, ("muzes-son", *i));
                     // İkinci kart turuncu gradyan, diğerleri lacivert (referanstaki gibi).
                     if *i % 4 == 1 {
-                        widgets::hgradient(ui, r, Color32::from_rgb(244, 113, 92), Color32::from_rgb(245, 178, 92));
-                        ui.painter().rect_stroke(r, 18.0, egui::Stroke::new(4.0, BG), egui::StrokeKind::Outside);
+                        let k = if resp.hovered() { 1.08 } else { 1.0 };
+                        let (a, b) = (Color32::from_rgb(244, 113, 92), Color32::from_rgb(245, 178, 92));
+                        widgets::round_gradient(ui, r, 18.0, widgets::lighten(a, k - 1.0), widgets::lighten(b, k - 1.0), false);
                     } else {
                         ui.painter().rect_filled(r, 18.0, if resp.hovered() { Color32::from_rgb(52, 56, 98) } else { Color32::from_rgb(43, 46, 85) });
                     }
@@ -410,10 +444,13 @@ impl App {
         let id = now.track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
         let bars: Vec<f32> = match wf {
             Some((wid, w)) if wid == id => w,
+            _ if now.track.is_none() => vec![0.0; 240],
             _ => pseudo_wave(&id, 240),
         };
         let resp = ui.interact(wave, ui.scope_id().with("muzes-dalga"), egui::Sense::click_and_drag());
-        let frac = now.frac();
+        let v = if resp.clicked() || resp.dragged() { resp.interact_pointer_pos().map(|p| ((p.x - wave.left()) / wave.width()).clamp(0.0, 1.0)) } else { None };
+        self.seek_input(ui, v, &now);
+        let frac = self.seek_drag.unwrap_or(now.frac());
         let n = bars.len().max(1);
         let step = wave.width() / n as f32;
         for (i, h) in bars.iter().enumerate() {
@@ -421,12 +458,6 @@ impl App {
             let played = (i as f32 + 0.5) / n as f32 <= frac;
             let hh = (h.clamp(0.06, 1.0) * wave.height()).max(2.0);
             ui.painter().line_segment([pos2(x, cy - hh / 2.0), pos2(x, cy + hh / 2.0)], egui::Stroke::new((step * 0.55).max(1.0), if played { WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 90) }));
-        }
-        if (resp.clicked() || resp.dragged()) && now.dur > 0
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            let f = ((p.x - wave.left()) / wave.width()).clamp(0.0, 1.0);
-            self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
         }
         // Kalp, kuyruk, ses, büyüt
         let rx = bar.right() - 240.0;

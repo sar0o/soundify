@@ -5,6 +5,8 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Vec2, pos2, vec2};
 
+use super::PopStyle;
+
 use crate::{
     engine::Cmd,
     fonts::bold,
@@ -21,6 +23,8 @@ use crate::{
 const SIDEBAR_W: f32 = 290.0;
 const PLAYER_H: f32 = 96.0;
 const ACTIVITY_W: f32 = 340.0;
+/// Etkinlik paneli bu genişlikten dar içerik alanında gösterilmez (açılır pencereye düşer).
+const PANEL_MIN_MAIN: f32 = 960.0;
 
 const BG: Color32 = Color32::from_rgb(11, 11, 12);
 const SIDEBAR: Color32 = Color32::from_rgb(18, 18, 18);
@@ -47,7 +51,7 @@ impl App {
 
         self.gece_sidebar(ui, side);
         self.gece_topbar(ui, main);
-        let show_panel = self.show_activity && main.width() > 960.0;
+        let show_panel = self.show_activity && main.width() > PANEL_MIN_MAIN;
         let content = Rect::from_min_max(main.min + vec2(28.0, 92.0), pos2(main.right(), main.bottom()));
         if self.nav.cur == Route::Home {
             self.gece_home(ui, content, show_panel);
@@ -68,10 +72,13 @@ impl App {
         let x = side.left() + 28.0;
         let w = side.width() - 56.0;
         let mut y = side.top() + LIGHTS.y.max(14.0) + 16.0;
+        // 680 px'te sıkı, 900 px ve üstünde spec'teki boşluklar.
+        let k = ((side.height() - 680.0) / 220.0).clamp(0.0, 1.0);
+        let lerp = |a: f32, b: f32| a + (b - a) * k;
 
         let search = Rect::from_min_size(pos2(x, y), vec2(w, 44.0));
         self.search_field(ui, search, "Ara", Color32::from_rgb(23, 23, 23), WHITE, GRAY, 12.0, FontId::proportional(15.5));
-        y = search.bottom() + 22.0;
+        y = search.bottom() + lerp(12.0, 22.0);
 
         let cur = self.nav.cur.clone();
         let mut go = None;
@@ -80,16 +87,16 @@ impl App {
             (Route::Library, Icon::Browse, "Göz at"),
             (Route::List(ListId::Radio), Icon::Radio, "Radyo"),
         ] {
-            let row = Rect::from_min_size(pos2(side.left() + 16.0, y), vec2(side.width() - 32.0, 54.0));
+            let row = Rect::from_min_size(pos2(side.left() + 16.0, y), vec2(side.width() - 32.0, lerp(44.0, 54.0)));
             let sel = cur == route;
             if self.gece_nav_row(ui, row, icon, label, sel) {
                 go = Some(route);
             }
-            y += 58.0;
+            y += lerp(46.0, 58.0);
         }
-        y += 18.0;
+        y += lerp(8.0, 18.0);
         text_spaced(ui, pos2(x, y), Align2::LEFT_TOP, "KÜTÜPHANE", FontId::proportional(12.0), LABEL, 2.2);
-        y += 28.0;
+        y += lerp(22.0, 28.0);
         for (route, icon, label) in [
             (Route::MadeForYou, Icon::Waveform, "Senin için"),
             (Route::List(ListId::Recent), Icon::Clock, "Son çalınanlar"),
@@ -97,15 +104,15 @@ impl App {
             (Route::List(ListId::Liked(Source::SoundCloud)), Icon::HeartFill, "SoundCloud beğenileri"),
             (Route::Albums, Icon::Disc, "Albümler"),
         ] {
-            let row = Rect::from_min_size(pos2(side.left() + 16.0, y), vec2(side.width() - 32.0, 52.0));
+            let row = Rect::from_min_size(pos2(side.left() + 16.0, y), vec2(side.width() - 32.0, lerp(42.0, 52.0)));
             if self.gece_nav_row(ui, row, icon, label, cur == route) {
                 go = Some(route);
             }
-            y += 56.0;
+            y += lerp(44.0, 56.0);
         }
-        y += 16.0;
+        y += lerp(8.0, 16.0);
         text_spaced(ui, pos2(x, y), Align2::LEFT_TOP, "PLAYLISTS", FontId::proportional(12.0), LABEL, 2.2);
-        y += 24.0;
+        y += lerp(20.0, 24.0);
 
         // Playlist'ler: nota ikonlu satırlar, kendi içinde kayar.
         let list_rect = Rect::from_min_max(pos2(side.left() + 16.0, y), pos2(side.right() - 8.0, side.bottom() - 12.0));
@@ -172,7 +179,12 @@ impl App {
         }
         let right = main.right() - (if cfg!(target_os = "macos") { 28.0 } else { 150.0 });
         let avatar = Rect::from_min_size(pos2(right - 48.0, y), Vec2::splat(48.0));
-        let friends = Rect::from_min_size(pos2(avatar.left() - 62.0, y), Vec2::splat(48.0));
+        let gear = Rect::from_min_size(pos2(avatar.left() - 62.0, y), Vec2::splat(48.0));
+        let on_settings = self.nav.cur == Route::Settings;
+        if circle_button(ui, gear, "gece-ayar", Icon::Settings, CIRCLE, if on_settings { WHITE } else { Color32::from_rgb(220, 220, 220) }).on_hover_text("Ayarlar").clicked() {
+            self.go(Route::Settings);
+        }
+        let friends = Rect::from_min_size(pos2(gear.left() - 62.0, y), Vec2::splat(48.0));
         let lock = Rect::from_min_size(pos2(friends.left() - 62.0, y), Vec2::splat(48.0));
         let private = self.engine.state.lock().unwrap().private_session;
         let l = circle_button(ui, lock, "gece-kilit", if private { Icon::Lock } else { Icon::Unlock }, CIRCLE, if private { self.accent() } else { Color32::from_rgb(220, 220, 220) })
@@ -180,10 +192,19 @@ impl App {
         if l.clicked() {
             self.engine.send(Cmd::SetPrivate(!private));
         }
-        let f = circle_button(ui, friends, "gece-arkadas", Icon::Friends, CIRCLE, if self.show_activity { WHITE } else { GRAY })
-            .on_hover_text("Arkadaş etkinliği");
+        // Panel yalnız geniş pencerede sığıyor; darken düğme açılır pencereyi açar.
+        let wide = main.width() > PANEL_MIN_MAIN;
+        let on = if wide { self.show_activity } else { self.friends_pop };
+        let f = circle_button(ui, friends, "gece-arkadas", Icon::Friends, CIRCLE, if on { WHITE } else { GRAY }).on_hover_text("Arkadaş etkinliği");
         if f.clicked() {
-            self.show_activity = !self.show_activity;
+            if wide {
+                self.show_activity = !self.show_activity;
+            } else {
+                self.friends_pop = !self.friends_pop;
+            }
+        }
+        if !wide {
+            self.friends_popover(ui, friends, PopStyle { bg: Color32::from_rgb(24, 24, 24), fg: WHITE, sub: GRAY, accent: self.accent(), hover: ITEM });
         }
         let (_, img) = self.profile();
         ui.painter().circle_filled(avatar.center(), 24.0, CIRCLE);
@@ -191,8 +212,8 @@ impl App {
         if img.is_none() {
             icons::paint(ui.painter(), Rect::from_center_size(avatar.center(), Vec2::splat(22.0)), Icon::User, GRAY);
         }
-        if click(ui, avatar, "gece-profil").on_hover_text("Ayarlar").clicked() {
-            self.go(Route::Settings);
+        if click(ui, avatar, "gece-profil").on_hover_text("Profil ve istatistikler").clicked() {
+            self.go(Route::Stats);
         }
     }
 
@@ -279,11 +300,14 @@ impl App {
     }
 
     fn gece_activity(&mut self, ui: &mut egui::Ui, panel: Rect, green: Color32) {
+        // Panel içeriğin üstünde yüzüyor: zemini tıklamayı yutsun ki alttaki kart açılmasın.
+        ui.interact(panel, ui.scope_id().with("gece-etkinlik-zemin"), egui::Sense::click());
         widgets::shadow(ui, panel, 24.0, 36, [0, 12], Color32::from_black_alpha(160));
         ui.painter().rect_filled(panel, 24.0, Color32::from_rgb(20, 20, 20));
         text(ui, panel.min + vec2(26.0, 36.0), Align2::LEFT_CENTER, "Etkinlik", bold(25.0), WHITE, panel.width());
         let friends = self.friends();
         let (recent, _, _) = self.tracks_of(&ListId::Recent);
+        self.want_meta(recent.iter().take(20));
         let now_ms = chrono::Utc::now().timestamp_millis();
         let inner = Rect::from_min_max(panel.min + vec2(16.0, 76.0), panel.max - vec2(16.0, 16.0));
         let mut play_friend = None;
@@ -304,7 +328,7 @@ impl App {
                 widgets::ring(ui, c, 35.0, if live { 0.72 } else { 0.25 }, green, 2.5);
                 self.avatar(ui, f.image.as_deref().or(f.cover.as_deref()), c, 30.0, BOX);
                 let tx = r.left() + 100.0;
-                let tw = r.width() - 140.0;
+                let tw = r.width() - 100.0 - if live { 52.0 } else { 86.0 };
                 text(ui, pos2(tx, r.top() + 22.0), Align2::LEFT_TOP, &f.track, bold(16.5), WHITE, tw);
                 text(ui, pos2(tx, r.top() + 44.0), Align2::LEFT_TOP, &f.artist, FontId::proportional(15.5), GRAY, tw);
                 icons::paint(ui.painter(), Rect::from_center_size(pos2(tx + 8.0, r.top() + 77.0), Vec2::splat(14.0)), Icon::Disc, GRAY);
@@ -347,14 +371,7 @@ impl App {
             }
         });
         if let Some(i) = play_friend {
-            let f = &friends[i];
-            let t = crate::model::Track {
-                title: f.track.clone(),
-                artist: f.artist.clone(),
-                artwork: f.cover.clone(),
-                ..crate::model::Track::stub(Source::Spotify, f.track_id.clone())
-            };
-            self.play_tracks(vec![t], 0);
+            self.play_friend(&friends[i]);
         }
         if let Some(i) = play_hist {
             self.play_tracks(recent.clone(), i);
@@ -366,11 +383,11 @@ impl App {
         let now = self.now();
         // Üst kenar: ilerleme çizgisi (tıkla/sürükle = atla).
         let line = Rect::from_min_size(bar.min, vec2(bar.width(), 4.0));
-        let frac = self.seek_drag.unwrap_or(now.frac());
-        if let Some(f) = widgets::slider(ui, line, "gece-ilerleme", frac, Color32::from_rgb(48, 48, 48), green, None, 4.0) {
-            self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
-        }
+        self.seek_bar(ui, line, "gece-ilerleme", &now, Color32::from_rgb(48, 48, 48), green, None, 4.0);
         let cy = bar.center().y + 2.0;
+        let c = bar.center().x;
+        let gap = (bar.width() * 0.1).clamp(62.0, 78.0);
+        let rew = Rect::from_center_size(pos2(c - gap, cy), Vec2::splat(34.0));
         if let Some(t) = &now.track {
             let cover = Rect::from_center_size(pos2(bar.left() + 24.0 + 34.0, cy), Vec2::splat(64.0));
             self.image(ui, now.art.as_deref(), cover, 8.0, BOX);
@@ -378,19 +395,26 @@ impl App {
                 self.go(Route::NowPlaying);
             }
             let tx = cover.right() + 14.0;
-            let tw = 200.0;
+            // Kalp için 60 px bırak; dar pencerede başlık kısalır.
+            let tw = (rew.left() - tx - 72.0).clamp(60.0, 200.0);
             let tw1 = text(ui, pos2(tx, cy - 2.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, FontId::proportional(17.0), WHITE, tw);
             let tw2 = text(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, &t.artist, FontId::proportional(16.0), Color32::from_rgb(200, 200, 200), tw);
+            let ar = Rect::from_min_size(pos2(tx, cy + 2.0), vec2(tw2, 20.0));
+            let a = click(ui, ar, "gece-sanatci").on_hover_text("Sanatçı sayfası");
+            if a.hovered() {
+                ui.painter().line_segment([ar.left_bottom(), ar.right_bottom()], egui::Stroke::new(1.0, Color32::from_rgb(200, 200, 200)));
+            }
+            if a.clicked() {
+                self.go(Route::Artist(t.artist_key()));
+            }
             let heart = Rect::from_center_size(pos2(tx + tw1.max(tw2) + 30.0, cy), Vec2::splat(26.0));
             let h = icons::button_at(ui, heart, "gece-kalp", if now.liked { Icon::HeartFill } else { Icon::Heart }, if now.liked { green } else { Color32::from_rgb(110, 110, 110) }, None);
             if h.clicked() {
                 self.engine.send(Cmd::ToggleLike(t.clone()));
             }
         }
-        let c = bar.center().x;
-        let rew = Rect::from_center_size(pos2(c - 78.0, cy), Vec2::splat(34.0));
         let play = Rect::from_center_size(pos2(c, cy), Vec2::splat(42.0));
-        let ff = Rect::from_center_size(pos2(c + 78.0, cy), Vec2::splat(34.0));
+        let ff = Rect::from_center_size(pos2(c + gap, cy), Vec2::splat(34.0));
         if icons::button_at(ui, rew, "gece-onceki", Icon::Rewind, Color32::from_rgb(220, 220, 220), None).clicked() {
             self.engine.send(Cmd::Prev);
         }

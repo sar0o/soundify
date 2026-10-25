@@ -14,7 +14,7 @@ use crate::{
     fonts::bold,
     icons::{self, Icon},
     model::{ListId, Source, Track, fmt_duration},
-    theme::{LayoutKind, hex},
+    theme::hex,
 };
 
 const ROW_H: f32 = 56.0;
@@ -50,11 +50,11 @@ impl App {
         }
     }
 
-    fn card_bg(&self) -> Color32 {
+    pub(crate) fn card_bg(&self) -> Color32 {
         hex(&self.t().surface)
     }
 
-    fn accent_now(&self) -> Color32 {
+    pub(crate) fn accent_now(&self) -> Color32 {
         self.accent()
     }
 
@@ -144,6 +144,7 @@ impl App {
         ui.painter().line_segment([head.left_bottom(), head.right_bottom()], egui::Stroke::new(1.0, widgets::with_alpha(sub, 40)));
 
         let mut missing: Vec<String> = Vec::new();
+        let mut open_artist = None;
         let salt = format!("{id:?}{}", tracks.len());
         egui::ScrollArea::vertical().id_salt(("tablo", salt)).auto_shrink(false).show_rows(ui, ROW_H, rows.len(), |ui, range| {
             for (n, &i) in rows[range.clone()].iter().enumerate() {
@@ -174,7 +175,15 @@ impl App {
                 text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, title, egui::FontId::proportional(15.0), if this { accent } else { fg }, tw);
                 // Kaynak rozeti + sanatçı
                 ui.painter().circle_filled(pos2(tx + 4.0, cy + 10.0), 3.5, self.source_color(t.source));
-                text(ui, pos2(tx + 12.0, cy + 1.0), Align2::LEFT_TOP, &t.artist, egui::FontId::proportional(13.0), sub, tw - 12.0);
+                let aw = text(ui, pos2(tx + 12.0, cy + 1.0), Align2::LEFT_TOP, &t.artist, egui::FontId::proportional(13.0), sub, tw - 12.0);
+                let ar = Rect::from_min_size(pos2(tx + 12.0, cy + 1.0), vec2(aw, 16.0));
+                let a = click(ui, ar, ("tablo-sanatci", i, n));
+                if a.hovered() {
+                    ui.painter().line_segment([ar.left_bottom(), ar.right_bottom()], egui::Stroke::new(1.0, sub));
+                }
+                if a.clicked() {
+                    open_artist = Some(t.artist_key());
+                }
                 if w > 640.0 {
                     text(ui, pos2(rect.left() + col_album, cy), Align2::LEFT_CENTER, &t.album, egui::FontId::proportional(13.5), sub, col_added - col_album - 16.0);
                 }
@@ -223,6 +232,9 @@ impl App {
             }
         });
         self.request_meta(missing);
+        if let Some(k) = open_artist {
+            self.go(Route::Artist(k));
+        }
     }
 
     fn filtered(&self, tracks: &[Track]) -> Vec<usize> {
@@ -389,7 +401,7 @@ impl App {
                 ui.label(RichText::new("Karışık playlist'ler").font(bold(20.0)).color(self.text_color()));
                 ui.label(RichText::new("Spotify + SoundCloud aynı listede").color(self.subtext()));
                 if ui.button("+ Yeni").clicked() {
-                    let name = format!("Karışık playlist {}", locals.len() + 1);
+                    let name = self.new_local_name();
                     self.engine.send(Cmd::CreateLocal { name, add: vec![] });
                 }
             });
@@ -525,22 +537,6 @@ impl App {
         });
     }
 
-    pub(crate) fn album_page(&mut self, ui: &mut egui::Ui, key: &str) {
-        let albums = self.albums();
-        let Some(a) = albums.iter().find(|a| a.key == key).cloned() else {
-            ui.label("Albüm bulunamadı.");
-            return;
-        };
-        let total: u64 = a.tracks.iter().map(|t| t.duration_ms).sum();
-        let meta = format!("{} · {} parça · {}", a.artist, a.tracks.len(), fmt_long(total));
-        let (play, _) = self.hero(ui, "ALBÜM", &a.name, &meta, a.cover.as_deref(), self.card_bg(), None, false);
-        if play {
-            self.play_tracks(a.tracks.clone(), 0);
-        }
-        let rows: Vec<usize> = (0..a.tracks.len()).collect();
-        self.track_table(ui, None, &a.tracks, &rows, true);
-    }
-
     pub(crate) fn artists_page(&mut self, ui: &mut egui::Ui) {
         let artists = self.top_artists();
         egui::ScrollArea::vertical().id_salt("sanatcilar").auto_shrink(false).show(ui, |ui| {
@@ -560,21 +556,6 @@ impl App {
                 self.go(Route::Artist(artists[i].key.clone()));
             }
         });
-    }
-
-    pub(crate) fn artist_page(&mut self, ui: &mut egui::Ui, key: &str) {
-        let info = self.top_artists().into_iter().find(|a| a.key == key);
-        let tracks = self.artist_tracks(key);
-        let name = info.as_ref().map(|a| a.name.clone()).or_else(|| tracks.first().map(|t| t.artist.clone())).unwrap_or_default();
-        let meta = format!("Kütüphanende {} parça", tracks.len());
-        let tint = info.as_ref().map_or(self.card_bg(), |a| self.source_color(a.source));
-        let image = info.and_then(|a| a.image);
-        let (play, _) = self.hero(ui, "SANATÇI", &name, &meta, image.as_deref(), tint, None, true);
-        if play {
-            self.play_tracks(tracks.clone(), 0);
-        }
-        let rows: Vec<usize> = (0..tracks.len()).collect();
-        self.track_table(ui, None, &tracks, &rows, true);
     }
 
     pub(crate) fn stats_page(&mut self, ui: &mut egui::Ui) {
@@ -644,9 +625,8 @@ impl App {
         text(ui, pos2(area.center().x, y), Align2::CENTER_TOP, if t.is_loaded() { &t.title } else { "…" }, bold(28.0), self.text_color(), area.width() - 80.0);
         text(ui, pos2(area.center().x, y + 40.0), Align2::CENTER_TOP, &format!("{} · {}", t.artist, t.source.label()), egui::FontId::proportional(16.0), self.subtext(), area.width() - 80.0);
         let bar = Rect::from_center_size(pos2(area.center().x, y + 92.0), vec2(area.width().min(560.0), 8.0));
-        if let Some(f) = widgets::slider(ui, bar, "simdi-ilerleme", now.frac(), widgets::with_alpha(self.text_color(), 40), self.text_color(), Some((self.text_color(), 0.0)), 4.0) {
-            self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
-        }
+        let (fg, track) = (self.text_color(), widgets::with_alpha(self.text_color(), 40));
+        self.seek_bar(ui, bar, "simdi-ilerleme", &now, track, fg, Some((fg, 0.0)), 4.0);
         text(ui, bar.left_bottom() + vec2(0.0, 8.0), Align2::LEFT_TOP, &fmt_duration(now.pos), egui::FontId::proportional(12.0), self.subtext(), 60.0);
         text(ui, bar.right_bottom() + vec2(0.0, 8.0), Align2::RIGHT_TOP, &fmt_duration(now.dur), egui::FontId::proportional(12.0), self.subtext(), 60.0);
         let cy = y + 148.0;
@@ -671,71 +651,6 @@ impl App {
         }
     }
 
-    pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
-        let (crossfade, volume, private) = {
-            let st = self.engine.state.lock().unwrap();
-            (st.crossfade_secs, st.volume, st.private_session)
-        };
-        egui::ScrollArea::vertical().id_salt("ayarlar").auto_shrink(false).show(ui, |ui| {
-            self.page_title(ui, "Ayarlar");
-            ui.label(RichText::new("Tema").font(bold(18.0)).color(self.text_color()));
-            ui.add_space(8.0);
-            // Temalar önizleme kartları olarak: zemin, panel ve vurgu renkleri.
-            let names: Vec<(String, Color32, Color32, Color32, LayoutKind)> = self
-                .themes
-                .iter()
-                .map(|t| (t.name.clone(), hex(&t.bg), hex(&t.panel), hex(&t.accent), t.layout))
-                .collect();
-            ui.horizontal_wrapped(|ui| {
-                for (i, (name, bg, panel, accent, _)) in names.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(168.0, 118.0), Sense::click());
-                    let sel = i == self.theme;
-                    ui.painter().rect_filled(r, 12.0, *bg);
-                    ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(40.0, 72.0)), 6.0, *panel);
-                    ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(58.0, 10.0), vec2(100.0, 34.0)), 6.0, widgets::with_alpha(*accent, 200));
-                    ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(58.0, 50.0), vec2(100.0, 32.0)), 6.0, *panel);
-                    text(ui, pos2(r.left() + 12.0, r.bottom() - 12.0), Align2::LEFT_BOTTOM, name, bold(14.0), if widgets::is_dark(*bg) { Color32::WHITE } else { Color32::BLACK }, 150.0);
-                    let stroke = if sel { egui::Stroke::new(2.5, self.accent_now()) } else { egui::Stroke::new(1.0, widgets::with_alpha(self.text_color(), 40)) };
-                    ui.painter().rect_stroke(r, 12.0, stroke, egui::StrokeKind::Outside);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.set_theme(i);
-                    }
-                }
-            });
-            ui.add_space(18.0);
-            ui.label(RichText::new("Çalma").font(bold(18.0)).color(self.text_color()));
-            let mut xf = crossfade;
-            ui.horizontal(|ui| {
-                ui.label("Crossfade");
-                if ui.add(egui::Slider::new(&mut xf, 0..=12).suffix(" sn")).changed() {
-                    self.engine.send(Cmd::SetCrossfade(xf));
-                }
-            });
-            ui.label(RichText::new("Parça biterken sıradaki üstüne açılır; Spotify ve SoundCloud arasında da. 0 = kapalı.").small().color(self.subtext()));
-            let mut v = volume;
-            ui.horizontal(|ui| {
-                ui.label("Ses");
-                if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).changed() {
-                    self.engine.send(Cmd::SetVolume(v));
-                }
-            });
-            let mut p = private;
-            if ui.checkbox(&mut p, "Gizli oturum (dinleme geçmişine yazılmaz)").changed() {
-                self.engine.send(Cmd::SetPrivate(p));
-            }
-            ui.add_space(18.0);
-            ui.label(RichText::new("Hakkında").font(bold(18.0)).color(self.text_color()));
-            ui.label(format!("Soundify {}", env!("CARGO_PKG_VERSION")));
-            let dir = crate::config_dir();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Ayarlar ve veritabanı: {}", dir.display())).small().color(self.subtext()));
-                if ui.small_button("Klasörü aç").clicked() {
-                    open_folder(&dir);
-                }
-            });
-        });
-    }
-
     pub(crate) fn set_theme(&mut self, i: usize) {
         if i < self.themes.len() && i != self.theme {
             self.theme = i;
@@ -745,7 +660,7 @@ impl App {
     }
 }
 
-fn open_folder(dir: &std::path::Path) {
+pub(crate) fn open_folder(dir: &std::path::Path) {
     let cmd = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {

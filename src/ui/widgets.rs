@@ -24,14 +24,20 @@ impl App {
             ui.painter().rect_filled(rect, radius, fallback);
             return;
         };
+        // Ekran dışındaki görseli isteme: uzun sayfalar yüzlerce kapağı birden indirmesin.
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
         let url = data::art(url, rect.width().max(rect.height()) * ui.ctx().pixels_per_point());
-        if !self.images.iter().any(|u| *u == url) {
-            self.images.push_back(url.clone());
-            if self.images.len() > MAX_IMAGES
-                && let Some(old) = self.images.pop_front()
-            {
-                ui.ctx().forget_image(&old);
-            }
+        let frame = ui.ctx().cumulative_frame_nr();
+        self.images.insert(url.clone(), frame);
+        // Sınır aşılınca en uzun süredir çizilmeyeni at; bu karede görüneni asla atma.
+        while self.images.len() > MAX_IMAGES {
+            let Some((old, _)) = self.images.iter().filter(|(_, f)| **f < frame).min_by_key(|(_, f)| **f).map(|(u, f)| (u.clone(), *f)) else {
+                break;
+            };
+            self.images.remove(&old);
+            ui.ctx().forget_image(&old);
         }
         let aspect = rect.width() / rect.height().max(1.0);
         let uv = if aspect >= 1.0 {
@@ -88,7 +94,7 @@ impl App {
                 ui.separator();
             }
             if ui.button("+ Yeni karışık playlist").clicked() {
-                let name = format!("Karışık playlist {}", locals.len() + 1);
+                let name = self.new_local_name();
                 self.engine.send(Cmd::CreateLocal { name, add: vec![track.clone()] });
                 ui.close();
             }
@@ -239,6 +245,30 @@ pub(crate) fn vgradient(ui: &egui::Ui, rect: Rect, top: Color32, bottom: Color32
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
+/// Köşeleri yuvarlak gradyan. `vgradient`/`hgradient` köşesiz olduğundan kart köşelerinden
+/// taşıyordu; burada yuvarlak dikdörtgenin kenar noktalarından bir yelpaze ağı kuruluyor.
+/// Renk konuma göre doğrusal olduğundan üçgen içi enterpolasyon birebir doğru.
+pub(crate) fn round_gradient(ui: &egui::Ui, rect: Rect, radius: impl Into<egui::epaint::CornerRadiusF32>, from: Color32, to: Color32, vertical: bool) {
+    let mut path = Vec::new();
+    egui::epaint::tessellator::path::rounded_rectangle(&mut path, egui::epaint::RoundedRect::new(rect, radius));
+    let col = |p: Pos2| {
+        let t = if vertical { (p.y - rect.top()) / rect.height().max(1.0) } else { (p.x - rect.left()) / rect.width().max(1.0) };
+        let t = t.clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        Color32::from_rgba_premultiplied(m(from.r(), to.r()), m(from.g(), to.g()), m(from.b(), to.b()), m(from.a(), to.a()))
+    };
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.center(), col(rect.center()));
+    for p in &path {
+        mesh.colored_vertex(*p, col(*p));
+    }
+    let n = path.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 pub(crate) fn hgradient(ui: &egui::Ui, rect: Rect, left: Color32, right: Color32) {
     let mut mesh = Mesh::default();
     mesh.colored_vertex(rect.left_top(), left);
@@ -304,10 +334,6 @@ pub(crate) fn vscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash
 /// serbest çizim için).
 pub(crate) fn alloc(ui: &mut egui::Ui, size: Vec2) -> (Rect, Response) {
     ui.allocate_exact_size(size, Sense::click())
-}
-
-pub(crate) fn is_dark(c: Color32) -> bool {
-    (c.r() as u32 + c.g() as u32 + c.b() as u32) < 3 * 128
 }
 
 /// Harf aralıklı küçük başlık ("LIBRARY", "PLAYLISTS").

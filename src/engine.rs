@@ -19,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::{
     backdrop::{self, Backdrop},
     db::{Db, LocalPlaylist},
-    model::{ArtistInfo, Friend, ListId, PlaylistInfo, Source, Track},
+    model::{AlbumPage, ArtistInfo, ArtistPage, Friend, ListId, PlaylistInfo, Source, Track},
     queue::{Queue, Repeat},
     soundcloud::SoundCloud,
     spotify::Spotify,
@@ -55,6 +55,8 @@ pub struct State {
     pub friends: Vec<Friend>,
     /// (görünen ad, profil fotoğrafı)
     pub profile: Option<(String, Option<String>)>,
+    /// SoundCloud hesabı (kullanıcı adı, avatar).
+    pub sc_user: Option<(String, Option<String>)>,
     /// Gizli oturum: dinleme geçmişine yazılmaz.
     pub private_session: bool,
     /// Beğenilen parçaların anahtarları (`Track::like_key`); kalp düğmelerinin durumu.
@@ -78,6 +80,12 @@ pub struct State {
     /// Crossfade sırasında kısılmakta olan eski parçanın kaynağı.
     pub fading_out: Option<Source>,
     pub toast: Option<(String, Instant)>,
+    /// Servisten çekilen sanatçı/albüm sayfaları (oturum boyunca önbellek).
+    pub artist_pages: HashMap<String, ArtistPage>,
+    pub album_pages: HashMap<String, AlbumPage>,
+    /// Yüklenen ya da başarısız olan sayfa anahtarları (hata metniyle).
+    pub pages_loading: HashSet<String>,
+    pub pages_failed: HashMap<String, String>,
 }
 
 impl State {
@@ -129,6 +137,11 @@ pub enum Cmd {
     ToggleLike(Track),
     StartRadio(Track),
     SetPrivate(bool),
+    /// Sanatçı sayfasını servisten çek (anahtar: "spotify:artist:…" ya da "sc-user:…").
+    LoadArtist(String),
+    /// Albüm sayfası. `key` "spotify:album:…" ya da kütüphane anahtarı; ikincisinde albüm
+    /// `track` (albümdeki bir Spotify parçası) üzerinden bulunur.
+    LoadAlbum { key: String, track: Option<String> },
 }
 
 enum Ev {
@@ -152,6 +165,8 @@ enum Ev {
     ArtistImage(String, String),
     Radio(anyhow::Result<Vec<Track>>),
     LikeFailed(Track, bool, String),
+    ArtistPage(String, std::result::Result<ArtistPage, String>),
+    AlbumPage(String, std::result::Result<AlbumPage, String>),
     Tick,
 }
 
@@ -261,6 +276,8 @@ struct Engine {
     warm: Vec<String>,
     last_friends: Instant,
     volume: f32,
+    /// Ses sürüklenirken ayarlar her karede diske yazılmasın: son değişiklikten kısa süre sonra yazılır.
+    volume_dirty: Option<Instant>,
 }
 
 /// Motoru tokio çalışma zamanında başlatır. `mixer` ana thread'de açılan ses akışından gelir.
@@ -286,7 +303,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
     let state = Arc::new(Mutex::new(st));
     let (tx, rx) = unbounded_channel();
 
-    let engine = Engine {
+    let mut engine = Engine {
         state: state.clone(),
         tx: tx.clone(),
         repaint,
@@ -300,6 +317,7 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
         play_seq: 0,
         prefetch: None,
         prefetching: None,
+        volume_dirty: None,
         meta,
         meta_inflight: HashSet::new(),
         db: db.clone(),
@@ -351,6 +369,11 @@ pub fn start(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn Fn() +
             }
         });
     }
+    // Son oturumun kütüphanesi: ağ gelene dek beğeniler ve playlist'ler hemen görünsün.
+    if engine.restore_snapshot() {
+        engine.rebuild_liked();
+        engine.compute_top_artists();
+    }
     rt.spawn(engine.run(rx));
     Handle { state, db, tx }
 }
@@ -388,6 +411,7 @@ impl Engine {
                     if st.profile.is_none() && !sc.username.is_empty() {
                         st.profile = Some((sc.username.clone(), sc.avatar.clone()));
                     }
+                    st.sc_user = Some((sc.username.clone(), sc.avatar.clone()));
                 }
                 self.soundcloud = Some(Arc::new(sc));
                 self.st().soundcloud = Conn::Ready;
@@ -409,10 +433,19 @@ impl Engine {
                 for p in pls.iter_mut().filter(|p| p.image.is_none()) {
                     p.image = self.db.get(&format!("kapak:{}", p.id)).ok().flatten();
                 }
+                // Aynı kaynaktan gelen liste grubunu bütün olarak değiştir (silinen playlist'ler
+                // açılış önbelleğinde kalmasın). Spotify tek olayda gelir; SoundCloud'un kendi
+                // listeleri ve "senin için" listeleri ayrı olaylarla.
+                let group = |p: &PlaylistInfo| (p.source, p.source == Source::SoundCloud && p.made_for_you);
+                let groups: HashSet<(Source, bool)> = pls.iter().map(group).collect();
                 let mut st = self.st();
-                st.playlists.retain(|old| !pls.iter().any(|n| n.id == old.id));
+                st.playlists.retain(|old| !groups.contains(&group(old)) && !pls.iter().any(|n| n.id == old.id));
                 st.playlists.append(&mut pls);
                 st.playlists.sort_by_key(|p| p.source == Source::SoundCloud);
+                if let Ok(json) = serde_json::to_string(&st.playlists) {
+                    drop(st);
+                    let _ = self.db.set("liste:playlistler", &json);
+                }
             }
             Ev::Friends(f) => self.st().friends = f,
             Ev::Waveform(id, w) => {
@@ -460,6 +493,7 @@ impl Engine {
                     if let Err(e) = self.db.upsert_tracks(&sc) {
                         log::warn!("önbellek yazılamadı: {e:#}");
                     }
+                    self.save_snapshot_list(&id, tracks);
                 }
                 {
                     let mut st = self.st();
@@ -495,8 +529,10 @@ impl Engine {
                 let current = self.st().queue.current().is_some_and(|t| t.id == id);
                 if current {
                     self.st().now_art = art.clone();
-                    if let Some(url) = art {
-                        self.fetch_backdrop(id, url);
+                    match art {
+                        Some(url) => self.fetch_backdrop(id, url),
+                        // Kapaksız parça: önceki parçanın bulanık kapağı cam panellerde kalmasın.
+                        None => self.st().backdrop = None,
                     }
                 }
             }
@@ -504,6 +540,36 @@ impl Engine {
                 let mut st = self.st();
                 if st.queue.current().is_some_and(|t| t.id == id) {
                     st.backdrop = Some(b);
+                }
+            }
+            Ev::ArtistPage(key, r) => {
+                let mut st = self.st();
+                st.pages_loading.remove(&key);
+                match r {
+                    Ok(p) => {
+                        st.artist_pages.insert(key, p);
+                    }
+                    Err(e) => {
+                        log::warn!("sanatçı sayfası {key}: {e}");
+                        st.pages_failed.insert(key, e);
+                    }
+                }
+            }
+            Ev::AlbumPage(key, r) => {
+                let mut st = self.st();
+                st.pages_loading.remove(&key);
+                match r {
+                    Ok(p) => {
+                        // Kütüphane anahtarıyla açıldıysa servis adresiyle de bulunsun.
+                        if p.id != key {
+                            st.album_pages.insert(p.id.clone(), p.clone());
+                        }
+                        st.album_pages.insert(key, p);
+                    }
+                    Err(e) => {
+                        log::warn!("albüm sayfası {key}: {e}");
+                        st.pages_failed.insert(key, e);
+                    }
                 }
             }
             Ev::Prefetched(id, data) => {
@@ -543,7 +609,7 @@ impl Engine {
                 for i in 0..DECKS {
                     self.apply_gain(i);
                 }
-                self.save_settings();
+                self.volume_dirty = Some(Instant::now());
             }
             Cmd::SetCrossfade(secs) => {
                 self.crossfade_ms = secs as u64 * 1000;
@@ -680,6 +746,51 @@ impl Engine {
                 }
             }
             Cmd::SetPrivate(on) => self.st().private_session = on,
+            Cmd::LoadArtist(key) => {
+                {
+                    let mut st = self.st();
+                    if st.artist_pages.contains_key(&key) || !st.pages_loading.insert(key.clone()) {
+                        return;
+                    }
+                    st.pages_failed.remove(&key);
+                }
+                let tx = self.tx.clone();
+                let (sp, sc) = (self.spotify.clone(), self.soundcloud.clone());
+                tokio::spawn(async move {
+                    let r = match (key.strip_prefix("sc-user:"), sp, sc) {
+                        (Some(id), _, Some(sc)) => sc.artist_page(id).await,
+                        (None, Some(sp), _) if key.starts_with("spotify:artist:") => sp.artist_page(&key).await,
+                        _ => Err(anyhow::anyhow!("bu sanatçının servis sayfası yok")),
+                    };
+                    let _ = tx.send(Ev::ArtistPage(key, r.map_err(|e| format!("{e:#}"))));
+                });
+            }
+            Cmd::LoadAlbum { key, track } => {
+                {
+                    let mut st = self.st();
+                    if st.album_pages.contains_key(&key) || !st.pages_loading.insert(key.clone()) {
+                        return;
+                    }
+                    st.pages_failed.remove(&key);
+                }
+                let tx = self.tx.clone();
+                let Some(sp) = self.spotify.clone() else {
+                    let _ = tx.send(Ev::AlbumPage(key, Err("Spotify bağlı değil".into())));
+                    return;
+                };
+                tokio::spawn(async move {
+                    let r = async {
+                        let uri = match (&track, key.starts_with("spotify:album:")) {
+                            (_, true) => key.clone(),
+                            (Some(t), false) => sp.album_of_track(t).await?,
+                            (None, false) => anyhow::bail!("albüm Spotify'da bulunamadı"),
+                        };
+                        sp.album_page(&uri).await
+                    }
+                    .await;
+                    let _ = tx.send(Ev::AlbumPage(key, r.map_err(|e| format!("{e:#}"))));
+                });
+            }
         }
     }
 
@@ -707,6 +818,46 @@ impl Engine {
             let mut t = t.clone();
             t.added_at = Some(chrono::Utc::now().timestamp_millis());
             list.tracks.insert(0, t);
+        }
+    }
+
+    /// Beğeni listelerini ve playlist'leri son oturumdaki haliyle yükler (`loading` açık kalır;
+    /// servisten taze liste gelince yerine geçer). Bir şey yüklendiyse true.
+    fn restore_snapshot(&mut self) -> bool {
+        let mut any = false;
+        let sc_meta = self.db.tracks_of(Source::SoundCloud).unwrap_or_default();
+        for (source, key) in [(Source::Spotify, "liste:begeni:sp"), (Source::SoundCloud, "liste:begeni:sc")] {
+            let Some(json) = self.db.get(key).ok().flatten() else { continue };
+            let Ok(ids) = serde_json::from_str::<Vec<(String, Option<i64>)>>(&json) else { continue };
+            let meta = if source == Source::Spotify { &self.meta } else { &sc_meta };
+            let tracks: Vec<Track> = ids
+                .into_iter()
+                .map(|(id, added_at)| {
+                    let mut t = meta.get(&id).cloned().unwrap_or_else(|| Track::stub(source, id));
+                    t.added_at = added_at;
+                    t
+                })
+                .collect();
+            let mut st = self.st();
+            st.lists.insert(ListId::Liked(source), ListState { tracks, loading: true, error: None });
+            any = true;
+        }
+        if let Some(pls) = self.db.get("liste:playlistler").ok().flatten().and_then(|j| serde_json::from_str::<Vec<PlaylistInfo>>(&j).ok()) {
+            self.st().playlists = pls;
+            any = true;
+        }
+        any
+    }
+
+    fn save_snapshot_list(&self, id: &ListId, tracks: &[Track]) {
+        let key = match id {
+            ListId::Liked(Source::Spotify) => "liste:begeni:sp",
+            ListId::Liked(Source::SoundCloud) => "liste:begeni:sc",
+            _ => return,
+        };
+        let ids: Vec<(&str, Option<i64>)> = tracks.iter().map(|t| (t.id.as_str(), t.added_at)).collect();
+        if let Ok(json) = serde_json::to_string(&ids) {
+            let _ = self.db.set(key, &json);
         }
     }
 
@@ -1370,6 +1521,10 @@ impl Engine {
     fn tick(&mut self) {
         let dt = self.last_tick.elapsed().as_secs_f32();
         self.last_tick = Instant::now();
+        if self.volume_dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) {
+            self.volume_dirty = None;
+            self.save_settings();
+        }
 
         // Geçiş çarpanlarını ilerlet; sıfıra inen eski desteyi durdur.
         for i in 0..DECKS {
