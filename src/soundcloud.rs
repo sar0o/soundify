@@ -10,9 +10,34 @@ use anyhow::{Result, anyhow, bail};
 use futures::{StreamExt, stream};
 use serde_json::Value;
 
-use crate::model::{AlbumCard, ArtistPage, ArtistRef, PlaylistInfo, Source, Track};
+use crate::model::{AlbumCard, ArtistPage, ArtistRef, PlaylistInfo, Shelf, Source, Track};
 
 const API: &str = "https://api-v2.soundcloud.com";
+
+/// SoundCloud listelerinin (charts) türleri: (tür kimliği, görünen ad).
+pub const GENRES: &[(&str, &str)] = &[
+    ("soundcloud:genres:all-music", "Tüm müzik"),
+    ("soundcloud:genres:hiphoprap", "Hip-hop & Rap"),
+    ("soundcloud:genres:electronic", "Elektronik"),
+    ("soundcloud:genres:pop", "Pop"),
+    ("soundcloud:genres:rbsoul", "R&B & Soul"),
+    ("soundcloud:genres:house", "House"),
+    ("soundcloud:genres:techno", "Techno"),
+    ("soundcloud:genres:drumbass", "Drum & Bass"),
+    ("soundcloud:genres:dubstep", "Dubstep"),
+    ("soundcloud:genres:alternativerock", "Alternatif rock"),
+    ("soundcloud:genres:indie", "Indie"),
+    ("soundcloud:genres:latin", "Latin"),
+    ("soundcloud:genres:reggaeton", "Reggaeton"),
+    ("soundcloud:genres:dancehall", "Dancehall"),
+    ("soundcloud:genres:ambient", "Ambient"),
+    ("soundcloud:genres:classical", "Klasik"),
+];
+
+/// Sorgu parametrelerini doğru kodlanmış bir adrese çevirir ("&", "#", "?" içeren aramalar).
+fn url(path: &str, params: &[(&str, &str)]) -> String {
+    reqwest::Url::parse_with_params(&format!("{API}{path}"), params).map(|u| u.to_string()).unwrap_or_else(|_| format!("{API}{path}"))
+}
 const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
 pub struct SoundCloud {
@@ -80,6 +105,15 @@ fn to_track(t: &Value) -> Option<Track> {
     })
 }
 
+/// API yanıtındaki bir kullanıcıyı sanatçı bağlantısına çevirir.
+fn to_artist(u: &Value) -> Option<ArtistRef> {
+    Some(ArtistRef {
+        key: format!("sc-user:{}", u["id"].as_u64()?),
+        name: u["username"].as_str()?.to_string(),
+        image: u["avatar_url"].as_str().map(|a| a.replace("-large.", "-t300x300.")),
+    })
+}
+
 /// "2024-06-22T10:00:00Z" → ms.
 fn parse_time(v: &Value) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(v.as_str()?).ok().map(|d| d.timestamp_millis())
@@ -121,19 +155,28 @@ impl SoundCloud {
     }
 
     /// Yazma isteği (PUT/DELETE). Yalnızca beğenme gibi kullanıcının kendi hesabındaki işlemler.
+    /// `get` gibi: 401/403'te önce bayat client_id'yi tazeleyip bir kez daha dener.
     async fn write(&self, method: reqwest::Method, url: &str) -> Result<()> {
-        let cid = self.client_id.read().unwrap().clone();
-        let resp = self
-            .http
-            .request(method, format!("{url}?client_id={cid}"))
-            .header("Authorization", format!("OAuth {}", self.token))
-            .header("Origin", "https://soundcloud.com")
-            .send()
-            .await?;
-        if !resp.status().is_success() {
-            bail!("SoundCloud HTTP {}", resp.status());
+        for attempt in 0..2 {
+            let cid = self.client_id.read().unwrap().clone();
+            let resp = self
+                .http
+                .request(method.clone(), format!("{url}?client_id={cid}"))
+                .header("Authorization", format!("OAuth {}", self.token))
+                .header("Origin", "https://soundcloud.com")
+                .send()
+                .await?;
+            let status = resp.status();
+            if (status == 401 || status == 403) && attempt == 0 {
+                *self.client_id.write().unwrap() = scrape_client_id(&self.http).await?;
+                continue;
+            }
+            if !status.is_success() {
+                bail!("SoundCloud HTTP {status}");
+            }
+            return Ok(());
         }
-        Ok(())
+        bail!("SoundCloud token reddedildi — tarayıcıdan yeni oauth_token al")
     }
 
     pub async fn set_liked(&self, track_id: &str, liked: bool) -> Result<()> {
@@ -192,6 +235,7 @@ impl SoundCloud {
                 year: p["release_date"].as_str().or(p["created_at"].as_str()).and_then(|d| d.get(0..4)?.parse().ok()),
                 kind,
                 image: big(&p["artwork_url"]).or_else(|| big(&p["tracks"][0]["artwork_url"])),
+                artist: String::new(),
             })
         };
         Ok(ArtistPage {
@@ -206,10 +250,9 @@ impl SoundCloud {
             latest: coll(latest).iter().filter_map(to_track).collect(),
             albums: coll(albums).iter().filter_map(|p| card(p, "Albüm")).collect(),
             singles: coll(lists).iter().filter_map(|p| card(p, "Playlist")).collect(),
-            related: coll(related)
-                .iter()
-                .filter_map(|u| Some(ArtistRef { key: format!("sc-user:{}", u["id"].as_u64()?), name: u["username"].as_str()?.to_string(), image: big(&u["avatar_url"]) }))
-                .collect(),
+            related: coll(related).iter().filter_map(to_artist).collect(),
+            url: user["permalink_url"].as_str().map(String::from),
+            ..Default::default()
         })
     }
 
@@ -325,10 +368,63 @@ impl SoundCloud {
             .collect())
     }
 
-    pub async fn search(&self, query: &str) -> Result<Vec<Track>> {
-        let q: String = query.split_whitespace().collect::<Vec<_>>().join("%20");
-        let r = self.get(&format!("{API}/search/tracks?q={q}&limit=50")).await?;
-        Ok(r["collection"].as_array().map(|a| a.iter().filter_map(to_track).collect()).unwrap_or_default())
+    /// Birleşik arama: parçalar, kullanıcılar (sanatçılar), albümler ve playlist'ler paralel.
+    /// Biri başarısız olursa o tür boş kalır.
+    pub async fn search_all(&self, query: &str) -> (Vec<Track>, Vec<ArtistRef>, Vec<AlbumCard>, Vec<PlaylistInfo>) {
+        let urls = [
+            url("/search/tracks", &[("q", query), ("limit", "30")]),
+            url("/search/users", &[("q", query), ("limit", "10")]),
+            url("/search/albums", &[("q", query), ("limit", "10")]),
+            url("/search/playlists_without_albums", &[("q", query), ("limit", "10")]),
+        ];
+        let (t, u, a, p) = futures::join!(self.get(&urls[0]), self.get(&urls[1]), self.get(&urls[2]), self.get(&urls[3]));
+        let coll = |v: Result<Value>| {
+            v.map_err(|e| log::warn!("SoundCloud araması: {e:#}")).ok().and_then(|v| v["collection"].as_array().cloned()).unwrap_or_default()
+        };
+        let albums = coll(a)
+            .iter()
+            .filter_map(|p| {
+                Some(AlbumCard {
+                    source: Source::SoundCloud,
+                    id: p["id"].as_u64()?.to_string(),
+                    name: p["title"].as_str()?.to_string(),
+                    year: p["release_date"].as_str().or(p["created_at"].as_str()).and_then(|d| d.get(0..4)?.parse().ok()),
+                    kind: "Albüm",
+                    image: p["artwork_url"].as_str().map(|a| a.replace("-large.", "-t300x300.")),
+                    artist: p["user"]["username"].as_str().unwrap_or("").to_string(),
+                })
+            })
+            .collect();
+        (
+            coll(t).iter().filter_map(to_track).collect(),
+            coll(u).iter().filter_map(to_artist).collect(),
+            albums,
+            coll(p).iter().filter_map(|p| to_playlist(p, false)).collect(),
+        )
+    }
+
+    /// Bir türün listesi: "trending" (yükselenler) ya da "top" (en çok çalınanlar).
+    pub async fn chart(&self, kind: &str, genre: &str) -> Result<Vec<Track>> {
+        let r = self.get(&url("/charts", &[("kind", kind), ("genre", genre), ("limit", "50")])).await?;
+        Ok(r["collection"].as_array().map(|a| a.iter().filter_map(|i| to_track(&i["track"])).collect()).unwrap_or_default())
+    }
+
+    /// Keşif rafları (ana sayfanın "senin için" dışındaki rafları): başlık + playlist'ler.
+    pub async fn shelves(&self) -> Result<Vec<Shelf>> {
+        let v = self.get(&format!("{API}/mixed-selections?limit=20")).await?;
+        Ok(v["collection"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter(|sh| !matches!(sh["tracking_feature_name"].as_str(), Some("made-for-you" | "your-moods")))
+            .filter_map(|sh| {
+                let playlists: Vec<PlaylistInfo> =
+                    sh["items"]["collection"].as_array().cloned().unwrap_or_default().iter().filter_map(|p| to_playlist(p, false)).collect();
+                let title = sh["title"].as_str().filter(|t| !t.is_empty())?.to_string();
+                (!playlists.is_empty()).then_some(Shelf { title, playlists })
+            })
+            .collect())
     }
 
     /// Parçanın tüm sesini indirir: HLS (fMP4/AAC) init + parçalar, birleşik tek tampon.
@@ -369,5 +465,14 @@ impl SoundCloud {
             data.extend(p?);
         }
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn query_params_are_encoded() {
+        let u = super::url("/search/tracks", &[("q", "drum & bass #1?"), ("limit", "30")]);
+        assert!(u.ends_with("/search/tracks?q=drum+%26+bass+%231%3F&limit=30"), "{u}");
     }
 }

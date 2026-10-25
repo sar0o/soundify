@@ -178,9 +178,130 @@ pub fn lane(mixer: &rodio::mixer::Mixer) -> (Arc<Bus>, impl FnOnce() -> Box<dyn 
     (bus, builder)
 }
 
+// ---------- ana mikser ve çıkış aygıtı ----------
+
+/// Ana mikserin örnek hızı; çıkış aygıtı farklıysa rodio dönüştürür.
+pub const MASTER_RATE: u32 = 44_100;
+/// Musluğun tek kilitte çektiği örnek sayısı (~12 ms): her örnekte kilit almamak için.
+const TAP_CHUNK: usize = 1024;
+
+/// Uygulamanın ana mikseri ile çıkış aygıtı arasındaki "musluk".
+///
+/// Motor (Spotify şeritleri, SoundCloud sesleri) yalnız ana miksere bağlanır. Çıkış aygıtı
+/// değişince sadece musluk yeni aygıtın mikserine taşınır; çalan ses kesilmeden devam eder.
+/// Eski musluk, nesli eskidiği için `None` dönüp eski mikserden kendiliğinden düşer.
+pub struct Output {
+    slot: Arc<std::sync::Mutex<rodio::mixer::MixerSource>>,
+    generation: Arc<AtomicU64>,
+}
+
+/// Ana mikseri kurar: motora `Mixer`, çıkışa bağlamak için `Output`.
+pub fn master() -> (rodio::mixer::Mixer, Output) {
+    let (mixer, source) = rodio::mixer::mixer(2, MASTER_RATE);
+    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)) })
+}
+
+impl Output {
+    /// Ana mikseri bu aygıtın mikserine bağla (öncekinden ayrılır).
+    pub fn attach(&self, device_mixer: &rodio::mixer::Mixer) {
+        let id = self.generation.fetch_add(1, Relaxed) + 1;
+        device_mixer.add(Tap { slot: self.slot.clone(), generation: self.generation.clone(), id, buf: Vec::with_capacity(TAP_CHUNK), pos: 0 });
+    }
+}
+
+struct Tap {
+    slot: Arc<std::sync::Mutex<rodio::mixer::MixerSource>>,
+    generation: Arc<AtomicU64>,
+    id: u64,
+    buf: Vec<f32>,
+    pos: usize,
+}
+
+impl Iterator for Tap {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.pos == self.buf.len() {
+            if self.generation.load(Relaxed) != self.id {
+                return None;
+            }
+            self.buf.clear();
+            self.pos = 0;
+            let mut src = self.slot.lock().unwrap();
+            // Ana mikser hiç bitmez (şeritler sessizlik üretir); yine de bittiyse sessizlik.
+            self.buf.extend((0..TAP_CHUNK).map(|_| src.next().unwrap_or(0.0)));
+        }
+        let s = self.buf[self.pos];
+        self.pos += 1;
+        Some(s)
+    }
+}
+
+impl rodio::Source for Tap {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> rodio::ChannelCount {
+        2
+    }
+    fn sample_rate(&self) -> rodio::SampleRate {
+        MASTER_RATE
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// Çıkış aygıtlarının adları (varsayılan önce).
+pub fn output_devices() -> Vec<String> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let host = rodio::cpal::default_host();
+    let default = host.default_output_device().and_then(|d| d.name().ok());
+    let mut names: Vec<String> = host.output_devices().map(|it| it.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+    names.dedup();
+    if let Some(d) = default
+        && let Some(i) = names.iter().position(|n| *n == d)
+    {
+        let x = names.remove(i);
+        names.insert(0, x);
+    }
+    names
+}
+
+/// Adı verilen aygıtta (yoksa varsayılanda) çıkış akışı aç.
+pub fn open_stream(device: Option<&str>) -> Result<rodio::OutputStream, String> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let host = rodio::cpal::default_host();
+    let dev = device.and_then(|name| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(name)));
+    let mut stream = match dev {
+        Some(d) => rodio::OutputStreamBuilder::from_device(d).and_then(|b| b.open_stream_or_fallback()),
+        None => rodio::OutputStreamBuilder::open_default_stream(),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.log_on_drop(false);
+    Ok(stream)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tap_moves_between_mixers_without_double_pull() {
+        let (master, out) = master();
+        master.add(rodio::source::SineWave::new(440.0));
+        let (a, mut a_src) = rodio::mixer::mixer(2, MASTER_RATE);
+        let (b, mut b_src) = rodio::mixer::mixer(2, MASTER_RATE);
+        out.attach(&a);
+        let first: Vec<f32> = (0..64).map(|_| a_src.next().unwrap()).collect();
+        assert!(first.iter().any(|s| s.abs() > 0.01), "ilk aygıttan ses gelmeli");
+        out.attach(&b);
+        // Eski musluk tamponundakini bitirip düşer; yeni aygıt sesi alır.
+        let late: Vec<f32> = (0..4096).map(|_| a_src.next().unwrap_or(0.0)).collect();
+        assert!(late[3000..].iter().all(|s| *s == 0.0), "eski aygıt susmalı");
+        let second: Vec<f32> = (0..64).map(|_| b_src.next().unwrap()).collect();
+        assert!(second.iter().any(|s| s.abs() > 0.01), "yeni aygıttan ses gelmeli");
+    }
 
     fn pair() -> (LaneSink, LaneSource) {
         let bus = Arc::new(Bus::new());

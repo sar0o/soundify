@@ -6,12 +6,21 @@ use crate::model::ListId;
 pub enum Route {
     Home,
     Search,
+    /// Göz at: Spotify kategorileri, SoundCloud listeleri ve rafları.
+    Browse,
+    /// Spotify göz at kategorisi ("spotify:page:…").
+    Category(String),
+    /// İstasyonlar: sık dinlenen sanatçı ve parçalardan radyolar.
+    Radio,
+    /// Tüm playlist'ler (Soundify, Spotify, SoundCloud).
     Library,
     List(ListId),
     /// Servislerin sana özel ürettiği listeler (daylist, Daily Drops…).
     MadeForYou,
-    /// Beğenilerden çıkarılan albümler.
+    /// Kütüphanendeki albümler.
     Albums,
+    /// Albüm anahtarı: "spotify:album:…", kütüphane anahtarı ("ad|sanatçı") ya da
+    /// "parca:spotify:track:…" (albümü parçadan çözülür).
     Album(String),
     Artists,
     /// Sanatçı anahtarı (`Track::artist_key`).

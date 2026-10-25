@@ -1,0 +1,204 @@
+//! Kartlar: büyük "Senin için" kartı, kare kapak kartı (playlist, albüm), yuvarlak sanatçı
+//! kartı. Hepsi aynı kurallar: üzerine gelince zemin açılır ve yeşil oynat düğmesi belirir;
+//! karta tıklamak açar, düğmeye tıklamak çalar (çalıyorsa duraklatır).
+
+use eframe::egui::{self, Align2, Color32, Rect, Response, Vec2, pos2, vec2};
+
+use super::{button, focus_ring, galley, hscroll, icon_tile, liked_tile, shadow, space, text, text_wrapped, with_alpha};
+use crate::{
+    icons::Icon,
+    model::Source,
+    ui::{App, ds},
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Art {
+    Square,
+    Round,
+    /// Beğenilen şarkılar kapağı.
+    Liked,
+    /// Görsel yok: degrade üstünde ikon.
+    Icon(Icon),
+}
+
+#[derive(Clone)]
+pub(crate) struct Card {
+    pub title: String,
+    pub subtitle: String,
+    pub image: Option<String>,
+    /// Yerel playlist'lerde 2×2 mozaik.
+    pub covers: Vec<String>,
+    pub art: Art,
+    /// Küçük kaynak rozeti (kapak köşesinde).
+    pub source: Option<Source>,
+    /// Bu kartın bağlamı şu an çalıyor.
+    pub playing: bool,
+}
+
+impl Card {
+    pub fn new(title: impl Into<String>, subtitle: impl Into<String>, image: Option<String>) -> Self {
+        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false }
+    }
+
+    pub fn art(mut self, a: Art) -> Self {
+        self.art = a;
+        self
+    }
+
+    pub fn covers(mut self, c: Vec<String>) -> Self {
+        self.covers = c;
+        self
+    }
+
+    pub fn source(mut self, s: Source) -> Self {
+        self.source = Some(s);
+        self
+    }
+
+    pub fn playing(mut self, p: bool) -> Self {
+        self.playing = p;
+        self
+    }
+}
+
+/// Karttan dönen etkileşim.
+pub(crate) struct CardOut {
+    pub open: bool,
+    pub play: bool,
+    pub resp: Response,
+}
+
+/// Kapağın köşesindeki küçük kaynak rozeti (hangi servisten).
+fn source_badge(ui: &egui::Ui, c: egui::Pos2, s: Option<Source>) {
+    if let Some(s) = s {
+        ui.painter().circle_filled(c, 8.0, Color32::from_black_alpha(150));
+        ui.painter().circle_filled(c, 4.0, ds::source(s));
+    }
+}
+
+/// Kart iç boşluğu ve metin alanı.
+const PAD: f32 = 12.0;
+const TEXT_H: f32 = 52.0;
+
+/// Kapak boyu verilen kartın toplam boyu.
+pub(crate) fn card_size(art: f32) -> Vec2 {
+    vec2(art + 2.0 * PAD, art + 2.0 * PAD + TEXT_H)
+}
+
+impl App {
+    /// Kapak kartı.
+    pub(crate) fn card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
+        let resp = super::click(ui, rect, ("kart", id), &c.title);
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
+        ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::SURFACE, 0), ds::SURFACE, 0.6 + 0.4 * hover));
+        let size = rect.width() - 2.0 * PAD;
+        let img = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(size));
+        let radius = if c.art == Art::Round { size / 2.0 } else { ds::R_S };
+        if hover > 0.0 && c.art != Art::Round {
+            shadow(ui, img, radius, 18, [0, 8], Color32::from_black_alpha((90.0 * hover) as u8));
+        }
+        match c.art {
+            Art::Liked => liked_tile(ui, img, radius),
+            Art::Icon(ic) if c.image.is_none() && c.covers.is_empty() => icon_tile(ui, img, ic, radius),
+            Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, img, radius, ic),
+            _ => self.image(ui, c.image.as_deref(), img, radius, ds::BOX),
+        }
+        source_badge(ui, img.right_top() + vec2(-14.0, 14.0), c.source);
+        let align = if c.art == Art::Round { Align2::CENTER_TOP } else { Align2::LEFT_TOP };
+        let x = if c.art == Art::Round { rect.center().x } else { img.left() };
+        text(ui, pos2(x, img.bottom() + 12.0), align, &c.title, ds::title_bold(), if c.playing { ds::GREEN } else { ds::TEXT }, size);
+        text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size);
+        focus_ring(ui, &resp, rect, ds::R_M);
+        let mut play = false;
+        if hover > 0.01 || c.playing {
+            let d = (size * 0.26).clamp(40.0, 52.0);
+            let k = if c.playing { 1.0 } else { hover };
+            let center = img.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - (1.0 - k) * 8.0);
+            let name = if c.playing { "Duraklat" } else { "Çal" };
+            play = button::play_fab(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name).clicked();
+        }
+        CardOut { open: resp.clicked() && !play, play, resp }
+    }
+
+    /// Yatay kart şeridi (raflar). Tıklanan kartın indeksi ve eylemi.
+    pub(crate) fn card_row(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card], art: f32) -> Option<(usize, CardOut)> {
+        let cs = card_size(art);
+        let w = ui.available_width();
+        let row = space(ui, vec2(w, cs.y));
+        let mut out = None;
+        hscroll(ui, row, (salt, "serit"), |ui| {
+            for (i, c) in cards.iter().enumerate() {
+                let (r, _) = ui.allocate_exact_size(cs, egui::Sense::hover());
+                ui.add_space(ds::S2);
+                let o = self.card(ui, r, (salt, i), c);
+                if o.open || o.play || o.resp.secondary_clicked() || o.resp.context_menu_opened() {
+                    out = Some((i, o));
+                }
+            }
+        });
+        out
+    }
+
+    /// Kart ızgarası: sütun sayısı genişliğe göre, kartlar satırı boşluksuz doldurur.
+    pub(crate) fn card_grid(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card], min_art: f32) -> Option<(usize, CardOut)> {
+        let w = ui.available_width();
+        let gap = ds::S4;
+        let min_w = card_size(min_art).x;
+        let cols = ((w + gap) / (min_w + gap)).floor().max(1.0) as usize;
+        let card_w = (w - gap * (cols - 1) as f32) / cols as f32;
+        let cs = card_size(card_w - 2.0 * PAD);
+        let mut out = None;
+        for (ri, row) in cards.chunks(cols).enumerate() {
+            let r = space(ui, vec2(w, cs.y));
+            for (j, c) in row.iter().enumerate() {
+                let i = ri * cols + j;
+                let cr = Rect::from_min_size(r.min + vec2(j as f32 * (card_w + gap), 0.0), cs);
+                let o = self.card(ui, cr, (salt, i), c);
+                if o.open || o.play || o.resp.secondary_clicked() || o.resp.context_menu_opened() {
+                    out = Some((i, o));
+                }
+            }
+            ui.add_space(gap);
+        }
+        out
+    }
+
+    /// Referanstaki büyük "Senin için" kartı: kapağın üstünde iki satıra bölünmüş kalın başlık,
+    /// altında ad ve açıklama.
+    pub(crate) fn hero_card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
+        let resp = super::click(ui, rect, ("buyuk-kart", id), &c.title);
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
+        ui.painter().rect_filled(rect, ds::R_XL, ds::mix(ds::SURFACE, Color32::from_rgb(30, 30, 30), hover));
+        let size = rect.width() - 16.0;
+        let cover = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(size));
+        match c.art {
+            Art::Liked => liked_tile(ui, cover, ds::R_L),
+            Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, cover, ds::R_L, ic),
+            _ => self.image(ui, c.image.as_deref(), cover, ds::R_L, ds::BOX),
+        }
+        // Servis kapakları sol üstte kendi logosunu taşıyor: rozet sağ üstte.
+        source_badge(ui, cover.right_top() + vec2(-22.0, 22.0), c.source);
+        // Kapak görseli kendi yazısını taşıyor (servis kapakları); büyük başlık yalnız görselsiz
+        // kapakta (beğeniler, mozaik), okunsun diye alt yarı karartılarak.
+        if c.image.is_none() {
+            let shade = Rect::from_min_max(pos2(cover.left(), cover.center().y - 20.0), cover.max);
+            super::round_gradient(ui, shade, egui::CornerRadius { nw: 0, ne: 0, sw: ds::R_L as u8, se: ds::R_L as u8 }, Color32::TRANSPARENT, Color32::from_black_alpha(150), true);
+            let big = crate::fonts::bold((size * 0.095).clamp(24.0, 34.0));
+            let tw = size - 48.0;
+            let lines = galley(ui, &c.title, big.clone(), Color32::WHITE, f32::INFINITY);
+            let rows = if lines.size().x > tw { 2.0 } else { 1.0 };
+            let th = big.size * 1.2 * rows;
+            text_wrapped(ui, pos2(cover.left() + 24.0, cover.bottom() - 24.0 - th), &c.title, big, Color32::WHITE, tw, 2);
+        }
+        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 16.0), Align2::LEFT_TOP, &c.title, ds::title(), ds::TEXT, rect.width() - 40.0);
+        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), Align2::LEFT_TOP, &c.subtitle, ds::small(), ds::TEXT2, rect.width() - 40.0);
+        focus_ring(ui, &resp, rect, ds::R_XL);
+        let mut play = false;
+        if hover > 0.01 || c.playing {
+            let d = 52.0;
+            let center = cover.right_bottom() - vec2(d / 2.0 + 16.0, d / 2.0 + 16.0);
+            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { "Duraklat" } else { "Çal" }).clicked();
+        }
+        CardOut { open: resp.clicked() && !play, play, resp }
+    }
+}

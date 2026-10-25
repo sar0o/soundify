@@ -1,0 +1,423 @@
+//! Parça listesi: uygulamadaki tek satır bileşeni (listeler, albüm, sanatçı, arama, kuyruk).
+//!
+//! Kolonlar: # · kapak + başlık + sanatçı · albüm · eklenme · kalp · süre · ⋯. Dar alanda albüm
+//! ve eklenme gizlenir. Tek tık seçer, çift tık / Enter / # simgesi çalar, ↑↓ seçimi gezdirir.
+//! Uzun listelerde yalnız görünen satırlar çizilir (`viewport`). Yerel playlist ve kuyrukta
+//! satırlar sürüklenerek sıralanır.
+
+use eframe::egui::{self, Align2, Color32, Key, Rect, Sense, Stroke, Vec2, pos2, vec2};
+
+use super::{
+    button::{self, IconButton},
+    focus_ring, label,
+    menu::{Extra, Pick},
+    space, text,
+};
+use crate::{
+    engine::Cmd,
+    icons::{self, Icon},
+    model::{Context, ListId, PlayContext, Source, Track, fmt_duration},
+    queue::QueueItem,
+    ui::{App, Route, data::fmt_added, ds},
+};
+
+/// Satıra çift tıklayınca ne çalınacağı.
+#[derive(Clone)]
+pub(crate) enum PlayAs {
+    /// Listeyi o parçadan (gösterilen sırayla).
+    List(ListId),
+    /// Liste dışı parçalar (albüm, sanatçı popüler, arama) bu bağlamla.
+    Tracks(PlayContext),
+    /// Kuyruktaki konuma atla (satır başına `QueueItem`).
+    Queue(Vec<QueueItem>),
+}
+
+/// Sıralanabilir kolonlar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SortCol {
+    Title,
+    Album,
+    Added,
+    Duration,
+}
+
+pub(crate) struct TrackList {
+    pub salt: String,
+    pub play: PlayAs,
+    /// Kapak küçük resmi.
+    pub cover: bool,
+    pub album: bool,
+    pub added: bool,
+    /// Kaynak rozeti (karışık listelerde hangi servis).
+    pub source_dot: bool,
+    /// Yerel playlist: satır silme ve sürükleyip sıralama.
+    pub local: Option<i64>,
+    /// Kuyruk: elle eklenenler sürüklenebilir (ilk `n` satır).
+    pub queue_manual: usize,
+    /// Numara yerine eklenme sırası yok: albümde disk sırası (1..), diğerlerinde liste sırası.
+    pub numbers: bool,
+}
+
+impl TrackList {
+    pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {
+        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, queue_manual: 0, numbers: true }
+    }
+}
+
+enum Act {
+    Play(usize),
+    Toggle,
+    Artist(String),
+    Album(String),
+    Like(Track),
+    Move(usize, usize),
+}
+
+/// Sürükleme durumu (liste kimliği, kaynak satır).
+#[derive(Clone, Default)]
+pub(crate) struct RowDrag {
+    pub salt: String,
+    pub from: usize,
+}
+
+impl App {
+    /// Kolon başlığı satırı; tıklanan sıralama kolonunu `self.sort`'a yazar.
+    pub(crate) fn track_header(&mut self, ui: &mut egui::Ui, tl: &TrackList, sortable: bool) {
+        let w = ui.available_width();
+        let r = space(ui, vec2(w, 36.0));
+        let cols = Cols::of(r.left(), w, tl);
+        let mut col = |x: f32, align: Align2, name: &str, key: Option<SortCol>| {
+            let g = super::galley(ui, name, ds::small(), ds::TEXT2, 200.0);
+            let rect = align.anchor_size(pos2(x, r.center().y), g.size());
+            let Some(k) = key.filter(|_| sortable) else {
+                ui.painter().galley(rect.min, g, ds::TEXT2);
+                return;
+            };
+            let resp = super::click(ui, rect.expand(6.0), (tl.salt.as_str(), "sirala", name), &format!("{name} kolonuna göre sırala"));
+            let on = self.sort.map(|(c, _)| c) == Some(k);
+            let c = if on || resp.hovered() { ds::TEXT } else { ds::TEXT2 };
+            ui.painter().galley(rect.min, g, c);
+            if on {
+                let asc = self.sort.is_some_and(|(_, a)| a);
+                icons::paint_at(ui.painter(), pos2(rect.right() + 12.0, rect.center().y), 14.0, if asc { Icon::SortUp } else { Icon::SortDown }, ds::GREEN);
+            }
+            if resp.clicked() {
+                // Aynı kolona tekrar: yön değişir; üçüncüde sıralama kalkar.
+                self.sort = match self.sort {
+                    Some((c, true)) if c == k => Some((k, false)),
+                    Some((c, false)) if c == k => None,
+                    _ => Some((k, true)),
+                };
+            }
+        };
+        col(r.left() + 24.0, Align2::CENTER_CENTER, "#", None);
+        col(cols.title_x, Align2::LEFT_CENTER, "Başlık", Some(SortCol::Title));
+        if let Some(x) = cols.album_x {
+            col(x, Align2::LEFT_CENTER, "Albüm", Some(SortCol::Album));
+        }
+        if let Some(x) = cols.added_x {
+            col(x, Align2::LEFT_CENTER, "Eklenme", Some(SortCol::Added));
+        }
+        let clock = pos2(cols.time_x, r.center().y);
+        if sortable {
+            let resp = super::click(ui, Rect::from_center_size(clock, Vec2::splat(24.0)), (tl.salt.as_str(), "sirala-sure"), "Süreye göre sırala");
+            let on = self.sort.map(|(c, _)| c) == Some(SortCol::Duration);
+            icons::paint_at(ui.painter(), clock, 16.0, Icon::Clock, if on || resp.hovered() { ds::TEXT } else { ds::TEXT2 });
+            if resp.clicked() {
+                self.sort = match self.sort {
+                    Some((SortCol::Duration, true)) => Some((SortCol::Duration, false)),
+                    Some((SortCol::Duration, false)) => None,
+                    _ => Some((SortCol::Duration, true)),
+                };
+            }
+        } else {
+            icons::paint_at(ui.painter(), clock, 16.0, Icon::Clock, ds::TEXT2);
+        }
+        ui.painter().line_segment([r.left_bottom() + vec2(8.0, 0.0), r.right_bottom() - vec2(8.0, 0.0)], Stroke::new(1.0, ds::DIVIDER));
+        ui.add_space(ds::S2);
+    }
+
+    /// Satırlar. `rows`: gösterilecek parçaların `tracks` içindeki indeksleri (süzülmüş/sıralı).
+    /// `viewport` verilirse (kaydırma alanının görünen kısmı) yalnız görünen satırlar çizilir.
+    pub(crate) fn track_rows(&mut self, ui: &mut egui::Ui, tl: &TrackList, tracks: &[Track], rows: &[usize], viewport: Option<Rect>) {
+        let now = self.now();
+        let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
+        let w = ui.available_width();
+        let cols = Cols::of(ui.cursor().left(), w, tl);
+        let top = ui.cursor().top();
+        let (first, last) = match viewport {
+            Some(vp) => {
+                let origin = ui.min_rect().top();
+                let y0 = top - origin;
+                let a = ((vp.top() - y0) / ds::ROW_H).floor().max(0.0) as usize;
+                let b = (((vp.bottom() - y0) / ds::ROW_H).ceil().max(0.0) as usize + 1).min(rows.len());
+                (a.min(rows.len()), b)
+            }
+            None => (0, rows.len()),
+        };
+        if first > 0 {
+            ui.add_space(first as f32 * ds::ROW_H);
+        }
+        let mut acts: Vec<Act> = Vec::new();
+        let mut missing = Vec::new();
+        let drag_here = self.row_drag.as_ref().is_some_and(|d| d.salt == tl.salt);
+        // Sıralı/süzülmüş görünümde sürüklemek anlamsız: yalnız liste kendi sırasındayken.
+        let identity = rows.len() == tracks.len() && rows.iter().enumerate().all(|(k, &i)| k == i);
+        let can_drag = |n: usize| (tl.local.is_some() && identity) || n < tl.queue_manual;
+        // Seçim ↑↓ ile (bu listede seçili satır varsa ve metin kutusu odakta değilse).
+        let sel_id = ui.make_persistent_id(("secili", &tl.salt));
+        let mut selected: Option<usize> = ui.data(|d| d.get_temp(sel_id));
+        if let Some(s) = selected
+            && !ui.ctx().text_edit_focused()
+            && self.dialog.is_none()
+        {
+            let (up, down, enter) = ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::Enter)));
+            if up && s > 0 {
+                selected = Some(s - 1);
+            }
+            if down && s + 1 < rows.len() {
+                selected = Some(s + 1);
+            }
+            if enter && s < rows.len() {
+                acts.push(Act::Play(s));
+            }
+            if up || down {
+                ui.data_mut(|d| d.insert_temp(sel_id, selected.unwrap()));
+                // Seçili satır görünür kalsın.
+                let y = top + selected.unwrap() as f32 * ds::ROW_H;
+                ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, ds::ROW_H)), None);
+            }
+        }
+
+        for n in first..last {
+            let i = rows[n];
+            let Some(t) = tracks.get(i) else { break };
+            if !t.is_loaded() && t.source == Source::Spotify {
+                missing.push(t.id.clone());
+            }
+            let sense = if can_drag(n) { Sense::click_and_drag() } else { Sense::click() };
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, ds::ROW_H), sense);
+            label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { "Parça yükleniyor" });
+            let this = current.as_ref().is_some_and(|(s, id)| *s == t.source && *id == t.id);
+            let over = resp.contains_pointer() || resp.context_menu_opened();
+            let is_sel = selected == Some(n);
+            let bg = if is_sel { ds::ACTIVE } else if over { ds::ITEM } else { Color32::TRANSPARENT };
+            if bg != Color32::TRANSPARENT {
+                ui.painter().rect_filled(rect, 6.0, bg);
+            }
+            focus_ring(ui, &resp, rect, 6.0);
+            let cy = rect.center().y;
+            let accent = if this { ds::GREEN } else { ds::TEXT };
+
+            // # sütunu: numara · çalıyorsa ekolayzır · üzerine gelince oynat/duraklat
+            let num = Rect::from_center_size(pos2(rect.left() + 24.0, cy), Vec2::splat(30.0));
+            if over {
+                let name = if this && now.playing { "Duraklat" } else { "Çal" };
+                let ic = if this && now.playing { Icon::Pause } else { Icon::Play };
+                if IconButton::new(ic, name).id((tl.salt.as_str(), "cal", n)).fg(ds::TEXT).glyph(16.0).show(ui, num).clicked() {
+                    acts.push(if this { Act::Toggle } else { Act::Play(n) });
+                }
+            } else if this && now.playing {
+                equalizer(ui, Rect::from_center_size(num.center(), Vec2::splat(14.0)), true);
+            } else if tl.numbers {
+                text(ui, num.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), ds::body(), if this { ds::GREEN } else { ds::TEXT2 }, 40.0);
+            }
+
+            // Başlık + sanatçı(lar)
+            let mut tx = cols.title_x;
+            if tl.cover {
+                let c = Rect::from_min_size(pos2(tx, cy - 20.0), Vec2::splat(40.0));
+                self.image(ui, t.artwork.as_deref(), c, 4.0, ds::BOX);
+                tx = c.right() + 12.0;
+            }
+            let tw = (cols.title_end - tx - 8.0).max(60.0);
+            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, ds::title(), accent, tw);
+            let mut ax = tx;
+            if tl.source_dot {
+                ui.painter().circle_filled(pos2(ax + 3.5, cy + 10.0), 3.0, ds::source(t.source));
+                ax += 12.0;
+            }
+            if !t.artist.is_empty() {
+                let (_, clicked) = button::link(ui, pos2(ax, cy + 2.0), Align2::LEFT_TOP, (tl.salt.as_str(), "sanatci", n), &t.artist, ds::small(), ds::TEXT2, tw - (ax - tx));
+                if clicked {
+                    acts.push(Act::Artist(t.artist_key()));
+                }
+            }
+            if let Some(x) = cols.album_x
+                && !t.album.is_empty()
+            {
+                let maxw = cols.album_w - 16.0;
+                if t.source == Source::Spotify {
+                    let (_, clicked) = button::link(ui, pos2(x, cy), Align2::LEFT_CENTER, (tl.salt.as_str(), "album", n), &t.album, ds::small(), ds::TEXT2, maxw);
+                    if clicked {
+                        acts.push(Act::Album(t.id.clone()));
+                    }
+                } else {
+                    text(ui, pos2(x, cy), Align2::LEFT_CENTER, &t.album, ds::small(), ds::TEXT2, maxw);
+                }
+            }
+            if let (Some(x), Some(at)) = (cols.added_x, t.added_at) {
+                text(ui, pos2(x, cy), Align2::LEFT_CENTER, &fmt_added(at), ds::small(), ds::TEXT2, 130.0);
+            }
+            // Kalp (beğenildiyse hep, değilse üzerine gelince), süre, menü
+            let liked = self.is_liked(t);
+            if liked || over {
+                let h = Rect::from_center_size(pos2(cols.time_x - 46.0, cy), Vec2::splat(20.0));
+                if button::heart(ui, h, (tl.salt.as_str(), n), liked).clicked() {
+                    acts.push(Act::Like(t.clone()));
+                }
+            }
+            if t.duration_ms > 0 {
+                text(ui, pos2(cols.time_x, cy), Align2::CENTER_CENTER, &fmt_duration(t.duration_ms), ds::mono(), ds::TEXT2, 60.0);
+            }
+            let mut extras = Vec::new();
+            if let Some(pid) = tl.local {
+                extras.push(Extra::RemoveFromLocal(pid, i));
+            }
+            if let PlayAs::Queue(items) = &tl.play
+                && let Some(q) = items.get(i)
+            {
+                extras.push(Extra::RemoveFromQueue(*q));
+            }
+            if over {
+                let m = Rect::from_center_size(pos2(rect.right() - 22.0, cy), Vec2::splat(30.0));
+                if self.track_menu_button(ui, m, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
+                    acts.push(Act::Play(n));
+                }
+            }
+            if self.track_menu(&resp, t, &extras) == Some(Pick::PlayNow) {
+                acts.push(Act::Play(n));
+            }
+            if resp.clicked() {
+                ui.data_mut(|d| d.insert_temp(sel_id, n));
+                selected = Some(n);
+            }
+            if resp.double_clicked() {
+                acts.push(if this { Act::Toggle } else { Act::Play(n) });
+            }
+            // Sürükle-bırak sıralama
+            if can_drag(n) {
+                if over && !drag_here {
+                    icons::paint_at(ui.painter(), pos2(rect.left() + 6.0, cy), 14.0, Icon::Drag, ds::TEXT3);
+                }
+                if resp.drag_started() {
+                    self.row_drag = Some(RowDrag { salt: tl.salt.clone(), from: n });
+                }
+            }
+        }
+        if last < rows.len() {
+            ui.add_space((rows.len() - last) as f32 * ds::ROW_H);
+        }
+        // Sürükleniyorsa bırakılacak yeri çizgiyle göster; bırakınca taşı.
+        if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
+            let limit = if tl.local.is_some() { rows.len() } else { tl.queue_manual };
+            if let Some(p) = ui.ctx().pointer_interact_pos() {
+                let to = (((p.y - top) / ds::ROW_H).round().max(0.0) as usize).min(limit);
+                let y = top + to as f32 * ds::ROW_H;
+                ui.painter().line_segment([pos2(ui.min_rect().left() + 8.0, y), pos2(ui.min_rect().left() + w - 8.0, y)], Stroke::new(2.0, ds::GREEN));
+                if ui.input(|i| i.pointer.any_released()) {
+                    let dest = if to > d.from { to - 1 } else { to };
+                    if dest != d.from && d.from < limit {
+                        acts.push(Act::Move(d.from, dest));
+                    }
+                    self.row_drag = None;
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else {
+                self.row_drag = None;
+            }
+        }
+        self.request_meta(missing);
+        for a in acts {
+            match a {
+                Act::Play(n) => self.play_rows(tl, tracks, rows, n),
+                Act::Toggle => self.engine.send(Cmd::TogglePlay),
+                Act::Artist(k) => self.go(Route::Artist(k)),
+                Act::Album(track) => self.go(Route::Album(format!("parca:{track}"))),
+                Act::Like(t) => self.engine.send(Cmd::ToggleLike(t)),
+                Act::Move(from, to) => match (&tl.play, tl.local) {
+                    (_, Some(pid)) => self.engine.send(Cmd::MoveInLocal { id: pid, from: rows[from], to: rows[to] }),
+                    (PlayAs::Queue(_), None) => self.engine.send(Cmd::QueueMove { from, to }),
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// Gösterilen sırayla çal: süzülmemiş/sıralanmamış listede liste bağlamı, değilse görünen
+    /// parçalar aynı bağlam adıyla.
+    fn play_rows(&mut self, tl: &TrackList, tracks: &[Track], rows: &[usize], n: usize) {
+        // Liste kendi sırasında gösteriliyorsa (ilk k satır dahil) listenin bağlamıyla çal.
+        let identity = rows.iter().enumerate().all(|(k, &i)| k == i);
+        match &tl.play {
+            PlayAs::List(id) if identity => self.engine.send(Cmd::PlayFrom(id.clone(), rows[n])),
+            PlayAs::List(id) => {
+                let name = self.engine.state.lock().unwrap().list_name(id);
+                let shown: Vec<Track> = rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect();
+                self.engine.send(Cmd::PlayTracks { tracks: shown, start: n, ctx: PlayContext::new(Context::List(id.clone()), name) });
+            }
+            PlayAs::Tracks(ctx) => {
+                let shown: Vec<Track> = rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect();
+                self.engine.send(Cmd::PlayTracks { tracks: shown, start: n, ctx: ctx.clone() });
+            }
+            PlayAs::Queue(items) => {
+                if let Some(q) = items.get(rows[n]) {
+                    self.engine.send(Cmd::JumpQueue(*q));
+                }
+            }
+        }
+    }
+}
+
+/// Kolon konumları (satır başlığıyla satırlar aynı hesabı kullanır).
+struct Cols {
+    title_x: f32,
+    title_end: f32,
+    album_x: Option<f32>,
+    album_w: f32,
+    added_x: Option<f32>,
+    time_x: f32,
+}
+
+impl Cols {
+    /// `x0`: satırın sol kenarı (ekran koordinatı), `w`: satır genişliği.
+    fn of(x0: f32, w: f32, tl: &TrackList) -> Self {
+        let left = x0 + 48.0;
+        let time_x = x0 + w - 76.0;
+        let show_album = tl.album && w > 680.0;
+        let show_added = tl.added && w > 940.0;
+        let added_w = if show_added { 140.0 } else { 0.0 };
+        let right = time_x - 70.0 - added_w;
+        let (album_x, album_w) = if show_album {
+            let x = left + (right - left) * 0.55;
+            (Some(x), right - x)
+        } else {
+            (None, 0.0)
+        };
+        Self {
+            title_x: left,
+            title_end: album_x.unwrap_or(right),
+            album_x,
+            album_w,
+            added_x: show_added.then_some(right),
+            time_x,
+        }
+    }
+}
+
+/// "Çalıyor" göstergesi: üç ekolayzır çubuğu. Animasyon yalnız çalarken ve hareket
+/// azaltılmamışken (durağan hâli de anlaşılır).
+pub(crate) fn equalizer(ui: &egui::Ui, rect: Rect, animate: bool) {
+    let animate = animate && !ds::reduced(ui.ctx());
+    let t = ui.input(|i| i.time) as f32;
+    for i in 0..3 {
+        let phase = if animate { (t * (5.0 + i as f32 * 1.7)).sin() * 0.5 + 0.5 } else { [0.5, 0.9, 0.65][i] };
+        let h = rect.height() * (0.35 + 0.65 * phase);
+        let bw = rect.width() / 5.0;
+        let x = rect.left() + i as f32 * bw * 2.0;
+        ui.painter().rect_filled(Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + bw, rect.bottom())), 1.0, ds::GREEN);
+    }
+    if animate {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    }
+}

@@ -1,0 +1,312 @@
+//! Kenar çubuğu (referanstaki gibi): arama, ana gezinme (ikon kutulu satırlar), KÜTÜPHANE,
+//! PLAYLISTS. Playlist listesi kendi içinde kayar; çalan liste yeşil hoparlörle işaretlenir.
+//! Dar pencerede (ya da kullanıcı daraltınca) yalnız ikonlardan oluşan bir raya iner.
+
+use eframe::egui::{self, Align2, Color32, Key, Rect, Vec2, pos2, vec2};
+
+use crate::{
+    icons::{self, Icon},
+    model::{Context, ListId, Source},
+    ui::{
+        App, Route,
+        chrome::LIGHTS,
+        ds,
+        kit::{self, button::IconButton, dialog::Dialog},
+    },
+};
+
+/// Kenar çubuğundaki playlist satırı.
+struct Row {
+    id: ListId,
+    name: String,
+    sub: String,
+    image: Option<String>,
+    covers: Vec<String>,
+}
+
+impl App {
+    pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, side: Rect, rail: bool) {
+        ui.painter().rect_filled(side, 0.0, ds::SIDEBAR);
+        if rail {
+            return self.sidebar_rail(ui, side);
+        }
+        let x = side.left() + ds::S5;
+        let w = side.width() - 2.0 * ds::S5;
+        // Kısa pencerede boşluklar daralır (680 px'te sıkı, 900 px ve üstünde ferah).
+        let k = ((side.height() - 680.0) / 220.0).clamp(0.0, 1.0);
+        let lerp = |a: f32, b: f32| a + (b - a) * k;
+        let mut y = side.top() + LIGHTS.y.max(ds::S3) + ds::S3;
+
+        let search = Rect::from_min_size(pos2(x, y), vec2(w, 42.0));
+        self.search_field(ui, search);
+        y = search.bottom() + lerp(10.0, 18.0);
+
+        let cur = self.nav.cur.clone();
+        let mut go = None;
+        let on = |r: &Route| match (r, &cur) {
+            (Route::Browse, Route::Category(_)) => true,
+            (Route::Albums, Route::Album(_)) | (Route::Artists, Route::Artist(_)) => true,
+            _ => *r == cur,
+        };
+        let nav_h = lerp(42.0, ds::NAV_H);
+        let gap = lerp(2.0, 6.0);
+        for (route, icon, label) in [(Route::Home, Icon::Home, "Ana sayfa"), (Route::Browse, Icon::Browse, "Göz at"), (Route::Radio, Icon::Radio, "Radyo")] {
+            let row = Rect::from_min_size(pos2(side.left() + ds::S3, y), vec2(side.width() - 2.0 * ds::S3, nav_h));
+            if self.nav_row(ui, row, icon, label, on(&route)) {
+                go = Some(route);
+            }
+            y += nav_h + gap;
+        }
+        y += lerp(6.0, 16.0);
+        kit::text_spaced(ui, pos2(x + 4.0, y + 8.0), Align2::LEFT_CENTER, "KÜTÜPHANE", ds::LABEL);
+        let collapse = Rect::from_center_size(pos2(side.right() - ds::S5 - 10.0, y + 8.0), Vec2::splat(26.0));
+        if IconButton::new(Icon::Sidebar, "Kenar çubuğunu daralt").fg(ds::TEXT3).glyph(18.0).show(ui, collapse).clicked() {
+            self.set_rail(true);
+        }
+        y += lerp(22.0, 28.0);
+        for (route, icon, label) in [
+            (Route::MadeForYou, Icon::Sparkle, "Senin için"),
+            (Route::List(ListId::Recent), Icon::History, "Son çalınanlar"),
+            (Route::List(ListId::LikedAll), Icon::HeartFill, "Beğenilen şarkılar"),
+            (Route::Albums, Icon::Disc, "Albümler"),
+            (Route::Artists, Icon::User, "Sanatçılar"),
+        ] {
+            let row = Rect::from_min_size(pos2(side.left() + ds::S3, y), vec2(side.width() - 2.0 * ds::S3, nav_h));
+            if self.nav_row(ui, row, icon, label, on(&route)) {
+                go = Some(route);
+            }
+            y += nav_h + gap;
+        }
+        y += lerp(6.0, 14.0);
+        // PLAYLISTS başlığı: tıklanınca tüm playlist'ler; "+" yeni playlist.
+        let head = Rect::from_min_size(pos2(x, y), vec2(w - 36.0, 18.0));
+        let hr = kit::click(ui, head, "playlist-baslik", "Tüm playlist'ler");
+        kit::text_spaced(ui, pos2(x + 4.0, head.center().y), Align2::LEFT_CENTER, "PLAYLISTS", if hr.hovered() || cur == Route::Library { ds::TEXT } else { ds::LABEL });
+        if hr.clicked() {
+            go = Some(Route::Library);
+        }
+        let plus = Rect::from_center_size(pos2(side.right() - ds::S5 - 10.0, head.center().y), Vec2::splat(26.0));
+        if IconButton::new(Icon::Plus, "Yeni playlist").tip("Yeni playlist (⌘N)").fg(ds::TEXT2).glyph(18.0).show(ui, plus).clicked() {
+            self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+        }
+        y += lerp(22.0, 28.0);
+
+        let rows = self.sidebar_rows();
+        let list = Rect::from_min_max(pos2(side.left() + ds::S2, y), pos2(side.right() - ds::S1, side.bottom() - ds::S3));
+        if rows.is_empty() {
+            kit::text_wrapped(ui, pos2(x + 4.0, y + 4.0), "Henüz playlist yok. + ile karışık bir liste oluştur.", ds::small(), ds::TEXT2, w - 8.0, 3);
+        }
+        let ctx = self.now().context;
+        let playing = self.now().playing;
+        let clicked = kit::vscroll(ui, list, "kenar-playlistler", |ui| {
+            let rw = list.width() - ds::S3;
+            let mut clicked = None;
+            for (i, r) in rows.iter().enumerate() {
+                let (rect, resp) = kit::alloc(ui, vec2(rw, 48.0));
+                kit::label(&resp, egui::Role::Button, &r.name);
+                let sel = cur == Route::List(r.id.clone());
+                let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.context_menu_opened(), ds::FAST);
+                if sel || hover > 0.0 {
+                    ui.painter().rect_filled(rect, ds::R_S, if sel { ds::ACTIVE } else { kit::with_alpha(ds::ACTIVE, (200.0 * hover) as u8) });
+                }
+                kit::focus_ring(ui, &resp, rect, ds::R_S);
+                let art = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 17.0), Vec2::splat(34.0));
+                match &r.id {
+                    ListId::Local(_) if r.image.is_none() => self.mosaic(ui, &r.covers, art, 4.0, Icon::Playlist),
+                    _ => self.image(ui, r.image.as_deref(), art, 4.0, ds::BOX),
+                }
+                let now_here = ctx.as_ref().is_some_and(|c| c.ctx == Context::List(r.id.clone()));
+                let tw = rect.width() - 64.0 - if now_here { 26.0 } else { 0.0 };
+                let tx = art.right() + 12.0;
+                kit::text(ui, pos2(tx, rect.center().y - 1.0), Align2::LEFT_BOTTOM, &r.name, ds::body(), if now_here { ds::GREEN } else { ds::TEXT }, tw);
+                kit::text(ui, pos2(tx, rect.center().y + 2.0), Align2::LEFT_TOP, &r.sub, ds::tiny(), ds::TEXT2, tw);
+                if now_here {
+                    icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 16.0, if playing { Icon::Volume } else { Icon::VolumeLow }, ds::GREEN);
+                }
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+                self.list_menu(&resp, &r.id);
+            }
+            clicked
+        });
+        if let Some(i) = clicked {
+            go = Some(Route::List(rows[i].id.clone()));
+        }
+        if let Some(r) = go {
+            self.go(r);
+        }
+    }
+
+    /// Daraltılmış kenar çubuğu: ikonlar ve playlist kapakları.
+    fn sidebar_rail(&mut self, ui: &mut egui::Ui, side: Rect) {
+        let cx = side.center().x;
+        let mut y = side.top() + LIGHTS.y.max(ds::S3) + ds::S4;
+        let cur = self.nav.cur.clone();
+        let mut go = None;
+        let expand = Rect::from_center_size(pos2(cx, y + 18.0), Vec2::splat(40.0));
+        if IconButton::new(Icon::Sidebar, "Kenar çubuğunu genişlet").fg(ds::TEXT2).show(ui, expand).clicked() {
+            self.set_rail(false);
+        }
+        y += 52.0;
+        for (route, icon, label) in [
+            (Route::Search, Icon::Search, "Ara"),
+            (Route::Home, Icon::Home, "Ana sayfa"),
+            (Route::Browse, Icon::Browse, "Göz at"),
+            (Route::Radio, Icon::Radio, "Radyo"),
+            (Route::MadeForYou, Icon::Sparkle, "Senin için"),
+            (Route::List(ListId::Recent), Icon::History, "Son çalınanlar"),
+            (Route::List(ListId::LikedAll), Icon::HeartFill, "Beğenilen şarkılar"),
+            (Route::Albums, Icon::Disc, "Albümler"),
+            (Route::Artists, Icon::User, "Sanatçılar"),
+        ] {
+            let r = Rect::from_center_size(pos2(cx, y + 22.0), Vec2::splat(44.0));
+            let sel = cur == route;
+            if sel {
+                ui.painter().rect_filled(r, ds::R_M, ds::ACTIVE);
+            }
+            if IconButton::new(icon, label).fg(if sel { ds::TEXT } else { ds::TEXT2 }).glyph(22.0).show(ui, r).clicked() {
+                if route == Route::Search {
+                    self.search_focus = true;
+                }
+                go = Some(route);
+            }
+            y += 50.0;
+        }
+        let plus = Rect::from_center_size(pos2(cx, y + 22.0), Vec2::splat(44.0));
+        if IconButton::new(Icon::Plus, "Yeni playlist").fg(ds::TEXT2).show(ui, plus).clicked() {
+            self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+        }
+        y += 56.0;
+        let rows = self.sidebar_rows();
+        let list = Rect::from_min_max(pos2(side.left(), y), pos2(side.right(), side.bottom() - ds::S3));
+        let clicked = kit::vscroll(ui, list, "ray-playlistler", |ui| {
+            let mut clicked = None;
+            for (i, r) in rows.iter().enumerate() {
+                let (rect, resp) = kit::alloc(ui, vec2(side.width(), 56.0));
+                kit::label(&resp, egui::Role::Button, &r.name);
+                let art = Rect::from_center_size(rect.center(), Vec2::splat(44.0));
+                if cur == Route::List(r.id.clone()) || resp.hovered() {
+                    ui.painter().rect_filled(art.expand(4.0), ds::R_S, ds::ACTIVE);
+                }
+                match &r.id {
+                    ListId::Local(_) if r.image.is_none() => self.mosaic(ui, &r.covers, art, 6.0, Icon::Playlist),
+                    _ => self.image(ui, r.image.as_deref(), art, 6.0, ds::BOX),
+                }
+                let resp = resp.on_hover_text(&r.name);
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+                self.list_menu(&resp, &r.id);
+            }
+            clicked
+        });
+        if let Some(i) = clicked {
+            go = Some(Route::List(rows[i].id.clone()));
+        }
+        if let Some(r) = go {
+            self.go(r);
+        }
+    }
+
+    /// Kenar çubuğu gezinme satırı: seçiliyken koyu zemin ve kutusuz beyaz ikon, değilken
+    /// kutulu ikon (referans). Tıklandıysa true.
+    fn nav_row(&self, ui: &egui::Ui, row: Rect, icon: Icon, label: &str, selected: bool) -> bool {
+        let resp = kit::click(ui, row, ("gezinme", label), label);
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        if selected {
+            ui.painter().rect_filled(row, ds::R_M, ds::ACTIVE);
+        } else if hover > 0.0 {
+            ui.painter().rect_filled(row, ds::R_M, kit::with_alpha(ds::ACTIVE, (170.0 * hover) as u8));
+        }
+        let ib = Rect::from_center_size(pos2(row.left() + 26.0, row.center().y), Vec2::splat(34.0));
+        if selected {
+            icons::paint_at(ui.painter(), ib.center(), 24.0, icon, ds::TEXT);
+        } else {
+            ui.painter().rect_filled(ib, ds::R_S, ds::BOX);
+            icons::paint_at(ui.painter(), ib.center(), 19.0, icon, ds::mix(ds::ICON, ds::TEXT, hover));
+        }
+        let font = if selected { ds::title_bold() } else { ds::title() };
+        kit::text(ui, pos2(row.left() + 56.0, row.center().y), Align2::LEFT_CENTER, label, font, ds::TEXT, row.width() - 64.0);
+        kit::focus_ring(ui, &resp, row, ds::R_M);
+        resp.clicked()
+    }
+
+    /// Arama kutusu: yazdıkça (kısa gecikmeyle) arar; Enter hemen arar ve geçmişe ekler;
+    /// Esc temizler; ↓ sonuçlara geçer.
+    pub(crate) fn search_field(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let focused = ui.memory(|m| m.focused()) == Some(ui.make_persistent_id("arama-kutusu"));
+        ui.painter().rect_filled(rect, ds::R_M, if focused { ds::ITEM } else { Color32::from_rgb(23, 23, 23) });
+        if focused {
+            ui.painter().rect_stroke(rect, ds::R_M, egui::Stroke::new(1.0, ds::TEXT3), egui::StrokeKind::Inside);
+        }
+        icons::paint_at(ui.painter(), pos2(rect.left() + 20.0, rect.center().y), 18.0, Icon::Search, ds::TEXT2);
+        let clear_w = if self.search.is_empty() { 0.0 } else { 30.0 };
+        let text_rect = Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), pos2(rect.right() - 10.0 - clear_w, rect.bottom()));
+        let edit = egui::TextEdit::singleline(&mut self.search)
+            .id(ui.make_persistent_id("arama-kutusu"))
+            .frame(egui::Frame::NONE)
+            .font(ds::body())
+            .text_color(ds::TEXT)
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(egui::RichText::new("Ara").color(ds::TEXT2));
+        let r = ui.put(text_rect, edit);
+        kit::label(&r, egui::Role::TextInput, "Ara");
+        if self.search_focus {
+            r.request_focus();
+            self.search_focus = false;
+        }
+        if r.gained_focus() && self.nav.cur != Route::Search {
+            self.go(Route::Search);
+        }
+        if r.changed() {
+            self.search_edit_at = Some(ui.input(|i| i.time));
+            if self.nav.cur != Route::Search {
+                self.go(Route::Search);
+            }
+        }
+        if r.has_focus() {
+            let (esc, down) = ui.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowDown)));
+            if esc {
+                self.search.clear();
+                r.surrender_focus();
+            }
+            if down {
+                // Sonuç listesinin ilk satırını seç; ↑↓ ve Enter oradan devam eder.
+                ui.data_mut(|d| d.insert_temp(ui.make_persistent_id(("secili", "arama-parcalar")), 0usize));
+                r.surrender_focus();
+            }
+        }
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.search.trim().is_empty() {
+            self.run_search(true);
+        }
+        if !self.search.is_empty() {
+            let c = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), Vec2::splat(24.0));
+            if IconButton::new(Icon::Close, "Aramayı temizle").fg(ds::TEXT2).glyph(16.0).show(ui, c).clicked() {
+                self.search.clear();
+                self.search_focus = true;
+            }
+        }
+    }
+
+    /// Kenar çubuğundaki playlist'ler: önce Soundify'ın karışık listeleri, sonra servisler.
+    fn sidebar_rows(&self) -> Vec<Row> {
+        let locals = self.locals();
+        let playlists = self.playlists();
+        locals
+            .into_iter()
+            .map(|p| Row { id: ListId::Local(p.id), name: p.name, sub: format!("Soundify · {} parça", p.len), image: None, covers: p.covers })
+            .chain(playlists.into_iter().filter(|p| !p.made_for_you || p.source == Source::Spotify).map(|p| {
+                // Spotify'da sahip kullanıcı kimliği (okunmaz) geliyor: parça sayısı daha anlamlı.
+                let sub = if p.len > 0 { format!("{} · {} parça", p.source.label(), p.len) } else { p.source.label().to_string() };
+                Row { id: ListId::Playlist(p.source, p.id), name: p.name, sub, image: p.image, covers: Vec::new() }
+            }))
+            .collect()
+    }
+
+    pub(crate) fn set_rail(&mut self, on: bool) {
+        self.rail = on;
+        let _ = self.engine.db.set("kenar_ray", if on { "1" } else { "0" });
+    }
+}

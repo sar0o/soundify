@@ -1,12 +1,13 @@
 //! Arayüzün okuduğu veri: motor durumunun anlık kopyaları ve kütüphaneden türetilenler
-//! (albümler, karışık "senin için" listesi). Kilit kısa tutulur; kopyalar kare başına alınır.
+//! (albümler, "senin için"). Kilit kısa tutulur; kopyalar kare başına alınır.
 
 use std::rc::Rc;
 
-use super::App;
+use super::{App, Route};
 use crate::{
     db::LocalPlaylist,
-    model::{ArtistInfo, Friend, ListId, PlaylistInfo, Source, Track},
+    engine::Cmd,
+    model::{ArtistInfo, Context, Friend, ListId, PlayContext, PlaylistInfo, Source, Track},
     queue::Repeat,
 };
 
@@ -18,11 +19,13 @@ pub(crate) struct Now {
     pub pos: u64,
     pub dur: u64,
     pub volume: f32,
+    pub muted: bool,
     pub shuffle: bool,
     pub repeat: Repeat,
     pub liked: bool,
     /// Büyük kapak (yoksa listedeki küçük kapak).
     pub art: Option<String>,
+    pub context: Option<PlayContext>,
 }
 
 impl Now {
@@ -71,9 +74,7 @@ pub(crate) fn fmt_long(ms: u64) -> String {
 }
 
 pub(crate) fn fmt_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(&chrono::Local).format("%-d.%-m.%Y").to_string())
-        .unwrap_or_default()
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%-d.%-m.%Y").to_string()).unwrap_or_default()
 }
 
 pub(crate) fn fmt_ago(ms: i64) -> String {
@@ -86,13 +87,29 @@ pub(crate) fn fmt_ago(ms: i64) -> String {
     }
 }
 
-pub(crate) fn greeting() -> &'static str {
-    use chrono::Timelike;
-    match chrono::Local::now().hour() {
-        5..=11 => "Günaydın",
-        12..=17 => "İyi günler",
-        18..=22 => "İyi akşamlar",
-        _ => "İyi geceler",
+/// Eklenme tarihi: son 30 gün göreli ("3 gün önce"), daha eskisi tarih.
+pub(crate) fn fmt_added(ms: i64) -> String {
+    let days = (chrono::Utc::now().timestamp_millis() - ms) / 86_400_000;
+    if days < 30 { fmt_ago(ms) } else { fmt_date(ms) }
+}
+
+/// "1 234 567" → "1,2 Mn"; 12 345 → "12,3 B".
+pub(crate) fn compact(n: u64) -> String {
+    match n {
+        0..=9_999 => n.to_string(),
+        10_000..=999_999 => format!("{:.1} B", n as f64 / 1e3).replace('.', ","),
+        _ => format!("{:.1} Mn", n as f64 / 1e6).replace('.', ","),
+    }
+}
+
+/// Çalınan bağlamın açılabilir sayfası (oynatıcıdaki başlık bağlantısı, kısayollar).
+pub(crate) fn context_route(c: &Context) -> Option<Route> {
+    match c {
+        Context::List(id) => Some(Route::List(id.clone())),
+        Context::Album(k) => Some(Route::Album(k.clone())),
+        Context::Artist(k) => Some(Route::Artist(k.clone())),
+        Context::Radio(..) => Some(Route::Queue),
+        Context::Tracks => None,
     }
 }
 
@@ -106,10 +123,12 @@ impl App {
             pos: st.position_ms(),
             dur: track.as_ref().map_or(0, |t| t.duration_ms),
             volume: st.volume,
+            muted: st.muted,
             shuffle: st.queue.shuffle,
             repeat: st.queue.repeat,
             liked: track.as_ref().is_some_and(|t| st.liked.contains(&t.like_key())),
             art: st.now_art.clone().or_else(|| track.as_ref().and_then(|t| t.artwork.clone())),
+            context: st.context.clone(),
             track,
         }
     }
@@ -117,11 +136,7 @@ impl App {
     pub(crate) fn tracks_of(&self, id: &ListId) -> (Vec<Track>, bool, Option<String>) {
         let st = self.engine.state.lock().unwrap();
         let l = st.lists.get(id);
-        (
-            l.map(|l| l.tracks.clone()).unwrap_or_default(),
-            l.is_some_and(|l| l.loading),
-            l.and_then(|l| l.error.clone()),
-        )
+        (l.map(|l| l.tracks.clone()).unwrap_or_default(), l.is_some_and(|l| l.loading), l.and_then(|l| l.error.clone()))
     }
 
     pub(crate) fn playlists(&self) -> Vec<PlaylistInfo> {
@@ -148,23 +163,25 @@ impl App {
         self.engine.state.lock().unwrap().liked.contains(&t.like_key())
     }
 
-    /// "Senin için": servislerin ürettiği listeler; yoksa kapaklı kendi listelerin.
+    pub(crate) fn list_name(&self, id: &ListId) -> String {
+        self.engine.state.lock().unwrap().list_name(id)
+    }
+
+    /// Bu bağlam çalıyor mu (çalma duraklatılmış olsa da bağlam o).
+    pub(crate) fn is_context(&self, c: &Context) -> bool {
+        self.engine.state.lock().unwrap().is_playing_context(c)
+    }
+
+    /// "Senin için": servislerin ürettiği listeler.
     pub(crate) fn made_for_you(&self) -> Vec<PlaylistInfo> {
-        let all = self.playlists();
-        let mut mfy: Vec<PlaylistInfo> = all.iter().filter(|p| p.made_for_you).cloned().collect();
-        if mfy.len() < 4 {
-            mfy.extend(all.iter().filter(|p| !p.made_for_you && p.image.is_some()).take(6 - mfy.len()).cloned());
-        }
-        mfy
+        self.playlists().into_iter().filter(|p| p.made_for_you).collect()
     }
 
     /// Beğenilerden albümler (iki servis), en çok parçası olan önce. Kare başına yeniden
     /// hesaplanmasın diye yüklü parça sayısı değişene kadar önbellekte.
     pub(crate) fn albums(&mut self) -> Rc<Vec<AlbumInfo>> {
-        let (sp, sc, _) = self.tracks_of(&ListId::Liked(Source::Spotify));
-        let _ = sc;
-        let (sc_tracks, _, _) = self.tracks_of(&ListId::Liked(Source::SoundCloud));
-        let loaded = sp.iter().chain(sc_tracks.iter()).filter(|t| t.is_loaded()).count();
+        let (all, _, _) = self.tracks_of(&ListId::LikedAll);
+        let loaded = all.iter().filter(|t| t.is_loaded()).count();
         if let Some((n, cached)) = &self.albums_cache
             && *n == loaded
         {
@@ -172,7 +189,7 @@ impl App {
         }
         let mut map: Vec<AlbumInfo> = Vec::new();
         let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for t in sp.iter().chain(sc_tracks.iter()).filter(|t| t.is_loaded() && !t.album.is_empty()) {
+        for t in all.iter().filter(|t| t.is_loaded() && !t.album.is_empty()) {
             let artist = t.artist.split(", ").next().unwrap_or(&t.artist).to_string();
             let key = format!("{}|{}", t.album, artist);
             let i = *index.entry(key.clone()).or_insert_with(|| {
@@ -190,40 +207,67 @@ impl App {
     /// Bir sanatçının kütüphanedeki parçaları (iki servis).
     pub(crate) fn artist_tracks(&self, key: &str) -> Vec<Track> {
         let st = self.engine.state.lock().unwrap();
-        [Source::Spotify, Source::SoundCloud]
-            .iter()
-            .filter_map(|s| st.lists.get(&ListId::Liked(*s)))
-            .flat_map(|l| l.tracks.iter())
-            .filter(|t| t.is_loaded() && t.artist_key() == key)
-            .cloned()
-            .collect()
+        st.lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded() && t.artist_key() == key).cloned().collect()).unwrap_or_default()
     }
 
-    /// Bir liste dışı parça kümesini kuyruğa alıp çal (albüm, sanatçı, kartlar).
-    /// Arkadaş etkinliğindeki parçayı çal (Spotify; meta yüklenene dek arkadaş akışındaki adlar).
+    /// Liste dışı parçaları bağlamıyla çal (albüm, sanatçı, kısayollar).
+    pub(crate) fn play_tracks(&self, tracks: Vec<Track>, start: usize, ctx: PlayContext) {
+        if start < tracks.len() {
+            self.engine.send(Cmd::PlayTracks { tracks, start, ctx });
+        }
+    }
+
+    /// Arkadaş etkinliğindeki parçayı çal (meta yüklenene dek arkadaş akışındaki adlar).
     pub(crate) fn play_friend(&self, f: &Friend) {
-        let t = Track {
-            title: f.track.clone(),
-            artist: f.artist.clone(),
-            artwork: f.cover.clone(),
-            ..Track::stub(Source::Spotify, f.track_id.clone())
-        };
-        self.play_tracks(vec![t], 0);
+        let t = Track { title: f.track.clone(), artist: f.artist.clone(), artwork: f.cover.clone(), ..Track::stub(Source::Spotify, f.track_id.clone()) };
+        let name = if f.context.is_empty() { f.name.clone() } else { f.context.clone() };
+        self.play_tracks(vec![t], 0, PlayContext::new(Context::Tracks, name));
     }
 
-    pub(crate) fn play_tracks(&self, tracks: Vec<Track>, start: usize) {
-        if tracks.is_empty() {
+    /// Listeyi baştan çal (yüklü değilse motor yükleyip çalar). Bu liste çalıyorsa duraklat/devam.
+    pub(crate) fn play_list(&mut self, id: &ListId) {
+        if self.is_context(&Context::List(id.clone())) {
+            self.engine.send(Cmd::TogglePlay);
             return;
         }
-        let mut st = self.engine.state.lock().unwrap();
-        st.lists.entry(ListId::Radio).or_default().tracks = tracks.clone();
-        drop(st);
-        self.engine.send(crate::engine::Cmd::PlayFrom(ListId::Radio, start));
+        self.ensure_list(id);
+        self.engine.send(Cmd::PlayFrom(id.clone(), 0));
     }
 
-    /// Bir playlist'i baştan çal: yüklüyse hemen, değilse yükleyip ilk parçadan.
-    pub(crate) fn play_list(&mut self, id: &ListId) {
+    /// Karıştırma açık değilse aç, sonra listeyi çal (karıştırma ilk parçayı da karıştırır).
+    pub(crate) fn play_list_shuffled(&mut self, id: &ListId) {
+        let (tracks, _, _) = self.tracks_of(id);
+        if !self.now().shuffle {
+            self.engine.send(Cmd::ToggleShuffle);
+        }
         self.ensure_list(id);
-        self.engine.send(crate::engine::Cmd::PlayFrom(id.clone(), 0));
+        let start = if tracks.is_empty() { 0 } else { rand::random_range(0..tracks.len()) };
+        self.engine.send(Cmd::PlayFrom(id.clone(), start));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_counts_use_turkish_units() {
+        assert_eq!(compact(950), "950");
+        assert_eq!(compact(12_345), "12,3 B");
+        assert_eq!(compact(1_234_567), "1,2 Mn");
+    }
+
+    #[test]
+    fn art_urls_resize() {
+        let sp = "https://i.scdn.co/image/ab67616d00001e02aaaa";
+        assert_eq!(art(sp, 64.0), "https://i.scdn.co/image/ab67616d00004851aaaa");
+        assert_eq!(art(sp, 600.0), "https://i.scdn.co/image/ab67616d0000b273aaaa");
+        assert_eq!(art("https://i1.sndcdn.com/x-large.jpg", 400.0), "https://i1.sndcdn.com/x-t500x500.jpg");
+    }
+
+    #[test]
+    fn contexts_map_to_pages() {
+        assert_eq!(context_route(&Context::List(ListId::LikedAll)), Some(Route::List(ListId::LikedAll)));
+        assert_eq!(context_route(&Context::Tracks), None);
     }
 }

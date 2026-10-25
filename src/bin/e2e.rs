@@ -25,8 +25,8 @@ fn wait(h: &engine::Handle, what: &str, secs: u64, ok: impl Fn(&State) -> bool) 
                 println!("✓ {what} ({:.1}s) | RAM {:.1} MB", t0.elapsed().as_secs_f32(), rss_mb());
                 return;
             }
-            if let Some((m, _)) = &st.toast {
-                println!("  uyarı: {m}");
+            if let Some(t) = st.toasts.iter().find(|t| t.kind == engine::ToastKind::Error) {
+                println!("  uyarı: {}", t.text);
             }
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -69,6 +69,10 @@ fn main() {
     stream.log_on_drop(false);
     let h = engine::start(&rt, stream.mixer().clone(), Box::new(|| {}));
     h.send(Cmd::SetVolume(0.25));
+    // E2E_SESSIZ=1: ses hattı aynen çalışır, yalnız çıkış kısılır (gece denemeleri).
+    if std::env::var_os("E2E_SESSIZ").is_some() {
+        h.send(Cmd::SetMute(true));
+    }
     h.send(Cmd::SetCrossfade(0));
 
     wait(&h, "iki servis bağlandı", 30, |s| matches!((&s.spotify, &s.soundcloud), (Conn::Ready, Conn::Ready)));
@@ -223,7 +227,7 @@ fn main() {
         let sp = st.lists[&ListId::Liked(Source::Spotify)].tracks.iter().find(|t| t.is_loaded()).cloned().unwrap();
         (sp, st.lists[&ListId::Liked(Source::SoundCloud)].tracks[2].clone())
     };
-    h.send(Cmd::CreateLocal { name: "e2e karışık".into(), add: vec![sp_t.clone(), sc_t.clone()] });
+    h.send(Cmd::CreateLocal { name: "e2e karışık".into(), description: String::new(), add: vec![sp_t.clone(), sc_t.clone()] });
     wait(&h, "karışık playlist oluşturuldu", 5, |s| s.local_playlists.iter().any(|p| p.name == "e2e karışık" && p.len == 2));
     let pid = h.state.lock().unwrap().local_playlists.iter().find(|p| p.name == "e2e karışık").unwrap().id;
     h.send(Cmd::AddToLocal(pid, vec![sp_t.clone()]));

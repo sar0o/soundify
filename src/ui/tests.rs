@@ -1,0 +1,307 @@
+//! Arayüz testleri: gerçek `App`, başsız (egui_kittest), çevrimdışı motor ve bellek içi
+//! veritabanı. Düğmeleri AccessKit adlarıyla bulup tıklar, sonucu uygulama durumundan ve
+//! veritabanından okur. Gerçek ayarlara, token'lara ve ağa dokunmaz.
+
+use std::{sync::Arc, time::Duration};
+
+use eframe::egui::{self, Key, Modifiers, vec2};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
+
+use super::{App, Route};
+use crate::{
+    db::Db,
+    engine::{self, ToastKind},
+    model::{ListId, Source, Track},
+};
+
+fn track(i: usize) -> Track {
+    Track {
+        title: format!("Parça {i}"),
+        artist: format!("Sanatçı {i}"),
+        duration_ms: 180_000,
+        artist_id: format!("sc-user:{i}"),
+        ..Track::stub(Source::SoundCloud, format!("{}", 1000 + i))
+    }
+}
+
+/// Önceden doldurulmuş veritabanı: dört parçalık bir Soundify playlist'i ve çalma geçmişi.
+fn seeded_db() -> Arc<Db> {
+    let db = Db::in_memory().unwrap();
+    let tracks: Vec<Track> = (1..=4).map(track).collect();
+    db.upsert_tracks(&tracks).unwrap();
+    let id = db.create_playlist("Gece listesi", "Deneme listesi").unwrap();
+    db.add_to_playlist(id, &tracks).unwrap();
+    for t in &tracks[..2] {
+        let play = db.play_started(t, "").unwrap();
+        db.play_finished(play, 60_000).unwrap();
+    }
+    Arc::new(db)
+}
+
+fn app_with(size: egui::Vec2, db: Arc<Db>) -> Harness<'static, App> {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (mixer, _output) = crate::audio::master();
+    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db) });
+    let mut h = Harness::builder().with_size(size).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
+    h.run_steps(3);
+    h
+}
+
+fn app() -> Harness<'static, App> {
+    app_with(vec2(1440.0, 900.0), seeded_db())
+}
+
+/// Motor ayrı thread'de çalışır: koşul sağlanana kadar kare çiz (en fazla ~3 sn).
+fn until(h: &mut Harness<'static, App>, what: &str, ok: impl Fn(&App) -> bool) {
+    for _ in 0..300 {
+        h.step();
+        if ok(h.state()) {
+            h.run_steps(2);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("beklenen olmadı: {what}");
+}
+
+/// Bu adla ilk öğeye tıkla (kenar çubuğu, ana sayfa kartından önce gelir).
+fn click(h: &mut Harness<'static, App>, label: &str) {
+    h.query_all_by_label(label).next().unwrap_or_else(|| panic!("“{label}” bulunamadı")).click();
+    h.run_steps(2);
+}
+
+fn right_click(h: &mut Harness<'static, App>, label: &str) {
+    h.query_all_by_label(label).next().unwrap_or_else(|| panic!("“{label}” bulunamadı")).click_secondary();
+    h.run_steps(2);
+}
+
+fn local_playlists(app: &App) -> Vec<(i64, String, usize)> {
+    app.engine.state.lock().unwrap().local_playlists.iter().map(|p| (p.id, p.name.clone(), p.len)).collect()
+}
+
+#[test]
+fn sidebar_routes_and_history() {
+    let mut h = app();
+    let routes = [
+        ("Göz at", Route::Browse),
+        ("Radyo", Route::Radio),
+        ("Senin için", Route::MadeForYou),
+        ("Son çalınanlar", Route::List(ListId::Recent)),
+        ("Beğenilen şarkılar", Route::List(ListId::LikedAll)),
+        ("Albümler", Route::Albums),
+        ("Sanatçılar", Route::Artists),
+        ("Tüm playlist'ler", Route::Library),
+        ("Ana sayfa", Route::Home),
+    ];
+    for (label, route) in &routes {
+        click(&mut h, label);
+        assert_eq!(&h.state().nav.cur, route, "{label} doğru sayfayı açmalı");
+    }
+    click(&mut h, "Geri");
+    assert_eq!(h.state().nav.cur, Route::Library);
+    click(&mut h, "Geri");
+    assert_eq!(h.state().nav.cur, Route::Artists);
+    click(&mut h, "İleri");
+    assert_eq!(h.state().nav.cur, Route::Library);
+    // Klavye: ⌘[ geri.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::OpenBracket);
+    h.run_steps(2);
+    assert_eq!(h.state().nav.cur, Route::Artists);
+}
+
+#[test]
+fn create_rename_and_delete_playlist() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+
+    // Oluştur: "+" → ad → Oluştur.
+    click(&mut h, "Yeni playlist");
+    assert!(h.state().dialog.is_some(), "diyalog açılmalı");
+    h.get_by_label("Playlist adı").focus();
+    h.key_combination_modifiers(Modifiers::COMMAND, &[Key::A]);
+    h.get_by_label("Playlist adı").type_text("Sabah koşusu");
+    h.run_steps(2);
+    click(&mut h, "Oluştur");
+    assert!(h.state().dialog.is_none(), "diyalog kapanmalı");
+    until(&mut h, "yeni playlist motora ve veritabanına yazılsın", |a| local_playlists(a).iter().any(|p| p.1 == "Sabah koşusu"));
+    assert!(h.state().engine.db.playlists().unwrap().iter().any(|p| p.name == "Sabah koşusu"), "kalıcı olmalı");
+    // Kenar çubuğunda görünür ve açılır.
+    click(&mut h, "Sabah koşusu");
+    let id = local_playlists(h.state()).into_iter().find(|p| p.1 == "Sabah koşusu").unwrap().0;
+    assert_eq!(h.state().nav.cur, Route::List(ListId::Local(id)));
+
+    // Sil: kenar çubuğunda sağ tık → Sil → onay.
+    right_click(&mut h, "Sabah koşusu");
+    click(&mut h, "Sil");
+    assert!(matches!(h.state().dialog, Some(super::kit::dialog::Dialog::Confirm { .. })), "silmeden önce onay sorulmalı");
+    click(&mut h, "Sil");
+    until(&mut h, "playlist silinsin", |a| !local_playlists(a).iter().any(|p| p.1 == "Sabah koşusu"));
+    assert!(!h.state().engine.db.playlists().unwrap().iter().any(|p| p.name == "Sabah koşusu"));
+    assert_ne!(h.state().nav.cur, Route::List(ListId::Local(id)), "silinen listenin sayfasında kalınmamalı");
+}
+
+#[test]
+fn track_menu_queue_and_remove() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+    click(&mut h, "Gece listesi");
+    let (id, _, _) = local_playlists(h.state())[0].clone();
+    until(&mut h, "parçalar yüklensin", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Local(id)).is_some_and(|l| l.tracks.len() == 4));
+
+    // Sağ tık → Sıraya ekle.
+    right_click(&mut h, "Parça 2");
+    click(&mut h, "Kuyruğa ekle");
+    // Hiçbir şey çalmıyorken kuyruğa eklenen parça hemen sıraya girip çalınmaya başlar.
+    until(&mut h, "parça kuyruğa girsin", |a| {
+        let st = a.engine.state.lock().unwrap();
+        st.queue.manual().any(|t| t.title == "Parça 2") || st.queue.current().is_some_and(|t| t.title == "Parça 2")
+    });
+    // Bir şey çalarken eklenen kuyrukta bekler (çalanı değiştirmez).
+    right_click(&mut h, "Parça 4");
+    click(&mut h, "Kuyruğa ekle");
+    until(&mut h, "ikinci parça kuyrukta beklesin", |a| a.engine.state.lock().unwrap().queue.manual().any(|t| t.title == "Parça 4"));
+    assert_eq!(h.state().engine.state.lock().unwrap().queue.current().map(|t| t.title.clone()).as_deref(), Some("Parça 2"));
+
+    // Sağ tık → Bu listeden çıkar.
+    right_click(&mut h, "Parça 3");
+    click(&mut h, "Bu playlist'ten çıkar");
+    until(&mut h, "parça listeden çıksın", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Local(id)).is_some_and(|l| l.tracks.len() == 3));
+    let titles: Vec<String> = h.state().engine.db.playlist_tracks(id).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["Parça 1", "Parça 2", "Parça 4"], "veritabanında da çıkmalı, sıra korunmalı");
+}
+
+#[test]
+fn panel_and_sidebar_toggles() {
+    let mut h = app();
+    let open = h.state().show_activity;
+    click(&mut h, "Etkinlik paneli");
+    assert_eq!(h.state().show_activity, !open);
+    assert_eq!(h.state().engine.db.get("etkinlik_paneli").unwrap().as_deref(), Some(if open { "0" } else { "1" }), "tercih kalıcı olmalı");
+    click(&mut h, "Etkinlik paneli");
+    assert_eq!(h.state().show_activity, open);
+
+    click(&mut h, "Kenar çubuğunu daralt");
+    assert!(h.state().rail && h.state().shell.rail);
+    click(&mut h, "Kenar çubuğunu genişlet");
+    assert!(!h.state().rail);
+}
+
+#[test]
+fn activity_panel_shows_real_history() {
+    let db = seeded_db();
+    db.set("etkinlik_paneli", "1").unwrap();
+    let mut h = app_with(vec2(1440.0, 900.0), db);
+    until(&mut h, "geçmiş yüklensin", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Recent).is_some_and(|l| !l.tracks.is_empty()));
+    assert!(h.state().shell.activity.is_some(), "geniş pencerede panel sütun olmalı");
+    // Geçmişteki parçalar panelde (başka yerde bu adla düğme yok: kapaksız parçalar
+    // kısayollara girmez).
+    for title in ["Parça 1", "Parça 2"] {
+        assert!(h.query_all_by_label(title).next().is_some(), "{title} geçmişte görünmeli");
+    }
+}
+
+#[test]
+fn search_shortcut_focuses_and_opens_search() {
+    let mut h = app();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(3);
+    assert_eq!(h.state().nav.cur, Route::Search, "⌘K arama sayfasını açmalı");
+    h.get_by_label("Ara").type_text("parça");
+    h.run_steps(2);
+    assert_eq!(h.state().search, "parça");
+}
+
+#[test]
+fn narrow_window_switches_to_rail_and_drawer() {
+    let db = seeded_db();
+    db.set("etkinlik_paneli", "1").unwrap();
+    let mut h = app_with(vec2(900.0, 640.0), db);
+    assert!(h.state().shell.rail, "dar pencerede kenar çubuğu ray olmalı");
+    assert!(h.state().shell.activity.is_none() && h.state().shell.drawer.is_none(), "panel içeriği kendiliğinden örtmemeli");
+    click(&mut h, "Etkinlik paneli");
+    assert!(h.state().shell.drawer.is_some(), "düğme çekmeceyi açmalı");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().shell.drawer.is_none(), "Esc çekmeceyi kapatmalı");
+    // Ray ikonlarıyla da gezinilir.
+    click(&mut h, "Göz at");
+    assert_eq!(h.state().nav.cur, Route::Browse);
+}
+
+/// Her sayfadaki her düğmeye tıkla: hiçbiri çökertmemeli. (Ayarlar hariç: "Klasörü aç"
+/// gerçek Finder açar.) Açılan menü/diyalog Esc ile kapatılır.
+#[test]
+fn every_button_survives_a_click() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+    let id = local_playlists(h.state())[0].0;
+    let pages = [
+        Route::Home,
+        Route::Browse,
+        Route::Radio,
+        Route::Library,
+        Route::MadeForYou,
+        Route::List(ListId::Recent),
+        Route::List(ListId::LikedAll),
+        Route::List(ListId::Local(id)),
+        Route::Albums,
+        Route::Artists,
+        Route::Queue,
+        Route::Stats,
+        Route::NowPlaying,
+    ];
+    let mut clicked = 0;
+    for page in pages {
+        h.state_mut().go(page.clone());
+        h.run_steps(3);
+        let labels: Vec<String> = h
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter_map(|n| n.accesskit_node().label())
+            .filter(|l| !l.is_empty())
+            .collect();
+        for label in labels {
+            // Sayfa değişmiş olabilir; düğme artık yoksa geç.
+            if h.state().nav.cur != page {
+                h.state_mut().go(page.clone());
+                h.run_steps(2);
+            }
+            let Some(node) = h.query_all_by_label(&label).next() else { continue };
+            node.click();
+            h.run_steps(2);
+            clicked += 1;
+            for _ in 0..2 {
+                h.key_press(Key::Escape);
+                h.run_steps(1);
+            }
+            h.state_mut().dialog = None;
+        }
+    }
+    assert!(clicked > 60, "yeterince düğme denenmeli ({clicked})");
+    // Çevrimdışı motor hata bildirimi verebilir ama arayüz ayakta kalmalı.
+    let errors: Vec<String> = h.state().engine.state.lock().unwrap().toasts.iter().filter(|t| t.kind == ToastKind::Error).map(|t| t.text.clone()).collect();
+    println!("{clicked} düğme denendi; hata bildirimleri: {errors:?}");
+}
+
+/// Menüler içerikleri kadar geniş olmalı (egui'nin ölçme turunda pencereye yayılmamalı).
+#[test]
+fn menus_keep_a_compact_width() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+    click(&mut h, "Profil menüsü");
+    h.run_steps(3);
+    let w = h.get_by_label("Ayarlar").rect().width();
+    assert!(w <= super::ds::MENU_MAX_W, "profil menüsü çok geniş: {w}");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+
+    click(&mut h, "Gece listesi");
+    let id = local_playlists(h.state())[0].0;
+    until(&mut h, "parçalar yüklensin", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Local(id)).is_some_and(|l| l.tracks.len() == 4));
+    right_click(&mut h, "Parça 1");
+    h.run_steps(3);
+    let w = h.get_by_label("Kuyruğa ekle").rect().width();
+    assert!((220.0..=super::ds::MENU_MAX_W).contains(&w), "parça menüsü genişliği {w}");
+}

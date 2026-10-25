@@ -1,0 +1,211 @@
+//! Düğmeler: ikon düğmesi, yeşil oynat düğmesi, çip, hap düğme, anahtar, bağlantı metni, kalp.
+//! Hepsinde üzerine gelme, basılı, odak ve devre dışı hâli aynı kurala göre.
+
+use eframe::egui::{self, Align2, Color32, Rect, Response, Sense, Stroke, Vec2, pos2, vec2};
+
+use super::{focus_ring, galley, label, shadow, with_alpha};
+use crate::{
+    icons::{self, Icon},
+    ui::ds,
+};
+
+/// İkon düğmesi. `IconButton::new(icon, "Etiket").fg(..).circle(..).show(ui, rect)`.
+pub(crate) struct IconButton<'a> {
+    icon: Icon,
+    name: &'a str,
+    tip: Option<&'a str>,
+    fg: Color32,
+    active: bool,
+    bg: Option<Color32>,
+    glyph: Option<f32>,
+    enabled: bool,
+    id: Option<egui::Id>,
+}
+
+impl<'a> IconButton<'a> {
+    pub fn new(icon: Icon, name: &'a str) -> Self {
+        Self { icon, name, tip: None, fg: ds::ICON, active: false, bg: None, glyph: None, enabled: true, id: None }
+    }
+
+    /// Aynı adlı düğmeler (satırlardaki kalpler, menüler) ayrı kimlik alsın.
+    pub fn id(mut self, id: impl egui::AsIdSalt) -> Self {
+        self.id = Some(egui::Id::NULL.with(id));
+        self
+    }
+
+    /// İpucu (varsayılan: ad). Kısayolu olan düğmeler kısayolu da yazar.
+    pub fn tip(mut self, t: &'a str) -> Self {
+        self.tip = Some(t);
+        self
+    }
+
+    pub fn fg(mut self, c: Color32) -> Self {
+        self.fg = c;
+        self
+    }
+
+    /// Açık durumdaki geçişli düğme (karıştır, tekrar, panel): yeşil + altında nokta.
+    pub fn active(mut self, on: bool) -> Self {
+        self.active = on;
+        self
+    }
+
+    /// Dairesel zemin.
+    pub fn circle(mut self, bg: Color32) -> Self {
+        self.bg = Some(bg);
+        self
+    }
+
+    /// Glif boyu (varsayılan: düğmenin %55'i).
+    pub fn glyph(mut self, px: f32) -> Self {
+        self.glyph = Some(px);
+        self
+    }
+
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+
+    pub fn show(self, ui: &egui::Ui, rect: Rect) -> Response {
+        // Küçük ikonlar da en az 32 px'lik alandan tıklanır.
+        let hit = Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(ds::HIT)));
+        let sense = if self.enabled { Sense::click() } else { Sense::hover() };
+        let id = match self.id {
+            Some(i) => ui.scope_id().with(i),
+            None => ui.scope_id().with(("ikon", self.name)),
+        };
+        let mut resp = ui.interact(hit, id, sense);
+        label(&resp, egui::Role::Button, self.name);
+        if self.enabled {
+            resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), self.enabled && resp.hovered(), ds::FAST);
+        let pressed = resp.is_pointer_button_down_on();
+        let base = if self.active { ds::GREEN } else { self.fg };
+        let mut fg = if self.active { base } else { ds::mix(base, ds::TEXT, hover) };
+        if !self.enabled {
+            fg = with_alpha(fg, 100);
+        }
+        let d = rect.width().min(rect.height());
+        if let Some(bg) = self.bg {
+            let bg = ds::mix(bg, ds::mix(bg, Color32::WHITE, 0.10), hover);
+            ui.painter().circle_filled(rect.center(), d / 2.0, if pressed { ds::mix(bg, Color32::BLACK, 0.2) } else { bg });
+        }
+        let g = self.glyph.unwrap_or(d * if self.bg.is_some() { 0.46 } else { 0.62 }) * if pressed { 0.92 } else { 1.0 };
+        icons::paint_at(ui.painter(), rect.center(), g, self.icon, fg);
+        if self.active {
+            ui.painter().circle_filled(pos2(rect.center().x, rect.center().y + g * 0.5 + 5.0), 2.0, ds::GREEN);
+        }
+        focus_ring(ui, &resp, if self.bg.is_some() { rect } else { hit }, d / 2.0);
+        resp.on_hover_text(self.tip.unwrap_or(self.name))
+    }
+}
+
+/// Yeşil daire oynat/duraklat düğmesi (liste başlıkları, kart üstü). `playing`: duraklat simgesi.
+pub(crate) fn play_fab(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui::AsIdSalt, playing: bool, name: &str) -> Response {
+    let rect = Rect::from_center_size(center, Vec2::splat(d));
+    let resp = ui.interact(rect, ui.scope_id().with(("oynat-fab", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    label(&resp, egui::Role::Button, name);
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    let scale = if resp.is_pointer_button_down_on() { 0.96 } else { 1.0 + 0.04 * hover };
+    let r = d / 2.0 * scale;
+    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], Color32::from_black_alpha(110));
+    ui.painter().circle_filled(center, r, ds::mix(ds::GREEN, Color32::from_rgb(60, 235, 120), hover));
+    let icon = if playing { Icon::Pause } else { Icon::Play };
+    // Üçgen gözle ortada dursun diye biraz sağa.
+    let nudge = if playing { 0.0 } else { d * 0.03 };
+    icons::paint_at(ui.painter(), center + vec2(nudge, 0.0), d * 0.46, icon, Color32::BLACK);
+    focus_ring(ui, &resp, rect, d / 2.0);
+    resp.on_hover_text(name)
+}
+
+/// Seçilebilir çip (süzgeçler, sekmeler). Genişliği metne göre; dikdörtgeni döner.
+pub(crate) fn chip(ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt, text: &str, selected: bool) -> (Rect, bool) {
+    let g = galley(ui, text, ds::body(), ds::TEXT, 260.0);
+    let rect = Rect::from_min_size(pos, vec2(g.size().x + 28.0, 32.0));
+    let resp = super::click(ui, rect, ("cip", id), text);
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    let (bg, fg) = if selected { (ds::TEXT, Color32::BLACK) } else { (ds::mix(ds::ITEM, ds::HOVER, hover), ds::TEXT) };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
+    let g = galley(ui, text, ds::body(), fg, 260.0);
+    ui.painter().galley(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, fg);
+    focus_ring(ui, &resp, rect, rect.height() / 2.0);
+    (rect, resp.clicked())
+}
+
+/// Kenarlıklı hap düğme ("Takip et", "Temizle"). `align`'a göre `anchor`'a yerleşir.
+pub(crate) fn pill(ui: &egui::Ui, anchor: egui::Pos2, align: Align2, id: impl egui::AsIdSalt, text: &str, icon: Option<Icon>) -> (Rect, Response) {
+    let g = galley(ui, text, ds::title_bold(), ds::TEXT, 260.0);
+    let iw = if icon.is_some() { 22.0 } else { 0.0 };
+    let rect = align.anchor_size(anchor, vec2(g.size().x + 32.0 + iw, 34.0));
+    let resp = super::click(ui, rect, ("hap", id), text);
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::mix(ds::TEXT3, ds::TEXT, hover)), egui::StrokeKind::Inside);
+    let mut x = rect.left() + 16.0;
+    if let Some(ic) = icon {
+        icons::paint_at(ui.painter(), pos2(x + 8.0, rect.center().y), 17.0, ic, ds::TEXT);
+        x += iw;
+    }
+    ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+    focus_ring(ui, &resp, rect, rect.height() / 2.0);
+    (rect, resp)
+}
+
+/// Dolgu düğme (diyaloglarda birincil eylem).
+pub(crate) fn solid(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, text: &str, bg: Color32, fg: Color32, enabled: bool) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(rect, ui.scope_id().with(("dolgu", id)), sense);
+    label(&resp, egui::Role::Button, text);
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), ds::FAST);
+    let bg = if enabled { ds::mix(bg, ds::mix(bg, Color32::WHITE, 0.15), hover) } else { with_alpha(bg, 90) };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
+    let g = galley(ui, text, ds::title_bold(), fg, rect.width());
+    ui.painter().galley(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, if enabled { fg } else { with_alpha(fg, 120) });
+    focus_ring(ui, &resp, rect, rect.height() / 2.0);
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// Aç/kapa anahtarı (`area`'nın sağına yaslı); tıklandıysa true.
+pub(crate) fn toggle(ui: &egui::Ui, area: Rect, id: &str, on: bool) -> bool {
+    let r = Rect::from_min_size(pos2(area.right() - 44.0, area.center().y - 12.0), vec2(44.0, 24.0));
+    let resp = super::click(ui, r, ("anahtar", id), id);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, id));
+    let t = ds::anim(ui.ctx(), ui.make_persistent_id(("anahtar-anim", id)), on, ds::MED);
+    let bg = ds::mix(if resp.hovered() { ds::TEXT3 } else { ds::TRACK }, ds::GREEN, t);
+    ui.painter().rect_filled(r, 12.0, bg);
+    let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, t);
+    ui.painter().circle_filled(pos2(x, r.center().y), 9.0, Color32::WHITE);
+    focus_ring(ui, &resp, r, 12.0);
+    resp.clicked()
+}
+
+/// Altı çizili bağlantı metni (sanatçı adı, albüm adı); tıklandıysa true.
+pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt, text: &str, font: egui::FontId, color: Color32, max_w: f32) -> (f32, bool) {
+    let g = galley(ui, text, font, color, max_w);
+    let rect = align.anchor_size(pos, g.size());
+    let w = g.size().x;
+    let resp = super::click(ui, rect, ("baglanti", id), text);
+    let col = if resp.hovered() { ds::TEXT } else { color };
+    ui.painter().galley(rect.min, g, col);
+    if resp.hovered() {
+        ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
+    }
+    focus_ring(ui, &resp, rect, 3.0);
+    (w, resp.clicked())
+}
+
+/// Beğeni kalbi: beğenildiyse yeşil dolu; değişince kısa bir "pop".
+pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: bool) -> Response {
+    let name = if liked { "Beğenilerden çıkar" } else { "Beğen" };
+    let resp = ui.interact(Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(ds::HIT))), ui.scope_id().with(("kalp", id)), Sense::click());
+    label(&resp, egui::Role::Button, name);
+    let hover = resp.hovered();
+    // "Pop": beğenildiği an büyüyüp geri döner.
+    let t = ds::anim(ui.ctx(), resp.id.with("pop"), liked, ds::MED);
+    let pop = if liked && t < 1.0 { 1.0 + 0.25 * (t * std::f32::consts::PI).sin() } else { 1.0 };
+    let col = if liked { ds::GREEN } else if hover { ds::TEXT } else { ds::TEXT2 };
+    icons::paint_at(ui.painter(), rect.center(), rect.height() * 0.8 * pop, if liked { Icon::HeartFill } else { Icon::Heart }, col);
+    focus_ring(ui, &resp, rect, rect.height() / 2.0);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
+}

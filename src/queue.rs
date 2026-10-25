@@ -1,6 +1,15 @@
-//! Birleşik kuyruk: Spotify ve SoundCloud parçaları aynı listede, sıra/karıştırma/tekrar burada.
+//! Birleşik kuyruk: Spotify ve SoundCloud parçaları aynı sırada.
+//!
+//! Spotify'ın modeli: çalınan **bağlam** (bir liste, albüm, radyo; kendi çalma sırasıyla) ile
+//! kullanıcının elle eklediği **sıra** ayrı tutulur. "Sonraki" önce elle eklenenleri çalar,
+//! sonra bağlamın kaldığı yerden devam eder. Karıştırma yalnız bağlamın sırasını değiştirir;
+//! elle eklenenler oldukları yerde kalır.
 
-use crate::model::Track;
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Source, Track};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Repeat {
@@ -10,13 +19,31 @@ pub enum Repeat {
     One,
 }
 
+/// Kuyruk ekranındaki bir satır: elle eklenenlerden biri ya da bağlamın sıradaki parçası.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueItem {
+    /// `manual` içindeki konum.
+    Manual(usize),
+    /// Bağlamın çalma sırasındaki konum (`upcoming` bunu verir).
+    Context(usize),
+}
+
 #[derive(Default)]
 pub struct Queue {
-    pub tracks: Vec<Track>,
+    /// Bağlamın parçaları (liste sırasıyla).
+    tracks: Vec<Track>,
     /// Çalma sırası: `tracks` içine indeksler. Karıştırma kapalıyken 0..n.
     order: Vec<usize>,
-    /// `order` içindeki konum.
+    /// Bağlamda en son çalınan parçanın `order` içindeki konumu.
     cursor: Option<usize>,
+    /// Elle eklenenler ("Sırada"); bağlamdan önce çalar.
+    manual: VecDeque<Track>,
+    /// `manual`'ın başındaki "sıradaki olarak çal" eklemelerinin sayısı. Ardışık eklemeler
+    /// eklendikleri sırayla çalsın diye yenisi bunların arkasına girer.
+    next_inserts: usize,
+    current: Option<Track>,
+    /// Çalan parça elle kuyruktan mı geldi (o zaman bağlamın imleci yerinde bekler).
+    from_manual: bool,
     pub shuffle: bool,
     pub repeat: Repeat,
 }
@@ -38,40 +65,65 @@ fn shuffle_order(tracks: &[Track], start: usize) -> Vec<usize> {
     order
 }
 
+/// Kalıcılık için kuyruğun özeti: parçalar kimlikleriyle (meta veri önbellekten tamamlanır).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct QueueSnapshot {
+    pub tracks: Vec<(Source, String)>,
+    pub order: Vec<usize>,
+    pub cursor: Option<usize>,
+    pub manual: Vec<(Source, String)>,
+    pub current: Option<(Source, String)>,
+    pub from_manual: bool,
+}
+
+fn key_of(t: &Track) -> (Source, String) {
+    (t.source, t.id.clone())
+}
+
 impl Queue {
-    /// Bir listeden çalmaya başla: kuyruk o liste olur, `start` çalar.
+    /// Bir bağlamdan çalmaya başla: `start` çalar, elle eklenenler korunur.
     pub fn set(&mut self, tracks: Vec<Track>, start: usize) {
         self.tracks = tracks;
-        self.rebuild_order(start);
-    }
-
-    fn rebuild_order(&mut self, current: usize) {
         if self.tracks.is_empty() {
             self.order.clear();
             self.cursor = None;
             return;
         }
+        let start = start.min(self.tracks.len() - 1);
         if self.shuffle {
-            self.order = shuffle_order(&self.tracks, current);
+            self.order = shuffle_order(&self.tracks, start);
             self.cursor = Some(0);
         } else {
             self.order = (0..self.tracks.len()).collect();
-            self.cursor = Some(current);
+            self.cursor = Some(start);
         }
-    }
-
-    pub fn current_index(&self) -> Option<usize> {
-        self.cursor.map(|c| self.order[c])
+        self.current = Some(self.tracks[start].clone());
+        self.from_manual = false;
     }
 
     pub fn current(&self) -> Option<&Track> {
-        self.current_index().map(|i| &self.tracks[i])
+        self.current.as_ref()
+    }
+
+    /// Bağlamdaki parça çalıyorsa onun liste içindeki indeksi.
+    pub fn context_index(&self) -> Option<usize> {
+        if self.from_manual { None } else { self.cursor.map(|c| self.order[c]) }
+    }
+
+    pub fn context_len(&self) -> usize {
+        self.tracks.len()
     }
 
     pub fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
-        if let Some(cur) = self.current_index() {
-            self.rebuild_order(cur);
+        let Some(c) = self.cursor else { return };
+        let cur = self.order[c];
+        if self.shuffle {
+            self.order = shuffle_order(&self.tracks, cur);
+            self.cursor = Some(0);
+        } else {
+            self.order = (0..self.tracks.len()).collect();
+            self.cursor = Some(cur);
         }
     }
 
@@ -83,82 +135,186 @@ impl Queue {
         };
     }
 
-    /// Parça kendiliğinden bittiğinde ya da "sonraki"ye basıldığında.
-    /// `auto` true ise "tekrar: tek parça" geçerli; kullanıcı elle atladıysa atlar.
-    pub fn advance(&mut self, auto: bool) -> Option<&Track> {
-        let c = self.cursor?;
-        if auto && self.repeat == Repeat::One {
-            return self.current();
-        }
-        let next = if c + 1 < self.order.len() {
-            c + 1
-        } else if self.repeat == Repeat::Off {
+    /// Bağlamda sıradaki konum (sona gelindiyse "tümünü tekrarla"da başa sarar).
+    fn next_pos(&self) -> Option<usize> {
+        if self.order.is_empty() {
             return None;
-        } else {
-            0
+        }
+        // Elle eklenen bir parçadan dönerken bağlamın imlecindeki parça zaten çalmıştı.
+        let n = match self.cursor {
+            Some(c) => c + 1,
+            None => 0,
         };
-        self.cursor = Some(next);
-        self.current()
+        if n < self.order.len() {
+            Some(n)
+        } else if self.repeat == Repeat::All {
+            Some(0)
+        } else {
+            None
+        }
     }
 
-    /// "Önceki": parçanın başındaysak bir öncekine, değilsek (3 sn'den sonra) başa sar.
-    /// `None` dönerse çağıran taraf mevcut parçayı başa sarmalı.
+    /// Parça kendiliğinden bittiğinde ya da "sonraki"ye basıldığında. `auto` true ise
+    /// "tekrar: tek parça" geçerli; kullanıcı elle atladıysa atlar. Sıra bittiyse `None`
+    /// (çalan parça yerinde kalır, oynat'a basınca yeniden başlar).
+    pub fn advance(&mut self, auto: bool) -> Option<&Track> {
+        if auto && self.repeat == Repeat::One && self.current.is_some() {
+            return self.current.as_ref();
+        }
+        if let Some(t) = self.manual.pop_front() {
+            self.next_inserts = self.next_inserts.saturating_sub(1);
+            self.current = Some(t);
+            self.from_manual = true;
+            return self.current.as_ref();
+        }
+        let n = self.next_pos()?;
+        self.cursor = Some(n);
+        self.current = Some(self.tracks[self.order[n]].clone());
+        self.from_manual = false;
+        self.current.as_ref()
+    }
+
+    /// "Önceki": 3 sn'den sonra başa sar (`None`, çağıran başa sarar). Elle eklenen bir
+    /// parçadaysak bağlamın son parçasına, bağlamdaysak bir öncekine döner.
     pub fn back(&mut self, position_ms: u64) -> Option<&Track> {
-        let c = self.cursor?;
-        if position_ms > 3000 || c == 0 {
+        if position_ms > 3000 {
             return None;
         }
-        self.cursor = Some(c - 1);
-        self.current()
-    }
-
-    /// Sıradaki parçayı önden indirebilmek için (SoundCloud ön-yükleme).
-    pub fn peek_next(&self) -> Option<&Track> {
         let c = self.cursor?;
+        let p = if self.from_manual {
+            c
+        } else if c > 0 {
+            c - 1
+        } else if self.repeat == Repeat::All && self.order.len() > 1 {
+            self.order.len() - 1
+        } else {
+            return None;
+        };
+        self.cursor = Some(p);
+        self.current = Some(self.tracks[self.order[p]].clone());
+        self.from_manual = false;
+        self.current.as_ref()
+    }
+
+    /// Sıradaki parça (SoundCloud ön-yükleme ve Spotify ön-yükleme için).
+    pub fn peek_next(&self) -> Option<&Track> {
         if self.repeat == Repeat::One {
-            return self.current();
+            return self.current.as_ref();
         }
-        let n = if c + 1 < self.order.len() { c + 1 } else if self.repeat == Repeat::All { 0 } else { return None };
-        Some(&self.tracks[self.order[n]])
+        if let Some(t) = self.manual.front() {
+            return Some(t);
+        }
+        self.next_pos().map(|n| &self.tracks[self.order[n]])
     }
 
-    /// Mevcut parçanın hemen arkasına ekle ("Sıradaki olarak çal").
+    /// "Sıradaki olarak çal": önceki "sıradaki" eklemelerin arkasına, kuyruğun önüne.
     pub fn play_next(&mut self, track: Track) {
-        self.tracks.push(track);
-        let idx = self.tracks.len() - 1;
-        match self.cursor {
-            Some(c) => self.order.insert(c + 1, idx),
-            None => {
-                self.order.push(idx);
-            }
-        }
+        let at = self.next_inserts.min(self.manual.len());
+        self.manual.insert(at, track);
+        self.next_inserts = at + 1;
     }
 
-    /// Kuyruğun sonuna ekle.
+    /// "Kuyruğa ekle": elle eklenenlerin sonuna.
     pub fn enqueue(&mut self, track: Track) {
-        self.tracks.push(track);
-        self.order.push(self.tracks.len() - 1);
+        self.manual.push_back(track);
     }
 
-    /// Arayüzdeki kuyruk paneli için: (sıradaki konum, parça) çiftleri.
+    pub fn manual(&self) -> impl Iterator<Item = &Track> {
+        self.manual.iter()
+    }
+
+    pub fn manual_len(&self) -> usize {
+        self.manual.len()
+    }
+
+    /// Bağlamdan sırada bekleyenler: (çalma sırasındaki konum, parça).
     pub fn upcoming(&self, limit: usize) -> impl Iterator<Item = (usize, &Track)> {
         let start = self.cursor.map(|c| c + 1).unwrap_or(0);
         self.order.iter().enumerate().skip(start).take(limit).map(|(pos, &i)| (pos, &self.tracks[i]))
     }
 
-    /// Kuyruk panelinde bir parçaya tıklanınca oraya atla.
-    pub fn jump_to(&mut self, pos: usize) -> Option<&Track> {
-        if pos < self.order.len() {
-            self.cursor = Some(pos);
+    pub fn remove(&mut self, item: QueueItem) {
+        match item {
+            QueueItem::Manual(i) if i < self.manual.len() => {
+                self.manual.remove(i);
+                if i < self.next_inserts {
+                    self.next_inserts -= 1;
+                }
+            }
+            // Sadece sırası çıkarılır; parçalar dizisi indeksler bozulmasın diye yerinde kalır.
+            QueueItem::Context(p) if p < self.order.len() && self.cursor.is_none_or(|c| p > c) => {
+                self.order.remove(p);
+            }
+            _ => {}
         }
-        self.current()
+    }
+
+    /// Elle eklenenler arasında taşı (sürükle-bırak).
+    pub fn move_manual(&mut self, from: usize, to: usize) {
+        if from >= self.manual.len() || to >= self.manual.len() || from == to {
+            return;
+        }
+        let t = self.manual.remove(from).unwrap();
+        self.manual.insert(to, t);
+        // Elle sıralanınca "sıradaki" grubunun sınırı anlamını yitirir.
+        self.next_inserts = 0;
+    }
+
+    pub fn clear_manual(&mut self) {
+        self.manual.clear();
+        self.next_inserts = 0;
+    }
+
+    /// Kuyruk ekranında bir satıra atla. Elle eklenende ondan öncekiler atlanır (çalındı sayılır);
+    /// bağlamdakinde elle eklenenler yerinde kalır.
+    pub fn jump(&mut self, item: QueueItem) -> Option<&Track> {
+        match item {
+            QueueItem::Manual(i) if i < self.manual.len() => {
+                self.manual.drain(..i);
+                self.next_inserts = self.next_inserts.saturating_sub(i);
+                return self.advance(false);
+            }
+            QueueItem::Context(p) if p < self.order.len() => {
+                self.cursor = Some(p);
+                self.current = Some(self.tracks[self.order[p]].clone());
+                self.from_manual = false;
+            }
+            _ => return None,
+        }
+        self.current.as_ref()
     }
 
     /// Spotify meta verisi sonradan gelince kuyruktaki kopyaları da güncelle.
     pub fn fill_meta(&mut self, t: &Track) {
-        for q in self.tracks.iter_mut().filter(|q| q.key() == t.key()) {
+        let same = |q: &Track| q.key() == t.key();
+        for q in self.tracks.iter_mut().chain(self.manual.iter_mut()).chain(self.current.iter_mut()).filter(|q| same(q)) {
+            let added = q.added_at;
             *q = t.clone();
+            q.added_at = added;
         }
+    }
+
+    pub fn snapshot(&self) -> QueueSnapshot {
+        QueueSnapshot {
+            tracks: self.tracks.iter().map(key_of).collect(),
+            order: self.order.clone(),
+            cursor: self.cursor,
+            manual: self.manual.iter().map(key_of).collect(),
+            current: self.current.as_ref().map(key_of),
+            from_manual: self.from_manual,
+        }
+    }
+
+    /// Özetten kur; `resolve` kimlikten parçayı (önbellekteki meta veriyle) üretir.
+    pub fn restore(&mut self, s: QueueSnapshot, resolve: impl Fn(Source, String) -> Track) {
+        let n = s.tracks.len();
+        let valid = s.order.len() == n && s.order.iter().all(|&i| i < n) && s.cursor.is_none_or(|c| c < n);
+        self.tracks = s.tracks.into_iter().map(|(src, id)| resolve(src, id)).collect();
+        (self.order, self.cursor) = if valid { (s.order, s.cursor) } else { ((0..n).collect(), None) };
+        self.manual = s.manual.into_iter().map(|(src, id)| resolve(src, id)).collect();
+        self.next_inserts = 0;
+        self.current = s.current.map(|(src, id)| resolve(src, id));
+        self.from_manual = s.from_manual;
     }
 }
 
@@ -171,6 +327,14 @@ mod tests {
         (0..n).map(|i| Track::stub(Source::Spotify, i.to_string())).collect()
     }
 
+    fn sc(id: &str) -> Track {
+        Track::stub(Source::SoundCloud, id.into())
+    }
+
+    fn ids(q: &Queue) -> Vec<String> {
+        q.manual().map(|t| t.id.clone()).collect()
+    }
+
     #[test]
     fn plays_in_order_and_stops_at_end() {
         let mut q = Queue::default();
@@ -178,6 +342,7 @@ mod tests {
         assert_eq!(q.current().unwrap().id, "1");
         assert_eq!(q.advance(true).unwrap().id, "2");
         assert!(q.advance(true).is_none());
+        assert_eq!(q.current().unwrap().id, "2", "sıra bitince son parça yerinde kalır");
     }
 
     #[test]
@@ -193,8 +358,7 @@ mod tests {
 
     #[test]
     fn shuffle_keeps_current_first_and_visits_all() {
-        let mut q = Queue::default();
-        q.shuffle = true;
+        let mut q = Queue { shuffle: true, ..Default::default() };
         q.set(tracks(50), 7);
         let mut seen = vec![q.current().unwrap().id.clone()];
         while let Some(t) = q.advance(true) {
@@ -207,19 +371,108 @@ mod tests {
     }
 
     #[test]
-    fn back_restarts_after_three_seconds() {
+    fn back_restarts_after_three_seconds_and_wraps_on_repeat_all() {
         let mut q = Queue::default();
         q.set(tracks(3), 2);
         assert!(q.back(5000).is_none());
         assert_eq!(q.back(1000).unwrap().id, "1");
+        q.back(0);
+        assert!(q.back(0).is_none(), "başta ve tekrar kapalıyken başa sarılır");
+        q.repeat = Repeat::All;
+        assert_eq!(q.back(0).unwrap().id, "2");
     }
 
     #[test]
-    fn play_next_inserts_after_current() {
+    fn manual_queue_plays_before_context_and_keeps_insert_order() {
         let mut q = Queue::default();
         q.set(tracks(3), 0);
-        q.play_next(Track::stub(Source::SoundCloud, "sc".into()));
-        assert_eq!(q.advance(false).unwrap().id, "sc");
-        assert_eq!(q.advance(false).unwrap().id, "1");
+        q.enqueue(sc("e1"));
+        q.play_next(sc("n1"));
+        q.play_next(sc("n2"));
+        assert_eq!(ids(&q), vec!["n1", "n2", "e1"], "ardışık 'sıradaki' eklemeler sırasını korur");
+        let played: Vec<String> = (0..5).filter_map(|_| q.advance(false).map(|t| t.id.clone())).collect();
+        assert_eq!(played, vec!["n1", "n2", "e1", "1", "2"], "bağlam kaldığı yerden devam eder");
+    }
+
+    #[test]
+    fn shuffle_toggle_does_not_touch_manual_queue() {
+        let mut q = Queue::default();
+        q.set(tracks(10), 0);
+        q.enqueue(sc("e1"));
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), vec!["e1"]);
+        assert_eq!(q.peek_next().unwrap().id, "e1");
+        q.toggle_shuffle();
+        assert_eq!(q.upcoming(1).next().unwrap().1.id, "1", "karıştırma kapanınca liste sırasına döner");
+    }
+
+    #[test]
+    fn back_from_manual_returns_to_context_track() {
+        let mut q = Queue::default();
+        q.set(tracks(3), 1);
+        q.enqueue(sc("e1"));
+        assert_eq!(q.advance(false).unwrap().id, "e1");
+        assert_eq!(q.back(0).unwrap().id, "1");
+        assert_eq!(q.advance(false).unwrap().id, "2");
+    }
+
+    #[test]
+    fn remove_move_clear_and_jump() {
+        let mut q = Queue::default();
+        q.set(tracks(5), 0);
+        for id in ["a", "b", "c"] {
+            q.enqueue(sc(id));
+        }
+        q.move_manual(2, 0);
+        assert_eq!(ids(&q), vec!["c", "a", "b"]);
+        q.remove(QueueItem::Manual(1));
+        assert_eq!(ids(&q), vec!["c", "b"]);
+        let pos2 = q.upcoming(10).find(|(_, t)| t.id == "2").unwrap().0;
+        q.remove(QueueItem::Context(pos2));
+        assert!(q.upcoming(10).all(|(_, t)| t.id != "2"));
+        assert_eq!(q.jump(QueueItem::Manual(1)).unwrap().id, "b", "atlanan elle eklenenler düşer");
+        assert_eq!(q.manual_len(), 0);
+        q.enqueue(sc("d"));
+        let pos4 = q.upcoming(10).find(|(_, t)| t.id == "4").unwrap().0;
+        assert_eq!(q.jump(QueueItem::Context(pos4)).unwrap().id, "4");
+        assert_eq!(ids(&q), vec!["d"], "bağlamda atlayınca elle eklenenler kalır");
+        q.clear_manual();
+        assert_eq!(q.manual_len(), 0);
+    }
+
+    #[test]
+    fn current_cannot_be_removed_from_context() {
+        let mut q = Queue::default();
+        q.set(tracks(3), 1);
+        q.remove(QueueItem::Context(1));
+        q.remove(QueueItem::Context(0));
+        assert_eq!(q.upcoming(10).count(), 1);
+        assert_eq!(q.current().unwrap().id, "1");
+    }
+
+    #[test]
+    fn idle_queue_starts_from_manual() {
+        let mut q = Queue::default();
+        q.enqueue(sc("x"));
+        assert!(q.current().is_none());
+        assert_eq!(q.advance(false).unwrap().id, "x");
+    }
+
+    #[test]
+    fn snapshot_roundtrip() {
+        let mut q = Queue { shuffle: true, ..Default::default() };
+        q.set(tracks(6), 3);
+        q.advance(false);
+        q.enqueue(sc("e"));
+        let s = q.snapshot();
+        let mut r = Queue::default();
+        r.restore(s.clone(), Track::stub);
+        assert_eq!(r.snapshot(), s);
+        assert_eq!(r.current().unwrap().id, q.current().unwrap().id);
+        assert_eq!(r.peek_next().unwrap().id, "e");
+        // Bozuk özet: sıra parçalarla uyuşmuyorsa liste sırasına düşülür, çökme yok.
+        let bad = QueueSnapshot { order: vec![9, 9], ..s };
+        r.restore(bad, Track::stub);
+        assert_eq!(r.upcoming(10).count(), 6);
     }
 }

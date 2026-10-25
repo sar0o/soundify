@@ -76,9 +76,11 @@ impl Track {
 }
 
 /// Kenar çubuğundaki bir giriş: beğeniler, bir playlist ya da arama sonucu.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListId {
     Liked(Source),
+    /// İki servisin beğenileri tek listede, en yeni önce.
+    LikedAll,
     Playlist(Source, String),
     Search,
     /// Soundify'ın kendi (karışık) playlist'i; veritabanı kimliği.
@@ -88,6 +90,35 @@ pub enum ListId {
     Top,
     /// Çalan parçadan başlatılan radyo.
     Radio,
+    /// SoundCloud listeleri: (tür: "trending" | "top", tür kimliği "soundcloud:genres:…").
+    Chart(String, String),
+}
+
+/// Kuyruğun nereden çaldığı: oynatıcıdaki bağlam bağlantısı ve "çalıyor" göstergeleri için.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Context {
+    List(ListId),
+    /// Albüm anahtarı (`Route::Album` ile aynı).
+    Album(String),
+    /// Sanatçı anahtarı.
+    Artist(String),
+    /// Radyo: tohum parçanın anahtarı.
+    Radio(Source, String),
+    /// Bağlamsız parçalar (kısayollar, arkadaş etkinliği…).
+    Tracks,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayContext {
+    pub ctx: Context,
+    /// Kullanıcıya görünen ad ("Beğenilen Şarkılar", "Barter 6", "X radyosu").
+    pub name: String,
+}
+
+impl PlayContext {
+    pub fn new(ctx: Context, name: impl Into<String>) -> Self {
+        Self { ctx, name: name.into() }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -133,14 +164,51 @@ pub struct AlbumCard {
     /// "Albüm", "Single", "EP", "Playlist"…
     pub kind: &'static str,
     pub image: Option<String>,
+    /// Arama sonuçlarında sanatçı adı (sanatçı sayfasında boş).
+    pub artist: String,
 }
 
-/// Başka bir sanatçıya bağlantı (benzer sanatçılar).
+/// Başka bir sanatçıya bağlantı (benzer sanatçılar, arama sonuçları).
 #[derive(Debug, Clone)]
 pub struct ArtistRef {
     pub key: String,
     pub name: String,
     pub image: Option<String>,
+}
+
+impl ArtistRef {
+    pub fn source(&self) -> Source {
+        if self.key.starts_with("sc-user:") { Source::SoundCloud } else { Source::Spotify }
+    }
+}
+
+/// Birleşik arama: parçalar `ListId::Search` listesinde, diğer türler burada.
+#[derive(Debug, Clone, Default)]
+pub struct SearchResults {
+    pub query: String,
+    pub artists: Vec<ArtistRef>,
+    pub albums: Vec<AlbumCard>,
+    pub playlists: Vec<PlaylistInfo>,
+    /// Spotify'da sanatçı/albüm/playlist araması (pathfinder) başarısız olduysa nedeni.
+    pub partial: Option<String>,
+}
+
+/// Göz at sayfasındaki kategori kartı (Spotify) ya da SoundCloud rafı.
+#[derive(Debug, Clone)]
+pub struct BrowseCategory {
+    pub source: Source,
+    /// Spotify: "spotify:page:…"; SoundCloud: tür kimliği ("soundcloud:genres:…").
+    pub uri: String,
+    pub title: String,
+    pub color: [u8; 3],
+    pub image: Option<String>,
+}
+
+/// Bir göz at sayfası ya da rafı: başlıklı playlist şeritleri.
+#[derive(Debug, Clone, Default)]
+pub struct Shelf {
+    pub title: String,
+    pub playlists: Vec<PlaylistInfo>,
 }
 
 /// Servisten çekilen sanatçı sayfası.
@@ -163,6 +231,14 @@ pub struct ArtistPage {
     /// Spotify: single ve EP'ler; SoundCloud: playlist'ler.
     pub singles: Vec<AlbumCard>,
     pub related: Vec<ArtistRef>,
+    /// Spotify: aylık dinleyici.
+    pub monthly: Option<u64>,
+    /// Sanatçının öne çıkan ve içinde geçtiği playlist'ler.
+    pub playlists: Vec<PlaylistInfo>,
+    /// Spotify'da takip ediliyor mu (bilinmiyorsa None).
+    pub following: Option<bool>,
+    /// Servisteki profil adresi (tarayıcıda açmak ve paylaşmak için).
+    pub url: Option<String>,
 }
 
 /// Servisten çekilen albüm sayfası (albümün bütün parçaları, sırasıyla).

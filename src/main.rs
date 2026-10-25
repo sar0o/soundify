@@ -4,7 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use eframe::egui;
-use soundify::{engine, ui};
+use soundify::{audio, engine, ui};
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,soundify=info")).init();
@@ -12,17 +12,23 @@ fn main() -> eframe::Result {
     // İki çalışan thread yeterli: işlerin neredeyse tamamı ağ beklemesi.
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
 
-    // SoundCloud sesi için çıkış. OutputStream thread'ler arası taşınamıyor; burada açıp
-    // pencereyle birlikte yaşatıyoruz, motora sadece mixer gidiyor.
-    let mut stream = rodio::OutputStreamBuilder::open_default_stream().expect("ses çıkışı açılamadı");
-    stream.log_on_drop(false);
-    let mixer = stream.mixer().clone();
+    // Ses: motor uygulamanın ana mikserine bağlanır; ana mikser bir "musluk"la çıkış aygıtına.
+    // Aygıt değişince yalnız musluk taşınır (bkz. audio.rs). OutputStream thread'ler arası
+    // taşınamıyor; burada açıp pencereyle birlikte yaşatıyoruz.
+    let (mixer, output) = audio::master();
+    let stream = audio::open_stream(None).expect("ses çıkışı açılamadı");
+    output.attach(stream.mixer());
 
+    // Geliştirme: SOUNDIFY_SIZE=1711x1210 ile pencere boyu (ekran görüntüsü karşılaştırması).
+    let size = std::env::var("SOUNDIFY_SIZE")
+        .ok()
+        .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])))
+        .unwrap_or([1440.0, 940.0]);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Soundify")
         .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).expect("ikon"))
-        .with_inner_size([1440.0, 940.0])
-        .with_min_inner_size([1040.0, 680.0]);
+        .with_inner_size(size)
+        .with_min_inner_size([760.0, 560.0]);
     // Ayrı bir sistem başlık çubuğu yok: macOS'ta trafik ışıkları içeriğin üstünde (sol üst),
     // diğer sistemlerde çerçeve kapalı ve küçült/büyüt/kapat düğmelerini uygulama çiziyor.
     if cfg!(target_os = "macos") {
@@ -42,7 +48,8 @@ fn main() -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             let ctx = cc.egui_ctx.clone();
             let handle = engine::start(&rt, mixer, Box::new(move || ctx.request_repaint()));
-            Ok(Box::new(ui::App::new(cc, handle, rt, stream)))
+            let audio = ui::AudioOut { stream, output, device: None };
+            Ok(Box::new(ui::App::new(cc, handle, rt, Some(audio))))
         }),
     )
 }
