@@ -217,28 +217,37 @@ impl Spotify {
         let mut op = Op::new();
         op.set_kind(Kind::ADD);
         op.add = protobuf::MessageField::some(add);
-        self.playlist_changes(uri, op).await
+        self.playlist_changes(uri, |_| Ok(op)).await
     }
 
-    /// Spotify playlist'inden `index`'teki parçayı çıkar (`track` o konumdaki parça olmalı).
+    /// Spotify playlist'inden parçayı çıkar. `index`: uygulamanın gösterdiği (yalnız parçaları
+    /// içeren) listedeki konum; listede bölüm ya da yerel dosya da olabildiği için gerçek konum
+    /// servisteki ham listeden bulunur. O konumda parça yoksa parçanın son geçtiği yer.
     pub async fn playlist_remove(&self, uri: &str, index: usize, track: &str) -> Result<()> {
         use librespot::protocol::playlist4_external::{Item, Op, Rem, op::Kind};
-        let mut rem = Rem::new();
-        rem.set_from_index(index as i32);
-        rem.set_length(1);
-        let mut it = Item::new();
-        it.set_uri(track.to_string());
-        rem.items.push(it);
-        let mut op = Op::new();
-        op.set_kind(Kind::REM);
-        op.rem = protobuf::MessageField::some(rem);
-        self.playlist_changes(uri, op).await
+        self.playlist_changes(uri, |current| {
+            let raw: Vec<&str> = current.contents.items.iter().map(|i| i.uri()).collect();
+            let raw_index = raw_index(&raw, index, track).ok_or_else(|| anyhow::anyhow!("parça listede yok"))?;
+            let mut rem = Rem::new();
+            rem.set_from_index(raw_index as i32);
+            rem.set_length(1);
+            let mut it = Item::new();
+            it.set_uri(track.to_string());
+            rem.items.push(it);
+            let mut op = Op::new();
+            op.set_kind(Kind::REM);
+            op.rem = protobuf::MessageField::some(rem);
+            Ok(op)
+        })
+        .await
     }
 
-    async fn playlist_changes(&self, uri: &str, op: librespot::protocol::playlist4_external::Op) -> Result<()> {
+    /// Güncel sürümü al, değişikliği (`build` güncel içerikten kurar) o sürüme göre yolla.
+    async fn playlist_changes(&self, uri: &str, build: impl FnOnce(&SelectedListContent) -> Result<librespot::protocol::playlist4_external::Op>) -> Result<()> {
         use librespot::protocol::playlist4_external::{ChangeInfo, Delta, ListChanges};
         let id = librespot::core::SpotifyId::from_base62(uri.rsplit(':').next().unwrap_or(""))?;
         let current = SelectedListContent::parse_from_bytes(&self.session.spclient().get_playlist(&id).await?)?;
+        let op = build(&current)?;
         let mut info = ChangeInfo::new();
         info.set_user(self.session.username());
         info.set_timestamp(chrono::Utc::now().timestamp_millis());
@@ -801,6 +810,16 @@ impl Spotify {
     }
 }
 
+/// Yalnız parçaları sayan listedeki `index`'i ham listedeki konuma çevirir (arada bölüm, yerel
+/// dosya olabilir). O konumda `track` yoksa parçanın son geçtiği yer.
+fn raw_index(raw: &[&str], index: usize, track: &str) -> Option<usize> {
+    let at = raw.iter().enumerate().filter(|(_, u)| u.starts_with("spotify:track:")).nth(index).map(|(i, _)| i);
+    match at {
+        Some(i) if raw[i] == track => Some(i),
+        _ => raw.iter().rposition(|u| *u == track),
+    }
+}
+
 /// Spotify görsel adresi: `spotify:image:<id>` ve `spotify:mosaic:<id>:<id>…` CDN adresine
 /// çevrilir (mozaik: dört kapak tek görselde), https adresleri olduğu gibi.
 fn image_url(s: &str) -> Option<String> {
@@ -1141,6 +1160,14 @@ fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn raw_index_skips_non_track_items() {
+        let raw = ["spotify:episode:e", "spotify:local:x", "spotify:track:a", "spotify:track:b"];
+        assert_eq!(super::raw_index(&raw, 1, "spotify:track:b"), Some(3), "süzülmüş 1. parça ham listede 3.");
+        assert_eq!(super::raw_index(&raw, 0, "spotify:track:b"), Some(3), "konum uyuşmazsa parçanın yeri");
+        assert_eq!(super::raw_index(&raw, 0, "spotify:track:z"), None);
+    }
+
     #[test]
     fn spotify_image_uris_become_urls() {
         assert_eq!(super::image_url("spotify:mosaic:aa:bb:cc:dd").as_deref(), Some("https://mosaic.scdn.co/640/aabbccdd"));
