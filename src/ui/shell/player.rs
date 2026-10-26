@@ -51,9 +51,9 @@ impl App {
             if open_ctx && let Some(r) = target {
                 self.go(r);
             }
-            let (w2, open_artist) = button::link(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, "oynatici-sanatci", &t.artist, ds::small(), ds::TEXT2, tw);
-            if open_artist {
-                self.go(Route::Artist(t.artist_key()));
+            let (w2, open_artist) = button::artist_links(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, "oynatici", t, ds::small(), ds::TEXT2, tw);
+            if let Some(key) = open_artist {
+                self.go(Route::Artist(key));
             }
             let heart = Rect::from_center_size(pos2(tx + w1.max(w2) + 24.0, cy), Vec2::splat(22.0));
             if button::heart(ui, heart, "oynatici", now.liked).clicked() {
@@ -118,6 +118,21 @@ impl App {
             let dev = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
             let resp = IconButton::new(Icon::Speaker, "Çıkış aygıtı").tip("Ses çıkışı").glyph(20.0).show(ui, dev);
             egui::Popup::menu(&resp).align(egui::RectAlign::TOP_END).gap(ds::S3).show(|ui| self.device_menu(ui));
+            x -= 40.0;
+        }
+        // Sözler (Spotify) / yorumlar (SoundCloud): şimdi çalıyor sayfasının o sekmesi.
+        if let Some(t) = &now.track {
+            let (icon, name, tab) = if t.source == crate::model::Source::Spotify { (Icon::Lyrics, "Sözler", 1) } else { (Icon::Comment, "Yorumlar", 2) };
+            let r = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
+            let on = self.nav.cur == Route::NowPlaying && self.now_tab == tab;
+            if IconButton::new(icon, name).tip(name).active(on).glyph(20.0).show(ui, r).clicked() {
+                if on {
+                    self.back();
+                } else {
+                    self.now_tab = tab;
+                    self.go(Route::NowPlaying);
+                }
+            }
             x -= 40.0;
         }
         let q = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));

@@ -125,7 +125,7 @@ pub const R_XL: f32 = 24.0;
 
 pub const SIDEBAR_W: f32 = 296.0;
 /// Daraltılmış kenar çubuğu (ikon rayı).
-pub const RAIL_W: f32 = 76.0;
+pub const RAIL_W: f32 = 88.0;
 pub const TOPBAR_H: f32 = 84.0;
 pub const PLAYER_H: f32 = 96.0;
 pub const ACTIVITY_W: f32 = 340.0;

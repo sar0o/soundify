@@ -19,20 +19,24 @@ use crate::{
 const ROW: f32 = 84.0;
 
 impl App {
-    pub(crate) fn activity(&mut self, ui: &mut egui::Ui, panel: Rect, drawer: bool) {
+    /// `t`: açılma oranı (0..1); kayarken panel saydamlaşır, çekmecenin karartması da onunla gelir.
+    pub(crate) fn activity(&mut self, ui: &mut egui::Ui, panel: Rect, drawer: bool, t: f32) {
         let layer = if drawer { egui::Order::Foreground } else { egui::Order::Middle };
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(panel.expand(40.0)).layer_id(egui::LayerId::new(layer, egui::Id::NULL.with("etkinlik-katman"))));
         let ui = &mut ui;
+        // Pencerenin sağ kenarından dışarı taşan kısım çizilmez (kayma animasyonu).
+        ui.set_clip_rect(Rect::from_min_max(pos2(self.shell.main.left(), 0.0), ui.ctx().content_rect().max));
         if drawer {
             // Çekmece: arkadaki içerik kararır; dışarı tıklamak ya da Esc kapatır.
             let screen = ui.ctx().content_rect();
             let scrim = Rect::from_min_max(pos2(self.shell.main.left(), self.shell.topbar.bottom()), pos2(screen.right(), self.shell.player.top()));
-            ui.painter().rect_filled(scrim, 0.0, Color32::from_black_alpha(110));
+            ui.painter().rect_filled(scrim, 0.0, Color32::from_black_alpha((110.0 * t) as u8));
             let s = ui.interact(scrim, ui.make_persistent_id("etkinlik-perde"), Sense::click());
             if (s.clicked() && !panel.contains(s.interact_pointer_pos().unwrap_or_default())) || ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.drawer_open = false;
             }
         }
+        ui.set_opacity(t.clamp(0.0, 1.0).powf(0.7));
         // Panel zemini tıklamayı yutar (alttaki kart açılmasın).
         ui.interact(panel, ui.make_persistent_id("etkinlik-zemin"), Sense::click());
         kit::shadow(ui, panel, ds::R_XL, 36, [0, 12], Color32::from_black_alpha(150));

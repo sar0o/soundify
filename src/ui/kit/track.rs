@@ -36,6 +36,7 @@ pub(crate) enum PlayAs {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SortCol {
     Title,
+    Artist,
     Album,
     Added,
     Duration,
@@ -52,15 +53,19 @@ pub(crate) struct TrackList {
     pub source_dot: bool,
     /// Yerel playlist: satır silme ve sürükleyip sıralama.
     pub local: Option<i64>,
+    /// Düzenlenebilir Spotify playlist'i: satır menüsünde "çıkar".
+    pub spotify_edit: bool,
     /// Kuyruk: elle eklenenler sürüklenebilir (ilk `n` satır).
     pub queue_manual: usize,
     /// Numara yerine eklenme sırası yok: albümde disk sırası (1..), diğerlerinde liste sırası.
     pub numbers: bool,
+    /// Dinlenme sayıları (parça sırasıyla); doluysa albüm sütununun yerinde gösterilir.
+    pub plays: Vec<u64>,
 }
 
 impl TrackList {
     pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {
-        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, queue_manual: 0, numbers: true }
+        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, queue_manual: 0, numbers: true, plays: Vec::new() }
     }
 }
 
@@ -237,14 +242,16 @@ impl App {
                 ui.painter().circle_filled(pos2(ax + 3.5, cy + 10.0), 3.0, ds::source(t.source));
                 ax += 12.0;
             }
-            if !t.artist.is_empty() {
-                let (_, clicked) = button::link(ui, pos2(ax, cy + 2.0), Align2::LEFT_TOP, (tl.salt.as_str(), "sanatci", n), &t.artist, ds::small(), ds::TEXT2, tw - (ax - tx));
-                if clicked {
-                    acts.push(Act::Artist(t.artist_key()));
-                }
+            if !t.artist.is_empty()
+                && let (_, Some(key)) = button::artist_links(ui, pos2(ax, cy + 2.0), Align2::LEFT_TOP, (tl.salt.as_str(), n), t, ds::small(), ds::TEXT2, tw - (ax - tx))
+            {
+                acts.push(Act::Artist(key));
             }
-            if let Some(x) = cols.album_x
+            if let (Some(x), Some(p)) = (cols.album_x, tl.plays.get(i).filter(|p| **p > 0)) {
+                text(ui, pos2(x, cy), Align2::LEFT_CENTER, &crate::ui::data::grouped(*p), ds::small(), ds::TEXT2, cols.album_w - 16.0);
+            } else if let Some(x) = cols.album_x
                 && !t.album.is_empty()
+                && tl.plays.is_empty()
             {
                 let maxw = cols.album_w - 16.0;
                 if t.source == Source::Spotify {
@@ -273,6 +280,9 @@ impl App {
             let mut extras = Vec::new();
             if let Some(pid) = tl.local {
                 extras.push(Extra::RemoveFromLocal(pid, i));
+            }
+            if tl.spotify_edit {
+                extras.push(Extra::RemoveFromSpotify(i));
             }
             if let PlayAs::Queue(items) = &tl.play
                 && let Some(q) = items.get(i)
@@ -384,7 +394,7 @@ impl Cols {
     fn of(x0: f32, w: f32, tl: &TrackList) -> Self {
         let left = x0 + 48.0;
         let time_x = x0 + w - 76.0;
-        let show_album = tl.album && w > 680.0;
+        let show_album = (tl.album || !tl.plays.is_empty()) && w > 600.0;
         let show_added = tl.added && w > 940.0;
         let added_w = if show_added { 140.0 } else { 0.0 };
         let right = time_x - 70.0 - added_w;

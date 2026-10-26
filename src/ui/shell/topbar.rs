@@ -102,8 +102,8 @@ impl App {
             kit::text(ui, pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, &line, ds::small(), ds::TEXT2, 220.0);
         }
         ui.add_space(6.0);
-        if menu::item(ui, Icon::Stats, "Profil ve istatistikler").clicked() {
-            self.go(Route::Stats);
+        if menu::item(ui, Icon::User, "Profilim").clicked() {
+            self.go(Route::Profile);
             ui.close();
         }
         if menu::item(ui, Icon::Settings, "Ayarlar").clicked() {

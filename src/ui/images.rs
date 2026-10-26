@@ -1,8 +1,13 @@
-//! Kapak/fotoğraf indirici. egui_extras'ın ehttp yükleyicisi her görsel için ayrı bir OS
-//! thread'i açıyordu; yüzlerce kapak isteyen sayfada (Albümler) thread sınırına çarpıp
-//! uygulamayı düşürüyordu. Bu yükleyici indirmeleri tokio'da en fazla `PARALLEL` eşzamanlı
-//! istekle yapar ve diske önbellekler: ikinci açılıştan itibaren kapaklar ağdan değil diskten
-//! gelir.
+//! Kapak/fotoğraf indirici ve çözücü.
+//!
+//! - `CachedHttpLoader` (bayt): egui_extras'ın ehttp yükleyicisi her görsel için ayrı bir OS
+//!   thread'i açıyordu; yüzlerce kapak isteyen sayfada thread sınırına çarpıp uygulamayı
+//!   düşürüyordu. Bu yükleyici indirmeleri tokio'da en fazla `PARALLEL` eşzamanlı istekle yapar
+//!   ve diske önbellekler: ikinci açılıştan itibaren kapaklar diskten gelir.
+//! - `ScaledImageLoader` (görsel): adresin sonundaki `#<piksel>` boyutuna, arka plan thread'inde
+//!   yumuşak bir filtreyle küçültür. GPU büyük görseli mipmap'siz küçültünce kenarlar
+//!   tırtıklanıyordu (2660 px'lik sanatçı başlığı); küçük doku hem net hem az bellek.
+//!   Doku yüklenince çözülmüş kopya bırakılır (`reduce_texture_memory`).
 
 use std::{
     collections::HashMap,
@@ -12,8 +17,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self,
-    load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, LoadError},
+    self, ColorImage,
+    load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint},
 };
 
 const PARALLEL: usize = 8;
@@ -35,6 +40,31 @@ pub struct CachedHttpLoader {
 /// Görsel önbelleğinin klasörü (Ayarlar'da boyutu gösterilir, temizlenebilir).
 pub fn cache_dir() -> PathBuf {
     dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("soundify").join("img")
+}
+
+/// Önbelleği `limit` bayta indir: en uzun süredir dokunulmayan kapaklar silinir.
+pub fn prune_cache(limit: u64) {
+    let Ok(dir) = std::fs::read_dir(cache_dir()) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.accessed().or_else(|_| m.modified()).ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= limit {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= limit {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
 }
 
 /// Dizindeki dosyaların toplam boyutu (bayt).
@@ -69,8 +99,157 @@ fn sniff(b: &[u8]) -> &'static str {
 
 fn file_name(uri: &str) -> String {
     let mut h = DefaultHasher::new();
-    uri.hash(&mut h);
+    net_url(uri).hash(&mut h);
     format!("{:016x}", h.finish())
+}
+
+/// Boyut eki olmadan ağ adresi (aynı görselin farklı boyları tek indirme, tek disk kaydı).
+fn net_url(uri: &str) -> &str {
+    uri.split_once('#').map_or(uri, |(u, _)| u)
+}
+
+/// Görselin hangi boyda çözüleceğini adrese ekler: en uzun kenar `px`, 128'in katına yuvarlanır
+/// (pencere boyu değişirken sonsuz çeşit oluşmasın).
+pub fn sized_uri(url: &str, px: f32) -> String {
+    let bucket = if px <= 64.0 { 64 } else { ((px / 128.0).ceil() as u32 * 128).min(2048) };
+    format!("{url}#{bucket}")
+}
+
+fn target_px(uri: &str) -> Option<u32> {
+    uri.rsplit_once('#')?.1.parse().ok()
+}
+
+/// Çöz ve en uzun kenarı `max_px`'i belirgin biçimde aşıyorsa küçült. Baskın rengi de
+/// çıkarır (sayfa başlıklarının degradesi için).
+fn decode_scaled(bytes: &[u8], max_px: u32) -> Result<(ColorImage, [u8; 3]), String> {
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let img = if img.width().max(img.height()) > max_px + max_px / 8 { img.resize(max_px, max_px, image::imageops::FilterType::Triangle) } else { img };
+    let color = dominant(&img);
+    let rgba = img.to_rgba8();
+    Ok((ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), color))
+}
+
+/// Baskın renk: küçük örnekte doygun piksellere ağırlık veren ortalama; çok açık ya da çok
+/// koyu sonuç, koyu temada okunur bir aralığa çekilir.
+fn dominant(img: &image::DynamicImage) -> [u8; 3] {
+    let small = img.thumbnail(24, 24).to_rgb8();
+    let (mut sum, mut wsum) = ([0.0f32; 3], 0.0f32);
+    for p in small.pixels() {
+        let [r, g, b] = p.0.map(|c| c as f32 / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let sat = if max > 0.0 { (max - min) / max } else { 0.0 };
+        let w = 0.05 + sat * sat * max;
+        for (s, c) in sum.iter_mut().zip([r, g, b]) {
+            *s += c * w;
+        }
+        wsum += w;
+    }
+    let avg = sum.map(|s| s / wsum.max(1e-6));
+    let lum = 0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2];
+    let k = if lum > 0.55 { 0.55 / lum } else if lum < 0.12 && lum > 0.0 { 0.12 / lum } else { 1.0 };
+    avg.map(|c| ((c * k).clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// Görsellerin baskın renkleri (görselin adresiyle; boyut kodundan bağımsız).
+static COLORS: std::sync::LazyLock<Mutex<HashMap<String, [u8; 3]>>> = std::sync::LazyLock::new(Default::default);
+
+fn color_key(url: &str) -> String {
+    super::data::art(net_url(url), 640.0)
+}
+
+/// Görsel daha önce çözüldüyse baskın rengi.
+pub fn cover_color(url: &str) -> Option<egui::Color32> {
+    COLORS.lock().unwrap().get(&color_key(url)).map(|[r, g, b]| egui::Color32::from_rgb(*r, *g, *b))
+}
+
+enum Decoded {
+    Pending,
+    Ready(Arc<ColorImage>),
+    Failed(String),
+}
+
+pub struct ScaledImageLoader {
+    rt: tokio::runtime::Handle,
+    entries: Arc<Mutex<HashMap<String, Decoded>>>,
+}
+
+impl ScaledImageLoader {
+    pub fn new(rt: tokio::runtime::Handle) -> Self {
+        Self { rt, entries: Arc::default() }
+    }
+}
+
+impl ImageLoader for ScaledImageLoader {
+    fn id(&self) -> &str {
+        "soundify::ScaledImageLoader"
+    }
+
+    fn load(&self, ctx: &egui::Context, uri: &str, _hint: SizeHint) -> ImageLoadResult {
+        let Some(max_px) = target_px(uri) else { return Err(LoadError::NotSupported) };
+        match self.entries.lock().unwrap().get(uri) {
+            Some(Decoded::Ready(img)) => return Ok(ImagePoll::Ready { image: img.clone() }),
+            Some(Decoded::Pending) => return Ok(ImagePoll::Pending { size: None }),
+            Some(Decoded::Failed(e)) => return Err(LoadError::Loading(e.clone())),
+            None => {}
+        }
+        match ctx.try_load_bytes(uri)? {
+            BytesPoll::Pending { size } => Ok(ImagePoll::Pending { size }),
+            BytesPoll::Ready { bytes, .. } => {
+                let data: Arc<[u8]> = match bytes {
+                    Bytes::Shared(b) => b,
+                    Bytes::Static(b) => b.into(),
+                };
+                self.entries.lock().unwrap().insert(uri.to_string(), Decoded::Pending);
+                let (entries, uri, ctx) = (self.entries.clone(), uri.to_string(), ctx.clone());
+                // Çözmek ve küçültmek birkaç ms sürüyor: arayüz thread'inde değil.
+                self.rt.spawn_blocking(move || {
+                    let out = match decode_scaled(&data, max_px) {
+                        Ok((img, color)) => {
+                            let mut colors = COLORS.lock().unwrap();
+                            if colors.len() > 4000 {
+                                colors.clear();
+                            }
+                            colors.insert(color_key(&uri), color);
+                            Decoded::Ready(Arc::new(img))
+                        }
+                        Err(e) => Decoded::Failed(e),
+                    };
+                    let mut map = entries.lock().unwrap();
+                    // Bu arada unutulduysa (ekrandan çıktı) sonucu yazma.
+                    if map.contains_key(&uri) {
+                        map.insert(uri, out);
+                    }
+                    drop(map);
+                    ctx.request_repaint();
+                });
+                Ok(ImagePoll::Pending { size: None })
+            }
+        }
+    }
+
+    fn forget(&self, uri: &str) {
+        self.entries.lock().unwrap().remove(uri);
+    }
+
+    fn forget_all(&self) {
+        self.entries.lock().unwrap().clear();
+    }
+
+    fn byte_size(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| match e {
+                Decoded::Ready(img) => img.pixels.len() * 4,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn has_pending(&self) -> bool {
+        self.entries.lock().unwrap().values().any(|e| matches!(e, Decoded::Pending))
+    }
 }
 
 impl BytesLoader for CachedHttpLoader {
@@ -102,7 +281,7 @@ impl BytesLoader for CachedHttpLoader {
                 Ok(data) if !data.is_empty() => Ok(data),
                 _ => {
                     let _permit = permits.acquire().await;
-                    match http.get(&uri).send().await.and_then(|r| r.error_for_status()) {
+                    match http.get(net_url(&uri)).send().await.and_then(|r| r.error_for_status()) {
                         Ok(resp) => match resp.bytes().await {
                             Ok(b) => {
                                 let _ = tokio::fs::write(&path, &b).await;
@@ -167,6 +346,27 @@ mod tests {
         assert_eq!(sniff(&[0xFF, 0xD8, 0xFF]), "image/jpeg");
         assert_eq!(sniff(b"\x89PNG\r\n"), "image/png");
         assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
+    }
+
+    #[test]
+    fn size_buckets_share_one_download() {
+        let a = sized_uri("https://i.scdn.co/image/x", 300.0);
+        let b = sized_uri("https://i.scdn.co/image/x", 600.0);
+        assert_eq!((a.as_str(), b.as_str()), ("https://i.scdn.co/image/x#384", "https://i.scdn.co/image/x#640"));
+        assert_eq!(file_name(&a), file_name(&b), "aynı görselin boyları tek disk kaydı");
+        assert_eq!(target_px(&b), Some(640));
+        assert_eq!(target_px("https://i.scdn.co/image/x"), None);
+    }
+
+    #[test]
+    fn decode_shrinks_large_images_only() {
+        let png = |w: u32, h: u32| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert_eq!(decode_scaled(&png(2660, 1140), 640).unwrap().0.size, [640, 274], "en uzun kenar sığdırılır, oran korunur");
+        assert_eq!(decode_scaled(&png(300, 300), 640).unwrap().0.size, [300, 300], "küçük görsel büyütülmez");
     }
 
     #[test]

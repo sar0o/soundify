@@ -40,7 +40,24 @@ pub(crate) struct AlbumInfo {
     pub name: String,
     pub artist: String,
     pub cover: Option<String>,
-    pub tracks: Vec<Track>,
+    /// Beğeniler listesindeki konumlar (parçalar kopyalanmaz; liste paylaşımlı).
+    idx: Vec<u32>,
+    list: std::sync::Arc<Vec<Track>>,
+}
+
+impl AlbumInfo {
+    pub fn len(&self) -> usize {
+        self.idx.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Track> {
+        self.idx.iter().filter_map(|&i| self.list.get(i as usize))
+    }
+
+    /// Çalmak için kopyası.
+    pub fn tracks(&self) -> Vec<Track> {
+        self.iter().cloned().collect()
+    }
 }
 
 /// Kapak adresini istenen boyuta çevirir. Spotify görsel kimliğinde boyut kodu var
@@ -102,6 +119,19 @@ pub(crate) fn compact(n: u64) -> String {
     }
 }
 
+/// Binlik ayraçlı sayı: 1190611441 → "1.190.611.441".
+pub(crate) fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Çalınan bağlamın açılabilir sayfası (oynatıcıdaki başlık bağlantısı, kısayollar).
 pub(crate) fn context_route(c: &Context) -> Option<Route> {
     match c {
@@ -133,7 +163,8 @@ impl App {
         }
     }
 
-    pub(crate) fn tracks_of(&self, id: &ListId) -> (Vec<Track>, bool, Option<String>) {
+    /// Listenin parçaları (paylaşımlı: kopyalamaz), yükleniyor mu, hata.
+    pub(crate) fn tracks_of(&self, id: &ListId) -> (std::sync::Arc<Vec<Track>>, bool, Option<String>) {
         let st = self.engine.state.lock().unwrap();
         let l = st.lists.get(id);
         (l.map(|l| l.tracks.clone()).unwrap_or_default(), l.is_some_and(|l| l.loading), l.and_then(|l| l.error.clone()))
@@ -189,16 +220,16 @@ impl App {
         }
         let mut map: Vec<AlbumInfo> = Vec::new();
         let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for t in all.iter().filter(|t| t.is_loaded() && !t.album.is_empty()) {
+        for (pos, t) in all.iter().enumerate().filter(|(_, t)| t.is_loaded() && !t.album.is_empty()) {
             let artist = t.artist.split(", ").next().unwrap_or(&t.artist).to_string();
             let key = format!("{}|{}", t.album, artist);
             let i = *index.entry(key.clone()).or_insert_with(|| {
-                map.push(AlbumInfo { key, name: t.album.clone(), artist, cover: t.artwork.clone(), tracks: Vec::new() });
+                map.push(AlbumInfo { key, name: t.album.clone(), artist, cover: t.artwork.clone(), idx: Vec::new(), list: all.clone() });
                 map.len() - 1
             });
-            map[i].tracks.push(t.clone());
+            map[i].idx.push(pos as u32);
         }
-        map.sort_by(|a, b| b.tracks.len().cmp(&a.tracks.len()).then(a.name.cmp(&b.name)));
+        map.sort_by(|a, b| b.len().cmp(&a.len()).then(a.name.cmp(&b.name)));
         let rc = Rc::new(map);
         self.albums_cache = Some((loaded, rc.clone()));
         rc
@@ -207,7 +238,9 @@ impl App {
     /// Bir sanatçının kütüphanedeki parçaları (iki servis).
     pub(crate) fn artist_tracks(&self, key: &str) -> Vec<Track> {
         let st = self.engine.state.lock().unwrap();
-        st.lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded() && t.artist_key() == key).cloned().collect()).unwrap_or_default()
+        // Konuk olduğu parçalar da (çok sanatçılı parçanın her sanatçısı).
+        let has = |t: &Track| t.artist_key() == key || t.artist_links().iter().any(|(n, id)| *id == key || (id.is_empty() && key.strip_prefix("ad:") == Some(*n)));
+        st.lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded() && has(t)).cloned().collect()).unwrap_or_default()
     }
 
     /// Liste dışı parçaları bağlamıyla çal (albüm, sanatçı, kısayollar).

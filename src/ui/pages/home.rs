@@ -37,7 +37,7 @@ impl App {
         let recent_albums: Vec<crate::model::Track> = if recent_ctx.len() < 8 {
             let (recent, _, _) = self.tracks_of(&ListId::Recent);
             let mut seen = std::collections::HashSet::new();
-            recent.into_iter().filter(|t| t.is_loaded() && t.artwork.is_some() && seen.insert(format!("{}|{}", t.album, t.artist))).take(10 - recent_ctx.len()).collect()
+            recent.iter().filter(|t| t.is_loaded() && t.artwork.is_some() && seen.insert(format!("{}|{}", t.album, t.artist))).take(10 - recent_ctx.len()).cloned().collect()
         } else {
             Vec::new()
         };
@@ -204,7 +204,7 @@ impl App {
                 if let Some((i, o)) = self.card_row(ui, "album", &cards, 150.0) {
                     let a = albums[i].clone();
                     if o.play {
-                        self.play_tracks(a.tracks.clone(), 0, PlayContext::new(Context::Album(a.key.clone()), a.name.clone()));
+                        self.play_tracks(a.tracks(), 0, PlayContext::new(Context::Album(a.key.clone()), a.name.clone()));
                     } else if o.open {
                         self.go(Route::Album(a.key));
                     }

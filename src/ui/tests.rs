@@ -23,14 +23,19 @@ fn track(i: usize) -> Track {
         artist: format!("Sanatçı {i}"),
         duration_ms: 180_000,
         artist_id: format!("sc-user:{i}"),
+        artists: String::new(),
         ..Track::stub(Source::SoundCloud, format!("{}", 1000 + i))
     }
 }
 
-/// Önceden doldurulmuş veritabanı: dört parçalık bir Soundify playlist'i ve çalma geçmişi.
+/// Önceden doldurulmuş veritabanı: dört parçalık bir Soundify playlist'i (biri iki sanatçılı)
+/// ve çalma geçmişi.
 fn seeded_db() -> Arc<Db> {
     let db = Db::in_memory().unwrap();
-    let tracks: Vec<Track> = (1..=4).map(track).collect();
+    let mut tracks: Vec<Track> = (1..=4).map(track).collect();
+    tracks[3].artist = "Birinci, İkinci".into();
+    tracks[3].artist_id = "sc-user:91".into();
+    tracks[3].artists = crate::model::encode_artists([("Birinci", "sc-user:91"), ("İkinci", "sc-user:92")]);
     db.upsert_tracks(&tracks).unwrap();
     let id = db.create_playlist("Gece listesi", "Deneme listesi").unwrap();
     db.add_to_playlist(id, &tracks).unwrap();
@@ -304,4 +309,65 @@ fn menus_keep_a_compact_width() {
     h.run_steps(3);
     let w = h.get_by_label("Kuyruğa ekle").rect().width();
     assert!((220.0..=super::ds::MENU_MAX_W).contains(&w), "parça menüsü genişliği {w}");
+}
+
+/// Çok sanatçılı parçada her sanatçı ayrı bağlantı; ikincisine tıklamak onun sayfasını açar.
+#[test]
+fn each_artist_is_its_own_link() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+    click(&mut h, "Gece listesi");
+    let id = local_playlists(h.state())[0].0;
+    until(&mut h, "parçalar yüklensin", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Local(id)).is_some_and(|l| l.tracks.len() == 4));
+    assert!(h.query_by_label("Birinci, İkinci").is_none(), "sanatçılar tek bağlantı olmamalı");
+    click(&mut h, "İkinci");
+    assert_eq!(h.state().nav.cur, Route::Artist("sc-user:92".into()));
+    h.state_mut().back();
+    h.run_steps(2);
+    click(&mut h, "Birinci");
+    assert_eq!(h.state().nav.cur, Route::Artist("sc-user:91".into()));
+}
+
+/// Etkinlik paneli kayarak açılır: ilk karelerde son konumunun sağında, sonunda yerinde;
+/// içerik alanı da aynı anda daralır.
+#[test]
+fn activity_panel_slides_in() {
+    let db = seeded_db();
+    db.set("etkinlik_paneli", "0").unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (mixer, _output) = crate::audio::master();
+    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db) });
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
+    h.run_steps(3);
+    // Hareketi azalt kapalı olsun (sistem ayarı açıksa geçiş anında olur).
+    let ctx = h.ctx.clone();
+    h.state_mut().set_reduce_motion(&ctx, false);
+    let closed_w = h.state().shell.content.width();
+    click(&mut h, "Etkinlik paneli");
+    let early = h.state().shell.activity.expect("panel açılmaya başlamalı");
+    h.run_steps(40);
+    let done = h.state().shell.activity.expect("panel açık");
+    assert!(early.left() > done.left() + 20.0, "ilk karelerde sağdan kayarak gelmeli: {} → {}", early.left(), done.left());
+    assert!(h.state().shell.content.width() < closed_w, "içerik alanı daralmalı");
+    click(&mut h, "Etkinlik paneli");
+    h.run_steps(40);
+    assert!(h.state().shell.activity.is_none(), "kapanınca panel çizilmez");
+    assert!((h.state().shell.content.width() - closed_w).abs() < 1.0, "içerik eski genişliğine dönmeli");
+}
+
+/// Playlist'e zaten olan parça ikinci kez eklenmez; yenisi eklenir ve atlanan söylenir.
+#[test]
+fn adding_duplicates_to_a_playlist_is_skipped() {
+    let mut h = app();
+    until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+    let id = local_playlists(h.state())[0].0;
+    let mut fresh = track(9);
+    fresh.id = "9999".into();
+    h.state().engine.send(crate::engine::Cmd::AddToLocal(id, vec![track(1), fresh]));
+    until(&mut h, "yeni parça eklensin", |a| a.engine.db.playlist_tracks(id).unwrap().len() == 5);
+    let toast = h.state().engine.state.lock().unwrap().toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(toast.contains("zaten vardı"), "atlanan parça söylenmeli: {toast}");
+    h.state().engine.send(crate::engine::Cmd::AddToLocal(id, vec![track(2)]));
+    until(&mut h, "bildirim gelsin", |a| a.engine.state.lock().unwrap().toasts.last().is_some_and(|t| t.text.contains("zaten")));
+    assert_eq!(h.state().engine.db.playlist_tracks(id).unwrap().len(), 5, "aynı parça tekrar eklenmemeli");
 }

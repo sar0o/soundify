@@ -6,6 +6,12 @@
 use eframe::egui;
 use soundify::{audio, engine, ui};
 
+/// Rust tarafının ayırıcısı: mimalloc. Sistem malloc'u geçici büyük ayırmaların (kapak çözme,
+/// liste kurma) bıraktığı boşlukları ayak izinde tutuyordu; mimalloc boşalan sayfaları kısa
+/// sürede sisteme geri veriyor ve daha az parçalanıyor.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,soundify=info")).init();
 

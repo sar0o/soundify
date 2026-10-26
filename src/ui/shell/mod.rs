@@ -75,21 +75,36 @@ impl App {
     /// Tüm pencere: kabuk + geçerli sayfa + bildirimler + diyalog.
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui) {
         let screen = ui.max_rect();
-        let shell = Shell::compute(screen, Prefs { rail: self.rail, activity: self.show_activity, drawer: self.drawer_open });
+        let prefs = Prefs { rail: self.rail, activity: self.show_activity, drawer: self.drawer_open };
+        let mut shell = Shell::compute(screen, prefs);
+        // Panel açılıp kapanırken: sağdan kayarak gelir, içerik aynı anda daralır/genişler.
+        let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
+        let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
+        let t_col = ease(ds::anim(ui.ctx(), egui::Id::NULL.with("panel-sutun"), shell.dockable && self.show_activity, 0.28));
+        let t_drawer = ease(ds::anim(ui.ctx(), egui::Id::NULL.with("panel-cekmece"), !shell.dockable && self.drawer_open, 0.24));
+        if shell.dockable {
+            let closed_right = shell.content.right().max(open.content.right());
+            shell.content.max.x = egui::lerp(closed_right..=open.content.right(), t_col);
+            shell.activity = open.activity.filter(|_| t_col > 0.002).map(|a| a.translate(vec2((1.0 - t_col) * (a.width() + ds::S8), 0.0)));
+        }
+        shell.drawer = open.drawer.filter(|_| t_drawer > 0.002).map(|d| d.translate(vec2((1.0 - t_drawer) * (d.width() + ds::S8), 0.0)));
+        if t_col > 0.002 && t_col < 0.998 || t_drawer > 0.002 && t_drawer < 0.998 {
+            ui.ctx().request_repaint();
+        }
         self.shell = shell;
         ui.painter().rect_filled(screen, 0.0, ds::BG);
         // Pencereyi üst şeritten sürükle (düğmeler bu şeridin üstüne çizildiği için tıklamayı alır).
-        self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + 18.0)));
-        self.drag_strip(ui, shell.topbar);
+        self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::LIGHTS.y)), "kenar");
+        self.drag_strip(ui, shell.topbar, "ust");
 
         self.sidebar(ui, shell.side, shell.rail);
         self.topbar(ui, shell.topbar);
         self.page_area(ui, shell.content);
         if let Some(a) = shell.activity {
-            self.activity(ui, a, false);
+            self.activity(ui, a, false, t_col);
         }
         if let Some(d) = shell.drawer {
-            self.activity(ui, d, true);
+            self.activity(ui, d, true, t_drawer);
         }
         self.player(ui, shell.player);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
@@ -119,9 +134,10 @@ impl App {
             Route::Album(key) => self.album_page(&mut child, &key),
             Route::Artists => self.artists_page(&mut child),
             Route::Artist(key) => self.artist_page(&mut child, &key),
+            Route::Discography(key) => self.discography_page(&mut child, &key),
             Route::NowPlaying => self.now_playing_page(&mut child),
             Route::Queue => self.queue_page(&mut child),
-            Route::Stats => self.stats_page(&mut child),
+            Route::Stats | Route::Profile => self.profile_page(&mut child),
             Route::Settings => self.settings_page(&mut child),
         }
     }

@@ -1,0 +1,274 @@
+//! Uygulama eylemleri: menü çubuğu, klavye kısayolları ve düğmeler aynı yoldan geçer.
+
+use eframe::egui::{self, Key, PointerButton, ViewportCommand};
+
+use super::{App, Route, kit};
+use crate::engine::{Cmd, Sleep};
+
+/// Uyku zamanlayıcısı seçenekleri (menüde ve Ayarlar'da aynı).
+pub(crate) const SLEEP_CHOICES: [(Option<Sleep>, &str); 7] = [
+    (None, "Kapalı"),
+    (Some(Sleep::Minutes(15)), "15 dakika"),
+    (Some(Sleep::Minutes(30)), "30 dakika"),
+    (Some(Sleep::Minutes(45)), "45 dakika"),
+    (Some(Sleep::Minutes(60)), "1 saat"),
+    (Some(Sleep::Minutes(90)), "1,5 saat"),
+    (Some(Sleep::EndOfTrack), "Parça bitince"),
+];
+
+/// Arayüz ölçeği sınırları ve adımı (⌘+ / ⌘−).
+const ZOOM_MIN: f32 = 0.8;
+const ZOOM_MAX: f32 = 1.5;
+const ZOOM_STEP: f32 = 0.1;
+
+/// Düzen menüsü: odaktaki metin kutusuna klavye olayı olarak verilir.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditOp {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Action {
+    Edit(EditOp),
+    PlayPause,
+    Next,
+    Prev,
+    Shuffle,
+    Repeat,
+    Like,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    Sleep(Option<Sleep>),
+    PrivateSession,
+    Search,
+    NewPlaylist,
+    SaveQueue,
+    Settings,
+    Profile,
+    Shortcuts,
+    Home,
+    Browse,
+    Library,
+    Queue,
+    NowPlaying,
+    Back,
+    Forward,
+    ToggleSidebar,
+    ToggleActivity,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    HideWindow,
+    Quit,
+}
+
+impl App {
+    pub(crate) fn act(&mut self, ctx: &egui::Context, a: Action) {
+        log::debug!("eylem: {a:?}");
+        let now = self.now();
+        match a {
+            Action::Edit(op) => {
+                let key = |key: Key, modifiers: egui::Modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                let ev = match op {
+                    EditOp::Undo => Some(key(Key::Z, egui::Modifiers::COMMAND)),
+                    EditOp::Redo => Some(key(Key::Z, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT)),
+                    EditOp::Cut => Some(egui::Event::Cut),
+                    EditOp::Copy => Some(egui::Event::Copy),
+                    EditOp::Paste => clipboard_text().map(egui::Event::Paste),
+                    EditOp::SelectAll => Some(key(Key::A, egui::Modifiers::COMMAND)),
+                };
+                if let Some(ev) = ev {
+                    ctx.input_mut(|i| i.events.push(ev));
+                }
+            }
+            Action::PlayPause => self.engine.send(Cmd::TogglePlay),
+            Action::Next => self.engine.send(Cmd::Next),
+            Action::Prev => self.engine.send(Cmd::Prev),
+            Action::Shuffle => self.engine.send(Cmd::ToggleShuffle),
+            Action::Repeat => self.engine.send(Cmd::CycleRepeat),
+            Action::Like => {
+                if let Some(t) = now.track {
+                    self.engine.send(Cmd::ToggleLike(t));
+                }
+            }
+            Action::VolumeUp => self.engine.send(Cmd::SetVolume((now.volume + 0.1).min(1.0))),
+            Action::VolumeDown => self.engine.send(Cmd::SetVolume((now.volume - 0.1).max(0.0))),
+            Action::Mute => self.toggle_mute(),
+            Action::Sleep(s) => self.engine.send(Cmd::SetSleep(s)),
+            Action::PrivateSession => {
+                let on = self.engine.state.lock().unwrap().private_session;
+                self.engine.send(Cmd::SetPrivate(!on));
+            }
+            Action::Search => {
+                self.search_focus = true;
+                if self.rail && self.nav.cur != Route::Search {
+                    self.go(Route::Search);
+                }
+            }
+            Action::NewPlaylist => self.dialog = Some(kit::dialog::Dialog::new_playlist(self.new_local_name(), Vec::new())),
+            Action::SaveQueue => {
+                let tracks = self.queue_tracks();
+                if tracks.is_empty() {
+                    self.engine.notify(crate::engine::ToastKind::Info, "Kuyruk boş");
+                } else {
+                    let name = match &now.context {
+                        Some(c) => format!("{} (kuyruk)", c.name),
+                        None => self.new_local_name(),
+                    };
+                    self.dialog = Some(kit::dialog::Dialog::new_playlist(name, tracks));
+                }
+            }
+            Action::Settings => self.go(Route::Settings),
+            Action::Profile => self.go(Route::Profile),
+            Action::Shortcuts => {
+                self.settings_anchor = Some("kisayollar");
+                self.go(Route::Settings);
+            }
+            Action::Home => self.go(Route::Home),
+            Action::Browse => self.go(Route::Browse),
+            Action::Library => self.go(Route::Library),
+            Action::Queue => self.go(Route::Queue),
+            Action::NowPlaying => self.go(Route::NowPlaying),
+            Action::Back => self.back(),
+            Action::Forward => self.forward(),
+            Action::ToggleSidebar => self.set_rail(!self.rail),
+            Action::ToggleActivity => {
+                if self.shell.dockable {
+                    self.set_activity(!self.show_activity);
+                } else {
+                    self.drawer_open = !self.drawer_open;
+                }
+            }
+            Action::ZoomIn => self.set_zoom(ctx, ctx.zoom_factor() + ZOOM_STEP),
+            Action::ZoomOut => self.set_zoom(ctx, ctx.zoom_factor() - ZOOM_STEP),
+            Action::ZoomReset => self.set_zoom(ctx, 1.0),
+            Action::HideWindow => {
+                #[cfg(target_os = "macos")]
+                super::macos::hide_app();
+                #[cfg(not(target_os = "macos"))]
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            }
+            Action::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, z: f32) {
+        let z = ((z / ZOOM_STEP).round() * ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX);
+        ctx.set_zoom_factor(z);
+        let _ = self.engine.db.set("arayuz_olcegi", &format!("{z:.1}"));
+    }
+
+    /// Kuyruktaki her şey sırasıyla: çalan, elle eklenenler, bağlamdan sıradakiler.
+    pub(crate) fn queue_tracks(&self) -> Vec<crate::model::Track> {
+        let st = self.engine.state.lock().unwrap();
+        let q = &st.queue;
+        q.current().into_iter().chain(q.manual()).chain(q.upcoming(usize::MAX).map(|(_, t)| t)).cloned().collect()
+    }
+
+    /// Klavye kısayolları. macOS'ta menüdeki kısayolları AppKit yakalar (bu tuşlar buraya
+    /// gelmez); menüsüz sistemlerde ve testlerde aynı eylemler buradan çalışır.
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let typing = ctx.text_edit_focused();
+        let widget_focused = ctx.memory(|m| m.focused().is_some());
+        let (m, keys, extra1, extra2) = ctx.input(|i| {
+            let keys: Vec<Key> = i.events.iter().filter_map(|e| if let egui::Event::Key { key, pressed: true, .. } = e { Some(*key) } else { None }).collect();
+            (i.modifiers, keys, i.pointer.button_pressed(PointerButton::Extra1), i.pointer.button_pressed(PointerButton::Extra2))
+        });
+        let pressed = |k: Key| keys.contains(&k);
+        let cmd = m.command;
+        let mut todo: Vec<Action> = Vec::new();
+        // Boşluk: odakta bir düğme varsa onu tıklar (erişilebilirlik); yoksa çal/duraklat.
+        if !typing && !widget_focused && !cmd && pressed(Key::Space) {
+            todo.push(Action::PlayPause);
+        }
+        // Önceki/sonraki: ⌃⌘←/→ (Spotify'daki gibi); yazarken ⌘← satır başına gider.
+        if cmd && (m.ctrl || !typing) && pressed(Key::ArrowRight) {
+            todo.push(Action::Next);
+        }
+        if cmd && (m.ctrl || !typing) && pressed(Key::ArrowLeft) {
+            todo.push(Action::Prev);
+        }
+        let now = self.now();
+        if m.shift && !cmd && !typing && now.dur > 0 {
+            let step = 5000;
+            if pressed(Key::ArrowRight) {
+                self.engine.send(Cmd::Seek((now.pos + step).min(now.dur.saturating_sub(500))));
+            }
+            if pressed(Key::ArrowLeft) {
+                self.engine.send(Cmd::Seek(now.pos.saturating_sub(step)));
+            }
+        }
+        for (want, key, a) in [
+            (cmd && !m.alt, Key::ArrowUp, Action::VolumeUp),
+            (cmd && !m.alt, Key::ArrowDown, Action::VolumeDown),
+            (cmd && m.alt, Key::ArrowDown, Action::Mute),
+            (!typing && !cmd, Key::M, Action::Mute),
+            (cmd && !m.shift && !m.alt, Key::S, Action::Shuffle),
+            (cmd && m.shift, Key::S, Action::SaveQueue),
+            (cmd, Key::R, Action::Repeat),
+            (cmd, Key::L, Action::Like),
+            (cmd, Key::K, Action::Search),
+            (cmd, Key::F, Action::Search),
+            (cmd && !m.alt, Key::N, Action::NewPlaylist),
+            (cmd, Key::Comma, Action::Settings),
+            (cmd && m.shift, Key::P, Action::Profile),
+            (cmd, Key::Slash, Action::Shortcuts),
+            (cmd && !m.alt, Key::Num1, Action::Home),
+            (cmd && !m.alt, Key::Num2, Action::Browse),
+            (cmd && !m.alt, Key::Num3, Action::Library),
+            (cmd && m.alt, Key::Q, Action::Queue),
+            (cmd && m.alt, Key::N, Action::NowPlaying),
+            (cmd && m.alt, Key::S, Action::ToggleSidebar),
+            (cmd && m.alt, Key::A, Action::ToggleActivity),
+            (cmd, Key::OpenBracket, Action::Back),
+            (cmd, Key::CloseBracket, Action::Forward),
+            (cmd, Key::Equals, Action::ZoomIn),
+            (cmd, Key::Plus, Action::ZoomIn),
+            (cmd, Key::Minus, Action::ZoomOut),
+            (cmd, Key::Num0, Action::ZoomReset),
+            (cmd, Key::W, Action::HideWindow),
+            (cmd && !m.alt, Key::Q, Action::Quit),
+        ] {
+            if want && pressed(key) && !todo.contains(&a) {
+                todo.push(a);
+            }
+        }
+        // Geri/ileri: Alt+ok ve farenin yan tuşları da.
+        if (m.alt && !cmd && !typing && pressed(Key::ArrowLeft)) || extra1 {
+            todo.push(Action::Back);
+        }
+        if (m.alt && !cmd && !typing && pressed(Key::ArrowRight)) || extra2 {
+            todo.push(Action::Forward);
+        }
+        if !typing && pressed(Key::Escape) && matches!(self.nav.cur, Route::NowPlaying | Route::Queue) {
+            todo.push(Action::Back);
+        }
+        for a in todo {
+            self.act(ctx, a);
+        }
+    }
+}
+
+/// Panodaki metin (Düzen > Yapıştır).
+fn clipboard_text() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        arboard::Clipboard::new().ok()?.get_text().ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}

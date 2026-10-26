@@ -25,9 +25,13 @@ pub enum Route {
     Artists,
     /// Sanatçı anahtarı (`Track::artist_key`).
     Artist(String),
+    /// Sanatçının bütün yayınları.
+    Discography(String),
     NowPlaying,
     Queue,
     Stats,
+    /// Kendi profilin: iki servisteki hesap, playlist'ler, takip, dinleme özeti.
+    Profile,
     Settings,
 }
 

@@ -128,9 +128,51 @@ impl App {
 
     pub(crate) fn albums_page(&mut self, ui: &mut egui::Ui) {
         let albums = self.albums();
+        let saved = self.engine.state.lock().unwrap().saved_albums.clone();
         let (_, loading, _) = self.tracks_of(&ListId::LikedAll);
+        let tab_id = ui.make_persistent_id("albumler-sekme");
+        // 0: Spotify'da kaydettiklerin, 1: beğendiğin parçaların albümleri.
+        let mut tab: u8 = ui.data(|d| d.get_temp(tab_id)).unwrap_or(if saved.as_ref().is_some_and(|s| !s.is_empty()) { 0 } else { 1 });
         scroll(ui, "albumler", |ui| {
-            self.page_title(ui, "Albümler", Some("Beğendiğin parçaların albümleri, en çok parçası olan önce"));
+            self.page_title(ui, "Albümler", None);
+            let w = ui.available_width();
+            let row = kit::space(ui, vec2(w, 36.0));
+            let labels = [
+                match &saved {
+                    Some(s) => format!("Kaydettiklerin {}", s.len()),
+                    None => "Kaydettiklerin".to_string(),
+                },
+                format!("Beğenilerinden {}", albums.len()),
+            ];
+            let mut x = row.left();
+            for (i, label) in labels.iter().enumerate() {
+                let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("albumler-cip", i), label, tab == i as u8);
+                if clicked {
+                    tab = i as u8;
+                    ui.data_mut(|d| d.insert_temp(tab_id, tab));
+                }
+                x = r.right() + ds::S2;
+            }
+            let sub = if tab == 0 { "Spotify kütüphanende kayıtlı albümler, en son kaydedilen önce" } else { "Beğendiğin parçaların albümleri, en çok parçası olan önce" };
+            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, sub, ds::small(), ds::TEXT2, row.right() - x - ds::S3);
+            ui.add_space(ds::S4);
+            if tab == 0 {
+                match &saved {
+                    None => states::skeleton_rows(ui, 5),
+                    Some(list) if list.is_empty() => {
+                        states::empty(ui, "kayitli-bos", Icon::Disc, "Kayıtlı albüm yok", "Bir albüm sayfasında kalbe dokununca Spotify kütüphanene kaydedilir.", None);
+                    }
+                    Some(list) => {
+                        let cards = super::artist::album_cards_with_artist(list);
+                        if let Some((i, o)) = self.card_grid(ui, "kayitli-albumler", &cards, 150.0)
+                            && (o.open || o.play)
+                        {
+                            self.open_release(&list[i], o.play);
+                        }
+                    }
+                }
+                return;
+            }
             if albums.is_empty() {
                 if loading {
                     states::skeleton_rows(ui, 5);
@@ -139,11 +181,11 @@ impl App {
                 }
                 return;
             }
-            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {} parça", a.artist, a.tracks.len()), a.cover.clone())).collect();
+            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {} parça", a.artist, a.len()), a.cover.clone())).collect();
             if let Some((i, o)) = self.card_grid(ui, "albumler", &cards, 150.0) {
                 let a = albums[i].clone();
                 if o.play {
-                    self.play_tracks(a.tracks.clone(), 0, PlayContext::new(Context::Album(a.key.clone()), a.name.clone()));
+                    self.play_tracks(a.tracks(), 0, PlayContext::new(Context::Album(a.key.clone()), a.name.clone()));
                 } else if o.open {
                     self.go(Route::Album(a.key));
                 }
@@ -153,12 +195,45 @@ impl App {
 
     pub(crate) fn artists_page(&mut self, ui: &mut egui::Ui) {
         let artists = self.top_artists();
+        let followed = self.engine.state.lock().unwrap().followed_artists.clone();
         let missing: Vec<String> = artists.iter().filter(|a| a.image.is_none() && !a.key.starts_with("ad:")).map(|a| a.key.clone()).collect();
         if !missing.is_empty() && self.requested_art.insert("sanatcilar-sayfasi".into()) {
             self.engine.send(Cmd::NeedArtistImages(missing));
         }
+        let tab_id = ui.make_persistent_id("sanatcilar-sekme");
+        // 0: kütüphanende en çok parçası olanlar, 1: Spotify'da takip ettiklerin.
+        let mut tab: u8 = ui.data(|d| d.get_temp(tab_id)).unwrap_or(0);
         scroll(ui, "sanatcilar", |ui| {
-            self.page_title(ui, "Sanatçılar", Some("Kütüphanende en çok parçası olan sanatçılar"));
+            self.page_title(ui, "Sanatçılar", None);
+            let w = ui.available_width();
+            let row = kit::space(ui, vec2(w, 36.0));
+            let labels = [
+                format!("Sık dinlediklerin {}", artists.len()),
+                match &followed {
+                    Some(f) => format!("Takip ettiklerin {}", f.len()),
+                    None => "Takip ettiklerin".to_string(),
+                },
+            ];
+            let mut x = row.left();
+            for (i, label) in labels.iter().enumerate() {
+                let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("sanatci-cip", i), label, tab == i as u8);
+                if clicked {
+                    tab = i as u8;
+                    ui.data_mut(|d| d.insert_temp(tab_id, tab));
+                }
+                x = r.right() + ds::S2;
+            }
+            ui.add_space(ds::S4);
+            if tab == 1 {
+                match &followed {
+                    None => states::skeleton_rows(ui, 5),
+                    Some(f) if f.is_empty() => {
+                        states::empty(ui, "takip-bos", Icon::UserPlus, "Takip ettiğin sanatçı yok", "Bir sanatçı sayfasında “Takip et”e dokununca burada görünür.", None);
+                    }
+                    Some(f) => self.artist_cards(ui, "takip-edilen", f, false),
+                }
+                return;
+            }
             if artists.is_empty() {
                 states::empty(ui, "sanatci-bos", Icon::User, "Henüz sanatçı yok", "Beğendiğin parçaların sanatçıları burada toplanır.", None);
                 return;

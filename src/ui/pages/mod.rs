@@ -11,8 +11,8 @@ mod now;
 mod queue;
 mod radio;
 pub(crate) mod search;
+pub(crate) mod profile;
 mod settings;
-mod stats;
 
 use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
 
@@ -30,10 +30,19 @@ pub(crate) enum Cover<'a> {
     Icon(Icon),
 }
 
-/// Başlık bloğundaki bilgi satırı: isteğe bağlı bağlantılı ad + düz metin.
-pub(crate) struct Meta<'a> {
-    pub link: Option<&'a str>,
-    pub text: String,
+/// Liste ve albüm başlığı.
+pub(crate) struct Header<'a> {
+    /// "Playlist", "Albüm · 2020"…
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub desc: &'a str,
+    pub cover: Cover<'a>,
+    /// Sahip ya da sanatçılar: her biri ayrı bağlantı.
+    pub links: Vec<(String, super::Route)>,
+    /// Bağlantıların önünde küçük yuvarlak fotoğraf (sanatçı portresi).
+    pub avatar: Option<String>,
+    /// "2020 • 24 şarkı, 1 sa 3 dk"
+    pub meta: String,
 }
 
 impl App {
@@ -50,45 +59,74 @@ impl App {
         ui.add_space(ds::S3);
     }
 
-    /// Liste, albüm ve sanatçı sayfalarının başlık bloğu: kapak, tür, büyük başlık, açıklama,
-    /// bilgi satırı. Kapak renginin yerine nötr bir degrade (tek tema). Bağlantı tıklandıysa true.
-    pub(crate) fn detail_header(&mut self, ui: &mut egui::Ui, kind: &str, title: &str, desc: &str, cover: Cover, meta: Meta) -> bool {
+    /// Liste ve albüm başlığı: kapağın baskın renginden zemine inen degrade (eylem çubuğunun
+    /// arkasına da uzanır), gölgeli büyük kapak, tür, sığdırılan büyük başlık, açıklama,
+    /// bağlantılı sahip/sanatçılar ve bilgi satırı. Tıklanan bağlantının rotası döner.
+    pub(crate) fn detail_header(&mut self, ui: &mut egui::Ui, h: Header) -> Option<super::Route> {
         let w = ui.available_width();
         let compact = w < 620.0;
-        let size = if compact { 140.0 } else { 196.0 };
+        let size = if compact { 148.0 } else { 224.0 };
+        let neutral = Color32::from_rgb(70, 70, 78);
+        let found = match &h.cover {
+            Cover::Image(Some(u)) => super::images::cover_color(u),
+            Cover::Mosaic(c, _) => c.first().and_then(|u| super::images::cover_color(u)),
+            Cover::Liked => Some(Color32::from_rgb(30, 128, 76)),
+            _ => None,
+        };
+        // Renk geldiğinde (kapak çözülünce) yumuşakça geçsin.
+        let id = ui.make_persistent_id(("baslik-renk", h.title));
+        let t = ds::anim(ui.ctx(), id, found.is_some(), ds::MED * 2.0);
+        let base = ds::mix(neutral, found.unwrap_or(neutral), t);
         let r = kit::space(ui, vec2(w, size + 2.0 * ds::S6));
-        kit::round_gradient(ui, r, ds::R_L, Color32::from_rgb(34, 34, 36), Color32::from_rgba_unmultiplied(22, 22, 22, 0), true);
+        // Degrade başlığın altına, eylem çubuğunun arkasına uzanır.
+        let mid = ds::mix(base, ds::BG, 0.74);
+        kit::round_gradient(ui, r, ds::R_XL, ds::mix(base, ds::BG, 0.38), mid, true);
+        kit::round_gradient(ui, Rect::from_min_max(r.left_bottom(), pos2(r.right(), r.bottom() + 140.0)), 0.0, mid.gamma_multiply(0.6), Color32::TRANSPARENT, true);
         let c = Rect::from_min_size(r.min + Vec2::splat(ds::S6), Vec2::splat(size));
-        kit::shadow(ui, c, ds::R_S, 30, [0, 10], Color32::from_black_alpha(120));
-        match cover {
-            Cover::Image(u) => self.image(ui, u, c, ds::R_S, ds::BOX),
-            Cover::Mosaic(covers, ic) => self.mosaic(ui, covers, c, ds::R_S, ic),
-            Cover::Liked => kit::liked_tile(ui, c, ds::R_S),
-            Cover::Icon(ic) => kit::icon_tile(ui, c, ic, ds::R_S),
+        kit::shadow(ui, c, ds::R_M, 40, [0, 16], Color32::from_black_alpha(150));
+        match h.cover {
+            Cover::Image(u) => self.image(ui, u, c, ds::R_M, ds::BOX),
+            Cover::Mosaic(covers, ic) => self.mosaic(ui, covers, c, ds::R_M, ic),
+            Cover::Liked => kit::liked_tile(ui, c, ds::R_M),
+            Cover::Icon(ic) => kit::icon_tile(ui, c, ic, ds::R_M),
         }
         let x = c.right() + ds::S6;
         let tw = r.right() - x - ds::S6;
-        kit::text(ui, pos2(x, c.top() + 18.0), Align2::LEFT_CENTER, kind, ds::small(), ds::TEXT, tw);
-        let max = if compact { 30.0 } else { 52.0 };
-        let fits = |px: f32| kit::galley(ui, title, crate::fonts::bold(px), ds::TEXT, f32::INFINITY).size().x <= tw;
-        let px = [max, max * 0.75, max * 0.58].into_iter().find(|p| fits(*p)).unwrap_or(max * 0.58);
-        let rows = if fits(px) { 1 } else { 2 };
-        let ty = c.top() + 36.0;
-        let th = kit::text_wrapped(ui, pos2(x, ty), title, crate::fonts::bold(px), ds::TEXT, tw, rows);
-        let y = ty + th + ds::S2;
-        if !desc.is_empty() && y + 20.0 < c.bottom() - 26.0 {
-            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, desc, ds::small(), ds::TEXT2, tw);
-        }
-        let my = c.bottom() - 10.0;
+        // Alttan yukarı: bilgi satırı, açıklama, başlık, tür.
+        let my = c.bottom() - 12.0;
         let mut lx = x;
-        let mut clicked = false;
-        if let Some(name) = meta.link {
-            let (lw, cl) = button::link(ui, pos2(lx, my), Align2::LEFT_CENTER, ("baslik-bag", name), name, ds::title_bold(), ds::TEXT, tw * 0.6);
-            clicked = cl;
+        let mut clicked = None;
+        if let Some(a) = &h.avatar {
+            self.avatar(ui, Some(a), pos2(lx + 12.0, my), 12.0);
+            lx += 32.0;
+        }
+        for (i, (name, route)) in h.links.iter().enumerate() {
+            if i > 0 {
+                lx += kit::text(ui, pos2(lx, my), Align2::LEFT_CENTER, ", ", ds::title_bold(), ds::TEXT, 20.0);
+            }
+            let (lw, cl) = button::link(ui, pos2(lx, my), Align2::LEFT_CENTER, ("baslik-bag", i), name, ds::title_bold(), ds::TEXT, (x + tw - lx).max(40.0));
+            if cl {
+                clicked = Some(route.clone());
+            }
             lx += lw;
         }
-        let rest = if meta.link.is_some() && !meta.text.is_empty() { format!("  •  {}", meta.text) } else { meta.text };
-        kit::text(ui, pos2(lx, my), Align2::LEFT_CENTER, &rest, ds::small(), ds::TEXT2, (x + tw - lx).max(40.0));
+        let rest = if h.links.is_empty() { h.meta.clone() } else if h.meta.is_empty() { String::new() } else { format!("  •  {}", h.meta) };
+        kit::text(ui, pos2(lx, my), Align2::LEFT_CENTER, &rest, ds::body(), Color32::from_white_alpha(215), (x + tw - lx).max(40.0));
+        let mut y = my - 18.0;
+        if !h.desc.is_empty() {
+            let g = kit::galley_wrapped(ui, h.desc, ds::body(), ds::TEXT2, tw, 2);
+            y -= g.size().y + 2.0;
+            ui.painter().galley(pos2(x, y), g, ds::TEXT2);
+            y -= 8.0;
+        }
+        let max = if compact { 34.0 } else { 76.0 };
+        let fits = |px: f32| kit::galley(ui, h.title, crate::fonts::bold(px), ds::TEXT, f32::INFINITY).size().x <= tw;
+        let px = [max, max * 0.78, max * 0.6, max * 0.46].into_iter().find(|p| fits(*p)).unwrap_or(max * 0.46);
+        let rows = if fits(px) { 1 } else { 2 };
+        let g = kit::galley_wrapped(ui, h.title, crate::fonts::bold(px), ds::TEXT, tw, rows);
+        y = (y - g.size().y).max(c.top() + 26.0);
+        ui.painter().galley(pos2(x, y), g, ds::TEXT);
+        kit::text(ui, pos2(x, y - 4.0), Align2::LEFT_BOTTOM, h.kind, ds::small(), ds::TEXT, tw);
         clicked
     }
 
@@ -134,9 +172,18 @@ impl App {
     }
 }
 
+/// Geliştirme: `SOUNDIFY_SCROLL=<nokta>` sayfayı o konuma kaydırır (ekran görüntüsünde
+/// sayfanın altını görmek için).
+pub(crate) fn dev_scroll(area: egui::ScrollArea) -> egui::ScrollArea {
+    match std::env::var("SOUNDIFY_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+        Some(y) => area.vertical_scroll_offset(y),
+        None => area,
+    }
+}
+
 /// Sayfa gövdesi: dikey kaydırma, altta nefes payı.
 pub(crate) fn scroll<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::ScrollArea::vertical()
+    dev_scroll(egui::ScrollArea::vertical())
         .id_salt(id)
         .auto_shrink(false)
         .show(ui, |ui| {

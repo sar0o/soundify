@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     updated_at  INTEGER NOT NULL,
     album       TEXT NOT NULL DEFAULT '',
     artist_id   TEXT NOT NULL DEFAULT '',
+    artists     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source, id)
 );
 CREATE TABLE IF NOT EXISTS playlists (
@@ -111,6 +112,19 @@ fn migrate(conn: &Connection) -> Result<()> {
         }
         conn.execute_batch("PRAGMA user_version = 3")?;
     }
+    if version < 4 {
+        let has = conn
+            .prepare("PRAGMA table_info(tracks)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|c| c.ok())
+            .any(|c| c == "artists");
+        if !has {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN artists TEXT NOT NULL DEFAULT ''")?;
+        }
+        // Çok sanatçılı Spotify parçalarının sanatçı listesi yok: meta verisi yenilensin diye
+        // kimliklerini boşalt (motor açılışta kimliksiz parçaları yeniden çeker).
+        conn.execute_batch("UPDATE tracks SET artist_id = '' WHERE source = 'spotify' AND artist LIKE '%, %'; PRAGMA user_version = 4")?;
+    }
     Ok(())
 }
 
@@ -127,6 +141,7 @@ fn joined_track(r: &rusqlite::Row, source: Source, id: String, first: usize) -> 
             album: r.get::<_, Option<String>>(first + 4)?.unwrap_or_default(),
             added_at: None,
             artist_id: r.get::<_, Option<String>>(first + 5)?.unwrap_or_default(),
+            artists: r.get::<_, Option<String>>(first + 6)?.unwrap_or_default(),
         },
         None => Track::stub(source, id),
     })
@@ -171,15 +186,16 @@ impl Db {
         let tx = conn.transaction()?;
         {
             let mut st = tx.prepare_cached(
-                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at, album, artist_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at, album, artist_id, artists)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(source, id) DO UPDATE SET title=?3, artist=?4, duration_ms=?5, artwork=?6, updated_at=?7,
                      album = CASE WHEN ?8 = '' THEN album ELSE ?8 END,
-                     artist_id = CASE WHEN ?9 = '' THEN artist_id ELSE ?9 END",
+                     artist_id = CASE WHEN ?9 = '' THEN artist_id ELSE ?9 END,
+                     artists = CASE WHEN ?10 = '' AND ?9 = '' THEN artists ELSE ?10 END",
             )?;
             let now = now_ms();
             for t in tracks.iter().filter(|t| t.is_loaded()) {
-                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now, t.album, t.artist_id])?;
+                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now, t.album, t.artist_id, t.artists])?;
             }
         }
         tx.commit()?;
@@ -189,7 +205,7 @@ impl Db {
     /// Bir kaynağın önbellekteki tüm parçaları (Spotify meta verisini açılışta belleğe almak için).
     pub fn tracks_of(&self, source: Source) -> Result<HashMap<String, Track>> {
         let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork, album, artist_id FROM tracks WHERE source = ?1")?;
+        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork, album, artist_id, artists FROM tracks WHERE source = ?1")?;
         let rows = st.query_map([src_str(source)], |r| joined_track(r, source, r.get(0)?, 1))?;
         Ok(rows.filter_map(|r| r.ok()).map(|t| (t.id.clone(), t)).collect())
     }
@@ -314,13 +330,13 @@ impl Db {
     pub fn playlist_tracks(&self, id: i64) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, i.added_at
+            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, i.added_at
              FROM playlist_items i LEFT JOIN tracks t ON t.source = i.source AND t.id = i.track_id
              WHERE i.playlist_id = ?1 ORDER BY i.pos",
         )?;
         let rows = st.query_map([id], |r| {
             let mut t = joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 2)?;
-            t.added_at = r.get(8)?;
+            t.added_at = r.get(9)?;
             Ok(t)
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -344,7 +360,7 @@ impl Db {
     pub fn recent_contexts(&self, limit: usize) -> Result<Vec<(String, Track, i64)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.context, p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id
+            "SELECT p.context, p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.context != '' GROUP BY p.context ORDER BY m DESC LIMIT ?1",
         )?;
@@ -353,6 +369,12 @@ impl Db {
             Ok((r.get::<_, String>(0)?, t, r.get::<_, i64>(3)?))
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Bütün dinleme geçmişini sil (son çalınanlar, istatistikler, kısayollar).
+    pub fn clear_plays(&self) -> Result<()> {
+        self.conn.lock().unwrap().execute_batch("DELETE FROM plays")?;
+        Ok(())
     }
 
     pub fn play_finished(&self, play_id: i64, listened_ms: u64) -> Result<()> {
@@ -367,7 +389,7 @@ impl Db {
     pub fn top_tracks(&self, limit: usize) -> Result<Vec<(Track, u32)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id
+            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.listened_ms >= 30000
              GROUP BY p.source, p.track_id ORDER BY n DESC LIMIT ?1",
@@ -383,7 +405,7 @@ impl Db {
     pub fn recent_tracks(&self, limit: usize) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id
+            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.listened_ms >= 5000 OR p.listened_ms = 0
              GROUP BY p.source, p.track_id ORDER BY m DESC LIMIT ?1",

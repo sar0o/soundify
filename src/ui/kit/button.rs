@@ -195,6 +195,56 @@ pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui:
     (w, resp.clicked())
 }
 
+#[allow(clippy::too_many_arguments)]
+/// Parçanın sanatçıları: her ad ayrı bağlantı ("A, B, C"); üzerine gelinen tek ad vurgulanır.
+/// Sığmazsa son görünen ad "…" ile kısalır. Dönüş: (kaplanan genişlik, tıklanan sanatçının
+/// anahtarı — `Route::Artist` için).
+pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt + Copy, t: &crate::model::Track, font: egui::FontId, color: Color32, max_w: f32) -> (f32, Option<String>) {
+    let links = t.artist_links();
+    let sep = galley(ui, ", ", font.clone(), color, f32::INFINITY);
+    // Önce yerleşim: hangi adlar, hangi genişlikte sığıyor.
+    let mut parts = Vec::with_capacity(links.len());
+    let mut w = 0.0;
+    for (i, (name, _)) in links.iter().enumerate() {
+        let room = max_w - w - if i > 0 { sep.size().x } else { 0.0 };
+        if room < 24.0 && i > 0 {
+            break;
+        }
+        let g = galley(ui, name, font.clone(), color, room);
+        let full = g.size().x;
+        let cut = g.elided;
+        w += full + if i > 0 { sep.size().x } else { 0.0 };
+        parts.push((i, g));
+        if cut {
+            break;
+        }
+    }
+    let h = sep.size().y;
+    let area = align.anchor_size(pos, vec2(w, h));
+    let mut x = area.left();
+    let mut clicked = None;
+    for (n, (i, g)) in parts.into_iter().enumerate() {
+        if n > 0 {
+            ui.painter().galley(pos2(x, area.top()), sep.clone(), color);
+            x += sep.size().x;
+        }
+        let (name, key) = links[i];
+        let rect = Rect::from_min_size(pos2(x, area.top()), g.size());
+        let resp = super::click(ui, rect, ("sanatci-baglanti", id, i), name);
+        let col = if resp.hovered() { ds::TEXT } else { color };
+        if resp.hovered() {
+            ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
+        }
+        x += g.size().x;
+        ui.painter().galley(rect.min, g, col);
+        focus_ring(ui, &resp, rect, 3.0);
+        if resp.clicked() {
+            clicked = Some(if key.is_empty() { format!("ad:{name}") } else { key.to_string() });
+        }
+    }
+    (w, clicked)
+}
+
 /// Beğeni kalbi: beğenildiyse yeşil dolu; değişince kısa bir "pop".
 pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: bool) -> Response {
     let name = if liked { "Beğenilerden çıkar" } else { "Beğen" };

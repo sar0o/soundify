@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align2, Rect, Vec2, pos2, vec2};
 
-use super::{Cover, Meta, artist::album_cards, scroll};
+use super::{Cover, Header, artist::album_cards, scroll};
 use crate::{
     engine::{Cmd, ToastKind},
     icons::Icon,
@@ -31,7 +31,7 @@ impl App {
         let lib = self.albums().iter().find(|a| a.key == key).cloned();
         let (name, artist, artist_key, image, tracks, kind) = match (&page, &lib) {
             (Some(p), _) => (p.name.clone(), p.artist.clone(), p.artist_key.clone(), p.image.clone(), p.tracks.clone(), p.kind),
-            (None, Some(a)) => (a.name.clone(), a.artist.clone(), a.tracks.first().map(|t| t.artist_key()).unwrap_or_default(), a.cover.clone(), a.tracks.clone(), "Albüm"),
+            (None, Some(a)) => (a.name.clone(), a.artist.clone(), a.iter().next().map(|t| t.artist_key()).unwrap_or_default(), a.cover.clone(), a.tracks(), "Albüm"),
             (None, None) => (String::new(), String::new(), String::new(), None, Vec::new(), "Albüm"),
         };
         if page.is_none() && lib.is_none() {
@@ -65,12 +65,34 @@ impl App {
         }
         meta.push(format!("{} şarkı{}", tracks.len(), if total > 0 { format!(", {}", fmt_long(total)) } else { String::new() }));
 
-        scroll(ui, ("album", key), |ui| {
-            let link = (!artist.is_empty()).then_some(artist.as_str());
-            if self.detail_header(ui, kind, &name, "", Cover::Image(image.as_deref()), Meta { link, text: meta.join("  •  ") }) && !artist_key.is_empty() {
-                self.go(Route::Artist(artist_key.clone()));
+        // Sanatçılar ayrı bağlantı; ilk sanatçının portresi (sayfası yüklüyse) önde.
+        let links: Vec<(String, Route)> = match page.as_ref().map(|p| p.artists.clone()).filter(|a| !a.is_empty()) {
+            Some(a) => a.into_iter().map(|(n, k)| (n, Route::Artist(k))).collect(),
+            None if !artist.is_empty() => vec![(artist.clone(), Route::Artist(artist_key.clone()))],
+            None => Vec::new(),
+        };
+        let avatar = self.engine.state.lock().unwrap().artist_pages.get(&artist_key).and_then(|a| a.image.clone());
+        let saved = {
+            let st = self.engine.state.lock().unwrap();
+            match (&page, &st.saved_albums) {
+                (Some(p), Some(list)) if p.id.starts_with("spotify:album:") => Some(list.iter().any(|a| a.id == p.id)),
+                _ => None,
             }
-            let (play, shuffle, rest) = self.action_bar(ui, key, playing, !tracks.is_empty());
+        };
+        scroll(ui, ("album", key), |ui| {
+            let header = Header { kind, title: &name, desc: "", cover: Cover::Image(image.as_deref()), links, avatar, meta: meta.join("  •  ") };
+            if let Some(r) = self.detail_header(ui, header) {
+                self.go(r);
+            }
+            let (play, shuffle, mut rest) = self.action_bar(ui, key, playing, !tracks.is_empty());
+            // Kütüphaneye kaydet (Spotify albümü).
+            if let (Some(s), Some(p)) = (saved, &page) {
+                let hr = Rect::from_center_size(pos2(rest.left() + 18.0, rest.center().y), Vec2::splat(40.0));
+                if kit::button::heart(ui, hr, ("album-kaydet", key), s).on_hover_text(if s { "Kütüphaneden çıkar" } else { "Kütüphaneye kaydet" }).clicked() {
+                    self.engine.send(Cmd::SaveAlbum { key: key.to_string(), uri: p.id.clone(), save: !s });
+                }
+                rest.min.x += 48.0;
+            }
             if play {
                 if this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(tracks.clone(), 0, ctx.clone()) }
             }
@@ -124,9 +146,10 @@ impl App {
                     let r = kit::space(ui, vec2(w, 22.0));
                     kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &p.date, ds::small(), ds::TEXT2, w);
                 }
-                if !p.label.is_empty() {
+                let lines: Vec<String> = if p.copyright.is_empty() && !p.label.is_empty() { vec![format!("℗ {}", p.label)] } else { p.copyright.clone() };
+                for line in lines {
                     let r = kit::space(ui, vec2(w, 20.0));
-                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &format!("℗ {}", p.label), ds::tiny(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &line, ds::tiny(), ds::TEXT2, w);
                 }
             }
             // Sanatçının diğer yayınları (sanatçı sayfası önbellekteyse; değilse bir kez iste).

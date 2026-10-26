@@ -20,6 +20,10 @@ pub const SEARCH_DESKTOP: Query = Query { name: "searchDesktop", hash: "db612389
 pub const BROWSE_ALL: Query = Query { name: "browseAll", hash: "dbd8b55e09a58afc52eab438bc228ba28fd72ac2f2148c6c26354980e4579001" };
 pub const BROWSE_PAGE: Query = Query { name: "browsePage", hash: "f5c4e6d668f5716464a231c1cc8b22c1cbf6ad68b09929fd7de813a30581298b" };
 pub const ARTIST_OVERVIEW: Query = Query { name: "queryArtistOverview", hash: "1ac33ddab5d39a3a9c27802774e6d78b9405cc188c6f75aed007df2a32737c72" };
+// Masaüstü 1.3.5.3058 paketinden: bütün yayınlar (sayfalı, `order: DATE_DESC`) ve kullanıcının
+// en çok dinledikleri (`sortBy: AFFINITY`, `timeRange: SHORT_TERM | MEDIUM_TERM | LONG_TERM`).
+pub const DISCOGRAPHY_ALL: Query = Query { name: "queryArtistDiscographyAll", hash: "5e07d323febb57b4a56a42abbf781490e58764aa45feb6e3dc0591564fc56599" };
+pub const USER_TOP_CONTENT: Query = Query { name: "userTopContent", hash: "49ee15704de4a7fdeac65a02db20604aa11e46f02e809c55d9a89f6db9754356" };
 
 /// Tek sorgu. Kimlik librespot oturumundan: login5 erişim token'ı + istemci token'ı.
 pub async fn query(session: &Session, http: &reqwest::Client, q: &Query, variables: Value) -> Result<Value> {

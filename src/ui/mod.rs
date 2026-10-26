@@ -4,6 +4,7 @@
 //! çubuk, Etkinlik paneli, oynatıcı) kurar, `pages` içerik alanını çizer. Her şey `kit`
 //! bileşenleriyle ve `ds` tokenlarıyla çizilir.
 
+mod actions;
 mod chrome;
 mod data;
 pub(crate) mod ds;
@@ -12,13 +13,15 @@ pub(crate) mod kit;
 mod media;
 mod nav;
 mod pages;
+#[cfg(target_os = "macos")]
+mod macos;
 mod shell;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
 
-use eframe::egui::{self, Key, PointerButton};
+use eframe::egui;
 pub use nav::Route;
 
 use crate::{
@@ -26,8 +29,10 @@ use crate::{
     model::{ListId, Source, Track},
 };
 
-/// Bellekte tutulacak en fazla kapak sayısı; fazlası unutulur (RAM sabit kalsın diye).
-const MAX_IMAGES: usize = 400;
+/// Bellekte (GPU dokusu olarak) tutulacak en fazla kapak; fazlası ve `IMAGE_TTL` boyunca
+/// görülmeyenler bırakılır (disk önbelleğinden hemen geri gelir). RAM sabit kalsın diye.
+const MAX_IMAGES: usize = 120;
+const IMAGE_TTL: f64 = 20.0;
 /// Yazmayı bırakınca aramanın başlaması için beklenen süre (sn).
 const SEARCH_DEBOUNCE: f64 = 0.3;
 
@@ -81,7 +86,9 @@ pub struct App {
     /// Bu oturumda istenen sayfalar (sanatçı, albüm, kategori): her karede tekrar istenmez.
     requested_pages: HashSet<String>,
     /// Bellekteki görseller ve en son çizildikleri kare (LRU).
-    images: HashMap<String, u64>,
+    images: HashMap<String, (u64, f64)>,
+    /// Görülmeyen kapakların en son temizlendiği an.
+    images_swept: f64,
     /// Önbellek temizlendi: bir sonraki karede bellekteki görseller de bırakılır.
     pub(crate) forget_images: bool,
     pub(crate) seek_drag: Option<f32>,
@@ -91,11 +98,40 @@ pub struct App {
     shot: Option<(std::path::PathBuf, std::time::Instant)>,
     /// Geliştirme: `SOUNDIFY_DEMO_PLAY` verilirse beğeniler yüklenince kısık sesle çalmaya başlar.
     demo_play: bool,
+    /// Ekran görüntüsü kipi (dış girdi yok sayılır).
+    shot_mode: bool,
+    /// Ayarlar açılınca kaydırılacak bölüm ("kisayollar").
+    pub(crate) settings_anchor: Option<&'static str>,
+    /// Çık seçildi: pencere kapatma isteği arka plana alınmaz.
+    pub(crate) quitting: bool,
+    /// Diyalogda "Oluşturunca aç" seçildi: liste oluşunca sayfasına gidilir.
+    pub(crate) open_created: bool,
+    /// Şimdi çalıyor sekmesi (0 kapak, 1 sözler, 2 yorumlar) ve sözlerde elle kaydırma anı
+    /// (birkaç saniye kendiliğinden kaydırma durur).
+    pub(crate) now_tab: u8,
+    pub(crate) lyrics_touched: f64,
+    /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
+    pub(crate) find: String,
+    pub(crate) find_edit_at: Option<f64>,
+    pub(crate) find_sent: String,
+    /// Pencere kapatılınca: true → gizle, müzik sürsün; false → çık.
+    pub(crate) close_to_background: bool,
+    #[cfg(target_os = "macos")]
+    menubar: Option<macos::MenuBar>,
+    #[cfg(target_os = "macos")]
+    pub(crate) double_click: macos::DoubleClick,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, engine: Handle, rt: tokio::runtime::Runtime, audio: Option<AudioOut>) -> Self {
-        Self::build(&cc.egui_ctx, engine, rt, audio)
+        #[allow(unused_mut)]
+        let mut app = Self::build(&cc.egui_ctx, engine, rt, audio);
+        #[cfg(target_os = "macos")]
+        {
+            let ctx = cc.egui_ctx.clone();
+            app.menubar = macos::MenuBar::install(move || ctx.request_repaint());
+        }
+        app
     }
 
     /// `CreationContext` olmadan kurulum (arayüz testleri).
@@ -104,6 +140,9 @@ impl App {
         ds::apply(ctx);
         // Ağdan görseller: sınırlı eşzamanlılık + disk önbelleği (bkz. images.rs).
         ctx.add_bytes_loader(std::sync::Arc::new(images::CachedHttpLoader::new(rt.handle().clone())));
+        ctx.add_image_loader(std::sync::Arc::new(images::ScaledImageLoader::new(rt.handle().clone())));
+        // Doku yüklenince görselin bayt ve çözülmüş kopyası bırakılır (gerekirse diskten gelir).
+        ctx.options_mut(|o| o.reduce_texture_memory = true);
         let db = engine.db.clone();
         let kv = |k: &str| db.get(k).ok().flatten();
         // Geliştirme: SOUNDIFY_ROUTE açılış sayfası ("artist:<anahtar>", "album:<anahtar>",
@@ -112,6 +151,9 @@ impl App {
         let mut start_search = None;
         let start = match route_env.as_str() {
             r if r.starts_with("artist:") => Route::Artist(r["artist:".len()..].to_string()),
+            r if r.starts_with("disko:") => Route::Discography(r["disko:".len()..].to_string()),
+            r if r.starts_with("yerel:") => Route::List(ListId::Local(r["yerel:".len()..].parse().unwrap_or(0))),
+            r if r.starts_with("playlist:") => Route::List(ListId::Playlist(Source::Spotify, r["playlist:".len()..].to_string())),
             r if r.starts_with("album:") => Route::Album(r["album:".len()..].to_string()),
             r if r.starts_with("search:") => {
                 start_search = Some(r["search:".len()..].to_string());
@@ -123,8 +165,10 @@ impl App {
             _ => match std::env::var("SOUNDIFY_ROUTE").as_deref() {
             Ok("library") => Route::Library,
             Ok("stats") => Route::Stats,
+            Ok("profile") => Route::Profile,
             Ok("settings") => Route::Settings,
             Ok("now") => Route::NowPlaying,
+            Ok("sozler") => Route::NowPlaying,
             Ok("liked") => Route::List(ListId::LikedAll),
             Ok("albums") => Route::Albums,
             Ok("artists") => Route::Artists,
@@ -168,13 +212,36 @@ impl App {
             requested_art: HashSet::new(),
             requested_pages: HashSet::new(),
             images: HashMap::new(),
+            images_swept: 0.0,
             forget_images: false,
             seek_drag: None,
             albums_cache: None,
             shot: std::env::var_os("SOUNDIFY_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
+            shot_mode: std::env::var_os("SOUNDIFY_SHOT").is_some(),
+            settings_anchor: None,
+            quitting: false,
+            open_created: false,
+            now_tab: if std::env::var("SOUNDIFY_ROUTE").as_deref() == Ok("sozler") { 1 } else { 0 },
+            lyrics_touched: f64::NEG_INFINITY,
+            find: String::new(),
+            find_edit_at: None,
+            find_sent: String::new(),
+            close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
+            #[cfg(target_os = "macos")]
+            menubar: None,
+            #[cfg(target_os = "macos")]
+            double_click: macos::double_click_action(),
             engine,
         };
+        // Kapak önbelleği sınırı (MB): açılışta arka planda uygulanır.
+        let limit = kv("onbellek_siniri").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
+        app._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
+        // Arayüz ölçeği (⌘+ / ⌘−); egui'nin kendi kısayolu kapalı, menüden ve buradan yönetilir.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        if let Some(z) = kv("arayuz_olcegi").and_then(|v| v.parse::<f32>().ok()) {
+            ctx.set_zoom_factor(z.clamp(0.8, 1.5));
+        }
         // Kayıtlı çıkış aygıtı hâlâ takılıysa ona geç.
         if let Some(dev) = kv("cikis_aygiti").filter(|d| !d.is_empty())
             && app.audio.is_some()
@@ -186,6 +253,10 @@ impl App {
         app.engine.send(Cmd::LoadList(ListId::Top));
         app.engine.send(Cmd::LoadList(ListId::LikedAll));
         app.go(start);
+        // Geliştirme: SOUNDIFY_DIALOG=playlist açılışta yeni playlist diyaloğunu açar.
+        if std::env::var("SOUNDIFY_DIALOG").as_deref() == Ok("playlist") {
+            app.dialog = Some(kit::dialog::Dialog::new_playlist(app.new_local_name(), Vec::new()));
+        }
         if let Some(q) = start_search {
             app.search = q;
             app.run_search(false);
@@ -234,7 +305,10 @@ impl App {
                 self.engine.send(Cmd::LoadList(ListId::Recent));
                 self.engine.send(Cmd::LoadList(ListId::Top));
             }
-            Route::Stats => self.engine.send(Cmd::LoadList(ListId::Top)),
+            Route::Stats | Route::Profile => {
+                self.engine.send(Cmd::LoadList(ListId::Top));
+                self.engine.send(Cmd::LoadMe(pages::profile::RANGES[0].0.to_string()));
+            }
             Route::Albums | Route::Artists | Route::Radio => self.ensure_list(&ListId::LikedAll),
             Route::Browse | Route::Search => self.engine.send(Cmd::LoadBrowse),
             Route::Category(uri) => self.engine.send(Cmd::LoadBrowsePage(uri.clone())),
@@ -244,6 +318,12 @@ impl App {
                 }
             }
             Route::Album(key) => self.request_album(key),
+            Route::Discography(key) => {
+                if self.requested_pages.insert(key.clone()) {
+                    self.engine.send(Cmd::LoadArtist(key.clone()));
+                }
+                self.engine.send(Cmd::LoadDiscography(key.clone()));
+            }
             _ => {}
         }
     }
@@ -259,7 +339,7 @@ impl App {
         } else if let Some(t) = key.strip_prefix("parca:") {
             Some(t.to_string())
         } else {
-            self.albums().iter().find(|a| a.key == key).and_then(|a| a.tracks.iter().find(|t| t.source == Source::Spotify).map(|t| t.id.clone()))
+            self.albums().iter().find(|a| a.key == key).and_then(|a| a.iter().find(|t| t.source == Source::Spotify).map(|t| t.id.clone()))
         };
         if key.starts_with("spotify:album:") || track.is_some() {
             self.engine.send(Cmd::LoadAlbum { key: key.to_string(), track });
@@ -360,81 +440,6 @@ impl App {
     }
 
     /// Klavye kısayolları (metin kutusu odaktayken yalnız ⌘'li olanlar).
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.text_edit_focused();
-        let widget_focused = ctx.memory(|m| m.focused().is_some());
-        let dialog = self.dialog.is_some();
-        let i = ctx.input(|i| i.clone());
-        let cmd = i.modifiers.command;
-        let pressed = |k: Key| i.key_pressed(k);
-        let now = self.now();
-        if dialog {
-            return;
-        }
-        // Boşluk: odakta bir düğme varsa onu tıklar (erişilebilirlik); yoksa çal/duraklat.
-        if !typing && !widget_focused && pressed(Key::Space) {
-            self.engine.send(Cmd::TogglePlay);
-        }
-        if cmd && pressed(Key::ArrowRight) {
-            self.engine.send(Cmd::Next);
-        }
-        if cmd && pressed(Key::ArrowLeft) {
-            self.engine.send(Cmd::Prev);
-        }
-        if i.modifiers.shift && !typing && now.dur > 0 {
-            let step = 5000;
-            if pressed(Key::ArrowRight) {
-                self.engine.send(Cmd::Seek((now.pos + step).min(now.dur.saturating_sub(500))));
-            }
-            if pressed(Key::ArrowLeft) {
-                self.engine.send(Cmd::Seek(now.pos.saturating_sub(step)));
-            }
-        }
-        if cmd && pressed(Key::ArrowUp) {
-            self.engine.send(Cmd::SetVolume((now.volume + 0.1).min(1.0)));
-        }
-        if cmd && pressed(Key::ArrowDown) {
-            self.engine.send(Cmd::SetVolume((now.volume - 0.1).max(0.0)));
-        }
-        if !typing && !cmd && pressed(Key::M) {
-            self.toggle_mute();
-        }
-        if cmd && pressed(Key::S) {
-            self.engine.send(Cmd::ToggleShuffle);
-        }
-        if cmd && pressed(Key::R) {
-            self.engine.send(Cmd::CycleRepeat);
-        }
-        if cmd
-            && pressed(Key::L)
-            && let Some(t) = now.track
-        {
-            self.engine.send(Cmd::ToggleLike(t));
-        }
-        if cmd && (pressed(Key::K) || pressed(Key::F)) {
-            self.search_focus = true;
-            if self.rail && self.nav.cur != Route::Search {
-                self.go(Route::Search);
-            }
-        }
-        if cmd && pressed(Key::N) {
-            self.dialog = Some(kit::dialog::Dialog::new_playlist(self.new_local_name(), Vec::new()));
-        }
-        if cmd && pressed(Key::Comma) {
-            self.go(Route::Settings);
-        }
-        // Geri/ileri: ⌘[ ⌘], Alt+ok, farenin yan tuşları.
-        if (cmd && pressed(Key::OpenBracket)) || (i.modifiers.alt && pressed(Key::ArrowLeft)) || i.pointer.button_pressed(PointerButton::Extra1) {
-            self.back();
-        }
-        if (cmd && pressed(Key::CloseBracket)) || (i.modifiers.alt && pressed(Key::ArrowRight)) || i.pointer.button_pressed(PointerButton::Extra2) {
-            self.forward();
-        }
-        if !typing && pressed(Key::Escape) && matches!(self.nav.cur, Route::NowPlaying | Route::Queue) {
-            self.back();
-        }
-    }
-
     /// Yazmayı bırakınca ara (Enter beklemeden).
     fn search_tick(&mut self, ctx: &egui::Context) {
         let Some(at) = self.search_edit_at else { return };
@@ -483,6 +488,55 @@ impl App {
     }
 }
 
+impl App {
+    /// Pencereyle ilgili her kare işleri: menü eylemleri ve işaretleri, trafik ışıklarının yeri,
+    /// kapatma isteği (ayara göre arka planda çalmaya devam).
+    fn window_hooks(&mut self, ctx: &egui::Context, #[allow(unused_variables)] frame: &eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        {
+            let actions = self.menubar.as_ref().map(|m| m.actions()).unwrap_or_default();
+            for a in actions {
+                self.act(ctx, a);
+            }
+            if self.menubar.is_some() {
+                let s = {
+                    let st = self.engine.state.lock().unwrap();
+                    macos::MenuState {
+                        shuffle: st.queue.shuffle,
+                        repeat: st.queue.repeat,
+                        private: st.private_session,
+                        rail: self.rail,
+                        activity: if self.shell.dockable { self.show_activity } else { self.drawer_open },
+                        sleep: st.sleep.map(|s| s.choice),
+                        liked: st.queue.current().map(|t| st.liked.contains(&t.like_key())),
+                    }
+                };
+                if let Some(m) = &mut self.menubar {
+                    m.sync(s);
+                }
+            }
+            // Geliştirme: menü kısayollarını gerçek AppKit yolundan dene (⌘K aramaya odaklanır,
+            // ⌘V panodakini yapıştırır, ⌘A + ⌘X keser).
+            if std::env::var_os("SOUNDIFY_MENU_PROBE").is_some() {
+                match ctx.cumulative_frame_nr() {
+                    30 => macos::probe_key_equivalents(frame, &[("k", 40)]),
+                    40 => macos::probe_key_equivalents(frame, &[("v", 9)]),
+                    _ => {}
+                }
+                ctx.request_repaint();
+            }
+            if !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+                let z = ctx.zoom_factor() as f64;
+                macos::place_traffic_lights(frame, chrome::LIGHTS_X as f64 * z, chrome::LIGHTS_CY as f64 * z);
+            }
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && self.close_to_background && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.act(ctx, actions::Action::HideWindow);
+        }
+    }
+}
+
 /// macOS'ta "Hareketi azalt" erişilebilirlik ayarı açık mı (ilk açılışta varsayılan).
 fn system_reduce_motion() -> bool {
     if !cfg!(target_os = "macos") {
@@ -496,7 +550,7 @@ fn system_reduce_motion() -> bool {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.route_changed_at.is_infinite() {
             self.route_changed_at = ctx.input(|i| i.time);
@@ -510,7 +564,21 @@ impl eframe::App for App {
             kit::dialog::reset_anim(&ctx);
         }
         self.screenshot_hook(&ctx);
+        // Geliştirme: yazı tipi atlasının boyu (bellek ölçümü için), birkaç saniyede bir.
+        let t = ctx.input(|i| i.time);
+        if log::log_enabled!(log::Level::Debug) && (t / 5.0).floor() != ((t - ctx.input(|i| i.stable_dt) as f64) / 5.0).floor() {
+            let (size, fill) = ctx.fonts(|f| (f.font_image_size(), f.font_atlas_fill_ratio()));
+            log::debug!("yazı atlası {}×{} (%{:.0} dolu)", size[0], size[1], fill * 100.0);
+        }
         self.demo_hook();
+        self.window_hooks(&ctx, frame);
+        // Yeni oluşturulan playlist'e git (diyalogda "Oluşturunca aç").
+        let created = self.engine.state.lock().unwrap().last_created.take();
+        if let Some(id) = created
+            && std::mem::take(&mut self.open_created)
+        {
+            self.go(Route::List(ListId::Local(id)));
+        }
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
         self.frame(ui);
@@ -523,7 +591,19 @@ impl eframe::App for App {
         }
     }
 
+    /// Ekran görüntüsü kipinde pencere hep üstte açılır; imleç altındaki gerçek kaydırma ve
+    /// tıklamalar görüntüyü bozmasın diye dış girdi yok sayılır.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.shot_mode {
+            raw.events.clear();
+        }
+        // egui yazı tipi atlasının genişliğini en büyük doku kenarına (GPU'da 16384) kuruyor:
+        // %1'i dolu atlas CPU'da ve GPU'da 16'şar MB tutuyordu. Kapaklar zaten en fazla 2048 px.
+        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(2048));
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Uyku zamanlayıcısı ve benzeri geçici durumlar kapanışta bırakılır.
         self.engine.shutdown(std::time::Duration::from_millis(800));
     }
 }

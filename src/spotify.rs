@@ -106,7 +106,8 @@ pub struct Spotify {
 
 impl Spotify {
     /// `decks` kadar oynatıcı kurar; sesleri `mixer`'a akar (librespot kendi çıkışını açmaz).
-    pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize) -> Result<(Self, Vec<PlayerEventChannel>)> {
+    /// `quality`: 0 = 96, 1 = 160, 2 = 320 kbps; `normalize`: Spotify'ın ses dengelemesi.
+    pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize, quality: u8, normalize: bool) -> Result<(Self, Vec<PlayerEventChannel>)> {
         let config = SessionConfig::default();
         let token = access_token(&config.client_id).await?;
         let session = Session::new(config, None);
@@ -120,7 +121,13 @@ impl Spotify {
         for _ in 0..decks {
             let (bus, sink_builder) = audio::lane(mixer);
             // Ses seviyesini şerit kazancı yapıyor; librespot'un kendi yazılım mikseri gereksiz.
-            let player = Player::new(PlayerConfig::default(), session.clone(), Box::new(NoOpVolume), sink_builder);
+            let bitrate = match quality {
+                0 => librespot::playback::config::Bitrate::Bitrate96,
+                1 => librespot::playback::config::Bitrate::Bitrate160,
+                _ => librespot::playback::config::Bitrate::Bitrate320,
+            };
+            let config = PlayerConfig { bitrate, normalisation: normalize, ..PlayerConfig::default() };
+            let player = Player::new(config, session.clone(), Box::new(NoOpVolume), sink_builder);
             events.push(player.get_player_event_channel());
             lanes.push(Lane { player, bus });
         }
@@ -187,9 +194,64 @@ impl Spotify {
                     owner: meta.owner_username().to_string(),
                     len: meta.length().max(0) as u32,
                     made_for_you: meta.owner_username() == "spotify",
+                    editable: meta.owner_username() == self.session.username() || a.collaborative(),
                 }
             })
             .collect())
+    }
+
+    /// Spotify playlist'ine parçaları sona ekle (`playlist4` değişikliği; masaüstü çekirdeğinin
+    /// kullandığı uç nokta). Önce güncel sürüm alınır, değişiklik ona göre yollanır.
+    pub async fn playlist_add(&self, uri: &str, tracks: &[String]) -> Result<()> {
+        use librespot::protocol::playlist4_external::{Add, Item, Op, op::Kind};
+        let mut add = Add::new();
+        add.set_add_last(true);
+        add.items = tracks
+            .iter()
+            .map(|u| {
+                let mut it = Item::new();
+                it.set_uri(u.clone());
+                it
+            })
+            .collect();
+        let mut op = Op::new();
+        op.set_kind(Kind::ADD);
+        op.add = protobuf::MessageField::some(add);
+        self.playlist_changes(uri, op).await
+    }
+
+    /// Spotify playlist'inden `index`'teki parçayı çıkar (`track` o konumdaki parça olmalı).
+    pub async fn playlist_remove(&self, uri: &str, index: usize, track: &str) -> Result<()> {
+        use librespot::protocol::playlist4_external::{Item, Op, Rem, op::Kind};
+        let mut rem = Rem::new();
+        rem.set_from_index(index as i32);
+        rem.set_length(1);
+        let mut it = Item::new();
+        it.set_uri(track.to_string());
+        rem.items.push(it);
+        let mut op = Op::new();
+        op.set_kind(Kind::REM);
+        op.rem = protobuf::MessageField::some(rem);
+        self.playlist_changes(uri, op).await
+    }
+
+    async fn playlist_changes(&self, uri: &str, op: librespot::protocol::playlist4_external::Op) -> Result<()> {
+        use librespot::protocol::playlist4_external::{ChangeInfo, Delta, ListChanges};
+        let id = librespot::core::SpotifyId::from_base62(uri.rsplit(':').next().unwrap_or(""))?;
+        let current = SelectedListContent::parse_from_bytes(&self.session.spclient().get_playlist(&id).await?)?;
+        let mut info = ChangeInfo::new();
+        info.set_user(self.session.username());
+        info.set_timestamp(chrono::Utc::now().timestamp_millis());
+        let mut delta = Delta::new();
+        delta.ops.push(op);
+        delta.info = protobuf::MessageField::some(info);
+        let mut changes = ListChanges::new();
+        changes.set_base_revision(current.revision().to_vec());
+        changes.deltas.push(delta);
+        changes.set_want_resulting_revisions(true);
+        let endpoint = format!("/playlist/v2/playlist/{}/changes", id.to_base62()?);
+        self.session.spclient().request_with_protobuf(&http::Method::POST, &endpoint, None, &changes).await?;
+        Ok(())
     }
 
     /// Kapaksız playlist için Spotify'ın yaptığı gibi ilk dört farklı albümden 2×2 mozaik.
@@ -223,6 +285,58 @@ impl Spotify {
         self.collection_set("artist", artist_uri, follow).await
     }
 
+    /// Koleksiyon kümesinin bütün öğeleri (`collection2v2.PageRequest` → `PageResponse`):
+    /// (adres, eklenme zamanı sn). "collection" kümesinde beğenilen parçalar ve kayıtlı albümler.
+    pub async fn collection_items(&self, set: &str) -> Result<Vec<(String, i64)>> {
+        let mut out = Vec::new();
+        let mut token = String::new();
+        for _ in 0..200 {
+            let mut body = Vec::new();
+            proto_bytes(&mut body, 1, self.session.username().as_bytes());
+            proto_bytes(&mut body, 2, set.as_bytes());
+            if !token.is_empty() {
+                proto_bytes(&mut body, 3, token.as_bytes());
+            }
+            proto_varint(&mut body, 4 << 3);
+            proto_varint(&mut body, 300);
+            let mut h = http::HeaderMap::new();
+            h.insert("content-type", http::HeaderValue::from_static("application/vnd.collection-v2.spotify.proto"));
+            h.insert("accept", http::HeaderValue::from_static("application/vnd.collection-v2.spotify.proto"));
+            let resp = self.session.spclient().request(&http::Method::POST, "/collection/v2/paging", Some(h), Some(&body)).await?;
+            let (items, next) = parse_page(&resp);
+            out.extend(items);
+            if next.is_empty() {
+                break;
+            }
+            token = next;
+        }
+        Ok(out)
+    }
+
+    /// Kütüphanede kayıtlı albümler, en son kaydedilen önce.
+    pub async fn saved_albums(&self) -> Result<Vec<AlbumCard>> {
+        let mut items: Vec<(String, i64)> = self.collection_items("collection").await?.into_iter().filter(|(u, _)| u.starts_with("spotify:album:")).collect();
+        items.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        let uris: Vec<SpotifyUri> = items.iter().filter_map(|(u, _)| SpotifyUri::from_uri(u).ok()).collect();
+        Ok(self.album_cards(uris).await)
+    }
+
+    /// Takip edilen sanatçılar, en son takip edilen önce.
+    pub async fn followed_artists(&self) -> Result<Vec<ArtistRef>> {
+        let mut items = self.collection_items("artist").await?;
+        items.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        Ok(stream::iter(items)
+            .map(|(uri, _)| async move {
+                let a = librespot::metadata::Artist::get(&self.session, &SpotifyUri::from_uri(&uri).ok()?).await.ok()?;
+                let image = img(&a.portraits, ImageSize::DEFAULT).or_else(|| img(&a.portrait_group, ImageSize::DEFAULT));
+                Some(ArtistRef { key: uri, name: a.name.clone(), image })
+            })
+            .buffered(8)
+            .filter_map(|a| async { a })
+            .collect()
+            .await)
+    }
+
     async fn collection_set(&self, set: &str, uri: &str, add: bool) -> Result<()> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let body = collection_write(&self.session.username(), set, uri, now as u32, !add);
@@ -232,7 +346,7 @@ impl Spotify {
         Ok(())
     }
 
-    async fn pf(&self, q: &pathfinder::Query, vars: Value) -> Result<Value> {
+    pub async fn pf(&self, q: &pathfinder::Query, vars: Value) -> Result<Value> {
         pathfinder::query(&self.session, &self.http, q, vars).await
     }
 
@@ -272,6 +386,7 @@ impl Spotify {
                     },
                     image: pf_image(&d["coverArt"]["sources"], 300),
                     artist: d["artists"]["items"][0]["profile"]["name"].as_str().unwrap_or("").to_string(),
+                    ..Default::default()
                 })
             })
             .collect();
@@ -337,6 +452,64 @@ impl Spotify {
             v["name"].as_str().unwrap_or(&self.session.username()).to_string(),
             v["image_url"].as_str().filter(|s| !s.is_empty()).map(String::from),
         ))
+    }
+
+    /// Şarkı sözleri; parçanın sözü yoksa `None`.
+    pub async fn lyrics(&self, track_uri: &str) -> Result<Option<crate::model::Lyrics>> {
+        let id = librespot::core::SpotifyId::from_base62(track_uri.rsplit(':').next().unwrap_or(""))?;
+        let bytes = match self.session.spclient().get_lyrics(&id).await {
+            Ok(b) => b,
+            // Sözü olmayan parçada servis 404 döner.
+            Err(e) if format!("{e:#}").contains("404") || format!("{e:#}").to_lowercase().contains("not found") => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let v: Value = serde_json::from_slice(&bytes)?;
+        let l = &v["lyrics"];
+        let lines: Vec<(u64, String)> = l["lines"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| Some((x["startTimeMs"].as_str()?.parse().unwrap_or(0), x["words"].as_str()?.trim().to_string()))).collect())
+            .unwrap_or_default();
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(crate::model::Lyrics { synced: l["syncType"].as_str() == Some("LINE_SYNCED"), lines, provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string() }))
+    }
+
+    /// Spotify kullanıcısının görünen adı (yoksa kimliği).
+    pub async fn user_name(&self, id: &str) -> Result<String> {
+        let bytes = self.session.spclient().get_user_profile(id, Some(0), Some(0)).await?;
+        let v: Value = serde_json::from_slice(&bytes)?;
+        Ok(v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(id).to_string())
+    }
+
+    /// Profil sayfası: takipçi/takip, herkese açık playlist'ler, son dinlenen sanatçılar.
+    pub async fn my_profile(&self) -> Result<crate::model::MyProfile> {
+        let bytes = self.session.spclient().get_user_profile(&self.session.username(), Some(50), Some(20)).await?;
+        let v: Value = serde_json::from_slice(&bytes)?;
+        let arr = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        Ok(crate::model::MyProfile {
+            followers: v["followers_count"].as_u64(),
+            following: v["following_count"].as_u64(),
+            playlists_total: v["total_public_playlists_count"].as_u64(),
+            public_playlists: arr("public_playlists")
+                .iter()
+                .filter_map(|p| {
+                    Some(PlaylistInfo {
+                        source: Source::Spotify,
+                        id: p["uri"].as_str()?.to_string(),
+                        name: p["name"].as_str()?.to_string(),
+                        image: p["image_url"].as_str().and_then(image_url),
+                        owner: p["owner_name"].as_str().unwrap_or("").to_string(),
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+            recent_artists: arr("recently_played_artists")
+                .iter()
+                .filter_map(|a| Some(ArtistRef { key: a["uri"].as_str()?.to_string(), name: a["name"].as_str()?.to_string(), image: a["image_url"].as_str().and_then(image_url) }))
+                .collect(),
+            ..Default::default()
+        })
     }
 
     /// Sanatçı portresi (orta boy).
@@ -413,9 +586,30 @@ impl Spotify {
             .map(|hex| format!("https://i.scdn.co/image/{hex}"))
     }
 
-    /// Sanatçı sayfası: popüler parçalar (hesabın ülkesine göre), albümler, single/EP'ler,
-    /// benzer sanatçılar ve biyografi. Alt istekler paralel gider.
+    /// Sanatçı sayfası: masaüstü uygulamasının özet sorgusu (popüler parçalar ve dinlenme
+    /// sayıları, yayınlar, benzer sanatçılar, istatistikler, bağlantılar). Sorgu geçersiz
+    /// olursa (Spotify güncellendi) librespot meta verisinden daha sade bir sayfa kurulur.
     pub async fn artist_page(&self, uri: &str) -> Result<ArtistPage> {
+        match self.pf(&pathfinder::ARTIST_OVERVIEW, json!({"uri": uri, "locale": "", "preReleaseV2": false})).await {
+            Ok(v) => {
+                if let Some(dir) = std::env::var_os("SOUNDIFY_DUMP") {
+                    let _ = std::fs::write(std::path::Path::new(&dir).join("artist-overview.json"), serde_json::to_vec_pretty(&v).unwrap_or_default());
+                }
+                let p = parse_overview(uri, &v["data"]["artistUnion"]);
+                if !p.name.is_empty() {
+                    return Ok(p);
+                }
+                self.artist_page_meta(uri).await
+            }
+            Err(e) => {
+                log::warn!("sanatçı özeti: {e:#}");
+                self.artist_page_meta(uri).await
+            }
+        }
+    }
+
+    /// Yedek sanatçı sayfası: librespot meta verisi (popüler, albümler, single'lar, benzerler).
+    async fn artist_page_meta(&self, uri: &str) -> Result<ArtistPage> {
         let a = librespot::metadata::Artist::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
         let top: Vec<String> = a.top_tracks.for_country(&self.session.country()).iter().take(10).filter_map(|u| u.to_uri().ok()).collect();
         let albums: Vec<SpotifyUri> = a.albums_current().take(24).cloned().collect();
@@ -423,17 +617,13 @@ impl Spotify {
         let related: Vec<(String, String, Option<String>)> =
             a.related.iter().take(12).filter_map(|r| Some((r.id.to_uri().ok()?, r.name.clone(), img(&r.portraits, ImageSize::DEFAULT)))).collect();
         let need_img: Vec<String> = related.iter().filter(|r| r.2.is_none()).map(|r| r.0.clone()).collect();
-        let (top, mut albums, mut singles, imgs, overview) = futures::join!(
+        let (top, mut albums, mut singles, imgs) = futures::join!(
             self.tracks_meta(top),
             self.album_cards(albums),
             self.album_cards(singles),
             stream::iter(need_img).map(|u| async move { (u.clone(), self.artist_image(&u).await) }).buffered(6).collect::<Vec<_>>(),
-            self.pf(&pathfinder::ARTIST_OVERVIEW, json!({"uri": uri, "locale": "", "preReleaseV2": false}))
         );
-        // Masaüstü uygulamasının sanatçı özeti: benzer sanatçılar, takipçi, aylık dinleyici,
-        // kapak bandı, sanatçının playlist'leri. Gelmezse bu bölümler boş kalır.
-        let ov = overview.map_err(|e| log::warn!("sanatçı özeti: {e:#}")).ok();
-        let a_ov = ov.as_ref().map(|v| &v["data"]["artistUnion"]);
+        let a_ov: Option<&Value> = None;
         // En yeni önce (Spotify'ın diskografi sırası).
         albums.sort_by_key(|c| std::cmp::Reverse(c.year));
         singles.sort_by_key(|c| std::cmp::Reverse(c.year));
@@ -477,6 +667,7 @@ impl Spotify {
                 .unwrap_or_default(),
             following: a_ov.and_then(|o| o["saved"].as_bool()),
             url: uri.strip_prefix("spotify:artist:").map(|id| format!("https://open.spotify.com/artist/{id}")),
+            ..Default::default()
         })
     }
 
@@ -492,6 +683,8 @@ impl Spotify {
                     kind: album_kind(a.album_type),
                     image: img(&a.covers, ImageSize::DEFAULT),
                     artist: a.artists.first().map(|x| x.name.clone()).unwrap_or_default(),
+                    date: fmt_release(Some(a.date.year()), Some(u8::from(a.date.month())), Some(a.date.day()), "DAY"),
+                    tracks: None,
                 })
             })
             .buffered(8)
@@ -500,12 +693,50 @@ impl Spotify {
             .await
     }
 
+    /// Sanatçının bütün yayınları, en yeni önce (50'şerlik sayfalarla).
+    pub async fn discography(&self, uri: &str) -> Result<Vec<AlbumCard>> {
+        let mut out = Vec::new();
+        let mut offset = 0;
+        loop {
+            let v = self.pf(&pathfinder::DISCOGRAPHY_ALL, json!({"uri": uri, "offset": offset, "limit": 50, "order": "DATE_DESC"})).await?;
+            let all = &v["data"]["artistUnion"]["discography"]["all"];
+            let items = all["items"].as_array().cloned().unwrap_or_default();
+            out.extend(items.iter().filter_map(|x| pf_release(&x["releases"]["items"][0])));
+            let total = all["totalCount"].as_u64().unwrap_or(0) as usize;
+            offset += 50;
+            if items.is_empty() || offset >= total || offset >= 1000 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Kullanıcının en çok dinledikleri. `range`: "SHORT_TERM" (son 4 hafta), "MEDIUM_TERM"
+    /// (6 ay), "LONG_TERM" (bütün zamanlar).
+    pub async fn top_content(&self, range: &str) -> Result<(Vec<ArtistRef>, Vec<Track>)> {
+        let input = json!({"offset": 0, "limit": 20, "sortBy": "AFFINITY", "timeRange": range});
+        let v = self.pf(&pathfinder::USER_TOP_CONTENT, json!({"includeTopArtists": true, "topArtistsInput": input, "includeTopTracks": true, "topTracksInput": input})).await?;
+        let p = &v["data"]["me"]["profile"];
+        let artists = p["topArtists"]["items"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        let d = &x["data"];
+                        Some(ArtistRef { key: d["uri"].as_str()?.to_string(), name: d["profile"]["name"].as_str()?.to_string(), image: pf_image(&d["visuals"]["avatarImage"]["sources"], 320) })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tracks = p["topTracks"]["items"].as_array().map(|a| a.iter().filter_map(|x| pf_track(&x["data"])).collect()).unwrap_or_default();
+        Ok((artists, tracks))
+    }
+
     /// Albümün bütün parçaları (disk sırasıyla), künye bilgileriyle.
     pub async fn album_page(&self, uri: &str) -> Result<AlbumPage> {
         let a = librespot::metadata::Album::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
         let uris: Vec<String> = a.tracks().filter_map(|u| u.to_uri().ok()).collect();
         let tracks = self.tracks_meta(uris).await;
-        const AYLAR: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
         let d = &a.date;
         Ok(AlbumPage {
             id: uri.to_string(),
@@ -514,10 +745,12 @@ impl Spotify {
             artist_key: a.artists.first().and_then(|x| x.id.to_uri().ok()).unwrap_or_default(),
             kind: album_kind(a.album_type),
             year: Some(d.year()),
-            date: format!("{} {} {}", d.day(), AYLAR[(u8::from(d.month()) as usize).clamp(1, 12) - 1], d.year()),
+            date: fmt_release(Some(d.year()), Some(u8::from(d.month())), Some(d.day()), "DAY"),
             label: a.label.clone(),
             image: img(&a.covers, ImageSize::LARGE),
             tracks,
+            artists: a.artists.iter().filter_map(|x| Some((x.name.clone(), x.id.to_uri().ok()?))).collect(),
+            copyright: a.copyrights.iter().map(|c| format!("{} {}", if format!("{:?}", c.copyright_type).contains('P') { "℗" } else { "©" }, c.text.trim_start_matches(['©', '℗', ' ']))).collect(),
         })
     }
 
@@ -544,6 +777,8 @@ impl Spotify {
                         .map(|hex| format!("https://i.scdn.co/image/{hex}"));
                     let artist = t.artists_with_role.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
                     let artist_id = t.artists_with_role.first().and_then(|a| a.id.to_uri().ok()).unwrap_or_default();
+                    let ids: Vec<String> = t.artists_with_role.iter().map(|a| a.id.to_uri().unwrap_or_default()).collect();
+                    let artists = crate::model::encode_artists(t.artists_with_role.iter().zip(&ids).map(|(a, id)| (a.name.as_str(), id.as_str())));
                     Some(Track {
                         source: Source::Spotify,
                         id: uri,
@@ -554,6 +789,7 @@ impl Spotify {
                         album: t.album.name,
                         added_at: None,
                         artist_id,
+                        artists,
                     })
                 }
             })
@@ -563,6 +799,18 @@ impl Spotify {
             .collect()
             .await
     }
+}
+
+/// Spotify görsel adresi: `spotify:image:<id>` ve `spotify:mosaic:<id>:<id>…` CDN adresine
+/// çevrilir (mozaik: dört kapak tek görselde), https adresleri olduğu gibi.
+fn image_url(s: &str) -> Option<String> {
+    if let Some(ids) = s.strip_prefix("spotify:mosaic:") {
+        return Some(format!("https://mosaic.scdn.co/640/{}", ids.replace(':', "")));
+    }
+    if let Some(id) = s.strip_prefix("spotify:image:") {
+        return Some(format!("https://i.scdn.co/image/{id}"));
+    }
+    (s.starts_with("https://") || s.starts_with("http://")).then(|| s.to_string())
 }
 
 /// Pathfinder parçası → ortak model.
@@ -578,7 +826,121 @@ fn pf_track(d: &Value) -> Option<Track> {
         album: d["albumOfTrack"]["name"].as_str().unwrap_or("").to_string(),
         added_at: None,
         artist_id: artists.first().and_then(|a| a["uri"].as_str()).unwrap_or("").to_string(),
+        artists: crate::model::encode_artists(artists.iter().map(|a| (a["profile"]["name"].as_str().unwrap_or(""), a["uri"].as_str().unwrap_or("")))),
     })
+}
+
+const AYLAR: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+
+/// Yayın tarihi okunur biçimde; kesinliğe göre "11 Eylül 2026", "Eylül 2026" ya da "2026".
+pub(crate) fn fmt_release(year: Option<i32>, month: Option<u8>, day: Option<u8>, precision: &str) -> String {
+    let Some(y) = year else { return String::new() };
+    let m = month.filter(|m| (1..=12).contains(m)).map(|m| AYLAR[m as usize - 1]);
+    match (precision, m, day) {
+        ("DAY", Some(m), Some(d)) => format!("{d} {m} {y}"),
+        ("DAY" | "MONTH", Some(m), _) => format!("{m} {y}"),
+        _ => y.to_string(),
+    }
+}
+
+/// Pathfinder tarih nesnesi: `{year, month, day, precision}` ya da `{isoString, precision}`.
+fn pf_date(d: &Value) -> (Option<i32>, String) {
+    let iso = d["isoString"].as_str().unwrap_or("");
+    let num = |k: &str, range: std::ops::Range<usize>| d[k].as_i64().or_else(|| iso.get(range)?.parse().ok());
+    let year = num("year", 0..4).map(|y| y as i32);
+    let month = num("month", 5..7).map(|m| m as u8);
+    let day = num("day", 8..10).map(|x| x as u8);
+    (year, fmt_release(year, month, day, d["precision"].as_str().unwrap_or("YEAR")))
+}
+
+/// Pathfinder yayını (albüm, single, EP, derleme) → kart.
+fn pf_release(r: &Value) -> Option<AlbumCard> {
+    let kind = match r["type"].as_str().unwrap_or("") {
+        "SINGLE" => "Single",
+        "EP" => "EP",
+        "COMPILATION" => "Derleme",
+        _ => "Albüm",
+    };
+    let (year, date) = pf_date(&r["date"]);
+    Some(AlbumCard {
+        source: Source::Spotify,
+        id: r["uri"].as_str()?.to_string(),
+        name: r["name"].as_str()?.to_string(),
+        year,
+        kind,
+        image: pf_image(&r["coverArt"]["sources"], 300),
+        artist: r["artists"]["items"].as_array().map(|a| a.iter().filter_map(|x| x["profile"]["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+        date,
+        tracks: r["tracks"]["totalCount"].as_u64().map(|n| n as u32),
+    })
+}
+
+/// Sanatçı özeti (`queryArtistOverview` → `artistUnion`) → sayfa.
+fn parse_overview(uri: &str, a: &Value) -> ArtistPage {
+    let items = |v: &Value| v["items"].as_array().cloned().unwrap_or_default();
+    let releases = |v: &Value| items(v).iter().filter_map(|x| pf_release(&x["releases"]["items"][0])).collect::<Vec<_>>();
+    let d = &a["discography"];
+    let top_items = items(&d["topTracks"]);
+    let top: Vec<Track> = top_items.iter().filter_map(|x| pf_track(&x["track"])).collect();
+    let top_plays = top_items.iter().filter(|x| pf_track(&x["track"]).is_some()).map(|x| x["track"]["playcount"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)).collect();
+    let mut playlists: Vec<PlaylistInfo> = Vec::new();
+    for v in [&a["profile"]["playlistsV2"], &a["relatedContent"]["featuringV2"], &a["relatedContent"]["discoveredOnV2"]] {
+        for p in items(v).iter().filter_map(|x| pf_playlist(&x["data"])) {
+            if !playlists.iter().any(|q| q.id == p.id) {
+                playlists.push(p);
+            }
+        }
+    }
+    let rgb = |c: &Value| Some([c["red"].as_u64()? as u8, c["green"].as_u64()? as u8, c["blue"].as_u64()? as u8]);
+    let banner = a["headerImage"]["data"]["sources"].as_array().and_then(|s| s.iter().max_by_key(|x| x["maxWidth"].as_i64().or(x["width"].as_i64()).unwrap_or(0))?["url"].as_str()).map(String::from);
+    ArtistPage {
+        key: uri.to_string(),
+        source: Source::Spotify,
+        name: a["profile"]["name"].as_str().unwrap_or("").to_string(),
+        image: pf_image(&a["visuals"]["avatarImage"]["sources"], 640),
+        banner,
+        followers: a["stats"]["followers"].as_u64(),
+        monthly: a["stats"]["monthlyListeners"].as_u64(),
+        world_rank: a["stats"]["worldRank"].as_u64().filter(|r| *r > 0).map(|r| r as u32),
+        top_cities: items(&a["stats"]["topCities"])
+            .iter()
+            .filter_map(|c| Some((c["city"].as_str()?.to_string(), c["country"].as_str().unwrap_or("").to_string(), c["numberOfListeners"].as_u64()?)))
+            .collect(),
+        bio: html_unescape(a["profile"]["biography"]["text"].as_str().unwrap_or("")),
+        verified: a["profile"]["verified"].as_bool().unwrap_or(false),
+        links: items(&a["profile"]["externalLinks"]).iter().filter_map(|l| Some((link_name(l["name"].as_str()?), l["url"].as_str()?.to_string()))).collect(),
+        top,
+        top_plays,
+        latest_release: pf_release(&d["latest"]),
+        popular: releases(&d["popularReleasesAlbums"]).into_iter().take(12).collect(),
+        albums: releases(&d["albums"]),
+        singles: releases(&d["singles"]),
+        compilations: releases(&d["compilations"]),
+        appears_on: releases(&a["relatedContent"]["appearsOn"]),
+        totals: [&d["albums"], &d["singles"], &d["compilations"]].map(|v| v["totalCount"].as_u64().unwrap_or(0) as u32),
+        related: items(&a["relatedContent"]["relatedArtists"])
+            .iter()
+            .filter_map(|r| Some(ArtistRef { key: r["uri"].as_str()?.to_string(), name: r["profile"]["name"].as_str()?.to_string(), image: pf_image(&r["visuals"]["avatarImage"]["sources"], 320) }))
+            .collect(),
+        playlists,
+        following: a["saved"].as_bool(),
+        color: rgb(&a["visualIdentity"]["wideFullBleedImage"]["extractedColorSet"]["highContrast"]["backgroundBase"]),
+        url: a["sharingInfo"]["shareUrl"].as_str().map(|u| u.split('?').next().unwrap_or(u).to_string()).or_else(|| uri.strip_prefix("spotify:artist:").map(|id| format!("https://open.spotify.com/artist/{id}"))),
+        ..Default::default()
+    }
+}
+
+/// Dış bağlantı adı ("INSTAGRAM" → "Instagram").
+fn link_name(s: &str) -> String {
+    match s {
+        "WIKIPEDIA" => "Wikipedia".into(),
+        "TWITTER" => "X (Twitter)".into(),
+        s => {
+            let lower = s.to_lowercase();
+            let mut c = lower.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
 }
 
 fn pf_playlist(d: &Value) -> Option<PlaylistInfo> {
@@ -596,6 +958,7 @@ fn pf_playlist(d: &Value) -> Option<PlaylistInfo> {
         made_for_you: owner == "Spotify",
         owner,
         len: 0,
+        editable: false,
     })
 }
 
@@ -657,6 +1020,95 @@ fn html_unescape(s: &str) -> String {
     plain.replace("&#x27;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
 }
 
+fn proto_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+/// Protobuf uzunluklu alan (metin, bayt, iç mesaj).
+fn proto_bytes(out: &mut Vec<u8>, field: u64, data: &[u8]) {
+    proto_varint(out, (field << 3) | 2);
+    proto_varint(out, data.len() as u64);
+    out.extend_from_slice(data);
+}
+
+/// `PageResponse`: 1 items { 1 uri, 2 added_at, 3 is_removed }, 2 next_page_token.
+fn parse_page(buf: &[u8]) -> (Vec<(String, i64)>, String) {
+    let mut items = Vec::new();
+    let mut next = String::new();
+    for (field, data) in proto_fields(buf) {
+        match (field, data) {
+            (1, ProtoVal::Bytes(item)) => {
+                let (mut uri, mut at, mut removed) = (String::new(), 0i64, false);
+                for (f, v) in proto_fields(item) {
+                    match (f, v) {
+                        (1, ProtoVal::Bytes(b)) => uri = String::from_utf8_lossy(b).into_owned(),
+                        (2, ProtoVal::Int(n)) => at = n as i64,
+                        (3, ProtoVal::Int(n)) => removed = n != 0,
+                        _ => {}
+                    }
+                }
+                if !uri.is_empty() && !removed {
+                    items.push((uri, at));
+                }
+            }
+            (2, ProtoVal::Bytes(b)) => next = String::from_utf8_lossy(b).into_owned(),
+            _ => {}
+        }
+    }
+    (items, next)
+}
+
+enum ProtoVal<'a> {
+    Int(u64),
+    Bytes(&'a [u8]),
+}
+
+/// Bir protobuf mesajının üst düzey alanları (sırasıyla).
+fn proto_fields(buf: &[u8]) -> Vec<(u64, ProtoVal<'_>)> {
+    fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let byte = *b.get(*i)?;
+            *i += 1;
+            v |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                return Some(v);
+            }
+            shift += 7;
+            if shift > 63 {
+                return None;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < buf.len() {
+        let Some(key) = varint(buf, &mut i) else { break };
+        let field = key >> 3;
+        match key & 7 {
+            0 => match varint(buf, &mut i) {
+                Some(v) => out.push((field, ProtoVal::Int(v))),
+                None => break,
+            },
+            2 => {
+                let Some(len) = varint(buf, &mut i) else { break };
+                let end = i + len as usize;
+                let Some(b) = buf.get(i..end) else { break };
+                out.push((field, ProtoVal::Bytes(b)));
+                i = end;
+            }
+            1 => i += 8,
+            5 => i += 4,
+            _ => break,
+        }
+    }
+    out
+}
+
 /// `collection2v2.WriteRequest` elle kodlanmış protobuf (librespot bu .proto'yu derlemiyor):
 /// 1 username, 2 set, 3 items { 1 uri, 2 added_at, 3 is_removed }, 4 client_update_id.
 fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed: bool) -> Vec<u8> {
@@ -690,6 +1142,31 @@ fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed
 #[cfg(test)]
 mod tests {
     #[test]
+    fn spotify_image_uris_become_urls() {
+        assert_eq!(super::image_url("spotify:mosaic:aa:bb:cc:dd").as_deref(), Some("https://mosaic.scdn.co/640/aabbccdd"));
+        assert_eq!(super::image_url("spotify:image:ab67").as_deref(), Some("https://i.scdn.co/image/ab67"));
+        assert_eq!(super::image_url("").as_deref(), None);
+    }
+
+    #[test]
+    fn page_response_parses_items_and_token() {
+        // items { uri "spotify:album:a", added_at 5 }, items { uri "x", is_removed 1 }, next "t"
+        let mut item = Vec::new();
+        super::proto_bytes(&mut item, 1, b"spotify:album:a");
+        item.extend([0x10, 5]);
+        let mut gone = Vec::new();
+        super::proto_bytes(&mut gone, 1, b"x");
+        gone.extend([0x18, 1]);
+        let mut buf = Vec::new();
+        super::proto_bytes(&mut buf, 1, &item);
+        super::proto_bytes(&mut buf, 1, &gone);
+        super::proto_bytes(&mut buf, 2, b"t");
+        let (items, next) = super::parse_page(&buf);
+        assert_eq!(items, vec![("spotify:album:a".to_string(), 5)], "silinmiş öğe atlanır");
+        assert_eq!(next, "t");
+    }
+
+    #[test]
     fn pathfinder_track_and_image_parse() {
         let v = serde_json::json!({
             "uri": "spotify:track:x", "name": "With That", "duration": {"totalMilliseconds": 202533},
@@ -699,6 +1176,7 @@ mod tests {
         let t = super::pf_track(&v).unwrap();
         assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str()), ("With That", "Young Thug, Duke", "Barter 6"));
         assert_eq!(t.artist_id, "spotify:artist:a");
+        assert_eq!(t.artist_links(), vec![("Young Thug", "spotify:artist:a"), ("Duke", "spotify:artist:b")]);
         assert_eq!(t.artwork.as_deref(), Some("small"));
         assert_eq!(super::parse_hex("#DC148C"), Some([220, 20, 140]));
     }

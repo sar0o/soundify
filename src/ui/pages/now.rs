@@ -1,5 +1,7 @@
-//! Şimdi çalıyor: büyük kapak, bağlam, başlık, sanatçı, kalp; SoundCloud parçalarında gerçek
-//! dalga formu; ilerleme ve süreler, bütün denetimler, ses ve sıradaki parça. Esc geri döner.
+//! Şimdi çalıyor: sekmeler (kapak, sözler, yorumlar). Kapak: büyük kapak, bağlam, başlık,
+//! sanatçı, kalp; SoundCloud parçalarında gerçek dalga formu (yorum işaretleriyle); ilerleme ve
+//! süreler, bütün denetimler, ses ve sıradaki parça. Sözler: zamanlı, çalan satır ortada,
+//! satıra tıklayınca o ana atlar. Yorumlar: SoundCloud'un zaman damgalı yorumları. Esc geri döner.
 
 use eframe::egui::{self, Align2, Color32, Rect, Sense, Vec2, pos2, vec2};
 
@@ -27,8 +29,38 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             (st.waveform.clone().filter(|(id, _)| *id == t.id).map(|(_, w)| w), st.queue.peek_next().cloned())
         };
+        // Sekmeler: sözler Spotify'da, yorumlar SoundCloud'da.
+        let w = ui.available_width();
+        let row = kit::space(ui, vec2(w, 44.0));
+        let tabs: [(u8, &str, bool); 3] = [(0, "Kapak", true), (1, "Sözler", t.source == Source::Spotify), (2, "Yorumlar", t.source == Source::SoundCloud)];
+        if !tabs.iter().any(|(i, _, ok)| *i == self.now_tab && *ok) {
+            self.now_tab = 0;
+        }
+        let mut x = row.left();
+        for (i, label, ok) in tabs {
+            if !ok {
+                continue;
+            }
+            let (r, clicked) = button::chip(ui, pos2(x, row.top() + 4.0), ("simdi-sekme", i), label, self.now_tab == i);
+            if clicked {
+                self.now_tab = i;
+            }
+            x = r.right() + ds::S2;
+        }
+        let (_, q) = button::pill(ui, row.right_center(), Align2::RIGHT_CENTER, "simdi-kuyruk", "Kuyruk", Some(Icon::Queue));
+        if q.clicked() {
+            self.go(Route::Queue);
+        }
         let area = ui.available_rect_before_wrap();
         ui.allocate_rect(area, Sense::hover());
+        match self.now_tab {
+            1 => return self.now_lyrics(ui, area, &t, &now),
+            2 => return self.now_comments(ui, area, &t, &now),
+            _ => {}
+        }
+        if t.source == Source::SoundCloud {
+            self.request_comments(&t.id);
+        }
         let wide = area.width() > 900.0;
         let size = if wide { (area.height() - 60.0).min(area.width() * 0.42).clamp(200.0, 520.0) } else { (area.height() * 0.42).min(area.width() - 40.0).clamp(160.0, 380.0) };
         let cover = if wide {
@@ -78,8 +110,8 @@ impl App {
             self.engine.send(Cmd::ToggleLike(t.clone()));
         }
         y += h + 6.0;
-        if button::link(ui, pos2(x, y), align, "simdi-sanatci", &t.artist, ds::title(), ds::TEXT2, col.width()).1 {
-            self.go(Route::Artist(t.artist_key()));
+        if let (_, Some(key)) = button::artist_links(ui, pos2(x, y), align, "simdi", &t, ds::title(), ds::TEXT2, col.width()) {
+            self.go(Route::Artist(key));
         }
         y += 44.0;
         // Dalga formu (SoundCloud) ya da düz ilerleme.
@@ -157,7 +189,153 @@ impl App {
         }
     }
 
-    /// SoundCloud dalga formu: çalınan kısım yeşil; tıklayınca o noktaya atlar.
+    /// Sözler: kapak renginde zemin; söylenmiş satırlar beyaz, gelecekler koyu, çalan satır
+    /// ortada (elle kaydırınca 4 sn bekler). Satıra tıklayınca o ana atlar.
+    fn now_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, t: &crate::model::Track, now: &crate::ui::data::Now) {
+        if self.requested_pages.insert(format!("soz:{}", t.id)) {
+            self.engine.send(Cmd::LoadLyrics(t.id.clone()));
+        }
+        let lyrics = self.engine.state.lock().unwrap().lyrics.clone().filter(|(id, _)| *id == t.id).map(|(_, r)| r);
+        let base = now.art.as_deref().and_then(super::super::images::cover_color).unwrap_or(Color32::from_rgb(70, 70, 90));
+        let bg = ds::mix(base, ds::BG, 0.3);
+        kit::round_gradient(ui, area, ds::R_XL, bg, ds::mix(base, ds::BG, 0.55), true);
+        let inner = area.shrink2(vec2(ds::S8, ds::S6));
+        let l = match lyrics {
+            None => {
+                states::spinner(ui, area.center(), 18.0);
+                return;
+            }
+            Some(Err(e)) => {
+                kit::text_wrapped_centered(ui, area.center(), &format!("Sözler alınamadı: {e}"), ds::body(), Color32::WHITE, inner.width(), 3);
+                return;
+            }
+            Some(Ok(None)) => {
+                kit::text(ui, area.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "Bu parçanın sözleri yok", crate::fonts::bold(24.0), Color32::WHITE, inner.width());
+                kit::text(ui, area.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, "Enstrümantal olabilir ya da Spotify'da sözü eklenmemiş.", ds::body(), Color32::from_white_alpha(200), inner.width());
+                return;
+            }
+            Some(Ok(Some(l))) => l,
+        };
+        let pos = now.pos;
+        let cur = if l.synced { l.lines.iter().rposition(|(at, _)| *at <= pos) } else { None };
+        let font = crate::fonts::bold(if inner.width() < 560.0 { 22.0 } else { 30.0 });
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+        child.set_clip_rect(inner);
+        let now_t = ui.input(|i| i.time);
+        if child.rect_contains_pointer(inner) && ui.input(|i| i.smooth_scroll_delta.y != 0.0) {
+            self.lyrics_touched = now_t;
+        }
+        let follow = l.synced && now_t - self.lyrics_touched > 4.0;
+        let last_id = ui.make_persistent_id(("soz-satir", t.id.as_str()));
+        let last: Option<usize> = ui.data(|d| d.get_temp(last_id));
+        let mut seek = None;
+        egui::ScrollArea::vertical().id_salt(("sozler", t.id.as_str())).auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut child, |ui| {
+            let w = ui.available_width();
+            // Üstte ve altta boşluk: ilk ve son satır da ortaya gelebilsin.
+            ui.add_space(inner.height() * 0.35);
+            for (i, (at, words)) in l.lines.iter().enumerate() {
+                let text = if words.is_empty() { "♪" } else { words.as_str() };
+                let col = match cur {
+                    Some(c) if i == c => Color32::WHITE,
+                    Some(c) if i < c => Color32::from_white_alpha(170),
+                    Some(_) => Color32::from_black_alpha(170),
+                    None => Color32::from_white_alpha(225),
+                };
+                let g = kit::galley_wrapped(ui, text, font.clone(), col, w, 6);
+                let (r, resp) = kit::alloc(ui, vec2(w, g.size().y + 14.0));
+                kit::label(&resp, egui::Role::Button, text);
+                let hover = l.synced && resp.hovered();
+                ui.painter().galley(pos2(r.left(), r.top() + 7.0), g, if hover { Color32::WHITE } else { col });
+                if l.synced && resp.clicked() {
+                    seek = Some(*at);
+                }
+                if follow && Some(i) == cur && last != cur {
+                    ui.scroll_to_rect(r, Some(egui::Align::Center));
+                }
+            }
+            if !l.provider.is_empty() {
+                ui.add_space(ds::S6);
+                let r = kit::space(ui, vec2(w, 24.0));
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &format!("Sözler: {}", l.provider), ds::small(), Color32::from_white_alpha(190), w);
+            }
+            ui.add_space(inner.height() * 0.45);
+        });
+        if follow {
+            ui.data_mut(|d| d.insert_temp(last_id, cur));
+        }
+        if let Some(at) = seek {
+            self.engine.send(Cmd::Seek(at));
+            self.lyrics_touched = f64::NEG_INFINITY;
+            ui.data_mut(|d| d.remove::<Option<usize>>(last_id));
+        }
+        // Satır geçişleri kaçmasın: çalarken sık çiz.
+        if now.playing {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        }
+    }
+
+    pub(crate) fn request_comments(&mut self, id: &str) {
+        if self.requested_pages.insert(format!("yorum:{id}")) {
+            self.engine.send(Cmd::LoadComments(id.to_string()));
+        }
+    }
+
+    /// SoundCloud yorumları, parçadaki zamanına göre; çalan ana yakın olanlar vurgulu.
+    fn now_comments(&mut self, ui: &mut egui::Ui, area: Rect, t: &crate::model::Track, now: &crate::ui::data::Now) {
+        self.request_comments(&t.id);
+        let comments = self.engine.state.lock().unwrap().comments.clone().filter(|(id, _)| *id == t.id).map(|(_, r)| r);
+        let list = match comments {
+            None => {
+                states::spinner(ui, area.center(), 18.0);
+                return;
+            }
+            Some(Err(e)) => {
+                kit::text_wrapped_centered(ui, area.center(), &format!("Yorumlar alınamadı: {e}"), ds::body(), ds::TEXT2, area.width() - 40.0, 3);
+                return;
+            }
+            Some(Ok(v)) => v,
+        };
+        if list.is_empty() {
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+            states::empty(&mut c, "yorum-yok", Icon::Comment, "Henüz yorum yok", "Bu parçaya SoundCloud'da yorum yazılmamış.", None);
+            return;
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+        child.set_clip_rect(area);
+        let mut seek = None;
+        egui::ScrollArea::vertical().id_salt(("yorumlar", t.id.as_str())).auto_shrink(false).show(&mut child, |ui| {
+            let w = ui.available_width();
+            let r = kit::space(ui, vec2(w, 36.0));
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &format!("{} yorum", list.len()), ds::h3(), ds::TEXT, w);
+            for (i, c) in list.iter().enumerate() {
+                let body = kit::galley_wrapped(ui, &c.body, ds::body(), ds::TEXT, w - 140.0, 6);
+                let h = (body.size().y + 34.0).max(56.0);
+                let (r, resp) = kit::alloc(ui, vec2(w, h));
+                kit::label(&resp, egui::Role::Button, &format!("{}: {}", c.user, c.body));
+                let near = now.pos.abs_diff(c.at_ms) < 3000;
+                if near || resp.hovered() {
+                    ui.painter().rect_filled(r, ds::R_S, if near { ds::mix(ds::SOUNDCLOUD, ds::BG, 0.85) } else { ds::ITEM });
+                }
+                self.person_avatar(ui, c.avatar.as_deref(), pos2(r.left() + 26.0, r.top() + 26.0), 16.0);
+                let tx = r.left() + 54.0;
+                let nw = kit::text(ui, pos2(tx, r.top() + 10.0), Align2::LEFT_TOP, &c.user, ds::title_bold(), ds::TEXT, w * 0.5);
+                kit::text(ui, pos2(tx + nw + 8.0, r.top() + 11.0), Align2::LEFT_TOP, &format!("{}'de", crate::model::fmt_duration(c.at_ms)), ds::small(), ds::SOUNDCLOUD, 80.0);
+                ui.painter().galley(pos2(tx, r.top() + 32.0), body, ds::TEXT);
+                if resp.clicked() {
+                    seek = Some(c.at_ms);
+                }
+                if i + 1 < list.len() {
+                    ui.add_space(2.0);
+                }
+            }
+        });
+        if let Some(at) = seek {
+            self.engine.send(Cmd::Seek(at));
+        }
+    }
+
+    /// SoundCloud dalga formu: çalınan kısım yeşil; tıklayınca o noktaya atlar. Yorumların
+    /// zamanı dalganın üstünde küçük işaretler.
     fn waveform(&mut self, ui: &egui::Ui, rect: Rect, bars: &[f32], now: &crate::ui::data::Now) {
         let resp = ui.interact(rect, ui.make_persistent_id("dalga-formu"), Sense::click());
         kit::label(&resp, egui::Role::Slider, "Çalma konumu (dalga formu)");
@@ -177,6 +355,16 @@ impl App {
         {
             let f = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
             self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
+        }
+        let comments = self.engine.state.lock().unwrap().comments.clone();
+        if let (Some((id, Ok(list))), Some(t)) = (comments, now.track.as_ref())
+            && id == t.id
+            && now.dur > 0
+        {
+            for c in list.iter().take(200) {
+                let x = rect.left() + rect.width() * (c.at_ms as f32 / now.dur as f32).clamp(0.0, 1.0);
+                ui.painter().circle_filled(pos2(x, rect.top() - 5.0), 2.0, ds::SOUNDCLOUD.gamma_multiply(0.8));
+            }
         }
     }
 }

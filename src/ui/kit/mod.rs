@@ -22,35 +22,58 @@ use eframe::egui::{
     vec2,
 };
 
-use super::{App, MAX_IMAGES, data, ds};
+use super::{App, IMAGE_TTL, MAX_IMAGES, data, ds};
 
 impl App {
     /// Kapak/fotoğraf: kare görseli `rect`'i dolduracak şekilde kırpar. Görsel yoksa ya da
     /// yüklenirken `fallback` renginde kutu (yer tutucu boyu sabit: görsel gelince kayma olmaz).
     /// Görünen görselleri takip edip en eskileri bellekten atar.
     pub(crate) fn image(&mut self, ui: &egui::Ui, url: Option<&str>, rect: Rect, radius: f32, fallback: Color32) {
+        self.image_at(ui, url, rect, radius, fallback, egui::vec2(0.5, 0.5));
+    }
+
+    /// `image` gibi; kırpma `focus` noktasına yaslanır (0..1; geniş başlık görsellerinde
+    /// yüzler üst kısımda: (0.5, 0.25)).
+    pub(crate) fn image_at(&mut self, ui: &egui::Ui, url: Option<&str>, rect: Rect, radius: f32, fallback: Color32, focus: Vec2) {
         if !ui.is_rect_visible(rect) {
             return;
         }
         ui.painter().rect_filled(rect, radius, fallback);
         let Some(url) = url.filter(|u| !u.is_empty()) else { return };
-        let url = data::art(url, rect.width().max(rect.height()) * ui.ctx().pixels_per_point());
+        let px = rect.width().max(rect.height()) * ui.ctx().pixels_per_point();
+        let url = super::images::sized_uri(&data::art(url, px), px);
         let frame = ui.ctx().cumulative_frame_nr();
-        self.images.insert(url.clone(), frame);
+        let now = ui.input(|i| i.time);
+        self.images.insert(url.clone(), (frame, now));
         // Sınır aşılınca en uzun süredir çizilmeyeni at; bu karede görüneni asla atma.
         while self.images.len() > MAX_IMAGES {
-            let Some((old, _)) = self.images.iter().filter(|(_, f)| **f < frame).min_by_key(|(_, f)| **f).map(|(u, f)| (u.clone(), *f)) else {
+            let Some(old) = self.images.iter().filter(|(_, (f, _))| *f < frame).min_by_key(|(_, (f, _))| *f).map(|(u, _)| u.clone()) else {
                 break;
             };
             self.images.remove(&old);
             ui.ctx().forget_image(&old);
         }
+        // Birkaç saniyede bir: uzun süredir görülmeyen kapakları bırak.
+        if now - self.images_swept > 5.0 {
+            self.images_swept = now;
+            let stale: Vec<String> = self.images.iter().filter(|(_, (f, t))| *f < frame && now - t > IMAGE_TTL).map(|(u, _)| u.clone()).collect();
+            for u in stale {
+                self.images.remove(&u);
+                ui.ctx().forget_image(&u);
+            }
+        }
+        // Kare görseller için; görselin gerçek oranı biliniyorsa ona göre (geniş başlıklar).
+        let tex_aspect = ui.ctx().try_load_texture(&url, egui::TextureOptions::default(), egui::SizeHint::default()).ok().and_then(|t| t.size()).map_or(1.0, |s| s.x / s.y.max(1.0));
         let aspect = rect.width() / rect.height().max(1.0);
-        let uv = if aspect >= 1.0 {
-            let h = 1.0 / aspect;
-            Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+        let uv = if aspect >= tex_aspect {
+            // Rect daha geniş: görselin bir yatay şeridi.
+            let h = tex_aspect / aspect;
+            let y0 = ((1.0 - h) * focus.y).clamp(0.0, 1.0 - h);
+            Rect::from_min_max(pos2(0.0, y0), pos2(1.0, y0 + h))
         } else {
-            Rect::from_min_max(pos2(0.5 - aspect / 2.0, 0.0), pos2(0.5 + aspect / 2.0, 1.0))
+            let w = aspect / tex_aspect;
+            let x0 = ((1.0 - w) * focus.x).clamp(0.0, 1.0 - w);
+            Rect::from_min_max(pos2(x0, 0.0), pos2(x0 + w, 1.0))
         };
         egui::Image::new(url).uv(uv).corner_radius(CornerRadius::same(radius.clamp(0.0, 255.0) as u8)).paint_at(ui, rect);
     }
@@ -147,6 +170,13 @@ pub(crate) fn text_wrapped(ui: &egui::Ui, pos: Pos2, s: &str, font: FontId, colo
     let h = g.size().y;
     ui.painter().galley(pos, g, color);
     h
+}
+
+/// Çok satırlı yerleşim (satır sayısını ölçmek için; çizmez).
+pub(crate) fn galley_wrapped(ui: &egui::Ui, s: &str, font: FontId, color: Color32, max_w: f32, rows: usize) -> Arc<Galley> {
+    let mut job = LayoutJob::single_section(s.to_owned(), TextFormat::simple(font, color));
+    job.wrap = TextWrapping { max_width: max_w.max(1.0), max_rows: rows, break_anywhere: false, overflow_character: Some('…') };
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// Satırları ortalanmış çok satırlı metin; `center_top` ilk satırın üst ortası. Yüksekliği döner.

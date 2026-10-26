@@ -45,7 +45,7 @@ impl App {
         let mut go = None;
         let on = |r: &Route| match (r, &cur) {
             (Route::Browse, Route::Category(_)) => true,
-            (Route::Albums, Route::Album(_)) | (Route::Artists, Route::Artist(_)) => true,
+            (Route::Albums, Route::Album(_)) | (Route::Artists, Route::Artist(_) | Route::Discography(_)) => true,
             _ => *r == cur,
         };
         let nav_h = lerp(42.0, ds::NAV_H);

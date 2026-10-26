@@ -222,14 +222,18 @@ fn main() {
     }
 
     // 9) Karışık playlist: iki servisten parça aynı listede, sıra korunuyor
-    let (sp_t, sc_t) = {
+    // Aynı parça bir listeye iki kez eklenmediği için üçüncü parça başka bir Spotify beğenisi.
+    let (sp_t, sp_t2, sc_t) = {
         let st = h.state.lock().unwrap();
-        let sp = st.lists[&ListId::Liked(Source::Spotify)].tracks.iter().find(|t| t.is_loaded()).cloned().unwrap();
-        (sp, st.lists[&ListId::Liked(Source::SoundCloud)].tracks[2].clone())
+        let mut sp = st.lists[&ListId::Liked(Source::Spotify)].tracks.iter().filter(|t| t.is_loaded());
+        let (a, b) = (sp.next().cloned().unwrap(), sp.next().cloned().unwrap());
+        (a, b, st.lists[&ListId::Liked(Source::SoundCloud)].tracks[2].clone())
     };
     h.send(Cmd::CreateLocal { name: "e2e karışık".into(), description: String::new(), add: vec![sp_t.clone(), sc_t.clone()] });
     wait(&h, "karışık playlist oluşturuldu", 5, |s| s.local_playlists.iter().any(|p| p.name == "e2e karışık" && p.len == 2));
     let pid = h.state.lock().unwrap().local_playlists.iter().find(|p| p.name == "e2e karışık").unwrap().id;
+    h.send(Cmd::AddToLocal(pid, vec![sp_t2.clone()]));
+    // Listede olan parça yeniden eklenmez.
     h.send(Cmd::AddToLocal(pid, vec![sp_t.clone()]));
     h.send(Cmd::LoadList(ListId::Local(pid)));
     wait(&h, "karışık liste: Spotify, SoundCloud, Spotify sırasıyla", 5, |s| {

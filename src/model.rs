@@ -38,6 +38,23 @@ pub struct Track {
     /// Ana sanatçının kimliği: Spotify'da `spotify:artist:…`, SoundCloud'da `sc-user:<id>`.
     #[serde(default)]
     pub artist_id: String,
+    /// Birden çok sanatçılı parçalarda bütün sanatçılar sırasıyla (`encode_artists`). Tek
+    /// sanatçıda boş ve bellek ayırmaz; `artist_links` iki durumu da aynı biçimde verir.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub artists: String,
+}
+
+/// Sanatçılar arası ve ad–kimlik arası ayraçlar (adlarda geçmeyen denetim karakterleri).
+const ARTIST_SEP: char = '\u{1e}';
+const FIELD_SEP: char = '\u{1f}';
+
+/// (ad, kimlik) listesini `Track::artists` biçimine çevirir; tek sanatçıda boş döner.
+pub fn encode_artists<'a>(list: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let list: Vec<(&str, &str)> = list.into_iter().collect();
+    if list.len() < 2 {
+        return String::new();
+    }
+    list.iter().map(|(n, id)| format!("{n}{FIELD_SEP}{id}")).collect::<Vec<_>>().join(&ARTIST_SEP.to_string())
 }
 
 impl Track {
@@ -52,7 +69,16 @@ impl Track {
             album: String::new(),
             added_at: None,
             artist_id: String::new(),
+            artists: String::new(),
         }
+    }
+
+    /// Parçanın bütün sanatçıları: (ad, kimlik). Kimlik bilinmiyorsa boş.
+    pub fn artist_links(&self) -> Vec<(&str, &str)> {
+        if self.artists.is_empty() {
+            return vec![(self.artist.as_str(), self.artist_id.as_str())];
+        }
+        self.artists.split(ARTIST_SEP).map(|a| a.split_once(FIELD_SEP).unwrap_or((a, ""))).collect()
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -92,6 +118,9 @@ pub enum ListId {
     Radio,
     /// SoundCloud listeleri: (tür: "trending" | "top", tür kimliği "soundcloud:genres:…").
     Chart(String, String),
+    /// SoundCloud sanatçısının bütün yüklemeleri ve repostları (sanatçı anahtarı `sc-user:…`).
+    ArtistTracks(String),
+    ArtistReposts(String),
 }
 
 /// Kuyruğun nereden çaldığı: oynatıcıdaki bağlam bağlantısı ve "çalıyor" göstergeleri için.
@@ -132,6 +161,9 @@ pub struct PlaylistInfo {
     pub len: u32,
     /// Servisin kullanıcıya özel ürettiği liste (Spotify daylist/Top Songs, SoundCloud Daily Drops…).
     pub made_for_you: bool,
+    /// Parça eklenip çıkarılabilir mi (Spotify: sahibi sensin ya da ortak liste).
+    #[serde(default)]
+    pub editable: bool,
 }
 
 /// Arkadaşın şu an / en son dinlediği (Spotify arkadaş etkinliği).
@@ -154,7 +186,7 @@ pub fn fmt_duration(ms: u64) -> String {
 }
 
 /// Sanatçı ya da albüm sayfasındaki bir yayın kartı.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AlbumCard {
     pub source: Source,
     /// Spotify: "spotify:album:…"; SoundCloud: playlist kimliği.
@@ -166,6 +198,17 @@ pub struct AlbumCard {
     pub image: Option<String>,
     /// Arama sonuçlarında sanatçı adı (sanatçı sayfasında boş).
     pub artist: String,
+    /// Yayın tarihi, okunur ("11 Eylül 2026"; yalnız yıl biliniyorsa yıl).
+    pub date: String,
+    pub tracks: Option<u32>,
+}
+
+/// Sanatçının bütün yayınları (diskografi sayfası).
+#[derive(Debug, Clone, Default)]
+pub struct Discography {
+    pub items: Vec<AlbumCard>,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 /// Başka bir sanatçıya bağlantı (benzer sanatçılar, arama sonuçları).
@@ -239,6 +282,29 @@ pub struct ArtistPage {
     pub following: Option<bool>,
     /// Servisteki profil adresi (tarayıcıda açmak ve paylaşmak için).
     pub url: Option<String>,
+    /// Servisin doğrulanmış rozeti.
+    pub verified: bool,
+    /// Spotify: dünya sıralaması; şehirler (şehir, ülke kodu, dinleyici).
+    pub world_rank: Option<u32>,
+    pub top_cities: Vec<(String, String, u64)>,
+    /// Dış bağlantılar (ad, adres): Instagram, web sitesi…
+    pub links: Vec<(String, String)>,
+    /// Popüler parçaların dinlenme sayıları (`top` ile aynı sırada; bilinmiyorsa boş).
+    pub top_plays: Vec<u64>,
+    /// Son yayın, öne çıkan yayınlar, derlemeler, "şurada da var".
+    pub latest_release: Option<AlbumCard>,
+    pub popular: Vec<AlbumCard>,
+    pub compilations: Vec<AlbumCard>,
+    pub appears_on: Vec<AlbumCard>,
+    /// Toplam yayın sayısı (albüm, single/EP, derleme): "Tümünü göster" için.
+    pub totals: [u32; 3],
+    /// Sayfa rengi (servisin kapaktan çıkardığı), başlık degradesi için.
+    pub color: Option<[u8; 3]>,
+    /// SoundCloud: şehir/ülke, takip edilen, parça ve playlist sayısı.
+    pub location: String,
+    pub followings: Option<u64>,
+    pub track_count: Option<u64>,
+    pub playlist_count: Option<u64>,
 }
 
 /// Servisten çekilen albüm sayfası (albümün bütün parçaları, sırasıyla).
@@ -255,6 +321,41 @@ pub struct AlbumPage {
     pub label: String,
     pub image: Option<String>,
     pub tracks: Vec<Track>,
+    /// Bütün sanatçılar (ad, anahtar).
+    pub artists: Vec<(String, String)>,
+    /// Telif satırları ("© 2020 …", "℗ 2020 …").
+    pub copyright: Vec<String>,
+}
+
+/// Şarkı sözleri (Spotify). Zamanlı ise her satırın başlangıcı (ms).
+#[derive(Debug, Clone, Default)]
+pub struct Lyrics {
+    pub synced: bool,
+    pub lines: Vec<(u64, String)>,
+    /// Sağlayıcı ("Musixmatch").
+    pub provider: String,
+}
+
+/// SoundCloud parça yorumu: parçanın neresine yazıldıysa o an (ms).
+#[derive(Debug, Clone)]
+pub struct Comment {
+    pub user: String,
+    pub avatar: Option<String>,
+    pub body: String,
+    pub at_ms: u64,
+}
+
+/// Kendi profilin (Spotify profil sayfası + SoundCloud sayıları).
+#[derive(Debug, Clone, Default)]
+pub struct MyProfile {
+    pub followers: Option<u64>,
+    pub following: Option<u64>,
+    pub playlists_total: Option<u64>,
+    pub public_playlists: Vec<PlaylistInfo>,
+    pub recent_artists: Vec<ArtistRef>,
+    /// SoundCloud: (takipçi, takip, beğeni) sayıları.
+    pub sc_counts: Option<(u64, u64, u64)>,
+    pub sc_url: Option<String>,
 }
 
 /// Kütüphaneden çıkarılan sanatçı özeti ("Top Artists", "Popular artists").
@@ -267,4 +368,18 @@ pub struct ArtistInfo {
     /// Kütüphanedeki parça ve albüm sayısı.
     pub tracks: u32,
     pub albums: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artist_links_roundtrip() {
+        let mut t = Track { artist: "Young Thug, Duke".into(), artist_id: "spotify:artist:a".into(), ..Track::stub(Source::Spotify, "x".into()) };
+        assert_eq!(t.artist_links(), vec![("Young Thug, Duke", "spotify:artist:a")], "liste yoksa tek bağlantı");
+        t.artists = encode_artists([("Tyler, The Creator", "spotify:artist:t"), ("Duke", "spotify:artist:b")]);
+        assert_eq!(t.artist_links(), vec![("Tyler, The Creator", "spotify:artist:t"), ("Duke", "spotify:artist:b")], "virgüllü ad bölünmemeli");
+        assert!(encode_artists([("Tek", "id")]).is_empty(), "tek sanatçıda bellek ayrılmamalı");
+    }
 }

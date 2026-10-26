@@ -47,6 +47,9 @@ pub struct SoundCloud {
     user_id: u64,
     pub username: String,
     pub avatar: Option<String>,
+    /// Hesabın (takipçi, takip, beğenilen parça) sayıları ve profil adresi.
+    pub counts: (u64, u64, u64),
+    pub permalink: Option<String>,
 }
 
 fn read_json(path: std::path::PathBuf) -> Option<Value> {
@@ -102,6 +105,7 @@ fn to_track(t: &Value) -> Option<Track> {
         album: t["publisher_metadata"]["album_title"].as_str().unwrap_or("").to_string(),
         added_at: None,
         artist_id: t["user"]["id"].as_u64().map(|i| format!("sc-user:{i}")).unwrap_or_default(),
+        artists: String::new(),
     })
 }
 
@@ -135,6 +139,7 @@ fn to_playlist(p: &Value, made_for_you: bool) -> Option<PlaylistInfo> {
         owner: p["user"]["username"].as_str().or(p["made_for"]["username"].as_str()).unwrap_or("").to_string(),
         len: p["track_count"].as_u64().unwrap_or(0) as u32,
         made_for_you,
+        editable: false,
     })
 }
 
@@ -146,11 +151,13 @@ impl SoundCloud {
             Some(c) => c,
             None => scrape_client_id(&http).await?,
         };
-        let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0, username: String::new(), avatar: None };
+        let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0, username: String::new(), avatar: None, counts: (0, 0, 0), permalink: None };
         let me = sc.get(&format!("{API}/me")).await?;
         sc.user_id = me["id"].as_u64().ok_or_else(|| anyhow!("/me yanıtı beklenmedik"))?;
         sc.username = me["username"].as_str().unwrap_or("").to_string();
         sc.avatar = me["avatar_url"].as_str().map(|a| a.replace("-large.", "-t200x200."));
+        sc.counts = (me["followers_count"].as_u64().unwrap_or(0), me["followings_count"].as_u64().unwrap_or(0), me["likes_count"].as_u64().or(me["public_favorites_count"].as_u64()).unwrap_or(0));
+        sc.permalink = me["permalink_url"].as_str().map(String::from);
         Ok(sc)
     }
 
@@ -210,50 +217,109 @@ impl SoundCloud {
             .collect())
     }
 
-    /// Sanatçı (yükleyici) sayfası: profil, popüler ve son parçalar, albümler, playlist'ler,
-    /// benzer sanatçılar. Alt istekler paralel; biri başarısız olursa o bölüm boş kalır.
+    /// Sanatçı (yükleyici) sayfası: profil (şehir, sayılar, doğrulama, web profilleri),
+    /// popüler ve son parçalar, albümler, playlist'ler, benzer sanatçılar. Alt istekler paralel;
+    /// biri başarısız olursa o bölüm boş kalır.
     pub async fn artist_page(&self, user_id: &str) -> Result<ArtistPage> {
         let u = format!("{API}/users/{user_id}");
         let urls = [
             u.clone(),
-            format!("{u}/toptracks?limit=10"),
+            format!("{u}/toptracks?limit=50"),
             format!("{u}/tracks?limit=20"),
             format!("{u}/albums?limit=24"),
             format!("{u}/playlists_without_albums?limit=24"),
-            format!("{u}/relatedartists?limit=12"),
+            format!("{u}/relatedartists?limit=16"),
+            format!("{API}/users/soundcloud:users:{user_id}/web-profiles"),
         ];
-        let (user, top, latest, albums, lists, related) =
-            futures::join!(self.get(&urls[0]), self.get(&urls[1]), self.get(&urls[2]), self.get(&urls[3]), self.get(&urls[4]), self.get(&urls[5]));
+        let (user, top, latest, albums, lists, related, web) =
+            futures::join!(self.get(&urls[0]), self.get(&urls[1]), self.get(&urls[2]), self.get(&urls[3]), self.get(&urls[4]), self.get(&urls[5]), self.get(&urls[6]));
         let user = user?;
         let coll = |v: Result<Value>| v.ok().and_then(|v| v["collection"].as_array().cloned()).unwrap_or_default();
         let big = |v: &Value| v.as_str().map(|a| a.replace("-large.", "-t500x500."));
-        let card = |p: &Value, kind: &'static str| {
-            Some(AlbumCard {
-                source: Source::SoundCloud,
-                id: p["id"].as_u64()?.to_string(),
-                name: p["title"].as_str()?.to_string(),
-                year: p["release_date"].as_str().or(p["created_at"].as_str()).and_then(|d| d.get(0..4)?.parse().ok()),
-                kind,
-                image: big(&p["artwork_url"]).or_else(|| big(&p["tracks"][0]["artwork_url"])),
-                artist: String::new(),
+        let location = [user["city"].as_str().unwrap_or(""), user["country_code"].as_str().unwrap_or("")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        let links = web
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|l| {
+                let url = l["url"].as_str()?.to_string();
+                let title = l["title"].as_str().filter(|t| !t.is_empty()).or(l["network"].as_str()).unwrap_or("Bağlantı");
+                Some((title.to_string(), url))
             })
-        };
+            .collect();
+        let albums: Vec<AlbumCard> = coll(albums).iter().filter_map(|p| sc_release(p, "Albüm")).collect();
+        let singles: Vec<AlbumCard> = coll(lists).iter().filter_map(|p| sc_release(p, "Playlist")).collect();
         Ok(ArtistPage {
             key: format!("sc-user:{user_id}"),
             source: Source::SoundCloud,
             name: user["username"].as_str().unwrap_or("").to_string(),
-            image: big(&user["avatar_url"]),
+            image: big(&user["avatar_url"]).filter(|a| !a.contains("default_avatar")),
             banner: user["visuals"]["visuals"][0]["visual_url"].as_str().map(String::from),
             followers: user["followers_count"].as_u64(),
-            bio: user["description"].as_str().unwrap_or("").to_string(),
-            top: coll(top).iter().filter_map(to_track).take(10).collect(),
+            followings: user["followings_count"].as_u64(),
+            track_count: user["track_count"].as_u64(),
+            playlist_count: user["playlist_count"].as_u64(),
+            verified: user["verified"].as_bool().or(user["badges"]["verified"].as_bool()).unwrap_or(false),
+            location,
+            bio: user["description"].as_str().unwrap_or("").trim().to_string(),
+            links,
+            top: coll(top).iter().filter_map(to_track).collect(),
             latest: coll(latest).iter().filter_map(to_track).collect(),
-            albums: coll(albums).iter().filter_map(|p| card(p, "Albüm")).collect(),
-            singles: coll(lists).iter().filter_map(|p| card(p, "Playlist")).collect(),
+            latest_release: albums.first().cloned(),
+            albums,
+            singles,
             related: coll(related).iter().filter_map(to_artist).collect(),
             url: user["permalink_url"].as_str().map(String::from),
             ..Default::default()
         })
+    }
+
+    /// Parçanın yorumları, parçadaki zamanına göre sıralı (en fazla 400).
+    pub async fn comments(&self, track_id: &str) -> Result<Vec<crate::model::Comment>> {
+        let mut items = Vec::new();
+        let mut next = Some(format!("{API}/tracks/{track_id}/comments?threaded=0&filter_replies=0&limit=200&linked_partitioning=1"));
+        while let Some(url) = next.take() {
+            let page = self.get(&url).await?;
+            items.extend(page["collection"].as_array().cloned().unwrap_or_default());
+            next = page["next_href"].as_str().map(String::from).filter(|_| items.len() < 400);
+        }
+        let mut out: Vec<crate::model::Comment> = items
+            .iter()
+            .filter_map(|c| {
+                Some(crate::model::Comment {
+                    user: c["user"]["username"].as_str()?.to_string(),
+                    avatar: c["user"]["avatar_url"].as_str().filter(|a| !a.contains("default_avatar")).map(String::from),
+                    body: c["body"].as_str()?.trim().to_string(),
+                    at_ms: c["timestamp"].as_u64().unwrap_or(0),
+                })
+            })
+            .collect();
+        out.sort_by_key(|c| c.at_ms);
+        Ok(out)
+    }
+
+    /// Sanatçının bütün yüklemeleri, en yeni önce.
+    pub async fn user_tracks(&self, user_id: &str) -> Result<Vec<Track>> {
+        let items = self.paginate(format!("{API}/users/{user_id}/tracks?limit=200&linked_partitioning=1")).await?;
+        Ok(items.iter().filter_map(to_track).collect())
+    }
+
+    /// Sanatçının repostladığı parçalar (playlist repostları atlanır).
+    pub async fn user_reposts(&self, user_id: &str) -> Result<Vec<Track>> {
+        let items = self.paginate(format!("{API}/stream/users/{user_id}/reposts?limit=100&linked_partitioning=1")).await?;
+        Ok(items.iter().filter_map(|i| to_track(&i["track"])).collect())
+    }
+
+    /// Sanatçının bütün albümleri ve playlist'leri (diskografi sayfası).
+    pub async fn user_releases(&self, user_id: &str) -> Result<Vec<AlbumCard>> {
+        let (albums, lists) = futures::join!(
+            self.paginate(format!("{API}/users/{user_id}/albums?limit=50&linked_partitioning=1")),
+            self.paginate(format!("{API}/users/{user_id}/playlists_without_albums?limit=50&linked_partitioning=1"))
+        );
+        let mut out: Vec<AlbumCard> = albums?.iter().filter_map(|p| sc_release(p, "Albüm")).collect();
+        out.extend(lists.unwrap_or_default().iter().filter_map(|p| sc_release(p, "Playlist")));
+        Ok(out)
     }
 
     /// Sanatçının (yükleyicinin) avatarı, büyük boy.
@@ -384,15 +450,9 @@ impl SoundCloud {
         let albums = coll(a)
             .iter()
             .filter_map(|p| {
-                Some(AlbumCard {
-                    source: Source::SoundCloud,
-                    id: p["id"].as_u64()?.to_string(),
-                    name: p["title"].as_str()?.to_string(),
-                    year: p["release_date"].as_str().or(p["created_at"].as_str()).and_then(|d| d.get(0..4)?.parse().ok()),
-                    kind: "Albüm",
-                    image: p["artwork_url"].as_str().map(|a| a.replace("-large.", "-t300x300.")),
-                    artist: p["user"]["username"].as_str().unwrap_or("").to_string(),
-                })
+                let mut c = sc_release(p, "Albüm")?;
+                c.artist = p["user"]["username"].as_str().unwrap_or("").to_string();
+                Some(c)
             })
             .collect();
         (
@@ -466,6 +526,26 @@ impl SoundCloud {
         }
         Ok(data)
     }
+}
+
+/// SoundCloud albüm/playlist → yayın kartı (tarih: yayın tarihi, yoksa yükleme).
+fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
+    let big = |v: &Value| v.as_str().map(|a| a.replace("-large.", "-t500x500."));
+    let raw = p["release_date"].as_str().or(p["display_date"].as_str()).or(p["created_at"].as_str()).unwrap_or("");
+    let year = raw.get(0..4).and_then(|y| y.parse().ok());
+    let month = raw.get(5..7).and_then(|m| m.parse().ok());
+    let day = raw.get(8..10).and_then(|d| d.parse().ok());
+    Some(AlbumCard {
+        source: Source::SoundCloud,
+        id: p["id"].as_u64()?.to_string(),
+        name: p["title"].as_str()?.to_string(),
+        year,
+        kind,
+        image: big(&p["artwork_url"]).or_else(|| big(&p["tracks"][0]["artwork_url"])),
+        artist: String::new(),
+        date: crate::spotify::fmt_release(year, month, day, "DAY"),
+        tracks: p["track_count"].as_u64().map(|n| n as u32),
+    })
 }
 
 #[cfg(test)]

@@ -43,3 +43,43 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Sürecin fiziksel bellek ayak izi (bayt): macOS'ta Etkinlik Monitörü'nün "Bellek" sütunu
+/// (`phys_footprint`), diğer sistemlerde yerleşik bellek. Okunamazsa None.
+pub fn memory_footprint() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` doğru türde ve boyutta; çekirdek yalnız onu doldurur.
+        let r = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, &mut info as *mut _ as *mut libc::rusage_info_t) };
+        (r == 0).then_some(info.ri_phys_footprint)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let s = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
+        Some(pages * 4096)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Boşalan bellek sayfalarını işletim sistemine geri ver. macOS'un malloc'u bunları kendiliğinden
+/// geri vermiyor ve süreç ayak izinde (Etkinlik Monitörü) kalıyor; geçici büyük işlerden sonra
+/// (sayfa yükleme, görsel çözme) çağrılır. Dönen: geri verilen bayt.
+pub fn release_free_memory() -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: boş bölge işaretçisi "bütün bölgeler" demek; hedef 0 = olabildiğince.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
+}

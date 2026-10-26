@@ -20,10 +20,13 @@ pub(crate) enum Pick {
 }
 
 /// Menünün bağlama göre ek satırları.
+#[allow(clippy::enum_variant_names)]
 #[derive(Clone, Copy)]
 pub(crate) enum Extra {
     /// Yerel playlist'ten çıkar (liste kimliği, konum).
     RemoveFromLocal(i64, usize),
+    /// Açık Spotify playlist'inden çıkar (konum); liste sayfanın rotasından.
+    RemoveFromSpotify(usize),
     /// Kuyruktan çıkar.
     RemoveFromQueue(QueueItem),
 }
@@ -91,6 +94,17 @@ impl App {
                         ui.close();
                     }
                 }
+                // Düzenlenebilir Spotify listeleri (yalnız Spotify parçaları eklenebilir).
+                let editable: Vec<crate::model::PlaylistInfo> = self.playlists().into_iter().filter(|p| p.editable && p.source == Source::Spotify).collect();
+                if !editable.is_empty() && t.source == Source::Spotify {
+                    sep(ui);
+                    for p in &editable {
+                        if item(ui, Icon::SpotifyLogo, &p.name).clicked() {
+                            self.engine.send(Cmd::AddToSpotify(p.id.clone(), vec![t.clone()]));
+                            ui.close();
+                        }
+                    }
+                }
             });
         });
         let liked = self.is_liked(t);
@@ -106,6 +120,14 @@ impl App {
                         ui.close();
                     }
                 }
+                Extra::RemoveFromSpotify(i) => {
+                    if let Route::List(ListId::Playlist(Source::Spotify, uri)) = self.nav.cur.clone()
+                        && item(ui, Icon::Trash, "Bu playlist'ten çıkar").clicked()
+                    {
+                        self.engine.send(Cmd::RemoveFromSpotify(uri, i, t.id.clone()));
+                        ui.close();
+                    }
+                }
                 Extra::RemoveFromQueue(q) => {
                     if item(ui, Icon::Close, "Kuyruktan çıkar").clicked() {
                         self.engine.send(Cmd::QueueRemove(q));
@@ -115,7 +137,25 @@ impl App {
             }
         }
         sep(ui);
-        if t.is_loaded() && !t.artist.is_empty() && item(ui, Icon::User, "Sanatçıya git").clicked() {
+        // Birden çok sanatçı varsa her biri ayrı seçenek.
+        let links = t.artist_links();
+        let key = |name: &str, id: &str| if id.is_empty() { format!("ad:{name}") } else { id.to_string() };
+        if t.is_loaded() && links.len() > 1 {
+            let mut go = None;
+            ui.menu_button("     Sanatçıya git", |ui| {
+                ui.set_min_width(200.0);
+                for (name, id) in &links {
+                    if item(ui, Icon::User, name).clicked() {
+                        go = Some(key(name, id));
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(k) = go {
+                self.go(Route::Artist(k));
+                ui.close();
+            }
+        } else if t.is_loaded() && !t.artist.is_empty() && item(ui, Icon::User, "Sanatçıya git").clicked() {
             self.go(Route::Artist(t.artist_key()));
             ui.close();
         }
@@ -167,6 +207,26 @@ impl App {
         if !matches!(self.nav.cur, Route::List(ref cur) if cur == id) && item(ui, Icon::External, "Aç").clicked() {
             self.go(Route::List(id.clone()));
             ui.close();
+        }
+        let (tracks, _, _) = self.tracks_of(id);
+        if !tracks.is_empty() {
+            if item(ui, Icon::Queue, "Tümünü kuyruğa ekle").clicked() {
+                for t in tracks.iter().filter(|t| t.is_loaded()) {
+                    self.engine.send(Cmd::Enqueue(t.clone()));
+                }
+                ui.close();
+            }
+            if !matches!(id, ListId::Local(_)) && item(ui, Icon::Copy, "Soundify playlist'i olarak kopyala…").clicked() {
+                let name = self.list_name(id);
+                self.dialog = Some(Dialog::new_playlist(format!("{name} (kopya)"), tracks.iter().filter(|t| t.is_loaded()).cloned().collect()));
+                ui.close();
+            }
+            if item(ui, Icon::Notes, "Parça listesini kopyala").clicked() {
+                let text: String = tracks.iter().filter(|t| t.is_loaded()).map(|t| format!("{} — {}\n", t.title, t.artist)).collect();
+                ui.ctx().copy_text(text);
+                self.engine.notify(ToastKind::Success, format!("{} parça panoya kopyalandı", tracks.len()));
+                ui.close();
+            }
         }
         match id {
             ListId::Local(pid) => {
