@@ -6,7 +6,10 @@
 //! çekmeceye döner (üstte, karartmalı); çok dar pencerede kenar çubuğu ikon rayına iner.
 
 mod activity;
+mod mini;
+pub(crate) use mini::Mini;
 mod player;
+pub(crate) use player::PlayerFx;
 mod sidebar;
 mod topbar;
 
@@ -71,32 +74,67 @@ impl Shell {
     }
 }
 
+/// Panelin kayma oranı (0 kapalı, 1 açık): hedefe üstel yaklaşır. Hareket tıklandığı an
+/// başlar ve yavaşlayarak biter; yön yarıda değişirse kaldığı yerden döner (sıçramaz).
+/// Açılış ~0.23, kapanış ~0.19 sn'de %95'e varır.
+fn slide(ctx: &egui::Context, id: &str, open: bool) -> f32 {
+    let id = egui::Id::NULL.with(id);
+    let target = if open { 1.0 } else { 0.0 };
+    let cur: f32 = ctx.data(|d| d.get_temp(id)).unwrap_or(target);
+    let v = if ds::reduced(ctx) {
+        target
+    } else {
+        let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 30.0);
+        let rate = if open { 13.0 } else { 16.0 };
+        let v = cur + (target - cur) * (1.0 - (-rate * dt).exp());
+        if (target - v).abs() < 0.003 {
+            target
+        } else {
+            ctx.request_repaint();
+            v
+        }
+    };
+    ctx.data_mut(|d| d.insert_temp(id, v));
+    v
+}
+
 impl App {
     /// Tüm pencere: kabuk + geçerli sayfa + bildirimler + diyalog.
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui) {
         let screen = ui.max_rect();
         let prefs = Prefs { rail: self.rail, activity: self.show_activity, drawer: self.drawer_open };
         let mut shell = Shell::compute(screen, prefs);
-        // Panel açılıp kapanırken: sağdan kayarak gelir, içerik aynı anda daralır/genişler.
-        let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
-        let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
-        let t_col = ease(ds::anim(ui.ctx(), egui::Id::NULL.with("panel-sutun"), shell.dockable && self.show_activity, 0.28));
-        let t_drawer = ease(ds::anim(ui.ctx(), egui::Id::NULL.with("panel-cekmece"), !shell.dockable && self.drawer_open, 0.24));
+        // Panel açılıp kapanırken: içerik genişliği tek seferde değişir (her karede yeniden
+        // akmasın, kartlar zıplamasın), panel sağdan kayarak girer/çıkar. Açılırken içerik hemen
+        // daralır ve panel boşluğa yerleşir; kapanırken panel önce çıkar, sonra içerik genişler.
+                let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
+        let want_col = shell.dockable && self.show_activity;
+        let t_col = slide(ui.ctx(), "panel-sutun", want_col);
+        let t_drawer = slide(ui.ctx(), "panel-cekmece", !shell.dockable && self.drawer_open);
         if shell.dockable {
-            let closed_right = shell.content.right().max(open.content.right());
-            shell.content.max.x = egui::lerp(closed_right..=open.content.right(), t_col);
-            shell.activity = open.activity.filter(|_| t_col > 0.002).map(|a| a.translate(vec2((1.0 - t_col) * (a.width() + ds::S8), 0.0)));
+            // Panel görünür olduğu sürece içerik dar kalır.
+            if want_col || t_col > 0.0 {
+                shell.content.max.x = open.content.right();
+            }
+            shell.activity = open.activity.filter(|_| t_col > 0.0).map(|a| a.translate(vec2((1.0 - t_col) * (a.width() + ds::S8), 0.0)));
         }
-        shell.drawer = open.drawer.filter(|_| t_drawer > 0.002).map(|d| d.translate(vec2((1.0 - t_drawer) * (d.width() + ds::S8), 0.0)));
-        if t_col > 0.002 && t_col < 0.998 || t_drawer > 0.002 && t_drawer < 0.998 {
-            ui.ctx().request_repaint();
+        shell.drawer = open.drawer.filter(|_| t_drawer > 0.0).map(|d| d.translate(vec2((1.0 - t_drawer) * (d.width() + ds::S8), 0.0)));
+        // Pencere aynıyken içerik genişliği değiştiyse (panel) kısa bir solma: yeniden akış
+        // göze sıçrama gibi gelmesin.
+        let w = shell.content.width();
+        if (w - self.content_w).abs() > 1.0 && self.content_w > 0.0 && screen == self.last_screen {
+            self.reflow_at = ui.input(|i| i.time);
         }
+        self.content_w = w;
+        self.last_screen = screen;
         self.shell = shell;
         ui.painter().rect_filled(screen, 0.0, ds::BG);
         // Pencereyi üst şeritten sürükle (düğmeler bu şeridin üstüne çizildiği için tıklamayı alır).
         self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::LIGHTS.y)), "kenar");
         self.drag_strip(ui, shell.topbar, "ust");
 
+        let now = self.now();
+        self.player_track_change(&now, ui.input(|i| i.time));
         self.sidebar(ui, shell.side, shell.rail);
         self.topbar(ui, shell.topbar);
         self.page_area(ui, shell.content);
@@ -116,9 +154,15 @@ impl App {
     fn page_area(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let since = ui.input(|i| i.time) - self.route_changed_at;
+        let now = ui.input(|i| i.time);
+        let since = now - self.route_changed_at;
         if !ds::reduced(ui.ctx()) && since < ds::FAST as f64 {
             child.set_opacity((since / ds::FAST as f64) as f32);
+            ui.ctx().request_repaint();
+        }
+        let reflow = now - self.reflow_at;
+        if !ds::reduced(ui.ctx()) && (0.0..0.22).contains(&reflow) {
+            child.multiply_opacity(0.55 + 0.45 * (reflow / 0.22) as f32);
             ui.ctx().request_repaint();
         }
         match self.nav.cur.clone() {
@@ -137,7 +181,8 @@ impl App {
             Route::Discography(key) => self.discography_page(&mut child, &key),
             Route::NowPlaying => self.now_playing_page(&mut child),
             Route::Queue => self.queue_page(&mut child),
-            Route::Stats | Route::Profile => self.profile_page(&mut child),
+            Route::Profile => self.profile_page(&mut child),
+            Route::Stats => self.stats_page(&mut child),
             Route::Settings => self.settings_page(&mut child),
         }
     }

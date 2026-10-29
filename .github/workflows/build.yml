@@ -17,7 +17,7 @@ jobs:
             out: Soundify-macos.zip
           - os: windows-latest
             artifact: soundify-windows
-            out: target/release/soundify.exe
+            out: target/release/Soundify.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +27,7 @@ jobs:
         run: cargo test --release --lib
       - name: Derle (Windows, ikon exe'ye gömülü)
         if: runner.os == 'Windows'
-        run: cargo build --release --bin soundify
+        run: cargo build --release --bin Soundify
       - name: Soundify.app paketle (macOS)
         if: runner.os == 'macOS'
         run: |

@@ -57,6 +57,11 @@ pub(crate) enum Action {
     Library,
     Queue,
     NowPlaying,
+    Lyrics,
+    Stats,
+    SongRadio,
+    Equalizer,
+    MiniPlayer,
     Back,
     Forward,
     ToggleSidebar,
@@ -134,7 +139,22 @@ impl App {
             Action::Browse => self.go(Route::Browse),
             Action::Library => self.go(Route::Library),
             Action::Queue => self.go(Route::Queue),
-            Action::NowPlaying => self.go(Route::NowPlaying),
+            Action::NowPlaying => self.open_now_playing(),
+            Action::Lyrics => {
+                self.now_tab = 1;
+                self.go(Route::NowPlaying);
+            }
+            Action::Stats => self.go(Route::Stats),
+            Action::SongRadio => {
+                if let Some(t) = now.track {
+                    self.engine.send(Cmd::StartRadio(t));
+                }
+            }
+            Action::MiniPlayer => self.toggle_mini(ctx),
+            Action::Equalizer => {
+                self.settings_anchor = Some("esitleyici");
+                self.go(Route::Settings);
+            }
             Action::Back => self.back(),
             Action::Forward => self.forward(),
             Action::ToggleSidebar => self.set_rail(!self.rail),
@@ -217,7 +237,7 @@ impl App {
             (!typing && !cmd, Key::M, Action::Mute),
             (cmd && !m.shift && !m.alt, Key::S, Action::Shuffle),
             (cmd && m.shift, Key::S, Action::SaveQueue),
-            (cmd, Key::R, Action::Repeat),
+            (cmd && !m.alt, Key::R, Action::Repeat),
             (cmd, Key::L, Action::Like),
             (cmd, Key::K, Action::Search),
             (cmd, Key::F, Action::Search),
@@ -230,6 +250,11 @@ impl App {
             (cmd && !m.alt, Key::Num3, Action::Library),
             (cmd && m.alt, Key::Q, Action::Queue),
             (cmd && m.alt, Key::N, Action::NowPlaying),
+            (cmd && m.alt, Key::L, Action::Lyrics),
+            (cmd && m.shift, Key::I, Action::Stats),
+            (cmd && m.alt, Key::R, Action::SongRadio),
+            (cmd && m.alt, Key::E, Action::Equalizer),
+            (cmd && m.alt, Key::M, Action::MiniPlayer),
             (cmd && m.alt, Key::S, Action::ToggleSidebar),
             (cmd && m.alt, Key::A, Action::ToggleActivity),
             (cmd, Key::OpenBracket, Action::Back),

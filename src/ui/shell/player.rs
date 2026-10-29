@@ -1,109 +1,447 @@
-//! Alttaki oynatıcı (her sayfada aynı yerde): üst kenarında yeşil ilerleme çizgisi; solda kapak,
-//! başlık, sanatçı ve kalp; ortada karıştır · önceki · oynat · sonraki · tekrar ve süreler;
-//! sağda kuyruk, çıkış aygıtı, ses. Dar oynatıcıda önce süreler ve aygıt, sonra karıştır/tekrar
-//! gizlenir.
+//! Alttaki oynatıcı: içerik alanının altında yüzen yuvarlak kart (Etkinlik paneliyle aynı dil).
+//!
+//! - Sol: kapak (üzerine gelince büyür ve "büyüt" simgesi belirir; tıklayınca büyük oynatıcı),
+//!   sığmayınca kayan başlık, her biri ayrı bağlantı olan sanatçılar, nereden çaldığı; kalp ve
+//!   playlist'e ekle. Bu bölgede sağ tık parçanın bütün seçeneklerini açar.
+//! - Orta: karıştır · önceki · oynat · sonraki · tekrar; altında süreleriyle ilerleme çubuğu
+//!   (üzerine gelince imlecin olduğu an balonda). Sağdaki süreye tıklayınca kalan süre.
+//! - Sağ: büyük oynatıcı, sözler/yorumlar, kuyruk, aygıt, uyku zamanlayıcısı, ses.
+//!
+//! Kartın sol yanı çalan kapağın rengine bürünür; parça değişince kapak ve yazılar yumuşakça
+//! yer değiştirir. Dar pencerede önce aygıt ve süreler, sonra karıştır/tekrar gizlenir.
 
-use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use crate::{
     engine::Cmd,
     icons::{self, Icon},
+    model::{Source, Track},
     queue::Repeat,
     ui::{
         App, Route,
         data::context_route,
-        ds,
-        kit::{self, button, button::IconButton, menu, slider, states},
+        ds, images,
+        kit::{self, button, button::IconButton, dialog::Dialog, menu, slider, states},
     },
 };
 
+/// Oynatıcının animasyon durumu (parça geçişi, kapak rengi, düğme dürtmeleri).
+pub(crate) struct PlayerFx {
+    /// Ekranda gösterilen parça ve kapağı; değişince öncekisi `prev`'e geçer.
+    shown: Option<(Track, Option<String>)>,
+    pub prev: Option<(Track, Option<String>)>,
+    pub changed_at: f64,
+    /// Kartın sol yanının o anki rengi (hedef renge yumuşakça yaklaşır).
+    tint: Color32,
+    /// Önceki / sonraki düğmesine basılan an (düğme o yöne kısa bir dürtme yapar).
+    nudge: [f64; 2],
+    /// Oynat düğmesine basılan an (yayılan halka).
+    pulse: f64,
+    /// Sağdaki süre: kalan süre mi.
+    pub remaining: bool,
+}
+
+impl PlayerFx {
+    pub fn new(remaining: bool) -> Self {
+        Self { shown: None, prev: None, changed_at: f64::NEG_INFINITY, tint: NEUTRAL, nudge: [f64::NEG_INFINITY; 2], pulse: f64::NEG_INFINITY, remaining }
+    }
+}
+
+const NEUTRAL: Color32 = Color32::from_rgb(64, 64, 72);
+const CARD: Color32 = Color32::from_rgb(22, 22, 24);
+/// Parça geçişi (sn).
+const SWAP: f64 = 0.32;
+
 impl App {
     pub(crate) fn player(&mut self, ui: &mut egui::Ui, bar: Rect) {
-        kit::round_gradient(ui, bar, 0.0, Color32::from_rgb(20, 20, 20), Color32::from_rgb(26, 26, 26), true);
         let now = self.now();
-        // Üst kenar: ilerleme çizgisi (tıkla/sürükle = atla).
-        let line = Rect::from_min_size(bar.min, vec2(bar.width(), 4.0));
-        self.seek_bar(ui, line, "oynatici-ilerleme", &now, 4.0);
+        let t_now = ui.input(|i| i.time);
+        let card = Rect::from_min_max(pos2(bar.left() + ds::S3, bar.top() + ds::S1), pos2(bar.right() - ds::S3, bar.bottom() - ds::S3));
+        let tint = self.player_tint(ui, now.art.as_deref());
 
-        let cy = bar.center().y + 2.0;
-        let c = bar.center().x;
-        let w = bar.width();
-        let show_times = w > 780.0;
-        let show_modes = w > 620.0;
+        // ---- kart ----
+        kit::shadow(ui, card, ds::R_XL, 28, [0, 4], Color32::from_black_alpha(120));
+        ui.painter().rect_filled(card, ds::R_XL, CARD);
+        let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
+        let r = ds::R_XL as u8;
+        kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, ds::mix(CARD, tint, 0.30), CARD, false);
+        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, Color32::from_white_alpha(12)), egui::StrokeKind::Inside);
 
-        // ---- sol: parça ----
-        let left_end = c - if show_times { 230.0 } else { 150.0 };
-        if let Some(t) = &now.track {
-            let cover = Rect::from_center_size(pos2(bar.left() + ds::S5 + 30.0, cy), Vec2::splat(60.0));
-            self.image(ui, now.art.as_deref(), cover, ds::R_S, ds::BOX);
-            if kit::click(ui, cover, "oynatici-kapak", "Şimdi çalıyor sayfasını aç").on_hover_text("Şimdi çalıyor").clicked() {
-                self.go(Route::NowPlaying);
+        // Esnek yerleşim: başlığa en az ~180 px kalır; denetimler ortada (yer yoksa sağa kayar);
+        // sağdaki düğmelerden sığmayanlar "⋯" menüsüne geçer.
+        let w = card.width();
+        let bw = (w * 0.30).clamp(180.0, 480.0);
+        let show_modes = w > 600.0;
+        let half = (bw / 2.0 + 58.0).max(if show_modes { 116.0 } else { 72.0 });
+        let left_min = card.left() + ds::S4 + 62.0 + ds::S4 + 170.0 + 76.0;
+        let c = card.center().x.max(left_min + half);
+        self.player_left(ui, card, c - half, &now, t_now);
+        self.player_center(ui, card, c, bw, &now, show_modes, t_now);
+        self.player_right(ui, card, &now, c + half + ds::S3);
+    }
+
+    /// Parça değişti mi: değiştiyse eskisini geçiş için sakla (her karenin başında, sayfalar
+    /// da aynı geçişi kullansın diye).
+    pub(crate) fn player_track_change(&mut self, now: &crate::ui::data::Now, t_now: f64) {
+        let key = |s: &Option<(Track, Option<String>)>| s.as_ref().map(|(t, _)| (t.source, t.id.clone()));
+        let cur = now.track.as_ref().map(|t| (t.source, t.id.clone()));
+        if key(&self.fx.shown) != cur && self.fx.shown.is_some() && cur.is_some() {
+            self.fx.prev = self.fx.shown.take();
+            self.fx.changed_at = t_now;
+        }
+        self.fx.shown = now.track.clone().map(|t| (t, now.art.clone()));
+    }
+
+    /// Kapağın rengine yumuşakça geç (renk kapak çözülünce bilinir).
+    fn player_tint(&mut self, ui: &egui::Ui, art: Option<&str>) -> Color32 {
+        let target = art.and_then(images::cover_color).map(ds::ambient).unwrap_or(NEUTRAL);
+        let cur = self.fx.tint;
+        if cur != target {
+            let dt = ui.input(|i| i.unstable_dt).min(1.0 / 30.0);
+            let k = if ds::reduced(ui.ctx()) { 1.0 } else { 1.0 - (-5.0 * dt).exp() };
+            let next = ds::mix(cur, target, k);
+            // Yakınsayınca tam hedefe otur (sonsuza dek yeniden çizmesin).
+            self.fx.tint = if next == cur { target } else { next };
+            ui.ctx().request_repaint();
+        }
+        self.fx.tint
+    }
+
+    // ------------------------------------------------------------------ sol: parça
+
+    fn player_left(&mut self, ui: &mut egui::Ui, card: Rect, left_end: f32, now: &crate::ui::data::Now, t_now: f64) {
+        let cy = card.center().y;
+        let info = Rect::from_min_max(card.min, pos2(left_end, card.bottom()));
+        // Önce zemin: üstündeki bağlantılar tıklamayı alır; sağ tık bölgenin her yerinde menüyü açar.
+        let bg = ui.interact(info, ui.make_persistent_id("oynatici-sol"), Sense::hover());
+        let Some(t) = now.track.clone() else {
+            let cover = Rect::from_center_size(pos2(card.left() + ds::S4 + 31.0, cy), Vec2::splat(62.0));
+            ui.painter().rect_filled(cover, ds::R_M, ds::BOX);
+            icons::paint_at(ui.painter(), cover.center(), 24.0, Icon::Note, ds::TEXT3);
+            kit::text(ui, pos2(cover.right() + ds::S4, cy - 1.0), Align2::LEFT_BOTTOM, "Bir şey çalmıyor", ds::title(), ds::TEXT2, 260.0);
+            kit::text(ui, pos2(cover.right() + ds::S4, cy + 3.0), Align2::LEFT_TOP, "Bir parçaya çift tıkla ya da bir listeyi çal", ds::small(), ds::TEXT3, 300.0);
+            return;
+        };
+        let k = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.fx.changed_at) / SWAP) as f32).clamp(0.0, 1.0) };
+        let ease = 1.0 - (1.0 - k).powi(3);
+        if k < 1.0 {
+            ui.ctx().request_repaint();
+        } else {
+            self.fx.prev = None;
+        }
+
+        // Kapak: üzerine gelince büyür, üstüne "büyüt" simgesi gelir.
+        let base = Rect::from_center_size(pos2(card.left() + ds::S4 + 31.0, cy), Vec2::splat(62.0));
+        let resp = kit::click(ui, base, "oynatici-kapak", "Şimdi çalıyor sayfasını aç");
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::MED);
+        let pressed = resp.is_pointer_button_down_on();
+        let cover = Rect::from_center_size(base.center(), base.size() * (1.0 + 0.06 * hover - if pressed { 0.04 } else { 0.0 }));
+        kit::shadow(ui, cover, ds::R_M, 18, [0, 6], Color32::from_black_alpha((90.0 + 60.0 * hover) as u8));
+        if let Some((_, old_art)) = self.fx.prev.clone().filter(|_| k < 1.0) {
+            // Eski kapak küçülerek söner, yenisi üstüne belirir.
+            let old = Rect::from_center_size(cover.center(), cover.size() * (1.0 - 0.12 * ease));
+            self.image(ui, old_art.as_deref(), old, ds::R_M, ds::BOX);
+            ui.painter().rect_filled(old, ds::R_M, Color32::from_black_alpha((160.0 * ease) as u8));
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt("oynatici-kapak-gecis").max_rect(cover));
+            child.set_opacity(ease);
+            let grow = Rect::from_center_size(cover.center(), cover.size() * (0.9 + 0.1 * ease));
+            self.image(&child, now.art.as_deref(), grow, ds::R_M, ds::BOX);
+        } else {
+            self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::BOX);
+        }
+        if hover > 0.01 {
+            ui.painter().rect_filled(cover, ds::R_M, Color32::from_black_alpha((110.0 * hover) as u8));
+            icons::paint_at(ui.painter(), cover.center() - vec2(0.0, 4.0 * (1.0 - hover)), 22.0, Icon::Expand, Color32::from_white_alpha((255.0 * hover) as u8));
+        }
+        if resp.on_hover_text("Büyük oynatıcıyı aç").clicked() {
+            self.open_now_playing();
+        }
+        self.cover_hint(ui, cover, t_now);
+
+        // Yazılar: geçişte eskisi yukarı kayıp söner, yenisi aşağıdan gelir.
+        let tx = base.right() + ds::S4;
+        let actions_w = 64.0;
+        let tw = (left_end - tx - actions_w - ds::S2).clamp(60.0, 300.0);
+        let dy = (1.0 - ease) * 10.0;
+        if let Some((old, _)) = self.fx.prev.clone().filter(|_| k < 1.0) {
+            let a = Color32::from_white_alpha(((1.0 - ease) * 255.0) as u8);
+            let y = -ease * 10.0;
+            kit::text(ui, pos2(tx, cy - 9.0 + y), Align2::LEFT_BOTTOM, &old.title, ds::title_bold(), a, tw);
+            kit::text(ui, pos2(tx, cy - 7.0 + y), Align2::LEFT_TOP, &old.artist, ds::small(), ds::TEXT2.gamma_multiply(1.0 - ease), tw);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("oynatici-yazilar").max_rect(info));
+        child.set_opacity(if self.fx.prev.is_some() { ease } else { 1.0 });
+        let ui2 = &mut child;
+        let title = if t.is_loaded() { t.title.clone() } else { "…".into() };
+        let auto = Some(self.fx.changed_at).filter(|a| a.is_finite());
+        let tr = kit::marquee(ui2, ui2.make_persistent_id("oynatici-baslik-kayan"), pos2(tx, cy - 9.0 + dy), Align2::LEFT_BOTTOM, &title, ds::title_bold(), ds::TEXT, tw, auto);
+        // Başlık: çalınan bağlama (liste, albüm) götürür.
+        let target = now.context.as_ref().and_then(|c| context_route(&c.ctx));
+        if let Some(r) = target.clone() {
+            let b = kit::click(ui2, tr, "oynatici-baslik", &format!("{title} — çaldığı yere git"));
+            if b.hovered() {
+                ui2.painter().line_segment([tr.left_bottom() - vec2(0.0, 1.0), pos2(tr.right().min(tx + tw), tr.bottom() - 1.0)], Stroke::new(1.0, ds::TEXT));
             }
-            let tx = cover.right() + ds::S3;
-            let tw = (left_end - tx - 40.0).clamp(60.0, 280.0);
-            let title = if t.is_loaded() { t.title.clone() } else { "…".into() };
-            // Başlık: çalınan bağlama (liste, albüm) götürür.
-            let target = now.context.as_ref().and_then(|c| context_route(&c.ctx));
-            let (w1, open_ctx) = match &target {
-                Some(_) => button::link(ui, pos2(tx, cy - 2.0), Align2::LEFT_BOTTOM, "oynatici-baslik", &title, ds::title(), ds::TEXT, tw),
-                None => (kit::text(ui, pos2(tx, cy - 2.0), Align2::LEFT_BOTTOM, &title, ds::title(), ds::TEXT, tw), false),
-            };
-            if open_ctx && let Some(r) = target {
+            if b.on_hover_text("Çaldığı yere git").clicked() {
                 self.go(r);
             }
-            let (w2, open_artist) = button::artist_links(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, "oynatici", t, ds::small(), ds::TEXT2, tw);
-            if let Some(key) = open_artist {
-                self.go(Route::Artist(key));
+        }
+        let (_, open_artist) = button::artist_links(ui2, pos2(tx, cy - 7.0 + dy), Align2::LEFT_TOP, "oynatici", &t, ds::small(), ds::TEXT2, tw);
+        if let Some(key) = open_artist {
+            self.go(Route::Artist(key));
+        }
+        // Nereden çalıyor: kaynak noktası + bağlam adı. Spotify Connect'te: hangi cihazda.
+        let remote = self.engine.state.lock().unwrap().connect.remote.as_ref().map(|r| (r.here, r.name.clone(), r.kind));
+        match remote {
+            Some((false, name, kind)) => {
+                // Başka cihazda çalıyor: yeşil cihaz simgesi ve adı (Spotify'daki yeşil şerit gibi).
+                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, kind.icon(), ds::GREEN);
+                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &name, ds::tiny(), ds::GREEN, tw - 14.0);
+                let r = Rect::from_min_size(pos2(tx - 2.0, cy + 11.0 + dy), vec2(w + 16.0, 16.0));
+                ui2.interact(r, egui::Id::NULL.with("oynatici-uzak-ipucu"), egui::Sense::hover()).on_hover_text(format!("{name} cihazında çalıyor · denetimler oraya gider"));
             }
-            let heart = Rect::from_center_size(pos2(tx + w1.max(w2) + 24.0, cy), Vec2::splat(22.0));
-            if button::heart(ui, heart, "oynatici", now.liked).clicked() {
-                self.engine.send(Cmd::ToggleLike(t.clone()));
+            Some((true, _, _)) => {
+                // Connect'te çalıyor: telefondaki Spotify da görür (yeşil telefon) + bağlam adı.
+                let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Spotify Connect".into());
+                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, Icon::Phone, ds::GREEN);
+                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::TEXT3, tw - 14.0);
+                let r = Rect::from_min_size(pos2(tx - 2.0, cy + 11.0 + dy), vec2(w + 16.0, 16.0));
+                ui2.interact(r, egui::Id::NULL.with("oynatici-connect-ipucu"), egui::Sense::hover()).on_hover_text("Spotify Connect üzerinden çalıyor: telefondaki Spotify görür ve yönetir");
             }
-        } else {
-            kit::text(ui, pos2(bar.left() + ds::S5, cy), Align2::LEFT_CENTER, "Bir şey çalmıyor", ds::small(), ds::TEXT2, left_end - bar.left());
+            None => {
+                let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t.source.label().to_string());
+                ui2.painter().circle_filled(pos2(tx + 3.5, cy + 19.0 + dy), 3.0, ds::source(t.source));
+                kit::text(ui2, pos2(tx + 12.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::TEXT3, tw - 12.0);
+            }
         }
 
-        // ---- orta: denetimler ----
+        // Kalp ve playlist'e ekle: yazı uzunluğundan bağımsız, sabit yerde.
+        let hx = tx + tw + ds::S4;
+        let heart = Rect::from_center_size(pos2(hx, cy), Vec2::splat(22.0));
+        if button::heart(ui, heart, "oynatici", now.liked).clicked() {
+            self.engine.send(Cmd::ToggleLike(t.clone()));
+        }
+        let add = Rect::from_center_size(pos2(hx + 34.0, cy), Vec2::splat(28.0));
+        let resp = IconButton::new(Icon::PlusCircle, "Playlist'e ekle").glyph(21.0).id("oynatici-ekle").show(ui, add);
+        egui::Popup::menu(&resp).align(egui::RectAlign::TOP_START).gap(ds::S2).show(|ui| self.add_to_playlist_menu(ui, &t));
+
+        // Sağ tık: parçanın bütün seçenekleri (sanatçıya, albüme git, radyo, bağlantı…).
+        let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(info);
+        egui::Popup::menu(&bg)
+            .open_memory(right.then_some(egui::SetOpenCommand::Bool(true)))
+            .at_pointer_fixed()
+            .show(|ui| {
+                let radio = matches!(now.context.as_ref().map(|c| &c.ctx), Some(crate::model::Context::Radio(..) | crate::model::Context::List(crate::model::ListId::Mix(_))));
+                let extras: &[menu::Extra] = if radio { &[menu::Extra::Hide] } else { &[] };
+                if self.track_menu_body(ui, &t, extras) == Some(menu::Pick::PlayNow) {
+                    self.engine.send(Cmd::Seek(0));
+                }
+            });
+    }
+
+    /// "Playlist'e ekle" menüsü (oynatıcıdaki + düğmesi).
+    pub(crate) fn add_to_playlist_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+        ui.set_min_width(240.0);
+        if menu::item(ui, Icon::Plus, "Yeni playlist…").clicked() {
+            self.dialog = Some(Dialog::new_playlist(self.new_local_name(), vec![t.clone()]));
+            ui.close();
+        }
+        let locals = self.locals();
+        let editable: Vec<crate::model::PlaylistInfo> = self.playlists().into_iter().filter(|p| p.editable && p.source == Source::Spotify).collect();
+        egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+            for p in &locals {
+                if menu::item(ui, Icon::Playlist, &p.name).clicked() {
+                    self.engine.send(Cmd::AddToLocal(p.id, vec![t.clone()]));
+                    ui.close();
+                }
+            }
+            if t.source == Source::Spotify {
+                for p in &editable {
+                    if menu::item(ui, Icon::SpotifyLogo, &p.name).clicked() {
+                        self.engine.send(Cmd::AddToSpotify(p.id.clone(), vec![t.clone()]));
+                        ui.close();
+                    }
+                }
+            }
+        });
+    }
+
+    /// Büyük oynatıcıyı aç (kapak ipucu bir daha gösterilmez).
+    pub(crate) fn open_now_playing(&mut self) {
+        if self.engine.db.get("ipucu_buyuk_oynatici").ok().flatten().is_none() {
+            let _ = self.engine.db.set("ipucu_buyuk_oynatici", "goruldu");
+        }
+        self.hint_cover = false;
+        self.now_tab = 0;
+        self.go(Route::NowPlaying);
+    }
+
+    /// İlk parçalarda kapağın üstünde küçük bir balon: kapağın büyük oynatıcıyı açtığını söyler.
+    /// Kapağa tıklayınca ya da × ile kapanır; bir kez görülünce bir daha çıkmaz.
+    fn cover_hint(&mut self, ui: &egui::Ui, cover: Rect, t_now: f64) {
+        if !self.hint_cover || self.nav.cur == Route::NowPlaying || self.dialog.is_some() {
+            return;
+        }
+        let since = *self.hint_since.get_or_insert(t_now);
+        // Çalmaya başladıktan biraz sonra belirir, ~14 sn görünür, sonra söner ve bir daha
+        // çıkmaz. Nabız yalnız ilk saniyelerde (sürekli yeniden çizim olmasın).
+        let age = t_now - since - 1.2;
+        const SHOW: f64 = 14.0;
+        if age >= SHOW {
+            self.hint_cover = false;
+            let _ = self.engine.db.set("ipucu_buyuk_oynatici", "goruldu");
+            return;
+        }
+        let k = ((age / 0.35) as f32).clamp(0.0, 1.0) * (((SHOW - age) / 0.5) as f32).clamp(0.0, 1.0);
+        if age <= 0.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(-age + 0.01));
+            return;
+        }
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("kapak-ipucu"));
+        let painter = ui.ctx().layer_painter(layer);
+        let ease = 1.0 - (1.0 - k).powi(3);
+        // Kapağın çevresinde üç kez yayılan halka.
+        if age < 4.2 && !ds::reduced(ui.ctx()) {
+            let pulse = ((age * 1.4) % 1.0) as f32;
+            painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::R_M + 4.0, Stroke::new(2.0, ds::GREEN.gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        } else if k < 1.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((SHOW - 0.5 - age).max(0.05)));
+        }
+        let text = "Kapağa tıkla: büyük oynatıcı ve sözler";
+        let g = kit::galley(ui, text, ds::small(), ds::TEXT, 320.0);
+        let bubble = Rect::from_min_size(pos2(cover.left() - 4.0, cover.top() - 14.0 - 36.0 + (1.0 - ease) * 8.0), vec2(g.size().x + 52.0, 36.0));
+        painter.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha((140.0 * ease) as u8) }.as_shape(bubble, CornerRadius::same(12)));
+        painter.rect_filled(bubble, 12.0, ds::GREEN.gamma_multiply(ease));
+        let tip = [pos2(cover.left() + 26.0, bubble.bottom()), pos2(cover.left() + 36.0, bubble.bottom()), pos2(cover.left() + 31.0, bubble.bottom() + 6.0)];
+        painter.add(egui::Shape::convex_polygon(tip.to_vec(), ds::GREEN.gamma_multiply(ease), Stroke::NONE));
+        painter.galley(pos2(bubble.left() + 14.0, bubble.center().y - g.size().y / 2.0), g, Color32::BLACK.gamma_multiply(ease));
+        let x = Rect::from_center_size(pos2(bubble.right() - 18.0, bubble.center().y), Vec2::splat(20.0));
+        icons::paint_at(&painter, x.center(), 14.0, Icon::Close, Color32::BLACK.gamma_multiply(ease));
+        let close = ui.interact(x.expand(4.0), egui::Id::NULL.with("kapak-ipucu-kapat"), Sense::click());
+        kit::label(&close, egui::Role::Button, "İpucunu kapat");
+        if close.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.hint_cover = false;
+            let _ = self.engine.db.set("ipucu_buyuk_oynatici", "kapatildi");
+        }
+    }
+
+    // ------------------------------------------------------------------ orta: denetimler
+
+    #[allow(clippy::too_many_arguments)]
+    fn player_center(&mut self, ui: &mut egui::Ui, card: Rect, c: f32, bw: f32, now: &crate::ui::data::Now, show_modes: bool, t_now: f64) {
         let has = now.track.is_some();
-        let play = Rect::from_center_size(pos2(c, cy), Vec2::splat(44.0));
-        let prev = Rect::from_center_size(pos2(c - 52.0, cy), Vec2::splat(36.0));
-        let next = Rect::from_center_size(pos2(c + 52.0, cy), Vec2::splat(36.0));
-        if IconButton::new(Icon::Prev, "Önceki").tip("Önceki (⌘←)").fg(ds::ICON).glyph(22.0).enabled(has).show(ui, prev).clicked() {
+        let cy = card.top() + 32.0;
+        let nudge = |at: f64, dir: f32| -> f32 {
+            let k = ((t_now - at) / 0.28) as f32;
+            if (0.0..1.0).contains(&k) {
+                ui.ctx().request_repaint();
+                dir * 4.0 * (k * std::f32::consts::PI).sin()
+            } else {
+                0.0
+            }
+        };
+        let prev = Rect::from_center_size(pos2(c - 50.0 + nudge(self.fx.nudge[0], -1.0), cy), Vec2::splat(34.0));
+        let next = Rect::from_center_size(pos2(c + 50.0 + nudge(self.fx.nudge[1], 1.0), cy), Vec2::splat(34.0));
+        if IconButton::new(Icon::Prev, "Önceki").tip("Önceki (⌃⌘←)").fg(ds::ICON).glyph(20.0).enabled(has).show(ui, prev).clicked() {
+            self.fx.nudge[0] = t_now;
             self.engine.send(Cmd::Prev);
         }
-        if now.buffering {
-            states::spinner(ui, play.center(), 13.0);
-        } else {
-            let (icon, name) = if now.playing { (Icon::Pause, "Duraklat") } else { (Icon::Play, "Çal") };
-            if IconButton::new(icon, name).tip(if now.playing { "Duraklat (Boşluk)" } else { "Çal (Boşluk)" }).fg(ds::TEXT).glyph(32.0).enabled(has).show(ui, play).clicked() {
-                self.engine.send(Cmd::TogglePlay);
-            }
-        }
-        if IconButton::new(Icon::Next, "Sonraki").tip("Sonraki (⌘→)").fg(ds::ICON).glyph(22.0).enabled(has).show(ui, next).clicked() {
+        if IconButton::new(Icon::Next, "Sonraki").tip("Sonraki (⌃⌘→)").fg(ds::ICON).glyph(20.0).enabled(has).show(ui, next).clicked() {
+            self.fx.nudge[1] = t_now;
             self.engine.send(Cmd::Next);
         }
+        if self.play_button(ui, pos2(c, cy), 40.0, "oynatici", now, has) {
+            self.fx.pulse = t_now;
+            self.engine.send(Cmd::TogglePlay);
+        }
+        // Basınca beyaz halka yayılıp söner.
+        let pk = ((t_now - self.fx.pulse) / 0.45) as f32;
+        if (0.0..1.0).contains(&pk) && !ds::reduced(ui.ctx()) {
+            ui.painter().circle_stroke(pos2(c, cy), 20.0 + 12.0 * pk, Stroke::new(2.0 * (1.0 - pk), Color32::from_white_alpha((120.0 * (1.0 - pk)) as u8)));
+            ui.ctx().request_repaint();
+        }
         if show_modes {
-            let sh = Rect::from_center_size(pos2(c - 100.0, cy), Vec2::splat(32.0));
+            let sh = Rect::from_center_size(pos2(c - 96.0, cy), Vec2::splat(30.0));
             let tip = if now.shuffle { "Karıştırmayı kapat (⌘S)" } else { "Karıştır (⌘S)" };
-            if IconButton::new(Icon::Shuffle, "Karıştır").tip(tip).active(now.shuffle).glyph(19.0).show(ui, sh).clicked() {
+            if mode_button(ui, Icon::Shuffle, "Karıştır", tip, sh, now.shuffle).clicked() {
                 self.engine.send(Cmd::ToggleShuffle);
             }
-            let rp = Rect::from_center_size(pos2(c + 100.0, cy), Vec2::splat(32.0));
+            let rp = Rect::from_center_size(pos2(c + 96.0, cy), Vec2::splat(30.0));
             let (icon, tip) = match now.repeat {
                 Repeat::Off => (Icon::Repeat, "Tekrarla: kapalı (⌘R)"),
                 Repeat::All => (Icon::Repeat, "Tekrarla: tümü (⌘R)"),
                 Repeat::One => (Icon::RepeatOne, "Tekrarla: bu parça (⌘R)"),
             };
-            if IconButton::new(icon, "Tekrarla").tip(tip).active(now.repeat != Repeat::Off).glyph(19.0).show(ui, rp).clicked() {
+            if mode_button(ui, icon, "Tekrarla", tip, rp, now.repeat != Repeat::Off).clicked() {
                 self.engine.send(Cmd::CycleRepeat);
             }
         }
-        if show_times && has {
-            self.time_labels(ui, &now, pos2(c - 128.0, cy), pos2(c + 128.0, cy));
+        // İlerleme çubuğu ve süreler.
+        let sy = card.top() + 66.0;
+        let bar = Rect::from_center_size(pos2(c, sy), vec2(bw, 4.0));
+        self.seek_bar(ui, bar, "oynatici-ilerleme", now, 4.0);
+        if has {
+            let pos = self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos).min(now.dur);
+            let (a, b) = if now.dur > 0 {
+                let rest = now.dur.saturating_sub(pos);
+                (crate::model::fmt_duration(pos), if self.fx.remaining { format!("-{}", crate::model::fmt_duration(rest)) } else { crate::model::fmt_duration(now.dur) })
+            } else {
+                ("-:--".into(), "-:--".into())
+            };
+            kit::text(ui, pos2(bar.left() - ds::S3, sy), Align2::RIGHT_CENTER, &a, ds::mono(), ds::TEXT2, 60.0);
+            let g = kit::galley(ui, &b, ds::mono(), ds::TEXT2, 60.0);
+            let br = Align2::LEFT_CENTER.anchor_size(pos2(bar.right() + ds::S3, sy), g.size());
+            let resp = kit::click(ui, br.expand(4.0), "kalan-sure", "Kalan süreyi göster");
+            ui.painter().galley(br.min, g, if resp.hovered() { ds::TEXT } else { ds::TEXT2 });
+            if resp.on_hover_text(if self.fx.remaining { "Toplam süreyi göster" } else { "Kalan süreyi göster" }).clicked() {
+                self.fx.remaining = !self.fx.remaining;
+                let _ = self.engine.db.set("kalan_sure", if self.fx.remaining { "1" } else { "0" });
+            }
         }
+    }
 
-        // ---- sağ: kuyruk, aygıt, ses ----
-        let pill = Rect::from_min_size(pos2(bar.right() - ds::GUTTER - 112.0, cy - 14.0), vec2(112.0, 28.0));
+    /// Beyaz daire oynat/duraklat: basınca içe göçer, simge oynat↔duraklat arasında döner gibi
+    /// geçer; yüklenirken çevresinde ince dönen halka. Tıklandıysa true.
+    pub(crate) fn play_button(&mut self, ui: &egui::Ui, center: egui::Pos2, d: f32, id: &str, now: &crate::ui::data::Now, enabled: bool) -> bool {
+        let rect = Rect::from_center_size(center, Vec2::splat(d));
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let resp = ui.interact(rect, ui.make_persistent_id(("oynat-dugme", id)), sense);
+        let name = if now.playing { "Duraklat" } else { "Çal" };
+        kit::label(&resp, egui::Role::Button, name);
+        let hover = ds::anim(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), ds::FAST);
+        let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+        let scale = 1.0 + 0.05 * hover - 0.08 * press;
+        let r = d / 2.0 * scale;
+        let fill = if enabled { Color32::WHITE } else { Color32::from_gray(90) };
+        ui.painter().circle_filled(center, r, fill);
+        // Simge geçişi: biri küçülüp sönerken öbürü büyüyerek gelir.
+        let t = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, ds::MED);
+        let g = d * 0.44 * scale;
+        if t < 1.0 {
+            icons::paint_at(ui.painter(), center + vec2(d * 0.035, 0.0), g * (1.0 - 0.4 * t), Icon::Play, Color32::BLACK.gamma_multiply(1.0 - t));
+        }
+        if t > 0.0 {
+            icons::paint_at(ui.painter(), center, g * (0.6 + 0.4 * t), Icon::Pause, Color32::BLACK.gamma_multiply(t));
+        }
+        if now.buffering {
+            states::arc_spinner(ui, center, d / 2.0 + 5.0, ds::TEXT2);
+        }
+        kit::focus_ring(ui, &resp, rect, d / 2.0);
+        let tip = if now.playing { "Duraklat (Boşluk)" } else { "Çal (Boşluk)" };
+        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip) } else { resp };
+        resp.clicked()
+    }
+
+    // ------------------------------------------------------------------ sağ: yardımcılar, ses
+
+    fn player_right(&mut self, ui: &mut egui::Ui, card: Rect, now: &crate::ui::data::Now, min_x: f32) {
+        let cy = card.center().y;
+        // Ses hapı yer azsa önce o kısalır (düğmeler menüye ancak sonra geçer).
+        let pill_w = (card.right() - ds::S5 - min_x - 60.0 - 6.0 * 38.0).clamp(64.0, 104.0);
+        let pill = Rect::from_min_size(pos2(card.right() - ds::S5 - pill_w, cy - 12.0), vec2(pill_w, 24.0));
         if let Some(v) = slider::volume_pill(ui, pill, now.volume, now.muted) {
             self.engine.send(Cmd::SetVolume(v));
         }
@@ -113,36 +451,133 @@ impl App {
         if IconButton::new(vicon, if now.muted { "Sesi aç" } else { "Sessize al" }).tip(if now.muted { "Sesi aç (M)" } else { "Sessize al (M)" }).glyph(20.0).show(ui, vol).clicked() {
             self.toggle_mute();
         }
-        let mut x = vol.left() - 22.0;
-        if show_times && self.audio.is_some() {
-            let dev = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
-            let resp = IconButton::new(Icon::Speaker, "Çıkış aygıtı").tip("Ses çıkışı").glyph(20.0).show(ui, dev);
-            egui::Popup::menu(&resp).align(egui::RectAlign::TOP_END).gap(ds::S3).show(|ui| self.device_menu(ui));
-            x -= 40.0;
+        // Önem sırasıyla (önce sığan yerleşir): kuyruk, sözler, yorumlar, büyük oynatıcı,
+        // çıkış aygıtı, mini oynatıcı. Sığmayanlar "⋯" menüsünde.
+        let has = now.track.is_some();
+        let sc = now.track.as_ref().is_some_and(|t| t.source == Source::SoundCloud);
+        let mut items: Vec<Side> = vec![Side::Queue];
+        if has {
+            items.push(Side::Lyrics);
+            if sc {
+                items.push(Side::Comments);
+            }
+            items.push(Side::Expand);
         }
-        // Sözler (Spotify) / yorumlar (SoundCloud): şimdi çalıyor sayfasının o sekmesi.
-        if let Some(t) = &now.track {
-            let (icon, name, tab) = if t.source == crate::model::Source::Spotify { (Icon::Lyrics, "Sözler", 1) } else { (Icon::Comment, "Yorumlar", 2) };
+        if self.audio.is_some() {
+            items.push(Side::Device);
+        }
+        if has {
+            items.push(Side::Mini);
+        }
+        let step = 38.0;
+        let mut x = vol.left() - 22.0;
+        let mut overflow = Vec::new();
+        for (k, it) in items.iter().enumerate() {
+            // Son öğe değilse "⋯" için de yer kalsın.
+            let need = if k + 1 < items.len() { step } else { 0.0 };
+            if x - 15.0 - need < min_x || !overflow.is_empty() {
+                overflow.push(*it);
+                continue;
+            }
             let r = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
-            let on = self.nav.cur == Route::NowPlaying && self.now_tab == tab;
-            if IconButton::new(icon, name).tip(name).active(on).glyph(20.0).show(ui, r).clicked() {
-                if on {
-                    self.back();
-                } else {
-                    self.now_tab = tab;
-                    self.go(Route::NowPlaying);
+            self.side_button(ui, r, *it);
+            x -= step;
+        }
+        if !overflow.is_empty() {
+            let r = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
+            let resp = IconButton::new(Icon::Dots, "Diğer").tip("Diğer").glyph(20.0).id("oynatici-diger").show(ui, r);
+            egui::Popup::menu(&resp).align(egui::RectAlign::TOP_END).gap(ds::S3).show(|ui| {
+                ui.set_min_width(220.0);
+                for it in &overflow {
+                    let (icon, label) = it.label();
+                    if menu::item(ui, icon, label).clicked() {
+                        self.side_action(ui.ctx(), *it);
+                        ui.close();
+                    }
+                }
+            });
+            x -= step;
+        }
+        // Uyku zamanlayıcısı açıksa kalan süre (yer varsa).
+        let sleep = self.engine.state.lock().unwrap().sleep;
+        if let Some(s) = sleep {
+            let label = match s.remaining() {
+                Some(r) => format!("{} dk", r.as_secs().div_ceil(60)),
+                None => "parça sonu".into(),
+            };
+            let g = kit::galley(ui, &label, ds::tiny(), ds::TEXT2, 120.0);
+            let r = Align2::RIGHT_CENTER.anchor_size(pos2(x + 15.0, cy), vec2(g.size().x + 30.0, 24.0));
+            if r.left() >= min_x {
+                let resp = kit::click(ui, r, "uyku-rozet", "Uyku zamanlayıcısı");
+                ui.painter().rect_filled(r, 12.0, if resp.hovered() { ds::HOVER } else { ds::ITEM });
+                icons::paint_at(ui.painter(), pos2(r.left() + 13.0, cy), 13.0, Icon::Moon, ds::GREEN);
+                ui.painter().galley(pos2(r.left() + 24.0, cy - g.size().y / 2.0), g, ds::TEXT2);
+                if resp.on_hover_text("Uyku zamanlayıcısı · tıklayınca kapanır").clicked() {
+                    self.engine.send(Cmd::SetSleep(None));
                 }
             }
-            x -= 40.0;
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(10));
         }
-        let q = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
-        let on_queue = self.nav.cur == Route::Queue;
-        if IconButton::new(Icon::Queue, "Kuyruk").tip("Kuyruk").active(on_queue).glyph(20.0).show(ui, q).clicked() {
-            if on_queue {
+    }
+
+    /// Sağdaki düğmelerden biri (yerinde).
+    fn side_button(&mut self, ui: &mut egui::Ui, r: Rect, it: Side) {
+        let (icon, label) = it.label();
+        let on = match it {
+            Side::Queue => self.nav.cur == Route::Queue,
+            Side::Lyrics => self.nav.cur == Route::NowPlaying && self.now_tab == 1,
+            Side::Comments => self.nav.cur == Route::NowPlaying && self.now_tab == 2,
+            Side::Expand => self.nav.cur == Route::NowPlaying && self.now_tab == 0,
+            _ => false,
+        };
+        let tip = match it {
+            Side::Expand => "Büyük oynatıcı (⌥⌘N)",
+            Side::Mini => "Mini oynatıcı (⌥⌘M)",
+            Side::Lyrics => "Sözler (⌥⌘L)",
+            _ => label,
+        };
+        // Başka cihazda çalıyorsa çıkış düğmesi o cihazın simgesiyle yeşil.
+        let elsewhere = if it == Side::Device { self.engine.state.lock().unwrap().connect.remote.as_ref().filter(|r| !r.here).map(|r| (r.kind.icon(), r.name.clone())) } else { None };
+        let (icon, on, tip) = match &elsewhere {
+            Some((i, name)) => (*i, true, format!("{name} cihazında çalıyor")),
+            None => (icon, on, tip.to_string()),
+        };
+        let resp = IconButton::new(icon, label).tip(&tip).active(on).glyph(19.0).show(ui, r);
+        if it == Side::Device {
+            // Geliştirme: SOUNDIFY_AYGIT_MENU=<sn> menüyü o saniyede bir kez açar (ekran görüntüsü).
+            static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let open = std::env::var("SOUNDIFY_AYGIT_MENU").ok().and_then(|s| s.parse::<f64>().ok()).is_some_and(|at| ui.input(|i| i.time) >= at)
+                && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed);
+            egui::Popup::menu(&resp)
+                .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
+                .align(egui::RectAlign::TOP_END)
+                .gap(ds::S3)
+                .show(|ui| self.device_menu(ui));
+            return;
+        }
+        if resp.clicked() {
+            if on {
                 self.back();
             } else {
-                self.go(Route::Queue);
+                self.side_action(ui.ctx(), it);
             }
+        }
+    }
+
+    fn side_action(&mut self, ctx: &egui::Context, it: Side) {
+        match it {
+            Side::Queue => self.go(Route::Queue),
+            Side::Lyrics => {
+                self.now_tab = 1;
+                self.go(Route::NowPlaying);
+            }
+            Side::Comments => {
+                self.now_tab = 2;
+                self.go(Route::NowPlaying);
+            }
+            Side::Expand => self.open_now_playing(),
+            Side::Device => self.go(Route::Settings),
+            Side::Mini => self.toggle_mini(ctx),
         }
     }
 
@@ -156,27 +591,139 @@ impl App {
         }
     }
 
-    fn device_menu(&mut self, ui: &mut egui::Ui) {
-        ui.set_min_width(260.0);
-        let (r, _) = ui.allocate_exact_size(vec2(260.0, 32.0), egui::Sense::hover());
-        kit::text(ui, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Ses çıkışı", ds::title_bold(), ds::TEXT, 240.0);
-        let devices = crate::audio::output_devices();
-        if devices.is_empty() {
-            let (r, _) = ui.allocate_exact_size(vec2(260.0, 30.0), egui::Sense::hover());
-            kit::text(ui, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Aygıt bulunamadı", ds::small(), ds::TEXT2, 240.0);
-        }
-        let current = self.audio.as_ref().and_then(|a| a.device.clone()).or_else(|| devices.first().cloned());
-        for (i, d) in devices.iter().enumerate() {
-            let sel = current.as_deref() == Some(d.as_str());
-            let label = if i == 0 { format!("{d} (varsayılan)") } else { d.clone() };
-            let resp = menu::item(ui, if sel { Icon::Check } else { Icon::Speaker }, &label);
-            if sel {
-                icons::paint_at(ui.painter(), pos2(resp.rect.left() + 18.0, resp.rect.center().y), 17.0, Icon::Check, ds::GREEN);
+    /// Çıkış menüsü: bu bilgisayarın ses aygıtları (hoparlör, kulaklık, Bluetooth, AirPlay) ve
+    /// Spotify Connect cihazları (telefon, akıllı hoparlör, TV).
+    pub(crate) fn device_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(300.0);
+        let connect = self.engine.state.lock().unwrap().connect.clone();
+        let elsewhere = connect.remote.as_ref().filter(|r| !r.here).cloned();
+        if let Some(audio) = &self.audio {
+            let (default, devices) = audio.device_list();
+            let (current, preferred) = (audio.device.clone(), audio.preferred.clone());
+            menu_heading(ui, "Bu bilgisayarda çal", None);
+            let mut pick = None;
+            // Sistemle aynı: macOS'ta Denetim Merkezi'nden seçilen aygıtı (AirPods, AirPlay
+            // hoparlör) kendiliğinden izler.
+            let follow_sub = default.as_deref().map(|d| format!("Şu an: {d}"));
+            let follow_icon = default.as_deref().map_or(Icon::Speaker, crate::audio::device_icon);
+            if device_row(ui, follow_icon, "Sistemle aynı", follow_sub.as_deref(), elsewhere.is_none() && preferred.is_none()) {
+                pick = Some(None);
             }
-            if resp.clicked() {
-                self.set_output_device(if i == 0 { None } else { Some(d.clone()) });
+            for d in &devices {
+                let sub = (current.is_none() && preferred.as_deref() == Some(d.as_str())).then_some("Seçili · bağlanınca buraya geçer");
+                if device_row(ui, crate::audio::device_icon(d), d, sub, elsewhere.is_none() && preferred.as_deref() == Some(d.as_str())) {
+                    pick = Some(Some(d.clone()));
+                }
+            }
+            if let Some(p) = &preferred
+                && !devices.contains(p)
+                && device_row(ui, crate::audio::device_icon(p), p, Some("Bağlı değil · bağlanınca buraya geçer"), elsewhere.is_none())
+            {
+                pick = Some(Some(p.clone()));
+            }
+            if let Some(choice) = pick {
+                self.set_output_device(choice);
+                // Başka cihazda çalıyorsa çalmayı buraya al.
+                if elsewhere.is_some() {
+                    self.engine.send(Cmd::ConnectPull);
+                }
+                ui.close();
+            }
+        }
+        // Spotify Connect: çalmayı telefona ya da hoparlöre aktar.
+        if !connect.ready {
+            return;
+        }
+        menu::sep(ui);
+        menu_heading(ui, "Spotify Connect", Some("Telefondaki Spotify'da “Soundify” olarak görünür"));
+        if connect.devices.is_empty() {
+            let (r, _) = ui.allocate_exact_size(vec2(300.0, 40.0), egui::Sense::hover());
+            kit::text(ui, r.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, "Telefonunda Spotify'ı aç; cihazlar burada görünür", ds::small(), ds::TEXT2, 280.0);
+            return;
+        }
+        for d in &connect.devices {
+            let active = connect.active.as_deref() == Some(d.id.as_str());
+            let playing_there = elsewhere.as_ref().is_some_and(|r| r.device_id == d.id);
+            let sub = if playing_there {
+                format!("{} · çalıyor", d.kind.label())
+            } else if active {
+                format!("{} · son çalan", d.kind.label())
+            } else {
+                d.kind.label().to_string()
+            };
+            if device_row(ui, d.kind.icon(), &d.name, Some(&sub), playing_there) && !playing_there {
+                self.engine.send(Cmd::ConnectTransfer(d.id.clone()));
                 ui.close();
             }
         }
     }
+}
+
+/// Menü bölüm başlığı (isteğe bağlı açıklamayla).
+fn menu_heading(ui: &mut egui::Ui, title: &str, sub: Option<&str>) {
+    let h = if sub.is_some() { 46.0 } else { 32.0 };
+    let (r, _) = ui.allocate_exact_size(vec2(300.0, h), egui::Sense::hover());
+    let y = if sub.is_some() { r.top() + 16.0 } else { r.center().y };
+    kit::text(ui, pos2(r.left() + 10.0, y), Align2::LEFT_CENTER, title, ds::title_bold(), ds::TEXT, 280.0);
+    if let Some(s) = sub {
+        kit::text(ui, pos2(r.left() + 10.0, y + 18.0), Align2::LEFT_CENTER, s, ds::tiny(), ds::TEXT3, 280.0);
+    }
+}
+
+/// Aygıt satırı: simge, ad ve (varsa) alt bilgi; seçiliyse yeşil yazı ve sağda onay.
+fn device_row(ui: &mut egui::Ui, icon: Icon, label: &str, sub: Option<&str>, sel: bool) -> bool {
+    let h = if sub.is_some() { 48.0 } else { 36.0 };
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(300.0), h), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::HOVER);
+    }
+    let col = if sel { ds::GREEN } else { ds::TEXT };
+    icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 18.0, icon, if sel { ds::GREEN } else { ds::TEXT2 });
+    let x = r.left() + 42.0;
+    match sub {
+        Some(s) => {
+            kit::text(ui, pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, label, ds::body(), col, r.width() - 80.0);
+            kit::text(ui, pos2(x, r.center().y + 10.0), Align2::LEFT_CENTER, s, ds::small(), ds::TEXT2, r.width() - 80.0);
+        }
+        None => {
+            kit::text(ui, pos2(x, r.center().y), Align2::LEFT_CENTER, label, ds::body(), col, r.width() - 80.0);
+        }
+    }
+    if sel {
+        icons::paint_at(ui.painter(), pos2(r.right() - 22.0, r.center().y), 16.0, Icon::Check, ds::GREEN);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, label));
+    resp.clicked()
+}
+
+/// Oynatıcının sağındaki düğmeler (dar pencerede bir kısmı "⋯" menüsüne geçer).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Queue,
+    Lyrics,
+    Comments,
+    Expand,
+    Device,
+    Mini,
+}
+
+impl Side {
+    fn label(self) -> (Icon, &'static str) {
+        match self {
+            Side::Queue => (Icon::Queue, "Kuyruk"),
+            Side::Lyrics => (Icon::Lyrics, "Sözler"),
+            Side::Comments => (Icon::Comment, "Yorumlar"),
+            Side::Expand => (Icon::Expand, "Büyük oynatıcı"),
+            Side::Device => (Icon::Speaker, "Çıkış aygıtı"),
+            Side::Mini => (Icon::PictureInPicture, "Mini oynatıcı"),
+        }
+    }
+}
+
+/// Karıştır/tekrar: açılınca simge kısa bir "pop" yapar.
+fn mode_button(ui: &egui::Ui, icon: Icon, name: &str, tip: &str, rect: Rect, on: bool) -> egui::Response {
+    let t = ds::anim(ui.ctx(), ui.make_persistent_id(("mod-pop", name)), on, ds::MED);
+    let pop = if on && t < 1.0 { 1.0 + 0.25 * (t * std::f32::consts::PI).sin() } else { 1.0 };
+    IconButton::new(icon, name).tip(tip).active(on).glyph(18.0 * pop).show(ui, rect)
 }

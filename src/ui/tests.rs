@@ -49,7 +49,7 @@ fn seeded_db() -> Arc<Db> {
 fn app_with(size: egui::Vec2, db: Arc<Db>) -> Harness<'static, App> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let (mixer, _output) = crate::audio::master();
-    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db) });
+    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
     let mut h = Harness::builder().with_size(size).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
     h.run_steps(3);
     h
@@ -165,17 +165,40 @@ fn track_menu_queue_and_remove() {
         st.queue.manual().any(|t| t.title == "Parça 2") || st.queue.current().is_some_and(|t| t.title == "Parça 2")
     });
     // Bir şey çalarken eklenen kuyrukta bekler (çalanı değiştirmez).
+    // Bildirimler alttaki satırların üstüne binebilir (gerçek kullanımda da): tıklama satıra gitsin.
+    h.state().engine.state.lock().unwrap().toasts.clear();
     right_click(&mut h, "Parça 4");
     click(&mut h, "Kuyruğa ekle");
     until(&mut h, "ikinci parça kuyrukta beklesin", |a| a.engine.state.lock().unwrap().queue.manual().any(|t| t.title == "Parça 4"));
     assert_eq!(h.state().engine.state.lock().unwrap().queue.current().map(|t| t.title.clone()).as_deref(), Some("Parça 2"));
 
     // Sağ tık → Bu listeden çıkar.
+    h.state().engine.state.lock().unwrap().toasts.clear();
     right_click(&mut h, "Parça 3");
     click(&mut h, "Bu playlist'ten çıkar");
     until(&mut h, "parça listeden çıksın", |a| a.engine.state.lock().unwrap().lists.get(&ListId::Local(id)).is_some_and(|l| l.tracks.len() == 3));
     let titles: Vec<String> = h.state().engine.db.playlist_tracks(id).unwrap().into_iter().map(|t| t.title).collect();
     assert_eq!(titles, ["Parça 1", "Parça 2", "Parça 4"], "veritabanında da çıkmalı, sıra korunmalı");
+
+    // Bildirimdeki "Geri al" parçayı eski yerine koyar.
+    until(&mut h, "geri alınabilir bildirim gelsin", |a| a.engine.state.lock().unwrap().toasts.iter().any(|t| t.alive() && t.action.is_some()));
+    click(&mut h, "Geri al");
+    until(&mut h, "parça geri gelsin", |a| a.engine.db.playlist_tracks(id).unwrap().len() == 4);
+    let titles: Vec<String> = h.state().engine.db.playlist_tracks(id).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["Parça 1", "Parça 2", "Parça 3", "Parça 4"], "eski konumuna dönmeli");
+}
+
+/// Gizli oturumu art arda aç/kapa: bildirimler üst üste yığılmaz, tek bildirim güncellenir.
+#[test]
+fn repeated_toggles_reuse_one_toast() {
+    let mut h = app();
+    for _ in 0..3 {
+        click(&mut h, "Gizli oturum");
+        h.run_steps(2);
+    }
+    let alive: Vec<String> = h.state().engine.state.lock().unwrap().toasts.iter().filter(|t| t.alive()).map(|t| t.text.clone()).collect();
+    assert_eq!(alive.len(), 1, "tek bildirim kalmalı: {alive:?}");
+    assert!(alive[0].starts_with("Gizli oturum açık"), "son durum yazmalı: {alive:?}");
 }
 
 #[test]
@@ -229,7 +252,8 @@ fn narrow_window_switches_to_rail_and_drawer() {
     click(&mut h, "Etkinlik paneli");
     assert!(h.state().shell.drawer.is_some(), "düğme çekmeceyi açmalı");
     h.key_press(Key::Escape);
-    h.run_steps(2);
+    // Çekmece kayarak kapanır (~0.2 sn).
+    h.run_steps(40);
     assert!(h.state().shell.drawer.is_none(), "Esc çekmeceyi kapatmalı");
     // Ray ikonlarıyla da gezinilir.
     click(&mut h, "Göz at");
@@ -336,7 +360,7 @@ fn activity_panel_slides_in() {
     db.set("etkinlik_paneli", "0").unwrap();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let (mixer, _output) = crate::audio::master();
-    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db) });
+    let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
     let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
     h.run_steps(3);
     // Hareketi azalt kapalı olsun (sistem ayarı açıksa geçiş anında olur).
@@ -370,4 +394,33 @@ fn adding_duplicates_to_a_playlist_is_skipped() {
     h.state().engine.send(crate::engine::Cmd::AddToLocal(id, vec![track(2)]));
     until(&mut h, "bildirim gelsin", |a| a.engine.state.lock().unwrap().toasts.last().is_some_and(|t| t.text.contains("zaten")));
     assert_eq!(h.state().engine.db.playlist_tracks(id).unwrap().len(), 5, "aynı parça tekrar eklenmemeli");
+}
+
+#[test]
+fn mirrors_playback_on_another_connect_device() {
+    let mut h = app();
+    let mut remote = Track::stub(Source::Spotify, "spotify:track:uzak".into());
+    remote.title = "Uzak Parça".into();
+    remote.artist = "Telefondaki Sanatçı".into();
+    remote.duration_ms = 200_000;
+    let phone = crate::connect::DeviceInfo { id: "telefon".into(), name: "Sarp'ın iPhone'u".into(), kind: crate::connect::Kind::Phone, volume: 0.4 };
+    let cluster = crate::connect::Cluster { devices: vec![phone], active: Some("telefon".into()), playing: true, position_ms: 30_000, track: Some(remote), ..Default::default() };
+    h.state().engine.inject_cluster(cluster);
+    until(&mut h, "telefonda çalan oynatıcıda görünür", |a| a.now().track.is_some_and(|t| t.title == "Uzak Parça"));
+    let now = h.state().now();
+    assert!(now.playing, "telefondaki çalma sürüyor");
+    assert!((now.volume - 0.4).abs() < 0.01, "ses çubuğu telefonun sesini gösterir");
+    assert!(now.pos >= 30_000);
+    {
+        let st = h.state().engine.state.lock().unwrap();
+        let r = st.connect.remote.as_ref().unwrap();
+        assert_eq!((r.here, r.name.as_str()), (false, "Sarp'ın iPhone'u"));
+        assert_eq!(st.connect.devices.len(), 1);
+    }
+    h.run_steps(5);
+
+    // Telefonda Spotify kapandı: yansıtma biter, yerel kuyruk duraklatılmış hâlde geri gelir.
+    h.state().engine.inject_cluster(crate::connect::Cluster::default());
+    until(&mut h, "yansıtma bitti", |a| a.engine.state.lock().unwrap().connect.remote.is_none());
+    assert!(!h.state().now().playing);
 }

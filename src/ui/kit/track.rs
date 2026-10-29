@@ -78,6 +78,29 @@ enum Act {
     Move(usize, usize),
 }
 
+/// Çıkarılmakta olan satır: önce kırmızımsı solup sola kayar (`FADE_OUT`), sonra komut gider.
+pub(crate) struct Removing {
+    pub key: (Source, String),
+    /// Başladığı an (ilk karede damgalanır).
+    pub at: f64,
+    pub cmd: Option<Cmd>,
+    /// Satırın son çizildiği liste ve ekrandaki üst kenarı (alttakiler buradan kayar).
+    pub top: Option<(String, f32)>,
+}
+
+/// Satır çıkınca altındakiler bir satır aşağıdan yerine kayar (`SLIDE_UP`).
+pub(crate) struct Collapse {
+    pub salt: String,
+    pub top: f32,
+    pub at: f64,
+}
+
+const FADE_OUT: f64 = 0.24;
+const SLIDE_UP: f64 = 0.26;
+/// Sayfa açılınca satırlar sırayla belirir: satır başına gecikme ve görünme süresi.
+const STAGGER: f64 = 0.022;
+const APPEAR: f64 = 0.22;
+
 /// Sürükleme durumu (liste kimliği, kaynak satır).
 #[derive(Clone, Default)]
 pub(crate) struct RowDrag {
@@ -86,6 +109,45 @@ pub(crate) struct RowDrag {
 }
 
 impl App {
+    /// Satırı animasyonla çıkar: önce söner, sonra `cmd` gider (hareket azaltıldıysa hemen).
+    pub(crate) fn remove_with_fx(&mut self, t: &Track, cmd: Cmd) {
+        if let Some(c) = self.removing.take().and_then(|r| r.cmd) {
+            self.engine.send(c);
+        }
+        if self.reduce_motion {
+            self.engine.send(cmd);
+            return;
+        }
+        self.removing = Some(Removing { key: (t.source, t.id.clone()), at: f64::NAN, cmd: Some(cmd), top: None });
+    }
+
+    /// Her karenin başında: süresi dolan çıkarmayı gönder, kayma bitince temizle.
+    pub(crate) fn tick_removal(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if let Some(r) = &mut self.removing {
+            if r.at.is_nan() {
+                r.at = now;
+            }
+            ctx.request_repaint();
+            if now - r.at >= FADE_OUT {
+                let r = self.removing.take().unwrap();
+                if let Some(c) = r.cmd {
+                    self.engine.send(c);
+                }
+                if let Some((salt, top)) = r.top {
+                    self.collapse = Some(Collapse { salt, top, at: now });
+                }
+            }
+        }
+        if let Some(c) = &self.collapse {
+            if now - c.at > SLIDE_UP {
+                self.collapse = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+
     /// Kolon başlığı satırı; tıklanan sıralama kolonunu `self.sort`'a yazar.
     pub(crate) fn track_header(&mut self, ui: &mut egui::Ui, tl: &TrackList, sortable: bool) {
         let w = ui.available_width();
@@ -194,21 +256,47 @@ impl App {
             }
         }
 
-        for n in first..last {
-            let i = rows[n];
+        for (n, &i) in rows.iter().enumerate().take(last).skip(first) {
             let Some(t) = tracks.get(i) else { break };
             if !t.is_loaded() && t.source == Source::Spotify {
                 missing.push(t.id.clone());
             }
             let sense = if can_drag(n) { Sense::click_and_drag() } else { Sense::click() };
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, ds::ROW_H), sense);
+            let (slot, resp) = ui.allocate_exact_size(vec2(w, ds::ROW_H), sense);
+            // Efektler: çıkarılan satır söner ve sola kayar; çıkınca alttakiler yukarı kayar;
+            // sayfa açılırken satırlar sırayla belirir.
+            let t_now = ui.input(|i| i.time);
+            let ease = |x: f64| (1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)) as f32;
+            let gone = match self.removing.as_mut().filter(|r| r.key.0 == t.source && r.key.1 == t.id) {
+                Some(r) => {
+                    r.top = Some((tl.salt.clone(), slot.top()));
+                    if r.at.is_nan() { 0.0 } else { ease((t_now - r.at) / FADE_OUT) }
+                }
+                None => 0.0,
+            };
+            let lift = self.collapse.as_ref().filter(|c| c.salt == tl.salt && slot.top() >= c.top - 1.0).map_or(0.0, |c| ds::ROW_H * (1.0 - ease((t_now - c.at) / SLIDE_UP)));
+            let k = n.saturating_sub(first) as f64;
+            let appear = if self.reduce_motion || k > 18.0 { 1.0 } else { ease((t_now - self.route_changed_at - k * STAGGER) / APPEAR) };
+            if appear < 1.0 {
+                ui.ctx().request_repaint();
+            }
+            let rect = slot.translate(vec2(-22.0 * gone, lift + 8.0 * (1.0 - appear)));
+            let opacity = ui.opacity();
+            ui.set_opacity(opacity * appear * (1.0 - gone));
+            if gone > 0.0 {
+                ui.painter().rect_filled(rect, 6.0, Color32::from_rgba_unmultiplied(241, 94, 108, 30));
+            }
             label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { "Parça yükleniyor" });
             let this = current.as_ref().is_some_and(|(s, id)| *s == t.source && *id == t.id);
             let over = resp.contains_pointer() || resp.context_menu_opened();
             let is_sel = selected == Some(n);
-            let bg = if is_sel { ds::ACTIVE } else if over { ds::ITEM } else { Color32::TRANSPARENT };
+            let hover = ds::anim(ui.ctx(), resp.id.with("h"), over, ds::FAST);
+            let bg = if is_sel { ds::ACTIVE } else { kit_mix_alpha(ds::ITEM, hover) };
+            if this {
+                ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(30, 215, 96, 14));
+            }
             if bg != Color32::TRANSPARENT {
-                ui.painter().rect_filled(rect, 6.0, bg);
+                ui.painter().rect_filled(rect, 8.0, bg);
             }
             focus_ring(ui, &resp, rect, 6.0);
             let cy = rect.center().y;
@@ -289,6 +377,9 @@ impl App {
             {
                 extras.push(Extra::RemoveFromQueue(*q));
             }
+            if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Mix(_))) {
+                extras.push(Extra::Hide);
+            }
             if over {
                 let m = Rect::from_center_size(pos2(rect.right() - 22.0, cy), Vec2::splat(30.0));
                 if self.track_menu_button(ui, m, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
@@ -314,9 +405,16 @@ impl App {
                     self.row_drag = Some(RowDrag { salt: tl.salt.clone(), from: n });
                 }
             }
+            ui.set_opacity(opacity);
         }
         if last < rows.len() {
             ui.add_space((rows.len() - last) as f32 * ds::ROW_H);
+            // Aşağıdaki satırların kapakları diske önden insin (kaydırınca hazır).
+            if tl.cover {
+                let px = 40.0 * ui.ctx().pixels_per_point();
+                let urls: Vec<String> = rows[last..rows.len().min(last + 60)].iter().filter_map(|&i| tracks.get(i)?.artwork.as_deref().map(|u| crate::ui::data::art(u, px))).collect();
+                crate::ui::images::prefetch(urls.iter().map(String::as_str));
+            }
         }
         // Sürükleniyorsa bırakılacak yeri çizgiyle göster; bırakınca taşı.
         if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
@@ -344,6 +442,8 @@ impl App {
                 Act::Toggle => self.engine.send(Cmd::TogglePlay),
                 Act::Artist(k) => self.go(Route::Artist(k)),
                 Act::Album(track) => self.go(Route::Album(format!("parca:{track}"))),
+                // Beğeniler listesinde kalbi kapatmak satırı da kaldırır: önce sönsün.
+                Act::Like(t) if self.is_liked(&t) && matches!(&tl.play, PlayAs::List(ListId::LikedAll | ListId::Liked(_))) => self.remove_with_fx(&t.clone(), Cmd::ToggleLike(t)),
                 Act::Like(t) => self.engine.send(Cmd::ToggleLike(t)),
                 Act::Move(from, to) => match (&tl.play, tl.local) {
                     (_, Some(pid)) => self.engine.send(Cmd::MoveInLocal { id: pid, from: rows[from], to: rows[to] }),
@@ -377,6 +477,11 @@ impl App {
             }
         }
     }
+}
+
+/// Üzerine gelme zemini: tam renk `c`, oran kadar görünür.
+fn kit_mix_alpha(c: Color32, t: f32) -> Color32 {
+    if t <= 0.0 { Color32::TRANSPARENT } else { super::with_alpha(c, (255.0 * t) as u8) }
 }
 
 /// Kolon konumları (satır başlığıyla satırlar aynı hesabı kullanır).

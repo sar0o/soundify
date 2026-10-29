@@ -4,13 +4,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-cargo build --release --bin soundify
+cargo build --release --bin Soundify
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=target/release/Soundify.app
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/soundify "$APP/Contents/MacOS/Soundify"
+cp target/release/Soundify "$APP/Contents/MacOS/Soundify"
 cp assets/Soundify.icns "$APP/Contents/Resources/Soundify.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

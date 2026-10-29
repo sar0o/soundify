@@ -3,7 +3,9 @@
 Spotify (Premium) ve SoundCloud'u tek pencerede, tek kuyrukta çalan native istemci. Rust + egui (glow), Electron yok.
 
 - **Spotify:** librespot ile doğrudan çalma; kütüphane, arama ve meta veri librespot'un kendi kanalından (spclient). Web API kullanılmıyor (librespot'un client_id'si orada sürekli 429 alıyor).
-- **SoundCloud:** api-v2 + HLS (fMP4/AAC) akışı indirilip symphonia ile çözülüyor.
+- **SoundCloud:** api-v2 + HLS (fMP4/AAC) akışı indirilip symphonia ile çözülüyor. Hayran yüklemelerinde asıl sanatçı başlıktan çıkarılır ("Young Thug - Stunna (prod. X) [Unreleased]" → Young Thug · Stunna) ve kütüphanedeki Spotify sanatçısına bağlanır; yükleyen hesap parça menüsünde ayrıca durur (`src/attribution.rs`).
+- **Spotify Connect:** Soundify hesapta "Soundify" adlı bir Connect cihazı olur. Telefondaki Spotify onu görür, çalmayı ona aktarır, çalanı görür ve yönetir; Soundify'da başlatılan Spotify listeleri de Connect üzerinden çalar (Ayarlar → "Çalanı telefonda göster"). Hesaptaki diğer cihazlar (telefon, hoparlör, TV) çıkış menüsünde: çalma oraya aktarılır, orada çalan oynatıcıda görünür ve buradan yönetilir (`src/connect.rs`, `src/engine/remote.rs`).
+- **Ses çıkışı:** "Sistemle aynı" seçiliyken kulaklık, Bluetooth ya da AirPlay hoparlör bağlanınca ses kendiliğinden ona geçer; seçili aygıt ayrılınca varsayılana düşer, geri gelince ona döner.
 - **Bellek:** motor ~20–45 MB; pencereyle physical footprint ~120 MB (bunun ~65 MB'ı macOS'un retina pencere tamponları).
 
 Kişisel kullanım içindir. İki servisin de resmi olmayan istemci kullanımını yasakladığını unutma; ses indirilip saklanmaz.
@@ -48,7 +50,7 @@ cargo test --lib
 cargo run --release --bin e2e
 ```
 
-`e2e` gerçek hesaplarla Spotify → SoundCloud → Spotify geçişini, seek'i, duraklatmayı ve birleşik aramayı kısık seste doğrular.
+`e2e` gerçek hesaplarla Spotify → SoundCloud → Spotify geçişini, seek'i, duraklatmayı, birleşik aramayı ve Spotify Connect'i (cihaz kaydı, Connect'te çalma ve denetimler, yerele dönüş) kısık seste doğrular.
 
 ## Tasarım
 

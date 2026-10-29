@@ -193,19 +193,33 @@ const TAP_CHUNK: usize = 1024;
 pub struct Output {
     slot: Arc<std::sync::Mutex<rodio::mixer::MixerSource>>,
     generation: Arc<AtomicU64>,
+    /// Ekolayzer ve ses işleme (arayüz ayarlar; musluk uygular).
+    pub dsp: Arc<crate::dsp::Dsp>,
+    /// Bir şey çalıyor mu (motor yazar). Değilse musluk mikseri hiç çekmez, sessizlik verir:
+    /// boştayken ses iş parçacığı neredeyse hiç CPU harcamaz.
+    pub active: Arc<AtomicBool>,
 }
 
 /// Ana mikseri kurar: motora `Mixer`, çıkışa bağlamak için `Output`.
 pub fn master() -> (rodio::mixer::Mixer, Output) {
     let (mixer, source) = rodio::mixer::mixer(2, MASTER_RATE);
-    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)) })
+    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)), dsp: Arc::new(crate::dsp::Dsp::default()), active: Arc::new(AtomicBool::new(true)) })
 }
 
 impl Output {
     /// Ana mikseri bu aygıtın mikserine bağla (öncekinden ayrılır).
     pub fn attach(&self, device_mixer: &rodio::mixer::Mixer) {
         let id = self.generation.fetch_add(1, Relaxed) + 1;
-        device_mixer.add(Tap { slot: self.slot.clone(), generation: self.generation.clone(), id, buf: Vec::with_capacity(TAP_CHUNK), pos: 0 });
+        device_mixer.add(Tap {
+            slot: self.slot.clone(),
+            generation: self.generation.clone(),
+            id,
+            buf: Vec::with_capacity(TAP_CHUNK),
+            pos: 0,
+            dsp: self.dsp.clone(),
+            state: crate::dsp::State::new(MASTER_RATE),
+            active: self.active.clone(),
+        });
     }
 }
 
@@ -215,6 +229,9 @@ struct Tap {
     id: u64,
     buf: Vec<f32>,
     pos: usize,
+    dsp: Arc<crate::dsp::Dsp>,
+    state: crate::dsp::State,
+    active: Arc<AtomicBool>,
 }
 
 impl Iterator for Tap {
@@ -227,9 +244,16 @@ impl Iterator for Tap {
             }
             self.buf.clear();
             self.pos = 0;
-            let mut src = self.slot.lock().unwrap();
-            // Ana mikser hiç bitmez (şeritler sessizlik üretir); yine de bittiyse sessizlik.
-            self.buf.extend((0..TAP_CHUNK).map(|_| src.next().unwrap_or(0.0)));
+            if !self.active.load(Relaxed) {
+                self.buf.resize(TAP_CHUNK, 0.0);
+            } else {
+                {
+                    let mut src = self.slot.lock().unwrap();
+                    // Ana mikser hiç bitmez (şeritler sessizlik üretir); yine de bittiyse sessizlik.
+                    self.buf.extend((0..TAP_CHUNK).map(|_| src.next().unwrap_or(0.0)));
+                }
+                self.state.process(&self.dsp, &mut self.buf);
+            }
         }
         let s = self.buf[self.pos];
         self.pos += 1;
@@ -252,6 +276,62 @@ impl rodio::Source for Tap {
     }
 }
 
+/// Sistemdeki çıkış aygıtları. `rev` her değişimde artar (arayüz yalnız değişince bakar).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Devices {
+    pub rev: u64,
+    /// Sistemin o anki varsayılan çıkışı (AirPods bağlanınca macOS buna geçer).
+    pub default: Option<String>,
+    /// Varsayılan önce.
+    pub list: Vec<String>,
+}
+
+/// Aygıtları arka planda yokla: kulaklık takılınca, Bluetooth/AirPlay hoparlör bağlanınca ya
+/// da ayrılınca `on_change` çağrılır. CoreAudio sorgusu ana iş parçacığını bekletmesin ve
+/// boştaki uygulama her karede aygıt saymasın diye ayrı iş parçacığında, 1,5 sn arayla.
+pub fn watch_devices(on_change: impl Fn() + Send + 'static) -> Arc<std::sync::Mutex<Devices>> {
+    let scan = || {
+        let list = output_devices();
+        Devices { rev: 0, default: list.first().cloned(), list }
+    };
+    let shared = Arc::new(std::sync::Mutex::new(Devices { rev: 1, ..scan() }));
+    let s = shared.clone();
+    let _ = std::thread::Builder::new().name("ses-aygitlari".into()).spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(1500));
+            let now = scan();
+            let mut cur = s.lock().unwrap();
+            if cur.default != now.default || cur.list != now.list {
+                let rev = cur.rev + 1;
+                *cur = Devices { rev, ..now };
+                drop(cur);
+                on_change();
+            }
+        }
+    });
+    shared
+}
+
+/// Aygıt adından türü (simge için): kulaklık, ekran, TV/AirPlay, telefon, Bluetooth, hoparlör.
+pub fn device_icon(name: &str) -> crate::icons::Icon {
+    use crate::icons::Icon;
+    let n = name.to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|w| n.contains(w));
+    if has(&["airpods", "headphone", "kulaklık", "beats", "buds", "headset", "earphone", "wh-1000", "qc35", "qc45"]) {
+        Icon::Headphones
+    } else if has(&["iphone", "ipad", "phone", "telefon"]) {
+        Icon::Phone
+    } else if has(&["airplay", "apple tv", " tv", "tv ", "television"]) {
+        Icon::Television
+    } else if has(&["display", "hdmi", "monitor", "displayport", "ekran"]) {
+        Icon::Monitor
+    } else if has(&["bluetooth", "jbl", "bose", "sonos", "marshall", "ue boom"]) {
+        Icon::Bluetooth
+    } else {
+        Icon::Speaker
+    }
+}
+
 /// Çıkış aygıtlarının adları (varsayılan önce).
 pub fn output_devices() -> Vec<String> {
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
@@ -266,6 +346,12 @@ pub fn output_devices() -> Vec<String> {
         names.insert(0, x);
     }
     names
+}
+
+/// Sistemin şu anki varsayılan çıkışının adı.
+pub fn default_output() -> Option<String> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    rodio::cpal::default_host().default_output_device().and_then(|d| d.name().ok())
 }
 
 /// Adı verilen aygıtta (yoksa varsayılanda) çıkış akışı aç.

@@ -146,16 +146,18 @@ pub(crate) fn context_route(c: &Context) -> Option<Route> {
 impl App {
     pub(crate) fn now(&self) -> Now {
         let st = self.engine.state.lock().unwrap();
-        let track = st.queue.current().cloned();
+        let track = st.now_track().cloned();
         Now {
             playing: st.playing,
             buffering: st.buffering,
             pos: st.position_ms(),
             dur: track.as_ref().map_or(0, |t| t.duration_ms),
-            volume: st.volume,
-            muted: st.muted,
-            shuffle: st.queue.shuffle,
-            repeat: st.queue.repeat,
+            // Başka cihazda (ya da telefonun başlattığı bağlamda) ses, karıştırma ve tekrar
+            // o çalmanınki; kuyruğun bağlamı burada çalarken kuyruğunki.
+            volume: st.connect.remote.as_ref().filter(|r| !r.here).map_or(st.volume, |r| r.volume),
+            muted: st.muted && st.connect.remote.as_ref().is_none_or(|r| r.here),
+            shuffle: st.connect.remote.as_ref().filter(|r| !r.here || r.foreign).map_or(st.queue.shuffle, |r| r.shuffle),
+            repeat: st.connect.remote.as_ref().filter(|r| !r.here || r.foreign).map_or(st.queue.repeat, |r| r.repeat),
             liked: track.as_ref().is_some_and(|t| st.liked.contains(&t.like_key())),
             art: st.now_art.clone().or_else(|| track.as_ref().and_then(|t| t.artwork.clone())),
             context: st.context.clone(),
@@ -238,8 +240,16 @@ impl App {
     /// Bir sanatçının kütüphanedeki parçaları (iki servis).
     pub(crate) fn artist_tracks(&self, key: &str) -> Vec<Track> {
         let st = self.engine.state.lock().unwrap();
-        // Konuk olduğu parçalar da (çok sanatçılı parçanın her sanatçısı).
-        let has = |t: &Track| t.artist_key() == key || t.artist_links().iter().any(|(n, id)| *id == key || (id.is_empty() && key.strip_prefix("ad:") == Some(*n)));
+        // Konuk olduğu parçalar da (çok sanatçılı parçanın her sanatçısı). Kimliksiz adlar
+        // (Spotify'da bilinmeden önce SoundCloud başlığından bulunan sanatçılar) adla eşleşir;
+        // SoundCloud hesabının sayfasına o hesabın yüklediği hayran yüklemeleri de girer.
+        let name = key.strip_prefix("ad:").map(str::to_string).or_else(|| st.artist_pages.get(key).map(|p| p.name.clone()));
+        let name = name.map(|n| crate::attribution::norm(&n)).filter(|n| !n.is_empty());
+        let has = |t: &Track| {
+            t.artist_key() == key
+                || t.uploader().is_some_and(|(_, id)| id == key)
+                || t.artist_links().iter().any(|(n, id)| *id == key || (id.is_empty() && name.as_deref() == Some(crate::attribution::norm(n).as_str())))
+        };
         st.lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded() && has(t)).cloned().collect()).unwrap_or_default()
     }
 

@@ -74,6 +74,8 @@ fn main() {
         h.send(Cmd::SetMute(true));
     }
     h.send(Cmd::SetCrossfade(0));
+    // Yerel desteler (crossfade, geçişler) önce sınanır; Connect yolu en sonda (10).
+    h.send(Cmd::SetConnectPublish(false));
 
     wait(&h, "iki servis bağlandı", 30, |s| matches!((&s.spotify, &s.soundcloud), (Conn::Ready, Conn::Ready)));
     let liked_len = |s: &State, src| s.lists.get(&ListId::Liked(src)).map_or(0, |l| l.tracks.len());
@@ -249,8 +251,38 @@ fn main() {
     h.send(Cmd::DeleteLocal(pid));
     wait(&h, "karışık playlist silindi", 5, |s| s.local_playlists.iter().all(|p| p.id != pid));
 
+    // 10) Spotify Connect: Soundify hesapta bir cihaz; Spotify listesi Connect üzerinden çalar
+    // (telefondaki Spotify görür), denetimler Connect oynatıcısına gider, elle eklenen SoundCloud
+    // parçasında motor devralır.
+    wait(&h, "Spotify Connect cihazı kaydedildi", 30, |s| s.connect.ready);
+    h.send(Cmd::SetConnectPublish(true));
+    h.send(Cmd::PlayFrom(ListId::Liked(Source::Spotify), 2));
+    let here = |s: &State| s.connect.remote.as_ref().is_some_and(|r| r.here && r.track.is_some());
+    wait(&h, "Connect üzerinden çalıyor ve ilerliyor", 30, |s| here(s) && s.playing && s.position_ms() > 1500);
+    wait(&h, "hesapta etkin cihaz Soundify", 15, |s| s.connect.active.as_deref() == Some(s.connect.own_id.as_str()));
+    let first = h.state.lock().unwrap().now_track().map(|t| t.id.clone()).unwrap();
+    h.send(Cmd::TogglePlay);
+    wait(&h, "Connect'te duraklatıldı", 10, |s| !s.playing);
+    h.send(Cmd::TogglePlay);
+    wait(&h, "Connect'te devam ediyor", 10, |s| s.playing);
+    h.send(Cmd::Seek(60_000));
+    wait(&h, "Connect'te 60. saniyeye atlandı", 10, |s| (60_000..66_000).contains(&s.position_ms()));
+    h.send(Cmd::Next);
+    wait(&h, "Connect'te sonraki parça çalıyor", 30, |s| here(s) && s.playing && s.now_track().is_some_and(|t| t.id != first) && s.position_ms() > 500);
+    {
+        let st = h.state.lock().unwrap();
+        assert_eq!(st.queue.current().map(|t| &t.id), st.now_track().map(|t| &t.id), "kuyruk Connect'te çalana hizalı");
+        println!("  Connect'te: {:?}", st.now_track().map(|t| format!("{} — {}", t.title, t.artist)));
+    }
+    let sc3 = h.state.lock().unwrap().lists[&ListId::Liked(Source::SoundCloud)].tracks[3].clone();
+    h.send(Cmd::PlayNext(sc3));
+    h.send(Cmd::Next);
+    wait(&h, "elle eklenen SoundCloud parçası yerelde çalıyor, Connect sustu", 30, |s| s.connect.remote.is_none() && now_is(s, Source::SoundCloud) && s.playing && s.position_ms() > 1000);
+
     h.send(Cmd::TogglePlay);
     std::thread::sleep(Duration::from_millis(500));
+    // Connect cihazı hesaptan düşsün, kayıtlar yazılsın.
+    h.shutdown(Duration::from_secs(2));
     println!("bitti | RAM {:.1} MB", rss_mb());
     let _ = std::fs::remove_dir_all(&test_dir);
     std::process::exit(0);

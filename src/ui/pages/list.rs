@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Align2, pos2, vec2};
 
-use super::{Cover, Header};
+use super::{Cover, Hero};
 use crate::{
     icons::Icon,
     model::{Context, ListId, Source, Track},
@@ -62,9 +62,18 @@ impl App {
             ListId::Search => ("Arama", String::new(), None),
             ListId::ArtistTracks(_) => ("SoundCloud sanatçısı", "Bütün yüklemeleri, en yeni önce".into(), None),
             ListId::ArtistReposts(_) => ("SoundCloud sanatçısı", "Repostladığı parçalar".into(), None),
+            ListId::Mix(i) => (
+                "Günlük karışım",
+                self.engine.state.lock().unwrap().mixes.get(*i).map(|m| format!("{} ve benzerleri: sevdiklerin ve aynı çevreden yeniler", m.artists.iter().take(3).map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default(),
+                Some("Soundify".to_string()),
+            ),
         };
         let cover_url = pl.as_ref().and_then(|p| p.image.clone());
-        let covers = local.as_ref().map(|p| p.covers.clone()).unwrap_or_default();
+        let covers = match id {
+            // Karışım: sanatçı fotoğraflarından mozaik.
+            ListId::Mix(i) => self.engine.state.lock().unwrap().mixes.get(*i).map(|m| m.artists.iter().filter_map(|a| a.image.clone()).take(4).collect()).unwrap_or_default(),
+            _ => local.as_ref().map(|p| p.covers.clone()).unwrap_or_default(),
+        };
         let playing_ctx = self.is_context(&Context::List(shown.clone())) || self.is_context(&Context::List(id.clone()));
         let playing = playing_ctx && self.now().playing;
 
@@ -85,53 +94,76 @@ impl App {
             let cover = match id {
                 ListId::LikedAll | ListId::Liked(_) => Cover::Liked,
                 ListId::Local(_) => Cover::Mosaic(&covers, Icon::Playlist),
+                ListId::Mix(_) => Cover::Mosaic(&covers, Icon::Sparkle),
                 ListId::Recent => Cover::Icon(Icon::History),
                 ListId::Top => Cover::Icon(Icon::Stats),
                 ListId::Radio => Cover::Icon(Icon::Radio),
                 ListId::Chart(..) => Cover::Icon(Icon::Fire),
                 _ => Cover::Image(cover_url.as_deref()),
             };
-            let header = Header {
-                kind,
-                title: &title,
-                desc: &desc,
-                cover,
-                links: Vec::new(),
-                avatar: None,
-                meta: match &owner {
-                    Some(o) => format!("{o}  •  {meta}"),
-                    None => meta.clone(),
+            let mut chips = vec![(Icon::Note, format!("{} parça", tracks.len()))];
+            if total > 0 {
+                chips.push((Icon::Clock, fmt_long(total)));
+            }
+            if let Some(o) = &owner {
+                chips.insert(0, (Icon::User, o.clone()));
+            }
+            let salt = format!("{id:?}");
+            let hero = Hero {
+                source: match id {
+                    ListId::Playlist(s, _) | ListId::Liked(s) => Some(*s),
+                    ListId::Chart(..) | ListId::ArtistTracks(_) | ListId::ArtistReposts(_) => Some(Source::SoundCloud),
+                    _ => None,
                 },
+                desc: &desc,
+                chips,
+                playing,
+                playable: !tracks.is_empty() || loading,
+                tools: !tracks.is_empty() && !matches!(id, ListId::Search),
+                ..Hero::new(&salt, kind, &title, cover)
             };
-            if let Some(r) = self.detail_header(ui, header) {
+            let out = self.hero(ui, hero);
+            if let Some(r) = out.route {
                 self.go(r);
             }
-            let (play, shuffle, rest) = self.action_bar(ui, &format!("{id:?}"), playing, !tracks.is_empty() || loading);
-            if play {
+            if out.play {
                 self.play_list(&shown);
             }
-            if shuffle {
+            if out.shuffle {
                 self.play_list_shuffled(&shown);
             }
             if !matches!(id, ListId::Search) {
-                self.list_menu_button(ui, egui::Rect::from_center_size(pos2(rest.left() + 18.0, rest.center().y), egui::Vec2::splat(40.0)), id);
+                egui::Popup::menu(&out.menu).show(|ui| self.list_menu_body(ui, id));
             }
-            // Beğenilenler: hangi servis.
-            if matches!(id, ListId::LikedAll) {
-                let mut x = rest.left() + 56.0;
-                for (val, label) in [(None, "Tümü"), (Some(Source::Spotify), "Spotify"), (Some(Source::SoundCloud), "SoundCloud")] {
-                    let (r, clicked) = button::chip(ui, pos2(x, rest.center().y - 16.0), ("begeni-cip", label), label, self.liked_source == val);
-                    if clicked {
-                        self.liked_source = val;
+            if let Some(tr) = out.tools {
+                // Beğenilenler: hangi servis (solda, kayan vurgulu).
+                let mut left = tr.left();
+                if matches!(id, ListId::LikedAll) {
+                    let items: [(u8, &str, Option<Icon>); 3] = [(0, "Tümü", None), (1, "Spotify", Some(Icon::SpotifyLogo)), (2, "SoundCloud", Some(Icon::SoundCloudLogo))];
+                    let cur = match self.liked_source {
+                        None => 0,
+                        Some(Source::Spotify) => 1,
+                        Some(Source::SoundCloud) => 2,
+                    };
+                    if let Some(i) = button::segmented(ui, pos2(tr.left(), tr.center().y), "begeni-kaynak", &items, cur) {
+                        self.liked_source = match i {
+                            1 => Some(Source::Spotify),
+                            2 => Some(Source::SoundCloud),
+                            _ => None,
+                        };
                         self.sort = None;
                     }
-                    x = r.right() + ds::S2;
+                    left += 330.0;
                 }
-            }
-            if rest.width() > 520.0 && !tracks.is_empty() {
-                self.filter_box(ui, rest.right_center() - vec2(ds::S2, 0.0));
-                if sortable_list(id) {
-                    self.sort_menu(ui, rest.right_center() - vec2(ds::S2 + 220.0 + ds::S3, 0.0));
+                // Önce sıralama hapı (sabit ~170), kalan yere süzgeç kutusu (140–220).
+                let room = tr.right() - left;
+                let sort_w = if sortable_list(id) { 170.0 + ds::S3 } else { 0.0 };
+                let fw = (room - sort_w).min(220.0);
+                if fw >= 140.0 {
+                    self.filter_box(ui, tr.right_center(), fw);
+                }
+                if sort_w > 0.0 && room >= sort_w {
+                    self.sort_menu(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0));
                 }
             }
 
@@ -172,6 +204,11 @@ impl App {
             self.track_rows(ui, &tl, &tracks, &rows, Some(viewport));
             if let ListId::Local(pid) = id {
                 self.playlist_finder(ui, *pid, &tracks);
+            }
+            // Eklenebilir listelerde: öneri motorundan bu listeye benzeyen parçalar.
+            let editable = matches!(id, ListId::Local(_) | ListId::LikedAll) || pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify);
+            if editable && self.filter.is_empty() {
+                self.suggestions(ui, id, &tracks);
             }
             ui.add_space(ds::S8);
         });
@@ -250,6 +287,86 @@ impl App {
             kit::label(&resp, egui::Role::Button, &format!("{} — {}", t.title, t.artist));
             if resp.double_clicked() {
                 self.play_tracks(vec![t.clone()], 0, crate::model::PlayContext::new(Context::Tracks, t.title.clone()));
+            }
+        }
+    }
+
+    /// "Önerilen parçalar": listenin parçalarından seçilen tohumlarla öneri motoru (keşif kipi:
+    /// listede ve kütüphanende olanlar geri düşer). Tek tıkla eklenir; "Yenile" başka tohumlar.
+    fn suggestions(&mut self, ui: &mut egui::Ui, id: &ListId, tracks: &[Track]) {
+        let loaded: Vec<&Track> = tracks.iter().filter(|t| t.is_loaded()).collect();
+        if loaded.len() < 2 {
+            return;
+        }
+        let round_id = ui.make_persistent_id(("oneri-tur", format!("{id:?}")));
+        let round: usize = ui.data(|d| d.get_temp(round_id)).unwrap_or(0);
+        let (list, loading) = {
+            let st = self.engine.state.lock().unwrap();
+            (st.suggestions.get(id).cloned(), st.suggesting.contains(id))
+        };
+        let key = format!("oneri:{id:?}:{round}");
+        if list.is_none() && !loading && self.requested_pages.insert(key) {
+            // Tohumlar: listeye yayılmış 5 parça (her turda başka bir dilim).
+            let n = loaded.len();
+            let seeds: Vec<Track> = (0..5).map(|k| loaded[(round * 3 + k * n / 5) % n].clone()).collect();
+            self.engine.send(crate::engine::Cmd::Recommend { seeds, purpose: crate::engine::RecPurpose::Suggest(id.clone()) });
+        }
+        if kit::section(ui, &format!("oneri-{id:?}"), "Önerilen parçalar", Some("Yenile")) {
+            ui.data_mut(|d| d.insert_temp(round_id, round + 1));
+            self.engine.state.lock().unwrap().suggestions.remove(id);
+        }
+        let w = ui.available_width();
+        let r = kit::space(ui, vec2(w, 22.0));
+        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Bu listedekilere benzeyen, henüz kütüphanende olmayan parçalar", ds::small(), ds::TEXT2, w);
+        ui.add_space(ds::S2);
+        let Some(list) = list else {
+            states::skeleton_rows(ui, 4);
+            return;
+        };
+        if list.is_empty() {
+            let r = kit::space(ui, vec2(w, 40.0));
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Şimdilik öneri bulunamadı; “Yenile” başka parçalardan dener.", ds::body(), ds::TEXT2, w);
+            return;
+        }
+        let inside: std::collections::HashSet<(Source, &str)> = tracks.iter().map(|t| (t.source, t.id.as_str())).collect();
+        let liked_list = matches!(id, ListId::LikedAll);
+        for (n, t) in list.iter().take(10).enumerate() {
+            let (rect, resp) = kit::alloc(ui, vec2(w, ds::ROW_H));
+            let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+            if hv > 0.0 {
+                ui.painter().rect_filled(rect, 8.0, kit::with_alpha(ds::ITEM, (255.0 * hv) as u8));
+            }
+            let cy = rect.center().y;
+            let c = egui::Rect::from_min_size(pos2(rect.left() + 12.0, cy - 20.0), egui::Vec2::splat(40.0));
+            self.image(ui, t.artwork.as_deref(), c, 4.0, ds::BOX);
+            let tx = c.right() + 12.0;
+            let tw = (rect.width() * 0.5 - 60.0).max(120.0);
+            kit::text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, &t.title, ds::title(), ds::TEXT, tw);
+            ui.painter().circle_filled(pos2(tx + 3.5, cy + 10.0), 3.0, ds::source(t.source));
+            if let (_, Some(k)) = button::artist_links(ui, pos2(tx + 12.0, cy + 2.0), Align2::LEFT_TOP, ("oneri-sanatci", n), t, ds::small(), ds::TEXT2, tw - 12.0) {
+                self.go(crate::ui::Route::Artist(k));
+            }
+            if rect.width() > 700.0 && !t.album.is_empty() {
+                kit::text(ui, pos2(rect.left() + rect.width() * 0.55, cy), Align2::LEFT_CENTER, &t.album, ds::small(), ds::TEXT2, rect.width() * 0.25);
+            }
+            let added = inside.contains(&(t.source, t.id.as_str())) || (liked_list && self.is_liked(t));
+            if added {
+                crate::icons::paint_at(ui.painter(), pos2(rect.right() - 40.0, cy), 20.0, Icon::CheckCircle, ds::GREEN);
+            } else {
+                let (_, b) = button::pill(ui, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, ("oneri-ekle", n), "Ekle", Some(Icon::Plus));
+                if b.clicked() {
+                    match id {
+                        ListId::Local(pid) => self.engine.send(crate::engine::Cmd::AddToLocal(*pid, vec![t.clone()])),
+                        ListId::Playlist(Source::Spotify, uri) => self.engine.send(crate::engine::Cmd::AddToSpotify(uri.clone(), vec![t.clone()])),
+                        ListId::LikedAll => self.engine.send(crate::engine::Cmd::ToggleLike(t.clone())),
+                        _ => {}
+                    }
+                }
+            }
+            kit::label(&resp, egui::Role::Button, &format!("{} — {}", t.title, t.artist));
+            let pick = self.track_menu(&resp, t, &[crate::ui::kit::menu::Extra::Hide]);
+            if resp.double_clicked() || pick == Some(crate::ui::kit::menu::Pick::PlayNow) {
+                self.play_tracks(list.clone(), n, crate::model::PlayContext::new(Context::Tracks, "Önerilen parçalar"));
             }
         }
     }

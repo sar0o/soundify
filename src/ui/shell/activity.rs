@@ -9,7 +9,7 @@ use crate::{
     icons::{self, Icon},
     model::{ListId, Track},
     ui::{
-        App, Route,
+        App,
         data::fmt_ago,
         ds,
         kit::{self, button::IconButton, menu::Pick, track::equalizer},
@@ -47,9 +47,11 @@ impl App {
             if drawer { self.drawer_open = false } else { self.set_activity(false) }
         }
         let refresh = Rect::from_center_size(pos2(close.left() - 22.0, close.center().y), Vec2::splat(30.0));
-        if IconButton::new(Icon::Refresh, "Arkadaş etkinliğini yenile").fg(ds::TEXT2).glyph(17.0).show(ui, refresh).clicked() {
+        let angle = self.refresh_angle(ui, refresh);
+        if IconButton::new(Icon::Refresh, "Arkadaş etkinliğini yenile").fg(ds::TEXT2).glyph(17.0).rotate(angle).show(ui, refresh).clicked() {
             self.engine.send(Cmd::LoadFriends);
             self.engine.send(Cmd::LoadList(ListId::Recent));
+            self.refresh_spin = Some((ui.input(|i| i.time), None));
         }
 
         let now = self.now();
@@ -63,11 +65,23 @@ impl App {
         let mut play_hist = None;
         let mut open_now = false;
         let mut menu_pick: Option<usize> = None;
+        // Panel açılırken kartlar sırayla, hafifçe sağdan gelir (kayma oranından türetilir).
+        let reduced = ds::reduced(ui.ctx());
+        let stagger = |n: usize| -> f32 {
+            if reduced {
+                return 0.0;
+            }
+            let k = (t * 1.6 - n as f32 * 0.07).clamp(0.0, 1.0);
+            (1.0 - k).powi(3)
+        };
+        let mut n_card = 0usize;
         kit::vscroll(ui, inner, "etkinlik", |ui| {
             let w = inner.width() - 4.0;
             if let Some(t) = &now.track {
                 heading(ui, w, "Şimdi çalıyor");
                 let (r, resp) = kit::alloc(ui, vec2(w, ROW));
+                let r = r.translate(vec2(28.0 * stagger(n_card), 0.0));
+                n_card += 1;
                 kit::label(&resp, egui::Role::Button, "Şimdi çalıyor sayfasını aç");
                 self.entry_bg(ui, r, &resp);
                 let c = pos2(r.left() + 46.0, r.center().y);
@@ -87,6 +101,8 @@ impl App {
                 }
                 for (i, f) in friends.iter().take(10).enumerate() {
                     let (r, resp) = kit::alloc(ui, vec2(w, ROW));
+                    let r = r.translate(vec2(28.0 * stagger(n_card), 0.0));
+                    n_card += 1;
                     kit::label(&resp, egui::Role::Button, &format!("{} dinliyor: {}", f.name, f.track));
                     self.entry_bg(ui, r, &resp);
                     let c = pos2(r.left() + 46.0, r.center().y);
@@ -110,6 +126,8 @@ impl App {
             }
             for (i, t) in recent.iter().take(20).enumerate() {
                 let (r, resp) = kit::alloc(ui, vec2(w, ROW));
+                let r = r.translate(vec2(28.0 * stagger(n_card), 0.0));
+                n_card += 1;
                 kit::label(&resp, egui::Role::Button, &t.title);
                 self.entry_bg(ui, r, &resp);
                 let c = pos2(r.left() + 46.0, r.center().y);
@@ -127,7 +145,7 @@ impl App {
             ui.add_space(ds::S2);
         });
         if open_now {
-            self.go(Route::NowPlaying);
+            self.open_now_playing();
         }
         if let Some(i) = play_friend {
             self.play_friend(&friends[i]);
@@ -135,6 +153,36 @@ impl App {
         if let Some(i) = play_hist.or(menu_pick) {
             self.engine.send(Cmd::PlayFrom(ListId::Recent, i));
         }
+    }
+
+    /// Yenile simgesinin açısı: üzerine gelince hafifçe geri çekilir (dönecek gibi); tıklanınca
+    /// yükleme sürdükçe döner ve tam turda yumuşakça durur (en az bir tur).
+    fn refresh_angle(&mut self, ui: &egui::Ui, rect: Rect) -> f32 {
+        const TURN: f64 = 0.7;
+        let now = ui.input(|i| i.time);
+        let hover = ds::anim(ui.ctx(), egui::Id::NULL.with("yenile-egil"), ui.rect_contains_pointer(rect) && self.refresh_spin.is_none(), ds::MED);
+        let Some((start, end)) = self.refresh_spin else { return -0.45 * hover };
+        let loading = self.engine.state.lock().unwrap().friends_loading;
+        let el = now - start;
+        let end = end.or_else(|| (!loading && el >= 0.3).then(|| start + (el / TURN).ceil().max(1.0) * TURN));
+        if ds::reduced(ui.ctx()) || end.is_some_and(|e| now >= e) {
+            self.refresh_spin = None;
+            return 0.0;
+        }
+        self.refresh_spin = Some((start, end));
+        ui.ctx().request_repaint();
+        // Son tur yavaşlayarak biter.
+        let turns = el / TURN;
+        let eased = match end {
+            Some(e) if e - now < TURN => {
+                let last = (e - start) / TURN - 1.0;
+                let f = ((turns - last) as f32).clamp(0.0, 1.0);
+                // Hızı sıçratmadan yavaşla: g(0)=0, g(1)=1, g'(0)=1, g'(1)=0.
+                last as f32 + f + f * f - f * f * f
+            }
+            _ => turns as f32,
+        };
+        eased * std::f32::consts::TAU
     }
 
     fn entry_bg(&self, ui: &egui::Ui, r: Rect, resp: &egui::Response) {

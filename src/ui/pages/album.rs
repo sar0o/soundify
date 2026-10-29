@@ -1,21 +1,19 @@
 //! Albüm sayfası: servisteki albümün tamamı (yoksa kütüphanendeki parçaları), sanatçıya
 //! bağlantı, çıkış tarihi ve plak şirketi, sanatçının diğer yayınları.
 
-use eframe::egui::{self, Align2, Rect, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Rect, Vec2, vec2};
 
-use super::{Cover, Header, artist::album_cards, scroll};
+use super::{Cover, Hero, artist::album_cards, scroll};
 use crate::{
     engine::{Cmd, ToastKind},
     icons::Icon,
-    model::{AlbumCard, Context, PlayContext},
+    model::{AlbumCard, Context, PlayContext, Source},
     ui::{
         App, Route,
         data::fmt_long,
         ds,
         kit::{
-            self,
-            button::IconButton,
-            menu, states,
+            self, menu, states,
             track::{PlayAs, TrackList},
         },
     },
@@ -59,11 +57,14 @@ impl App {
             self.play_tracks(tracks.clone(), 0, ctx.clone());
         }
         let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-        let mut meta = Vec::new();
+        let mut chips = Vec::new();
         if let Some(y) = page.as_ref().and_then(|p| p.year).filter(|y| *y > 0) {
-            meta.push(y.to_string());
+            chips.push((Icon::Calendar, y.to_string()));
         }
-        meta.push(format!("{} şarkı{}", tracks.len(), if total > 0 { format!(", {}", fmt_long(total)) } else { String::new() }));
+        chips.push((Icon::Note, format!("{} şarkı", tracks.len())));
+        if total > 0 {
+            chips.push((Icon::Clock, fmt_long(total)));
+        }
 
         // Sanatçılar ayrı bağlantı; ilk sanatçının portresi (sayfası yüklüyse) önde.
         let links: Vec<(String, Route)> = match page.as_ref().map(|p| p.artists.clone()).filter(|a| !a.is_empty()) {
@@ -79,34 +80,43 @@ impl App {
                 _ => None,
             }
         };
+        let source = page.as_ref().map(|p| if p.id.starts_with("spotify:") { Source::Spotify } else { Source::SoundCloud });
         scroll(ui, ("album", key), |ui| {
-            let header = Header { kind, title: &name, desc: "", cover: Cover::Image(image.as_deref()), links, avatar, meta: meta.join("  •  ") };
-            if let Some(r) = self.detail_header(ui, header) {
+            let hero = Hero {
+                source,
+                links,
+                avatar,
+                chips,
+                playing,
+                playable: !tracks.is_empty(),
+                saved,
+                radio: !tracks.is_empty(),
+                ..Hero::new(key, kind, &name, Cover::Image(image.as_deref()))
+            };
+            let out = self.hero(ui, hero);
+            if let Some(r) = out.route {
                 self.go(r);
             }
-            let (play, shuffle, mut rest) = self.action_bar(ui, key, playing, !tracks.is_empty());
-            // Kütüphaneye kaydet (Spotify albümü).
-            if let (Some(s), Some(p)) = (saved, &page) {
-                let hr = Rect::from_center_size(pos2(rest.left() + 18.0, rest.center().y), Vec2::splat(40.0));
-                if kit::button::heart(ui, hr, ("album-kaydet", key), s).on_hover_text(if s { "Kütüphaneden çıkar" } else { "Kütüphaneye kaydet" }).clicked() {
-                    self.engine.send(Cmd::SaveAlbum { key: key.to_string(), uri: p.id.clone(), save: !s });
-                }
-                rest.min.x += 48.0;
+            if let (true, Some(s), Some(p)) = (out.save, saved, &page) {
+                self.engine.send(Cmd::SaveAlbum { key: key.to_string(), uri: p.id.clone(), save: !s });
             }
-            if play {
+            if out.radio
+                && let Some(t) = tracks.first()
+            {
+                self.engine.send(Cmd::StartRadio(t.clone()));
+            }
+            if out.play {
                 if this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(tracks.clone(), 0, ctx.clone()) }
             }
-            if shuffle && !tracks.is_empty() {
+            if out.shuffle && !tracks.is_empty() {
                 if !self.now().shuffle {
                     self.engine.send(Cmd::ToggleShuffle);
                 }
                 let start = rand::random_range(0..tracks.len());
                 self.play_tracks(tracks.clone(), start, ctx.clone());
             }
-            let m = Rect::from_center_size(pos2(rest.left() + 18.0, rest.center().y), Vec2::splat(40.0));
-            let resp = IconButton::new(Icon::Dots, "Diğer seçenekler").id(("album-menu", key)).glyph(26.0).show(ui, m);
             let album_url = page.as_ref().and_then(|p| p.id.strip_prefix("spotify:album:").map(|id| format!("https://open.spotify.com/album/{id}")));
-            egui::Popup::menu(&resp).show(|ui| {
+            egui::Popup::menu(&out.menu).show(|ui| {
                 if !tracks.is_empty() && menu::item(ui, Icon::List, "Tümünü kuyruğa ekle").clicked() {
                     for t in &tracks {
                         self.engine.send(Cmd::Enqueue(t.clone()));

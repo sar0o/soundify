@@ -131,7 +131,9 @@ impl MenuBar {
                 &item("git-goz-at", "Göz At", "cmd+2"),
                 &item("git-kutuphane", "Kütüphane", "cmd+3"),
                 &item("git-kuyruk", "Kuyruk", "cmd+alt+q"),
-                &item("git-simdi", "Şimdi Çalıyor", "cmd+alt+n"),
+                &item("git-simdi", "Büyük Oynatıcı", "cmd+alt+n"),
+                &item("git-sozler", "Sözler", "cmd+alt+l"),
+                &item("git-istatistik", "İstatistikler", "cmd+shift+i"),
                 &sep(),
                 &item("geri", "Geri", "cmd+bracketleft"),
                 &item("ileri", "İleri", "cmd+bracketright"),
@@ -166,11 +168,13 @@ impl MenuBar {
                 &shuffle,
                 &repeat,
                 &like,
+                &item("benzer", "Benzer Parçaları Çal", "cmd+alt+r"),
                 &sep(),
                 &item("ses-ac", "Sesi Aç", "cmd+up"),
                 &item("ses-kis", "Sesi Kıs", "cmd+down"),
                 &item("sessiz", "Sessiz", "cmd+alt+down"),
                 &sep(),
+                &item("ekolayzer", "Ekolayzer…", "cmd+alt+e"),
                 &sleep_menu,
                 &private,
             ],
@@ -183,6 +187,7 @@ impl MenuBar {
             &[
                 &PredefinedMenuItem::minimize(Some("Küçült")),
                 &PredefinedMenuItem::maximize(Some("Yakınlaştır")),
+                &item("mini", "Mini Oynatıcı", "cmd+alt+m"),
                 &sep(),
                 &PredefinedMenuItem::bring_all_to_front(Some("Tümünü Öne Getir")),
             ],
@@ -263,6 +268,11 @@ fn action_of(id: &str) -> Option<Action> {
         "git-kutuphane" => Action::Library,
         "git-kuyruk" => Action::Queue,
         "git-simdi" => Action::NowPlaying,
+        "git-sozler" => Action::Lyrics,
+        "git-istatistik" => Action::Stats,
+        "benzer" => Action::SongRadio,
+        "ekolayzer" => Action::Equalizer,
+        "mini" => Action::MiniPlayer,
         "geri" => Action::Back,
         "ileri" => Action::Forward,
         "buyut" => Action::ZoomIn,
@@ -314,6 +324,22 @@ pub(crate) fn double_click_action() -> DoubleClick {
 /// AppKit yeniden boyutlandırmada düğmeleri eski yerine koyar; her karede denetlenir ve
 /// yalnız kaymışsa yeniden yerleştirilir. `x`: ilk düğmenin sol kenarı, `center_y`: düğmelerin
 /// dikey ortası (pencerenin üstünden, nokta).
+/// Trafik ışıklarını gizle/göster (mini oynatıcıda gizli).
+pub(crate) fn traffic_lights_hidden(frame: &eframe::Frame, hidden: bool) {
+    let Ok(handle) = frame.window_handle() else { return };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+    // SAFETY: AppKit görünümü pencere yaşadıkça geçerli ve bu çağrı ana thread'de (egui karesi).
+    let view: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
+    let Some(window) = view.window() else { return };
+    for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(btn) = window.standardWindowButton(b)
+            && btn.isHidden() != hidden
+        {
+            btn.setHidden(hidden);
+        }
+    }
+}
+
 pub(crate) fn place_traffic_lights(frame: &eframe::Frame, x: f64, center_y: f64) {
     let Ok(handle) = frame.window_handle() else { return };
     let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };

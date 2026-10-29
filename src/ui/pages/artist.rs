@@ -11,7 +11,7 @@
 
 use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
 
-use super::scroll;
+use super::{Cover, Hero, scroll};
 use crate::{
     engine::{Cmd, ToastKind},
     fonts::bold,
@@ -101,8 +101,7 @@ impl App {
     fn sp_artist(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
         scroll(ui, ("sanatci", c.key.as_str()), |ui| {
             let w = ui.available_width();
-            self.sp_hero(ui, c, w);
-            self.artist_actions(ui, c);
+            self.artist_hero(ui, c);
             self.artist_states(ui, c);
             self.sp_popular(ui, c, w);
             self.liked_section(ui, c);
@@ -124,38 +123,6 @@ impl App {
             }
             self.artist_about(ui, c, p, w);
         });
-    }
-
-    /// Başlık: geniş görsel varsa o (üst kısma yaslı kırpma), yoksa sayfa renginde degrade ve
-    /// büyük yuvarlak portre. Kare portre hiçbir zaman geniş banda gerilmez (bulanık olur).
-    fn sp_hero(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, w: f32) {
-        let p = c.page.as_ref();
-        let base = p.and_then(|p| p.color).map(|[r, g, b]| Color32::from_rgb(r, g, b)).unwrap_or(Color32::from_rgb(58, 58, 68));
-        match p.and_then(|p| p.banner.clone()) {
-            Some(banner) => {
-                let h = (w / 2.6).clamp(220.0, 380.0);
-                let r = kit::space(ui, vec2(w, h));
-                kit::round_gradient(ui, r, ds::R_XL, ds::mix(base, ds::BG, 0.4), ds::SURFACE, true);
-                self.image_at(ui, Some(&banner), r, ds::R_XL, Color32::TRANSPARENT, vec2(0.5, 0.25));
-                kit::round_gradient(ui, r, ds::R_XL, Color32::from_black_alpha(0), Color32::from_black_alpha(200), true);
-                hero_text(ui, c, pos2(r.left() + ds::S6, r.bottom() - ds::S5), r.width() - 2.0 * ds::S6, true);
-            }
-            None => {
-                let h = if w < 620.0 { 200.0 } else { 260.0 };
-                let r = kit::space(ui, vec2(w, h));
-                kit::round_gradient(ui, r, ds::R_XL, ds::mix(base, ds::BG, 0.3), ds::mix(base, ds::SURFACE, 0.88), true);
-                let d = h - 2.0 * ds::S6;
-                let center = pos2(r.left() + ds::S6 + d / 2.0, r.center().y);
-                kit::shadow(ui, Rect::from_center_size(center, Vec2::splat(d)), d / 2.0, 32, [0, 12], Color32::from_black_alpha(130));
-                if c.portrait.is_some() {
-                    self.avatar(ui, c.portrait.as_deref(), center, d / 2.0);
-                } else {
-                    initial_avatar(ui, center, d / 2.0, &c.name);
-                }
-                let x = center.x + d / 2.0 + ds::S6;
-                hero_text(ui, c, pos2(x, r.bottom() - ds::S5), r.right() - x - ds::S6, false);
-            }
-        }
     }
 
     /// Popüler parçalar ve (genişse) yanında son yayın kartı.
@@ -280,8 +247,7 @@ impl App {
         // Uzun sekmelerde (bütün parçalar, repostlar) yalnız görünen satırlar çizilir.
         super::dev_scroll(egui::ScrollArea::vertical()).id_salt(("sc-sanatci", c.key.as_str())).auto_shrink(false).show_viewport(ui, |ui, viewport| {
             let w = ui.available_width();
-            self.sc_header(ui, c, w);
-            self.artist_actions(ui, c);
+            self.artist_hero(ui, c);
             self.artist_states(ui, c);
             let Some(p) = c.page.clone() else {
                 self.liked_section(ui, c);
@@ -379,62 +345,6 @@ impl App {
         });
     }
 
-    /// SoundCloud başlığı: ince geniş bant, üstüne binen yuvarlak avatar; adın yanında rozet,
-    /// altında konum ve sayılar.
-    fn sc_header(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, w: f32) {
-        let p = c.page.as_ref();
-        let narrow = w < 620.0;
-        let band_h = (w / 4.77).clamp(110.0, 200.0);
-        let d = if narrow { 104.0 } else { 148.0 };
-        let has_loc = p.is_some_and(|p| !p.location.is_empty());
-        let text_h = ds::S3 + (if narrow { 24.0 } else { 32.0 }) * 1.25 + 6.0 + if has_loc { 24.0 } else { 0.0 } + 20.0;
-        let r = kit::space(ui, vec2(w, band_h + (d * 0.5 + ds::S3).max(text_h) + ds::S2));
-        let band = Rect::from_min_size(r.min, vec2(w, band_h));
-        match p.and_then(|p| p.banner.clone()) {
-            Some(b) => {
-                kit::round_gradient(ui, band, ds::R_XL, ds::mix(ds::SOUNDCLOUD, ds::BG, 0.6), ds::SURFACE, false);
-                self.image_at(ui, Some(&b), band, ds::R_XL, Color32::TRANSPARENT, vec2(0.5, 0.5));
-            }
-            None => kit::round_gradient(ui, band, ds::R_XL, ds::mix(ds::SOUNDCLOUD, ds::BG, 0.45), ds::mix(ds::SOUNDCLOUD, ds::BG, 0.88), false),
-        }
-        let center = pos2(band.left() + ds::S6 + d / 2.0, band.bottom());
-        ui.painter().circle_filled(center, d / 2.0 + 5.0, ds::BG);
-        if c.portrait.is_some() {
-            self.avatar(ui, c.portrait.as_deref(), center, d / 2.0);
-        } else {
-            initial_avatar(ui, center, d / 2.0, &c.name);
-        }
-        let x = center.x + d / 2.0 + ds::S5;
-        let tw = r.right() - x - ds::S3;
-        let name_font = bold(if narrow { 24.0 } else { 32.0 });
-        let y = band.bottom() + ds::S3;
-        let nw = kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &c.name, name_font.clone(), ds::TEXT, tw - 30.0);
-        if p.is_some_and(|p| p.verified) {
-            let h = name_font.size * 1.2;
-            icons::paint_at(ui.painter(), pos2(x + nw + 18.0, y + h / 2.0), 22.0, Icon::Verified, VERIFIED);
-        }
-        let mut y = y + name_font.size * 1.25 + 6.0;
-        if let Some(loc) = p.map(|p| p.location.as_str()).filter(|l| !l.is_empty()) {
-            icons::paint_at(ui.painter(), pos2(x + 8.0, y + 9.0), 16.0, Icon::MapPin, ds::TEXT2);
-            kit::text(ui, pos2(x + 22.0, y), Align2::LEFT_TOP, loc, ds::body(), ds::TEXT2, tw - 22.0);
-            y += 24.0;
-        }
-        let mut stats = Vec::new();
-        if let Some(n) = p.and_then(|p| p.followers) {
-            stats.push(format!("{} takipçi", compact(n)));
-        }
-        if let Some(n) = p.and_then(|p| p.followings) {
-            stats.push(format!("{} takip", compact(n)));
-        }
-        if let Some(n) = p.and_then(|p| p.track_count) {
-            stats.push(format!("{} parça", grouped(n)));
-        }
-        if !c.liked.is_empty() {
-            stats.push(format!("kütüphanende {}", c.liked.len()));
-        }
-        kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &stats.join("  ·  "), ds::small(), ds::TEXT2, tw);
-    }
-
     /// "Tümü" sekmesi: popüler ve son yüklenenlerden beşer, albümler, playlist'ler, benzerler.
     fn sc_overview(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage, tab_id: egui::Id) {
         let w = ui.available_width();
@@ -481,53 +391,76 @@ impl App {
 
     // ---------------------------------------------------------------- ortak parçalar
 
-    /// Eylemler: çal, karıştır, takip et (Spotify) / SoundCloud'da aç, radyo, diğer.
-    fn artist_actions(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
-        let (play, shuffle, rest) = self.action_bar(ui, &c.key, c.playing, !c.playable.is_empty());
-        if play {
+    /// Sahne: Spotify'da sağda bant görseli (sola doğru sayfa rengine söner), SoundCloud'da
+    /// kapak bandı; solda yuvarlak portre, ad, rozet, sayılar; çal, karıştır, takip et /
+    /// SoundCloud'da aç, radyo ve diğer seçenekler.
+    fn artist_hero(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+        let p = c.page.clone();
+        let source = if c.key.starts_with("sc-user:") { Source::SoundCloud } else { Source::Spotify };
+        let mut chips = Vec::new();
+        if let Some(p) = &p {
+            if let Some(m) = p.monthly {
+                chips.push((Icon::Headphones, format!("{} aylık dinleyici", compact(m))));
+            }
+            if let Some(f) = p.followers {
+                chips.push((Icon::Users, format!("{} takipçi", compact(f))));
+            }
+            if let Some(r) = p.world_rank {
+                chips.push((Icon::Trophy, format!("Dünyada #{r}")));
+            }
+            if !p.location.is_empty() {
+                chips.push((Icon::MapPin, p.location.clone()));
+            }
+            if let Some(n) = p.track_count.filter(|n| *n > 0) {
+                chips.push((Icon::Note, format!("{} parça", grouped(n))));
+            }
+        }
+        if !c.liked.is_empty() {
+            chips.push((Icon::Heart, format!("Kütüphanende {}", c.liked.len())));
+        }
+        let pill = match (&p, source) {
+            (Some(p), Source::Spotify) => p.following.map(|f| if f { ("Takip ediliyor", Icon::UserCheck, "Takibi bırak") } else { ("Takip et", Icon::UserPlus, "Yeni yayınları kütüphanende gör") }),
+            (Some(p), Source::SoundCloud) => p.url.as_ref().map(|_| ("SoundCloud'da aç", Icon::External, "Takip ve mesaj SoundCloud'da")),
+            _ => None,
+        };
+        let hero = Hero {
+            source: Some(source),
+            banner: p.as_ref().and_then(|p| p.banner.as_deref()),
+            color: p.as_ref().and_then(|p| p.color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
+            verified: p.as_ref().is_some_and(|p| p.verified),
+            chips,
+            playing: c.playing,
+            playable: !c.playable.is_empty(),
+            pill,
+            radio: !c.playable.is_empty(),
+            ..Hero::new(&c.key, "Sanatçı", &c.name, Cover::Round(c.portrait.as_deref()))
+        };
+        let out = self.hero(ui, hero);
+        if out.play {
             if c.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(c.playable.clone(), 0, c.play.clone()) }
         }
-        if shuffle && !c.playable.is_empty() {
+        if out.shuffle && !c.playable.is_empty() {
             if !self.now().shuffle {
                 self.engine.send(Cmd::ToggleShuffle);
             }
             let start = rand::random_range(0..c.playable.len());
             self.play_tracks(c.playable.clone(), start, c.play.clone());
         }
-        let y = rest.center().y;
-        let mut x = rest.left();
-        if let Some(p) = &c.page {
-            match (p.source, p.following) {
-                (Source::Spotify, Some(f)) => {
-                    let (r, resp) = button::pill(ui, pos2(x, y), Align2::LEFT_CENTER, ("takip", c.key.as_str()), if f { "Takip ediliyor" } else { "Takip et" }, Some(if f { Icon::UserCheck } else { Icon::UserPlus }));
-                    if resp.on_hover_text(if f { "Takibi bırak" } else { "Yeni yayınları kütüphanende gör" }).clicked() {
-                        self.engine.send(Cmd::FollowArtist(c.key.clone(), !f));
-                    }
-                    x = r.right() + ds::S3;
-                }
-                (Source::SoundCloud, _) => {
-                    if let Some(url) = &p.url {
-                        let (r, resp) = button::pill(ui, pos2(x, y), Align2::LEFT_CENTER, ("sc-profil", c.key.as_str()), "SoundCloud'da aç", Some(Icon::External));
-                        if resp.on_hover_text("Takip ve mesaj SoundCloud'da").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                        x = r.right() + ds::S3;
-                    }
-                }
+        if out.radio
+            && let Some(seed) = c.playable.first()
+        {
+            self.engine.send(Cmd::StartRadio(seed.clone()));
+        }
+        if out.pill
+            && let Some(p) = &p
+        {
+            match (source, p.following, &p.url) {
+                (Source::Spotify, Some(f), _) => self.engine.send(Cmd::FollowArtist(c.key.clone(), !f)),
+                (Source::SoundCloud, _, Some(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
                 _ => {}
             }
         }
-        if let Some(seed) = c.playable.first() {
-            let (r, resp) = button::pill(ui, pos2(x, y), Align2::LEFT_CENTER, ("radyo", c.key.as_str()), "Radyo", Some(Icon::Radio));
-            if resp.on_hover_text("Bu sanatçıya benzer parçalarla istasyon").clicked() {
-                self.engine.send(Cmd::StartRadio(seed.clone()));
-            }
-            x = r.right() + ds::S2;
-        }
-        let Some(p) = &c.page else { return };
-        let m = Rect::from_center_size(pos2(x + 20.0, y), Vec2::splat(36.0));
-        let resp = button::IconButton::new(Icon::Dots, "Diğer seçenekler").id(("sanatci-menu", c.key.as_str())).glyph(24.0).show(ui, m);
-        egui::Popup::menu(&resp).show(|ui| {
+        egui::Popup::menu(&out.menu).show(|ui| {
             if menu::item(ui, Icon::Disc, "Bütün yayınlar").clicked() {
                 self.go(Route::Discography(c.key.clone()));
                 ui.close();
@@ -538,13 +471,13 @@ impl App {
                 }
                 ui.close();
             }
-            if let Some(url) = &p.url {
+            if let Some(url) = p.as_ref().and_then(|p| p.url.clone()) {
                 if menu::item(ui, Icon::Link, "Bağlantıyı kopyala").clicked() {
                     ui.ctx().copy_text(url.clone());
                     self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
                     ui.close();
                 }
-                if menu::item(ui, Icon::External, if p.source == Source::Spotify { "Spotify'da aç" } else { "SoundCloud'da aç" }).clicked() {
+                if menu::item(ui, Icon::External, if source == Source::Spotify { "Spotify'da aç" } else { "SoundCloud'da aç" }).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     ui.close();
                 }
@@ -822,47 +755,6 @@ impl App {
             }
         });
     }
-}
-
-/// Spotify başlık metni, alttan yukarı: bilgi satırı, büyük ad, rozet.
-fn hero_text(ui: &egui::Ui, c: &ArtistCtx, bottom_left: egui::Pos2, max_w: f32, on_image: bool) {
-    let p = c.page.as_ref();
-    let mut meta = Vec::new();
-    if let Some(m) = p.and_then(|p| p.monthly) {
-        meta.push(format!("{} aylık dinleyici", grouped(m)));
-    } else if let Some(f) = p.and_then(|p| p.followers) {
-        meta.push(format!("{} takipçi", grouped(f)));
-    }
-    if !c.liked.is_empty() {
-        meta.push(format!("Kütüphanende {} parça", c.liked.len()));
-    }
-    let meta_y = bottom_left.y - 10.0;
-    kit::text(ui, pos2(bottom_left.x, meta_y), Align2::LEFT_CENTER, &meta.join("  •  "), ds::body(), Color32::from_white_alpha(232), max_w);
-    let px = [84.0, 68.0, 52.0, 40.0].into_iter().find(|s| kit::galley(ui, &c.name, bold(*s), Color32::WHITE, f32::INFINITY).size().x <= max_w).unwrap_or(34.0);
-    let g = kit::galley(ui, &c.name, bold(px), Color32::WHITE, max_w);
-    let top = meta_y - 16.0 - g.size().y;
-    if on_image {
-        // Açık görsel üstünde de okunsun: hafif gölge.
-        let shadow = kit::galley(ui, &c.name, bold(px), Color32::from_black_alpha(110), max_w);
-        ui.painter().galley(pos2(bottom_left.x + 1.0, top + 2.0), shadow, Color32::from_black_alpha(110));
-    }
-    ui.painter().galley(pos2(bottom_left.x, top), g, Color32::WHITE);
-    let by = top - 4.0;
-    if p.is_some_and(|p| p.verified) {
-        ui.painter().circle_filled(pos2(bottom_left.x + 11.0, by), 9.0, Color32::WHITE);
-        icons::paint_at(ui.painter(), pos2(bottom_left.x + 11.0, by), 22.0, Icon::Verified, VERIFIED);
-        kit::text(ui, pos2(bottom_left.x + 28.0, by), Align2::LEFT_CENTER, "Doğrulanmış sanatçı", ds::body(), Color32::WHITE, max_w);
-    } else if p.is_some() {
-        ui.painter().circle_filled(pos2(bottom_left.x + 6.0, by), 5.0, ds::SPOTIFY);
-        kit::text(ui, pos2(bottom_left.x + 18.0, by), Align2::LEFT_CENTER, "Spotify sanatçısı", ds::body(), Color32::WHITE, max_w);
-    }
-}
-
-/// Fotoğraf yokken: adın ilk harfi, koyu dairede.
-fn initial_avatar(ui: &egui::Ui, center: egui::Pos2, r: f32, name: &str) {
-    ui.painter().circle_filled(center, r, ds::BOX);
-    let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-    kit::text(ui, center, Align2::CENTER_CENTER, &ch, bold(r * 0.9), ds::TEXT2, r * 2.0);
 }
 
 /// "Albümler 33" (toplam biliniyorsa), yoksa yalnız ad.

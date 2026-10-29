@@ -102,6 +102,9 @@ pub struct Spotify {
     pub lanes: Vec<Lane>,
     /// Pathfinder (GraphQL) istekleri için.
     http: reqwest::Client,
+    /// Oturumun erişim token'ı (Connect cihazı aynı girişle kaydolur; yenileme token'ı iki kez
+    /// harcanmasın diye yeniden alınmaz).
+    pub(crate) token: String,
 }
 
 impl Spotify {
@@ -132,7 +135,7 @@ impl Spotify {
             lanes.push(Lane { player, bus });
         }
         let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
-        Ok((Self { session, lanes, http }, events))
+        Ok((Self { session, lanes, http, token }, events))
     }
 
     pub fn is_invalid(&self) -> bool {
@@ -203,9 +206,21 @@ impl Spotify {
     /// Spotify playlist'ine parçaları sona ekle (`playlist4` değişikliği; masaüstü çekirdeğinin
     /// kullandığı uç nokta). Önce güncel sürüm alınır, değişiklik ona göre yollanır.
     pub async fn playlist_add(&self, uri: &str, tracks: &[String]) -> Result<()> {
+        self.playlist_insert_at(uri, None, tracks).await
+    }
+
+    /// Parçaları servisteki ham listenin `raw_index` konumuna koy (geri alınan çıkarma).
+    pub async fn playlist_insert(&self, uri: &str, raw_index: usize, tracks: &[String]) -> Result<()> {
+        self.playlist_insert_at(uri, Some(raw_index), tracks).await
+    }
+
+    async fn playlist_insert_at(&self, uri: &str, at: Option<usize>, tracks: &[String]) -> Result<()> {
         use librespot::protocol::playlist4_external::{Add, Item, Op, op::Kind};
         let mut add = Add::new();
-        add.set_add_last(true);
+        match at {
+            Some(i) => add.set_from_index(i as i32),
+            None => add.set_add_last(true),
+        }
         add.items = tracks
             .iter()
             .map(|u| {
@@ -223,11 +238,14 @@ impl Spotify {
     /// Spotify playlist'inden parçayı çıkar. `index`: uygulamanın gösterdiği (yalnız parçaları
     /// içeren) listedeki konum; listede bölüm ya da yerel dosya da olabildiği için gerçek konum
     /// servisteki ham listeden bulunur. O konumda parça yoksa parçanın son geçtiği yer.
-    pub async fn playlist_remove(&self, uri: &str, index: usize, track: &str) -> Result<()> {
+    /// Dönüş: parçanın ham listedeki konumu ("Geri al" aynı yere koyar).
+    pub async fn playlist_remove(&self, uri: &str, index: usize, track: &str) -> Result<usize> {
         use librespot::protocol::playlist4_external::{Item, Op, Rem, op::Kind};
+        let mut found = 0;
         self.playlist_changes(uri, |current| {
             let raw: Vec<&str> = current.contents.items.iter().map(|i| i.uri()).collect();
             let raw_index = raw_index(&raw, index, track).ok_or_else(|| anyhow::anyhow!("parça listede yok"))?;
+            found = raw_index;
             let mut rem = Rem::new();
             rem.set_from_index(raw_index as i32);
             rem.set_length(1);
@@ -239,7 +257,8 @@ impl Spotify {
             op.rem = protobuf::MessageField::some(rem);
             Ok(op)
         })
-        .await
+        .await?;
+        Ok(found)
     }
 
     /// Güncel sürümü al, değişikliği (`build` güncel içerikten kurar) o sürüme göre yolla.
@@ -481,7 +500,51 @@ impl Spotify {
         if lines.is_empty() {
             return Ok(None);
         }
-        Ok(Some(crate::model::Lyrics { synced: l["syncType"].as_str() == Some("LINE_SYNCED"), lines, provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string() }))
+        // Renk ARGB işaretli tamsayı (-2475494 = 0xFFDA3A1A).
+        let color = v["colors"]["background"].as_i64().map(|c| {
+            let c = c as u32;
+            [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+        });
+        Ok(Some(crate::model::Lyrics {
+            synced: l["syncType"].as_str() == Some("LINE_SYNCED"),
+            lines,
+            words: Vec::new(),
+            provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string(),
+            color,
+        }))
+    }
+
+    /// Parçanın künyesi (rol grupları sırasıyla; aynı kişinin birden çok rolü birleştirilir).
+    pub async fn credits(&self, track_uri: &str) -> Result<crate::model::Credits> {
+        let v = self.pf(&pathfinder::TRACK_CREDITS, json!({"trackUri": track_uri, "contributorsLimit": 100, "contributorsOffset": 0})).await?;
+        let t = &v["data"]["trackUnion"]["creditsTrait"];
+        let mut groups: Vec<crate::model::CreditGroup> = Vec::new();
+        for c in t["contributors"]["items"].as_array().cloned().unwrap_or_default() {
+            let group = c["roleGroup"]["name"].as_str().unwrap_or("Diğer").to_string();
+            let name = c["name"].as_str().unwrap_or("").to_string();
+            let role = c["role"].as_str().unwrap_or("").to_string();
+            let uri = c["uri"].as_str().unwrap_or("").to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let gi = match groups.iter().position(|g| g.0 == group) {
+                Some(i) => i,
+                None => {
+                    groups.push((group, Vec::new()));
+                    groups.len() - 1
+                }
+            };
+            match groups[gi].1.iter_mut().find(|p| p.0 == name) {
+                Some(p) => {
+                    if !p.1.split(", ").any(|r| r == role) {
+                        p.1 = format!("{}, {role}", p.1);
+                    }
+                }
+                None => groups[gi].1.push((name, role, uri)),
+            }
+        }
+        let sources = t["sources"]["items"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+        Ok(crate::model::Credits { groups, sources })
     }
 
     /// Spotify kullanıcısının görünen adı (yoksa kimliği).
@@ -799,6 +862,7 @@ impl Spotify {
                         added_at: None,
                         artist_id,
                         artists,
+                        uploader: String::new(),
                     })
                 }
             })
@@ -846,6 +910,7 @@ fn pf_track(d: &Value) -> Option<Track> {
         added_at: None,
         artist_id: artists.first().and_then(|a| a["uri"].as_str()).unwrap_or("").to_string(),
         artists: crate::model::encode_artists(artists.iter().map(|a| (a["profile"]["name"].as_str().unwrap_or(""), a["uri"].as_str().unwrap_or("")))),
+        uploader: String::new(),
     })
 }
 

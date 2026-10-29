@@ -106,6 +106,10 @@ impl App {
             self.go(Route::Profile);
             ui.close();
         }
+        if menu::item(ui, Icon::Stats, "İstatistiklerin").clicked() {
+            self.go(Route::Stats);
+            ui.close();
+        }
         if menu::item(ui, Icon::Settings, "Ayarlar").clicked() {
             self.go(Route::Settings);
             ui.close();

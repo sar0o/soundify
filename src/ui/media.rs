@@ -53,7 +53,7 @@ impl MediaKeys {
     pub fn sync(&mut self, engine: &Handle) {
         let (track, playing, pos, art) = {
             let st = engine.state.lock().unwrap();
-            (st.queue.current().cloned(), st.playing, st.position_ms(), st.now_art.clone())
+            (st.now_track().cloned(), st.playing, st.position_ms(), st.now_art.clone())
         };
         let Some(t) = track else { return };
         let key = format!("{}:{}:{}", t.id, t.title, art.as_deref().unwrap_or(""));

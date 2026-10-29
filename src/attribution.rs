@@ -1,0 +1,554 @@
+//! SoundCloud parçalarında gerçek sanatçıyı bulma.
+//!
+//! SoundCloud'da parçayı çoğu zaman sanatçının kendisi değil bir hayran hesabı yükler
+//! ("THUGGERSHARDDRIVE"); asıl sanatçı başlıktadır: "Young Thug - Stunna (prod. X) [Unreleased]",
+//! bazen ters: "Beast - Young Thug", konuklar "ft TI & Jeremih", "(feat. Lil Duke, Gunna)".
+//! Burada başlık ayrıştırılır: sanatçılar ve konuklar ayrılır, yapımcı ve gürültü ekleri
+//! ("Official Video", "Leak", "(DigitalDripped.com)", ".mp3") atılır, sürüm bilgisi ("Remix",
+//! "Sped Up", "V2") kalır. Hangi tarafın sanatçı olduğu kütüphanedeki bilinen sanatçı adlarıyla
+//! (Spotify kayıtlarından öğrenilir) çözülür; bilinen ad Spotify sanatçısına bağlanır, böylece
+//! hayran yüklemeleri de doğru sanatçının altında toplanır.
+
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, RwLock},
+};
+
+/// Bilinen sanatçılar: sadeleştirilmiş ad → (asıl yazılışı, Spotify kimliği).
+static KNOWN: LazyLock<RwLock<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
+
+/// Adı karşılaştırma için sadeleştir: küçük harf, yalnız harf ve rakam ("Young Thug" ve
+/// "YOUNGTHUG" aynı).
+pub fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Sanatçı adlarını öğren: (ad, kimlik). Kimliği olmayanlar (yalnız adı bilinen) da tutulur.
+pub fn learn<'a>(artists: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let mut k = KNOWN.write().unwrap();
+    for (name, id) in artists {
+        let n = norm(name);
+        if n.len() < 2 {
+            continue;
+        }
+        match k.get(&n) {
+            Some((_, old)) if !old.is_empty() || id.is_empty() => {}
+            _ => {
+                k.insert(n, (name.to_string(), id.to_string()));
+            }
+        }
+    }
+}
+
+/// Ad bilinen bir sanatçı mı: (asıl yazılış, kimlik).
+pub fn known(name: &str) -> Option<(String, String)> {
+    let n = norm(name);
+    if n.len() < 2 {
+        return None;
+    }
+    KNOWN.read().unwrap().get(&n).cloned()
+}
+
+/// Çözümlemeyi parçaya uygula: sade başlık, sanatçılar ve (asıl sanatçı yükleyen değilse)
+/// yükleyen hesap.
+pub fn apply(t: &mut crate::model::Track, raw: &str, uploader: (&str, &str), publisher: Option<&str>) {
+    let c = attribute(raw, uploader, publisher);
+    t.title = c.title;
+    t.artist = c.artists.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+    t.artist_id = c.artists.first().map(|(_, id)| id.clone()).unwrap_or_default();
+    t.artists = crate::model::encode_artists(c.artists.iter().map(|(n, id)| (n.as_str(), id.as_str())));
+    t.uploader.clear();
+    if c.detected {
+        t.set_uploader(uploader.0, uploader.1);
+    }
+}
+
+/// Ayrıştırma sonucu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credit {
+    /// Sade başlık.
+    pub title: String,
+    /// Sanatçılar sırasıyla (ana sanatçılar, sonra konuklar): (ad, kimlik; bilinmiyorsa boş).
+    pub artists: Vec<(String, String)>,
+    /// Sanatçı başlıktan çıkarıldı (yükleyen değil).
+    pub detected: bool,
+}
+
+/// Başlıktan sanatçıyı çıkar. `uploader` (ad, `sc-user:…`) başlıkta sanatçı yoksa kullanılır;
+/// `publisher` SoundCloud'un dağıtımcı bilgisindeki sanatçı (varsa en güvenilir kaynak).
+pub fn attribute(raw: &str, uploader: (&str, &str), publisher: Option<&str>) -> Credit {
+    let mut feats: Vec<String> = Vec::new();
+    let mut t = clean_raw(raw);
+    t = strip_brackets(&t, &mut feats);
+    t = strip_tails(&t, &mut feats);
+    let publisher = publisher.map(str::trim).filter(|p| !p.is_empty());
+
+    let (artist_part, title_part, detected) = match (publisher, split_once_dash(&t)) {
+        (Some(p), Some((l, r))) if norm(&l) == norm(p) => (p.to_string(), r, true),
+        (Some(p), _) => (p.to_string(), t.clone(), norm(p) != norm(uploader.0)),
+        (None, Some((l, r))) => {
+            // "Parça - feat. X": sol başlık, sanatçı yükleyen.
+            if starts_feat(&r) {
+                feats.extend(split_artists(&strip_feat_word(&r)));
+                (uploader.0.to_string(), l, false)
+            } else {
+                let left_known = all_known(&l);
+                let right_known = all_known(&r);
+                if right_known && !left_known {
+                    (r, l, true)
+                } else {
+                    (l, r, true)
+                }
+            }
+        }
+        (None, None) => match known_prefix(&t) {
+            // "Young Thug There It Go": başta bilinen sanatçı, tire yok.
+            Some((artist, rest)) => (artist, rest, true),
+            None => (uploader.0.to_string(), t.clone(), false),
+        },
+    };
+
+    // Sanatçı kısmındaki "ft./x/&" ayrımları ve "(üyeler)" açıklaması.
+    let mut artist_part = artist_part;
+    if let Some(i) = artist_part.find('(') {
+        artist_part.truncate(i);
+    }
+    let mut names = split_artists(&artist_part);
+    names.extend(feats);
+    let mut title = strip_track_number(title_part.trim()).trim().to_string();
+    title = unquote(&title);
+    if title.is_empty() {
+        title = clean_raw(raw);
+    }
+
+    let mut out: Vec<(String, String)> = Vec::new();
+    for n in names {
+        // "Young Thug (Rich Gang Tour)" → "Young Thug".
+        let n = match n.find('(') {
+            Some(i) => n[..i].to_string(),
+            None => n,
+        };
+        let n = n.trim().trim_matches(|c: char| c == ',' || c == '.' || c == '-').trim().to_string();
+        if n.is_empty() || out.iter().any(|(o, _)| norm(o) == norm(&n)) {
+            continue;
+        }
+        let (name, id) = match resolve(&n) {
+            Some(k) => k,
+            // Yükleyenin kendisi: kendi yazılışıyla.
+            None if norm(&n) == norm(uploader.0) => (uploader.0.to_string(), String::new()),
+            None => (fix_case(&n), String::new()),
+        };
+        out.push((name, id));
+    }
+    // Sanatçı yükleyenin kendisiyse SoundCloud sayfası (Spotify'da bilinmiyorsa).
+    for (name, id) in out.iter_mut() {
+        if id.is_empty() && norm(name) == norm(uploader.0) {
+            *id = uploader.1.to_string();
+        }
+    }
+    if out.is_empty() {
+        out.push((uploader.0.to_string(), uploader.1.to_string()));
+    }
+    let detected = detected && !(out.len() == 1 && norm(&out[0].0) == norm(uploader.0));
+    Credit { title, artists: out, detected }
+}
+
+/// Dosya uzantısı, başta/sonda boşluk ve ayraç artıkları; çift boşluklar.
+fn clean_raw(raw: &str) -> String {
+    let mut t = raw.trim().to_string();
+    for ext in [".mp3", ".wav", ".m4a", ".flac", ".aac"] {
+        if t.to_lowercase().ends_with(ext) {
+            t.truncate(t.len() - ext.len());
+        }
+    }
+    // Albüm sırası bitişik: "03-Rich Homie Quan-Pass Around" ("2-Chainz" gibi tek haneli kalır).
+    let b = t.as_bytes();
+    if b.len() > 3 && b[0].is_ascii_digit() && b[1].is_ascii_digit() && (b[2] == b'-' || b[2] == b'.') && b[3].is_ascii_alphabetic() {
+        t.drain(..3);
+    }
+    // Dosya adı gibi yüklenenler: "LIL_BABY_-_WHAT_SHE_LIKE".
+    if !t.contains(' ') && t.contains('_') {
+        t = t.replace('_', " ");
+    }
+    let t = t.trim_matches(|c: char| c == '|' || c == '*' || c.is_whitespace());
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parantez/köşeli parantez içleri: konuk → `feats`, yapımcı ve gürültü atılır, sürüm bilgisi
+/// ve tanınmayanlar kalır (parantez biçimi düzeltilir). Kapanmamış parantez sonuna kadar sayılır.
+fn strip_brackets(t: &str, feats: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find(['(', '[', '{']) {
+        out.push_str(&rest[..i]);
+        let open = rest[i..].chars().next().unwrap();
+        let close = match open {
+            '(' => ')',
+            '[' => ']',
+            _ => '}',
+        };
+        let after = &rest[i + open.len_utf8()..];
+        let (inner, next) = match after.find(close) {
+            Some(j) => (&after[..j], &after[j + close.len_utf8()..]),
+            None => (after, ""),
+        };
+        let low = inner.trim().to_ascii_lowercase();
+        if starts_feat(inner.trim()) {
+            feats.extend(split_artists(&strip_feat_word(inner.trim())));
+        } else if is_noise(&low) || low.starts_with("prod") {
+            // at
+        } else if !inner.trim().is_empty() {
+            out.push_str(&format!(" ({})", inner.trim()));
+        }
+        rest = next;
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parantezsiz kuyruklar: "… ft TI & Jeremih", "… Prod By X", "#HASHTAG", sonda "Unreleased".
+fn strip_tails(t: &str, feats: &mut Vec<String>) -> String {
+    let mut t = t.to_string();
+    // Etiketler.
+    if let Some(i) = t.find(" #") {
+        t.truncate(i);
+    }
+    // "@YoungThugWorld" gibi hesap adları.
+    if t.split_whitespace().count() > 1 {
+        t = t.split_whitespace().filter(|w| !(w.starts_with('@') && w.len() > 1)).collect::<Vec<_>>().join(" ");
+    }
+    loop {
+        // Yalnız ASCII küçültme: bayt konumları özgün metinle aynı kalsın (kesme güvenli).
+        let low = t.to_ascii_lowercase();
+        let words: Vec<&str> = t.split_whitespace().collect();
+        let Some(last) = words.last() else { break };
+        let last_low = last.to_ascii_lowercase();
+        let last_word = last_low.trim_matches(|c: char| !c.is_alphanumeric());
+        let year = last_word.len() == 4 && (last_word.starts_with("19") || last_word.starts_with("20")) && last_word.chars().all(|c| c.is_ascii_digit());
+        if words.len() > 1 && (NOISE_WORDS.contains(&last_word) || year) {
+            t = words[..words.len() - 1].join(" ");
+            continue;
+        }
+        // "prod by X" / "prod. X" sonda (tirenin sağında kalsın diye son tireden sonra arar).
+        if let Some(i) = find_word(&low, &["prod. by", "prod by", "prod.", "produced by"]) {
+            t.truncate(i);
+            t = t.trim().to_string();
+            continue;
+        }
+        break;
+    }
+    // Konuklar: tirenin sağ tarafında ya da başlığın sonunda "ft/feat/featuring".
+    let low = t.to_ascii_lowercase();
+    let dash = dash_pos(&t).map(|(i, len)| i + len).unwrap_or(0);
+    if let Some(i) = find_word(&low[dash..], &["featuring", "feat.", "feat", "ft.", "ft", "w/"]).map(|i| i + dash) {
+        let tail = t[i..].to_string();
+        feats.extend(split_artists(&strip_feat_word(&tail)));
+        t.truncate(i);
+    }
+    t.trim().trim_end_matches(['-', '–', '—', ',']).trim().to_string()
+}
+
+const NOISE_WORDS: [&str; 11] = ["unrealeased", "unreleased", "leak", "leaked", "snippet", "cdq", "hq", "fast", "exclusive", "official", "audio"];
+
+/// Gürültü eki mi (parantez içi).
+fn is_noise(low: &str) -> bool {
+    const NOISE: [&str; 23] = [
+        "official", "audio", "video", "visualizer", "lyric", "unreleased", "unrealeased", "leak", "snippet", "cdq", "hq", "explicit", "clean", "free download", "free dl", "exclusive",
+        "www", ".com", "download", "mastered", "out now", "music video", "ripped",
+    ];
+    // "@hesap on IG": yükleyenin sosyal medya notu.
+    NOISE.iter().any(|n| low.contains(n)) || low.contains('@') || (low.len() == 4 && low.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Konuk sözcüğüyle mi başlıyor ("feat. X", "ft X", "featuring X", "with X", "w/ X").
+fn starts_feat(s: &str) -> bool {
+    let l = s.trim().to_ascii_lowercase();
+    ["feat.", "feat ", "ft.", "ft ", "featuring ", "with ", "w/"].iter().any(|p| l.starts_with(p))
+}
+
+fn strip_feat_word(s: &str) -> String {
+    let l = s.trim();
+    for p in ["featuring", "feat.", "feat", "ft.", "ft", "with", "w/"] {
+        if l.to_ascii_lowercase().starts_with(p) {
+            return l[p.len()..].trim().to_string();
+        }
+    }
+    l.to_string()
+}
+
+/// `low` içinde sözcük sınırında başlayan ilk eşleşmenin yeri.
+fn find_word(low: &str, words: &[&str]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for w in words {
+        let mut from = 0;
+        while let Some(i) = low[from..].find(w).map(|i| i + from) {
+            let before_ok = i == 0 || low[..i].ends_with(' ');
+            let end = i + w.len();
+            let after_ok = w.ends_with('.') || w.ends_with('/') || end >= low.len() || low[end..].starts_with(' ');
+            if before_ok && after_ok {
+                best = Some(best.map_or(i, |b: usize| b.min(i)));
+                break;
+            }
+            from = i + w.len();
+        }
+    }
+    best
+}
+
+/// İlk tire ayracının yeri ve uzunluğu (" - ", " – ", " — ", "- ", " -").
+fn dash_pos(t: &str) -> Option<(usize, usize)> {
+    [" - ", " – ", " — ", "- ", " -"].iter().filter_map(|d| t.find(d).map(|i| (i, d.len()))).min_by_key(|(i, _)| *i)
+}
+
+fn split_once_dash(t: &str) -> Option<(String, String)> {
+    if let Some((i, len)) = dash_pos(t) {
+        let (l, r) = (t[..i].trim(), t[i + len..].trim());
+        if !l.is_empty() && !r.is_empty() {
+            return Some((l.to_string(), r.to_string()));
+        }
+    }
+    // Boşluksuz tire ("Rich Homie Quan-Choices", "No Stoppin-lil baby"): yalnız bir taraf
+    // bilinen sanatçıysa; adın kendi tiresiyle ("Jay-Z", "Ty Dolla $ign") karışmasın.
+    t.match_indices('-').find_map(|(i, _)| {
+        let (l, r) = (t[..i].trim(), t[i + 1..].trim());
+        let bare = |s: &str| s.split('(').next().unwrap_or(s).trim().to_string();
+        (!l.is_empty() && !r.is_empty() && (all_known(&bare(l)) || all_known(&bare(r)))).then(|| (l.to_string(), r.to_string()))
+    })
+}
+
+/// "A x B & C, D ft. E" → [A, B, C, D, E]. Bütünü bilinen bir sanatçıysa ("Tyler, The Creator")
+/// bölünmez.
+fn split_artists(s: &str) -> Vec<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Vec::new();
+    }
+    if known(s).is_some() {
+        return vec![s.to_string()];
+    }
+    let mut parts = vec![s.to_string()];
+    // " and ", " + " gibi ayraçlar ad içinde de geçtiği için kullanılmaz ("Florence + The Machine").
+    for sep in [" featuring ", " feat. ", " feat ", " ft. ", " ft ", " x ", " & ", ", ", " vs "] {
+        parts = parts
+            .into_iter()
+            .flat_map(|p| {
+                if known(&p).is_some() {
+                    return vec![p];
+                }
+                let low = p.to_ascii_lowercase();
+                let sep_low = sep.to_ascii_lowercase();
+                let mut out = Vec::new();
+                let mut start = 0;
+                let mut from = 0;
+                while let Some(i) = low[from..].find(&sep_low).map(|i| i + from) {
+                    out.push(p[start..i].to_string());
+                    start = i + sep.len();
+                    from = start;
+                }
+                out.push(p[start..].to_string());
+                out
+            })
+            .map(|p| p.trim().trim_start_matches("& ").to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+    }
+    parts
+}
+
+/// Bütün parçaları bilinen sanatçı mı.
+fn all_known(s: &str) -> bool {
+    let parts = split_artists(s);
+    !parts.is_empty() && parts.iter().all(|p| resolve(p).is_some())
+}
+
+/// Bilinen sanatçı; birebir yoksa birkaç harf ön/son ekle yazılmışı ("Nba Youngboy Never Broke
+/// Again" → "YoungBoy Never Broke Again"). Kısa adlar birebir eşleşmeli ("Future" ≠ "Futurex").
+fn resolve(name: &str) -> Option<(String, String)> {
+    known(name).or_else(|| {
+        let n = norm(name);
+        let k = KNOWN.read().unwrap();
+        k.iter()
+            .filter(|(kn, _)| kn.len() >= 8 && n.len() > kn.len() && n.len() - kn.len() <= 3 && (n.starts_with(kn.as_str()) || n.ends_with(kn.as_str())))
+            .max_by_key(|(kn, _)| kn.len())
+            .map(|(_, v)| v.clone())
+    })
+}
+
+/// Başta tire olmadan bilinen bir sanatçı: "Young Thug There It Go" → ("Young Thug", "There It Go").
+fn known_prefix(t: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    (1..words.len().min(5)).rev().find_map(|n| {
+        let head = words[..n].join(" ");
+        known(&head).map(|_| (head, words[n..].join(" ")))
+    })
+}
+
+/// Başlığın başındaki parça numarası: "13 - Now I Know" → "Now I Know".
+fn strip_track_number(t: &str) -> &str {
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if (1..=3).contains(&digits) {
+        let rest = t[digits..].trim_start();
+        for sep in ["- ", ". ", ") "] {
+            if let Some(r) = rest.strip_prefix(sep) {
+                return r;
+            }
+        }
+    }
+    t
+}
+
+/// Bütünüyle tırnak içindeyse tırnakları at.
+fn unquote(t: &str) -> String {
+    let q = ['"', '“', '”', '\'', '‘', '’'];
+    let s = t.trim();
+    if s.chars().count() > 2 && s.starts_with(q) && s.ends_with(q) {
+        s.trim_matches(q).trim().to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Hayran başlıklarındaki "YOUNG THUG" / "young thug" yazımlarını düzelt (bilinmeyen adlar için).
+fn fix_case(n: &str) -> String {
+    let letters: Vec<char> = n.chars().filter(|c| c.is_alphabetic()).collect();
+    let upper = letters.iter().all(|c| c.is_uppercase());
+    let lower = letters.iter().all(|c| c.is_lowercase());
+    if (upper && letters.len() > 4) || (lower && n.contains(' ')) {
+        n.split(' ')
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() {
+        learn([
+            ("Young Thug", "spotify:artist:thug"),
+            ("Future", "spotify:artist:future"),
+            ("Migos", "spotify:artist:migos"),
+            ("Lil Baby", "spotify:artist:baby"),
+            ("Lil Durk", "spotify:artist:durk"),
+            ("Rich Homie Quan", "spotify:artist:rhq"),
+            ("Tyler, The Creator", "spotify:artist:tyler"),
+            ("Gunna", "spotify:artist:gunna"),
+            ("YoungBoy Never Broke Again", "spotify:artist:nba"),
+        ]);
+    }
+
+    fn names(c: &Credit) -> Vec<&str> {
+        c.artists.iter().map(|(n, _)| n.as_str()).collect()
+    }
+
+    const UP: (&str, &str) = ("THUGGERSHARDDRIVE", "sc-user:1");
+
+    #[test]
+    fn artist_dash_title_with_tags() {
+        setup();
+        let c = attribute("Young Thug - Stunna (prod. Isaac Flame) [Official Video]", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Stunna", vec!["Young Thug"]));
+        assert_eq!(c.artists[0].1, "spotify:artist:thug", "bilinen sanatçı Spotify'a bağlanır");
+        assert!(c.detected);
+        let c = attribute("Young Thug - Natural (Love Me Back) [Unreleased] 2021", UP, None);
+        assert_eq!(c.title, "Natural (Love Me Back)");
+        let c = attribute("young thug - maserati (leak)", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("maserati", vec!["Young Thug"]));
+    }
+
+    #[test]
+    fn reversed_order_uses_known_artists() {
+        setup();
+        let c = attribute("Beast - Young Thug", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Beast", vec!["Young Thug"]));
+        let c = attribute("CANT KEEP IT UP - YOUNG THUG", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("CANT KEEP IT UP", vec!["Young Thug"]));
+        let c = attribute("My Bitches Love Me -  Young Thug ft. Migos", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("My Bitches Love Me", vec!["Young Thug", "Migos"]));
+        let c = attribute("One Of One - Lil Baby Unreleased", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("One Of One", vec!["Lil Baby"]));
+    }
+
+    #[test]
+    fn features_and_collaborations() {
+        setup();
+        let c = attribute("Young Thug - Up In Here ft TI & Jeremih", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Up In Here", vec!["Young Thug", "TI", "Jeremih"]));
+        let c = attribute("Lil Durk & Lil Baby - For The Stars (Feat. Young Thug)[REMIX]", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("For The Stars (REMIX)", vec!["Lil Durk", "Lil Baby", "Young Thug"]));
+        let c = attribute("Young Thug - Elbow (feat. Lil Duke, Losie, Cheat Code, Wicced, & Gunna)", UP, None);
+        assert_eq!(names(&c), vec!["Young Thug", "Lil Duke", "Losie", "Cheat Code", "Wicced", "Gunna"]);
+        let c = attribute("Future X Young Thug - All My Voodoo (Prod. Richie Souf) OG Version", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("All My Voodoo OG Version", vec!["Future", "Young Thug"]));
+        let c = attribute("Young Thug Ft. Offset X Lucci - Muddy (Unreleased)", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Muddy", vec!["Young Thug", "Offset", "Lucci"]));
+        let c = attribute("Jim Jones - Finesse (feat. Rich Homie Quan, ASAP Ferg & Desiigner", UP, None);
+        assert_eq!(names(&c), vec!["Jim Jones", "Rich Homie Quan", "ASAP Ferg", "Desiigner"], "kapanmamış parantez");
+        let c = attribute("Tyler, The Creator - Earfquake", UP, None);
+        assert_eq!(names(&c), vec!["Tyler, The Creator"], "virgüllü bilinen ad bölünmez");
+    }
+
+    #[test]
+    fn noise_numbers_and_files() {
+        setup();
+        let c = attribute("RICH HOMIE QUAN - 13 - Now I Know [Prod By Yung Lan]", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Now I Know", vec!["Rich Homie Quan"]));
+        let c = attribute("Young Thug feat. Future - Snort You A Line (Version 1).mp3", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Snort You A Line (Version 1)", vec!["Young Thug", "Future"]));
+        let c = attribute("Rich Homie Quan - Freestyle ft. Young Thug (Rich Gang The Tour Part 1) (DigitalDripped.com)", UP, None);
+        assert_eq!(names(&c), vec!["Rich Homie Quan", "Young Thug"]);
+        let c = attribute("Metro Thuggin - \"The Blanguage\"", UP, None);
+        assert_eq!(c.title, "The Blanguage");
+        let c = attribute("Future & Young Thug - Never Sober (Unreleased) #FREETHUGGER YSL", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Never Sober", vec!["Future", "Young Thug"]));
+        let c = attribute("LIL_BABY_-_WHAT_SHE_LIKE.mp3", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("WHAT SHE LIKE", vec!["Lil Baby"]), "alt çizgili dosya adı");
+        let c = attribute("THUG - BATMAN ROBIN (@bustedfaucet on IG)", UP, None);
+        assert_eq!(c.title, "BATMAN ROBIN", "sosyal medya notu atılır");
+        let c = attribute("Young Thug - Geek'd Up @YoungThugWorld Prod. Ferrari Smash", UP, None);
+        assert_eq!(c.title, "Geek'd Up");
+    }
+
+    #[test]
+    fn near_spellings_of_known_artists() {
+        setup();
+        let c = attribute("All Y'all- Nba Youngboy Never Broke Again", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("All Y'all", vec!["YoungBoy Never Broke Again"]));
+        assert_eq!(c.artists[0].1, "spotify:artist:nba");
+        let c = attribute("03-Rich Homie Quan-Pass Around Prod By The Yardeez", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Pass Around", vec!["Rich Homie Quan"]), "boşluksuz tire");
+        let c = attribute("No Stoppin-lil baby (unrealeased)", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("No Stoppin", vec!["Lil Baby"]));
+        let c = attribute("LIL DURK-LET'S THROW A PARTY FT. YOUNG THUG", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("LET'S THROW A PARTY", vec!["Lil Durk", "Young Thug"]));
+        let c = attribute("Jay-Z Tribute", ("Fan", "sc-user:2"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Jay-Z Tribute", vec!["Fan"]), "bilinmeyen taraflı tire bölünmez");
+        // Kısa adlar birebir eşleşmeli.
+        let c = attribute("Futurex - Song", UP, None);
+        assert_eq!(names(&c), vec!["Futurex"]);
+    }
+
+    #[test]
+    fn no_artist_in_title_falls_back_to_uploader() {
+        setup();
+        let c = attribute("Ride With The Cash", ("SLATT", "sc-user:9"), None);
+        assert_eq!((c.title.as_str(), names(&c), c.detected), ("Ride With The Cash", vec!["SLATT"], false));
+        assert_eq!(c.artists[0].1, "sc-user:9");
+        let c = attribute("Young Thug There It Go Feat SVUCEGXD", ("SVUCEGXD", "sc-user:5"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("There It Go", vec!["Young Thug", "SVUCEGXD"]));
+        let c = attribute("Tyh - feat. Young Thug", ("Nipsey Hussle", "sc-user:3"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Tyh", vec!["Nipsey Hussle", "Young Thug"]));
+        let c = attribute("Bagets", ("Faisal", "sc-user:4"), Some("Gunna"));
+        assert_eq!(names(&c), vec!["Gunna"], "dağıtımcı bilgisi en güvenilir");
+    }
+}

@@ -23,6 +23,8 @@ pub const ARTIST_OVERVIEW: Query = Query { name: "queryArtistOverview", hash: "1
 // Masaüstü 1.3.5.3058 paketinden: bütün yayınlar (sayfalı, `order: DATE_DESC`) ve kullanıcının
 // en çok dinledikleri (`sortBy: AFFINITY`, `timeRange: SHORT_TERM | MEDIUM_TERM | LONG_TERM`).
 pub const DISCOGRAPHY_ALL: Query = Query { name: "queryArtistDiscographyAll", hash: "5e07d323febb57b4a56a42abbf781490e58764aa45feb6e3dc0591564fc56599" };
+/// Parçanın künyesi: rol gruplarına göre katkıda bulunanlar ve plak şirketi.
+pub const TRACK_CREDITS: Query = Query { name: "queryTrackCreditsGroupedModal", hash: "f135fb9be58a72d041ab5d214d817021a272405d883860468e2627afb01a3ca9" };
 pub const USER_TOP_CONTENT: Query = Query { name: "userTopContent", hash: "49ee15704de4a7fdeac65a02db20604aa11e46f02e809c55d9a89f6db9754356" };
 
 /// Tek sorgu. Kimlik librespot oturumundan: login5 erişim token'ı + istemci token'ı.

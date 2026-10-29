@@ -1,20 +1,28 @@
-//! Ana sayfa (referans düzeni): "Senin için" büyük kartları, "Kısayollar" (son çalınan
-//! listeler, albümler, radyolar), sık dinlenen sanatçılar, son beğenilenler, albümler ve
-//! SoundCloud'un keşif rafı. Hepsi gerçek veriden; boş raf gösterilmez.
+//! Ana sayfa: tek düze bir raf listesi değil, farklı biçimlerde bölümler.
+//!
+//! - Selamlama: günün saatine göre ("İyi akşamlar, Sarp"), bugünkü dinleme süren ve kaç gündür
+//!   üst üste dinlediğin; arkasında çalan kapağın (yoksa günün saatinin) rengi.
+//! - "Kaldığın yerden": son çaldığın bağlamın büyük kartı (bulanık kapak zemini) ve yanında son
+//!   çalınanların küçük karoları.
+//! - "Senin için" (servislerin kişisel listeleri) büyük kartlar; günlük karışımlar (öneri
+//!   motorunun kütüphane kümelerinden); renkli tür hapları; sık dinlediğin sanatçılar; "Yeniden
+//!   keşfet" (uzun süredir çalmadığın beğenilerin); son beğendiklerin; albümler; SoundCloud rafı.
+//!
+//! Hepsi gerçek veriden; boş bölüm gösterilmez.
 
-use eframe::egui::{self, Rect, Vec2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
 
 use super::scroll;
 use crate::{
     engine::{Cmd, Conn},
-    icons::Icon,
-    model::{Context, ListId, PlayContext, Source},
+    icons::{self, Icon},
+    model::{Context, ListId, PlayContext, Source, Track},
     ui::{
         App, Route,
-        data::context_route,
+        data::{context_route, fmt_long},
         ds,
         kit::{
-            self,
+            self, button,
             card::{Art, Card},
             states,
         },
@@ -26,127 +34,140 @@ const HERO: f32 = 300.0;
 impl App {
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
         let mfy = self.made_for_you();
-        let (connecting, offline) = {
+        let (connecting, offline, mixes, mixes_loading, browse) = {
             let st = self.engine.state.lock().unwrap();
             let c = |x: &Conn| matches!(x, Conn::Connecting);
             let f = |x: &Conn| matches!(x, Conn::Failed(_));
-            (c(&st.spotify) || c(&st.soundcloud), f(&st.spotify) && f(&st.soundcloud))
+            (c(&st.spotify) || c(&st.soundcloud), f(&st.spotify) && f(&st.soundcloud), st.mixes.clone(), st.mixes_loading, st.browse.clone())
         };
         let recent_ctx = self.engine.state.lock().unwrap().recent_contexts.clone();
-        // Bağlam kaydı olmayan eski geçmiş için: son çalınan parçaların albümleri.
-        let recent_albums: Vec<crate::model::Track> = if recent_ctx.len() < 8 {
-            let (recent, _, _) = self.tracks_of(&ListId::Recent);
-            let mut seen = std::collections::HashSet::new();
-            recent.iter().filter(|t| t.is_loaded() && t.artwork.is_some() && seen.insert(format!("{}|{}", t.album, t.artist))).take(10 - recent_ctx.len()).cloned().collect()
-        } else {
-            Vec::new()
-        };
         let artists = self.top_artists();
         let (liked, liked_loading, _) = self.tracks_of(&ListId::LikedAll);
+        // Karışımlar ve tür hapları bir kez istenir (motor günde bir hazırlar / önbellekte tutar).
+        if mixes.is_empty() && !mixes_loading && liked.iter().filter(|t| t.is_loaded()).count() >= 12 && self.requested_pages.insert("karisimlar".into()) {
+            self.engine.send(Cmd::BuildMixes(false));
+        }
+        if browse.is_empty() && self.requested_pages.insert("ana-gozat".into()) {
+            self.engine.send(Cmd::LoadBrowse);
+        }
         let albums = self.albums();
         let sc_shelf = self.engine.state.lock().unwrap().sc_shelves.first().cloned();
-        let ctx_now = self.now().context;
+        let now = self.now();
+        let ctx_now = now.context.clone();
 
         scroll(ui, "ana-sayfa", |ui| {
+            self.home_greeting(ui);
+            self.home_resume(ui, &now, &recent_ctx);
+
             // ---- Senin için ----
-            let (title, cards, ids): (&str, Vec<Card>, Vec<ListId>) = if !mfy.is_empty() {
-                let cards = mfy
+            if !mfy.is_empty() || connecting {
+                let cards: Vec<Card> = mfy
                     .iter()
                     .map(|p| {
                         let desc = if p.description.is_empty() { format!("{} için hazırlandı", p.source.label()) } else { p.description.clone() };
-                        Card::new(&p.name, desc, p.image.clone()).source(p.source).playing(self.ctx_is(&ctx_now, &Context::List(ListId::Playlist(p.source, p.id.clone()))))
+                        Card::new(&p.name, desc, p.image.clone()).source(p.source).playing(ctx_is(&ctx_now, &Context::List(ListId::Playlist(p.source, p.id.clone()))))
                     })
                     .collect();
-                ("Senin için", cards, mfy.iter().map(|p| ListId::Playlist(p.source, p.id.clone())).collect())
-            } else {
-                // Servis henüz kişisel liste üretmediyse: kütüphanenin öne çıkanları.
-                let mut cards = vec![Card::new("Beğenilen Şarkılar", format!("{} parça · iki servis", liked.len()), None).art(Art::Liked).playing(self.ctx_is(&ctx_now, &Context::List(ListId::LikedAll)))];
-                let mut ids = vec![ListId::LikedAll];
-                for p in self.locals().into_iter().take(4) {
-                    let id = ListId::Local(p.id);
-                    cards.push(Card::new(&p.name, format!("Soundify · {} parça", p.len), None).art(Art::Icon(Icon::Playlist)).covers(p.covers).playing(self.ctx_is(&ctx_now, &Context::List(id.clone()))));
-                    ids.push(id);
-                }
-                for p in self.playlists().into_iter().filter(|p| p.image.is_some()).take(6) {
-                    let id = ListId::Playlist(p.source, p.id.clone());
-                    cards.push(Card::new(&p.name, p.source.label(), p.image.clone()).source(p.source).playing(self.ctx_is(&ctx_now, &Context::List(id.clone()))));
-                    ids.push(id);
-                }
-                ("Kütüphanen", cards, ids)
-            };
-            let w = ui.available_width();
-            ui.add_space(ds::S2);
-            let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), egui::Align2::LEFT_CENTER, title, ds::h1(), ds::TEXT, w);
-            ui.add_space(ds::S3);
-            let hero = (w * 0.30).clamp(220.0, HERO);
-            let size = vec2(hero + 16.0, hero + 76.0);
-            let row = kit::space(ui, vec2(w, size.y));
-            if cards.len() <= 1 && connecting {
-                for i in 0..4 {
-                    let r = Rect::from_min_size(row.min + vec2(i as f32 * (size.x + ds::S5), 0.0), size);
-                    if r.right() <= row.right() {
-                        states::skeleton(ui, r, ds::R_XL);
-                    }
-                }
-            } else {
-                let mut act = None;
-                kit::hscroll(ui, row, "senin-icin", |ui| {
-                    for (i, c) in cards.iter().enumerate() {
-                        let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        ui.add_space(ds::S5);
-                        let o = self.hero_card(ui, r, ("senin-icin", i), c);
-                        self.list_menu(&o.resp, &ids[i]);
-                        if o.open || o.play {
-                            act = Some((i, o.play));
+                let ids: Vec<ListId> = mfy.iter().map(|p| ListId::Playlist(p.source, p.id.clone())).collect();
+                kit::section(ui, "senin-icin", "Senin için", None);
+                let w = ui.available_width();
+                let hero = (w * 0.30).clamp(220.0, HERO);
+                let size = vec2(hero + 16.0, hero + 76.0);
+                let row = kit::space(ui, vec2(w, size.y));
+                if cards.is_empty() {
+                    for i in 0..4 {
+                        let r = Rect::from_min_size(row.min + vec2(i as f32 * (size.x + ds::S5), 0.0), size);
+                        if r.right() <= row.right() {
+                            states::skeleton(ui, r, ds::R_XL);
                         }
                     }
-                });
-                if let Some((i, play)) = act {
-                    if play { self.play_list(&ids[i]) } else { self.go(Route::List(ids[i].clone())) }
+                } else {
+                    let mut act = None;
+                    kit::hscroll(ui, row, "senin-icin", |ui| {
+                        for (i, c) in cards.iter().enumerate() {
+                            let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            ui.add_space(ds::S5);
+                            let o = self.hero_card(ui, r, ("senin-icin", i), c);
+                            self.list_menu(&o.resp, &ids[i]);
+                            if o.open || o.play {
+                                act = Some((i, o.play));
+                            }
+                        }
+                    });
+                    if let Some((i, play)) = act {
+                        if play { self.play_list(&ids[i]) } else { self.go(Route::List(ids[i].clone())) }
+                    }
                 }
             }
 
-            // ---- Kısayollar: son çalınan bağlamlar, eksikse son parçaların albümleri ----
-            if !recent_ctx.is_empty() || !recent_albums.is_empty() {
-                kit::section(ui, "kisayollar", "Kısayollar", None);
-                let mut cards: Vec<Card> = recent_ctx
-                    .iter()
-                    .map(|(c, t)| {
-                        let (art, image, sub) = self.context_card_art(c, t.artwork.clone());
-                        Card::new(&c.name, sub, image).art(art).playing(self.ctx_is(&ctx_now, &c.ctx))
-                    })
-                    .collect();
-                cards.extend(recent_albums.iter().map(|t| {
-                    let title = if t.album.is_empty() { t.title.clone() } else { t.album.clone() };
-                    Card::new(title, t.artist.clone(), t.artwork.clone()).source(t.source)
-                }));
-                let hit = self.card_row(ui, "kisayol", &cards, 168.0);
-                if let Some((i, o)) = hit.as_ref().map(|(i, o)| (*i, (o.open, o.play)))
-                    && i < recent_ctx.len()
-                {
-                    let (c, t) = recent_ctx[i].clone();
-                    if o.1 {
-                        self.play_context(&c, t);
-                    } else if o.0 {
-                        match context_route(&c.ctx) {
-                            Some(r) => self.go(r),
-                            None => self.play_context(&c, t),
+            // ---- Günlük karışımlar ----
+            if !mixes.is_empty() || mixes_loading {
+                kit::section(ui, "karisimlar", "Günlük karışımların", None);
+                let w = ui.available_width();
+                let cw = ((w - 3.0 * ds::S4) / 4.0).clamp(270.0, 330.0);
+                let row = kit::space(ui, vec2(w, 168.0));
+                if mixes.is_empty() {
+                    for i in 0..4 {
+                        let r = Rect::from_min_size(row.min + vec2(i as f32 * (cw + ds::S4), 0.0), vec2(cw, 168.0));
+                        if r.right() <= row.right() {
+                            states::skeleton(ui, r, ds::R_XL);
                         }
                     }
-                } else if let Some((i, o)) = hit {
-                    let t = recent_albums[i - recent_ctx.len()].clone();
-                    let spotify_album = t.source == Source::Spotify && !t.album.is_empty();
-                    if o.play {
-                        if spotify_album {
-                            self.autoplay = Some(format!("parca:{}", t.id));
-                            self.go(Route::Album(format!("parca:{}", t.id)));
-                        } else {
-                            self.play_tracks(vec![t.clone()], 0, PlayContext::new(Context::Tracks, t.title.clone()));
+                } else {
+                    let mut act = None;
+                    kit::hscroll(ui, row, "karisim-serit", |ui| {
+                        for (i, m) in mixes.iter().enumerate() {
+                            let (r, _) = ui.allocate_exact_size(vec2(cw, 168.0), egui::Sense::hover());
+                            ui.add_space(ds::S4);
+                            let playing = ctx_is(&ctx_now, &Context::List(ListId::Mix(i)));
+                            let (open, play) = self.mix_card(ui, r, i, m, playing);
+                            if open || play {
+                                act = Some((i, play));
+                            }
                         }
-                    } else if o.open {
-                        if spotify_album { self.go(Route::Album(format!("parca:{}", t.id))) } else { self.go(Route::Artist(t.artist_key())) }
+                    });
+                    if let Some((i, play)) = act {
+                        if play { self.play_list(&ListId::Mix(i)) } else { self.go(Route::List(ListId::Mix(i))) }
                     }
+                }
+            }
+
+            // ---- Tür keşfi: renkli haplar ----
+            if !browse.is_empty() {
+                if kit::section(ui, "turler", "Türlere göz at", Some("Tümü")) {
+                    self.go(Route::Browse);
+                }
+                let w = ui.available_width();
+                let mut x = 0.0;
+                let mut y = 0.0;
+                let origin = ui.cursor().min;
+                let mut go = None;
+                for (i, c) in browse.iter().take(14).enumerate() {
+                    let g = kit::galley(ui, &c.title, ds::title_bold(), Color32::WHITE, 260.0);
+                    let pw = g.size().x + 40.0;
+                    if x + pw > w {
+                        if y > 0.0 {
+                            break;
+                        }
+                        x = 0.0;
+                        y += 52.0;
+                    }
+                    let r = Rect::from_min_size(origin + vec2(x, y), vec2(pw, 42.0));
+                    let resp = kit::click(ui, r, ("tur-hap", i), &c.title);
+                    let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                    let col = Color32::from_rgb(c.color[0], c.color[1], c.color[2]);
+                    let base = ds::mix(col, Color32::BLACK, 0.18);
+                    let r2 = r.expand(1.5 * hv);
+                    kit::round_gradient(ui, r2, 21.0, ds::mix(base, Color32::WHITE, 0.08 * hv), ds::mix(base, Color32::BLACK, 0.25), false);
+                    ui.painter().galley(pos2(r.left() + 20.0, r.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                    if resp.clicked() {
+                        go = Some(c.uri.clone());
+                    }
+                    x += pw + ds::S2;
+                }
+                kit::space(ui, vec2(w, y + 42.0));
+                if let Some(uri) = go {
+                    self.go(Route::Category(uri));
                 }
             }
 
@@ -167,6 +188,18 @@ impl App {
                 }
             }
 
+            // ---- Yeniden keşfet: uzun süredir çalmadığın beğeniler ----
+            let rediscover = self.rediscover(&liked);
+            if rediscover.len() >= 4 {
+                kit::section(ui, "yeniden", "Yeniden keşfet", None);
+                let cards: Vec<Card> = rediscover.iter().map(|t| Card::new(&t.title, t.artist.clone(), t.artwork.clone()).source(t.source)).collect();
+                if let Some((i, o)) = self.card_row(ui, "yeniden", &cards, 150.0)
+                    && (o.open || o.play)
+                {
+                    self.play_tracks(rediscover.clone(), i, PlayContext::new(Context::Tracks, "Yeniden keşfet"));
+                }
+            }
+
             // ---- Son beğendiklerin ----
             if !liked.is_empty() {
                 if kit::section(ui, "begeni", "Son beğendiklerin", Some("Tümünü göster")) {
@@ -174,10 +207,7 @@ impl App {
                 }
                 let top: Vec<_> = liked.iter().take(12).cloned().collect();
                 self.want_meta(top.iter());
-                let cards: Vec<Card> = top
-                    .iter()
-                    .map(|t| Card::new(if t.is_loaded() { t.title.as_str() } else { "…" }, t.artist.clone(), t.artwork.clone()).source(t.source))
-                    .collect();
+                let cards: Vec<Card> = top.iter().map(|t| Card::new(if t.is_loaded() { t.title.as_str() } else { "…" }, t.artist.clone(), t.artwork.clone()).source(t.source)).collect();
                 if let Some((i, o)) = self.card_row(ui, "son-begeni", &cards, 150.0)
                     && (o.open || o.play)
                 {
@@ -221,21 +251,244 @@ impl App {
                 }
             }
 
-            if offline && liked.is_empty() && mfy.is_empty() && kit::states::empty(
-                ui,
-                "ana-bos",
-                Icon::Cloud,
-                "Servislere bağlanılamadı",
-                "Spotify ve SoundCloud bağlantısı kurulamadı. Hesap durumunu Ayarlar'da görebilirsin.",
-                Some("Ayarlar'ı aç"),
-            ) {
+            if offline
+                && liked.is_empty()
+                && mfy.is_empty()
+                && kit::states::empty(ui, "ana-bos", Icon::Cloud, "Servislere bağlanılamadı", "Spotify ve SoundCloud bağlantısı kurulamadı. Hesap durumunu Ayarlar'da görebilirsin.", Some("Ayarlar'ı aç"))
+            {
                 self.go(Route::Settings);
             }
         });
     }
 
-    fn ctx_is(&self, now: &Option<PlayContext>, c: &Context) -> bool {
-        now.as_ref().is_some_and(|n| &n.ctx == c)
+    /// Selamlama: günün saatine göre, bugünkü dinleme ve seri. Arkasında çalan kapağın ya da
+    /// günün saatinin renginde yumuşak bir ışık.
+    fn home_greeting(&mut self, ui: &mut egui::Ui) {
+        use chrono::Timelike;
+        let w = ui.available_width();
+        let hour = chrono::Local::now().hour();
+        let (hello, sky) = match hour {
+            5..=11 => ("Günaydın", Color32::from_rgb(255, 170, 90)),
+            12..=17 => ("İyi günler", Color32::from_rgb(90, 190, 255)),
+            18..=22 => ("İyi akşamlar", Color32::from_rgb(170, 110, 255)),
+            _ => ("İyi geceler", Color32::from_rgb(70, 90, 200)),
+        };
+        let name = self.profile().0;
+        let first = name.split_whitespace().next().unwrap_or("").to_string();
+        let title = if first.is_empty() || first == "Sen" { hello.to_string() } else { format!("{hello}, {first}") };
+        let r = kit::space(ui, vec2(w, 92.0));
+        // Selamın başında günün saatini anlatan küçük renkli nokta.
+        ui.painter().circle_filled(pos2(r.left() + 7.0, r.top() + 34.0), 6.0, sky);
+        ui.painter().circle_stroke(pos2(r.left() + 7.0, r.top() + 34.0), 10.0, egui::Stroke::new(2.0, kit::with_alpha(sky, 70)));
+        kit::text(ui, r.left_top() + vec2(26.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::TEXT, w - 26.0);
+        // Bugün ve seri (yerel geçmişten; birkaç saniyede bir tazelenir).
+        let id = ui.make_persistent_id("bugun-ozet");
+        let t = ui.input(|i| i.time);
+        let cached: Option<(f64, u64, u32)> = ui.data(|d| d.get_temp(id));
+        let (today_ms, streak) = match cached {
+            Some((at, ms, s)) if t - at < 10.0 => (ms, s),
+            _ => {
+                let days = self.engine.db.daily_listening(60).unwrap_or_default();
+                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let ms = days.iter().find(|d| d.0 == today).map_or(0, |d| d.1);
+                let s = streak_days(&days, chrono::Local::now().date_naive());
+                ui.data_mut(|d| d.insert_temp(id, (t, ms, s)));
+                (ms, s)
+            }
+        };
+        let mut parts = Vec::new();
+        if today_ms > 0 {
+            parts.push(format!("Bugün {} dinledin", fmt_long(today_ms)));
+        } else {
+            parts.push("Bugün henüz bir şey dinlemedin".to_string());
+        }
+        if streak >= 2 {
+            parts.push(format!("{streak} gündür her gün"));
+        }
+        let mut x = r.left() + 26.0;
+        let y = r.top() + 70.0;
+        for (i, p) in parts.iter().enumerate() {
+            let icon = if i == 0 { Icon::Headphones } else { Icon::Fire };
+            let col = if i == 0 { ds::TEXT2 } else { ds::WARN };
+            icons::paint_at(ui.painter(), pos2(x + 8.0, y), 15.0, icon, col);
+            x += 22.0 + kit::text(ui, pos2(x + 20.0, y), Align2::LEFT_CENTER, p, ds::body(), ds::TEXT2, w);
+            x += ds::S4;
+        }
+        let stats = Rect::from_min_size(pos2(x, y - 13.0), vec2(170.0, 26.0));
+        if button::link(ui, stats.left_center(), Align2::LEFT_CENTER, "ana-istatistik", "İstatistiklerin →", ds::body(), ds::GREEN, 200.0).1 {
+            self.go(Route::Stats);
+        }
+    }
+
+    /// "Kaldığın yerden": çalan ya da en son çalınan bağlam büyük kartta; yanında son
+    /// çalınanların küçük karoları (2 × 3).
+    fn home_resume(&mut self, ui: &mut egui::Ui, now: &crate::ui::data::Now, recent: &[(PlayContext, Track)]) {
+        let main = match (&now.track, recent.first()) {
+            (Some(t), _) => Some((now.context.clone().unwrap_or_else(|| PlayContext::new(Context::Tracks, t.title.clone())), t.clone())),
+            (None, Some((c, t))) => Some((c.clone(), t.clone())),
+            (None, None) => None,
+        };
+        let Some((ctx, track)) = main else { return };
+        let w = ui.available_width();
+        let h = 176.0;
+        let r = kit::space(ui, vec2(w, h));
+        let tiles: Vec<&(PlayContext, Track)> = recent.iter().filter(|(c, _)| c.ctx != ctx.ctx).take(6).collect();
+        let wide = w > 900.0 && !tiles.is_empty();
+        let card = if wide { Rect::from_min_size(r.min, vec2((w * 0.42).max(360.0), h)) } else { r };
+        // Büyük kart: bulanık kapak zemini, kapak, "Kaldığın yerden", bağlam ve parça.
+        let resp = kit::click(ui, card, "kaldigin-yer", "Kaldığın yerden");
+        let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        ui.painter().rect_filled(card, ds::R_XL, ds::SURFACE);
+        let art = now.art.clone().filter(|_| now.track.is_some()).or_else(|| track.artwork.clone());
+        if self.backdrop(ui, art.as_deref(), card, ds::R_XL, None) {
+            ui.painter().rect_filled(card, ds::R_XL, Color32::from_black_alpha((150.0 - 30.0 * hv) as u8));
+        }
+        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
+        let cover = Rect::from_min_size(card.min + Vec2::splat(ds::S5), Vec2::splat(h - 2.0 * ds::S5));
+        kit::shadow(ui, cover, ds::R_M, 24, [0, 10], Color32::from_black_alpha(140));
+        self.image(ui, art.as_deref(), cover, ds::R_M, ds::BOX);
+        let x = cover.right() + ds::S5;
+        let tw = card.right() - x - ds::S5;
+        let playing_here = now.track.is_some() && now.playing;
+        let label = if playing_here { "ŞU AN ÇALIYOR" } else { "KALDIĞIN YERDEN" };
+        kit::text_spaced(ui, pos2(x, cover.top() + 10.0), Align2::LEFT_CENTER, label, ds::GREEN);
+        kit::text_wrapped(ui, pos2(x, cover.top() + 26.0), &ctx.name, crate::fonts::bold(24.0), ds::TEXT, tw, 2);
+        kit::text(ui, pos2(x, cover.bottom() - 46.0), Align2::LEFT_CENTER, &format!("{} · {}", track.title, track.artist), ds::small(), Color32::from_white_alpha(210), tw);
+        // İlerleme (çalan/duraklatılmış parça için).
+        if now.track.is_some() && now.dur > 0 {
+            let bar = Rect::from_min_size(pos2(x, cover.bottom() - 26.0), vec2(tw - 64.0, 4.0));
+            ui.painter().rect_filled(bar, 2.0, Color32::from_white_alpha(40));
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * now.frac(), 4.0)), 2.0, ds::GREEN);
+        }
+        let fab = pos2(card.right() - ds::S5 - 24.0, cover.bottom() - 24.0);
+        let play = button::play_fab(ui, fab, 48.0, "kaldigin-oynat", playing_here, if playing_here { "Duraklat" } else { "Devam et" }).clicked();
+        if play {
+            if now.track.is_some() {
+                self.engine.send(Cmd::TogglePlay);
+            } else {
+                self.play_context(&ctx, track.clone());
+            }
+        } else if resp.clicked() {
+            match context_route(&ctx.ctx) {
+                Some(rt) => self.go(rt),
+                None => self.open_now_playing(),
+            }
+        }
+        if !wide {
+            return;
+        }
+        // Küçük karolar.
+        let gx = card.right() + ds::S4;
+        let cols = 2;
+        let tw = (r.right() - gx - ds::S3) / cols as f32;
+        let th = (h - 2.0 * ds::S3) / 3.0;
+        let mut act = None;
+        for (i, (c, t)) in tiles.iter().enumerate() {
+            let tr = Rect::from_min_size(pos2(gx + (i % cols) as f32 * (tw + ds::S3), r.top() + (i / cols) as f32 * (th + ds::S3)), vec2(tw, th));
+            let resp = kit::click(ui, tr, ("son-karo", i), &c.name);
+            let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+            ui.painter().rect_filled(tr, ds::R_M, ds::mix(ds::SURFACE, ds::HOVER, hv));
+            let img = Rect::from_min_size(tr.min, Vec2::splat(th));
+            let (art, image, _) = self.context_card_art(c, t.artwork.clone());
+            match art {
+                Art::Liked => kit::liked_tile(ui, img, ds::R_M),
+                _ => self.image(ui, image.as_deref(), img, ds::R_M, ds::BOX),
+            }
+            let playing = ctx_is(&now.context, &c.ctx);
+            kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), if playing { ds::GREEN } else { ds::TEXT }, tr.right() - img.right() - 60.0);
+            if hv > 0.01 || playing {
+                let d = 34.0;
+                if button::play_fab(ui, pos2(tr.right() - 26.0, tr.center().y), d * (0.85 + 0.15 * hv.max(playing as u8 as f32)), ("son-karo-oynat", i), playing && now.playing, "Çal").clicked() {
+                    act = Some((i, true));
+                    continue;
+                }
+            }
+            if resp.clicked() {
+                act = Some((i, false));
+            }
+        }
+        if let Some((i, play)) = act {
+            let (c, t) = tiles[i].clone();
+            if play {
+                self.play_context(&c, t);
+            } else {
+                match context_route(&c.ctx) {
+                    Some(rt) => self.go(rt),
+                    None => self.play_context(&c, t),
+                }
+            }
+        }
+    }
+
+    /// Günlük karışım kartı: karışımın renginde degrade, üst üste binen sanatçı fotoğrafları,
+    /// ad ve sanatçılar. (açıldı, çal) döner.
+    fn mix_card(&mut self, ui: &egui::Ui, r: Rect, i: usize, m: &crate::model::Mix, playing: bool) -> (bool, bool) {
+        let resp = kit::click(ui, r, ("karisim", i), &m.title);
+        let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
+        let col = Color32::from_rgb(m.color[0], m.color[1], m.color[2]);
+        let lift = -3.0 * hv;
+        let card = r.translate(vec2(0.0, lift));
+        kit::shadow(ui, card, ds::R_XL, 24, [0, 10], Color32::from_black_alpha((60.0 + 70.0 * hv) as u8));
+        kit::round_gradient(ui, card, ds::R_XL, ds::mix(col, ds::BG, 0.45), ds::mix(col, ds::BG, 0.86), false);
+        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, Color32::from_white_alpha(16)), egui::StrokeKind::Inside);
+        // Sanatçılar: sağ üstte üst üste binen daireler.
+        let d = 58.0;
+        for (k, a) in m.artists.iter().take(3).enumerate().rev() {
+            let c = pos2(card.right() - 42.0 - k as f32 * 36.0, card.top() + 44.0);
+            ui.painter().circle_filled(c, d / 2.0 + 3.0, ds::mix(col, ds::BG, 0.7));
+            if a.image.is_some() {
+                self.avatar(ui, a.image.as_deref(), c, d / 2.0);
+            } else {
+                super::initial_tile(ui, Rect::from_center_size(c, Vec2::splat(d)), &a.name);
+            }
+        }
+        icons::paint_at(ui.painter(), pos2(card.left() + ds::S5 + 9.0, card.top() + 26.0), 18.0, Icon::Sparkle, Color32::from_white_alpha(220));
+        kit::text(ui, pos2(card.left() + ds::S5 + 24.0, card.top() + 26.0), Align2::LEFT_CENTER, &format!("{} parça", m.tracks.len()), ds::small(), Color32::from_white_alpha(200), 80.0);
+        let tw = card.width() - 2.0 * ds::S5 - 54.0 * hv.max(playing as u8 as f32);
+        kit::text(ui, pos2(card.left() + ds::S5, card.bottom() - 52.0), Align2::LEFT_CENTER, &m.title, crate::fonts::bold(20.0), if playing { ds::GREEN } else { ds::TEXT }, tw);
+        let names = m.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+        kit::text(ui, pos2(card.left() + ds::S5, card.bottom() - 28.0), Align2::LEFT_CENTER, &format!("{names} ve dahası"), ds::small(), Color32::from_white_alpha(200), tw);
+        kit::focus_ring(ui, &resp, card, ds::R_XL);
+        let mut play = false;
+        if hv > 0.01 || playing {
+            let k = if playing { 1.0 } else { hv };
+            let c = pos2(card.right() - 38.0, card.bottom() - 38.0 + (1.0 - k) * 8.0);
+            play = button::play_fab(ui, c, 46.0, ("karisim-oynat", i), playing && self.now().playing, if playing { "Duraklat" } else { "Çal" }).clicked();
+        }
+        (resp.clicked() && !play, play)
+    }
+
+    /// Uzun süredir çalmadığın beğeniler: en az 60 gün önce beğenilmiş, son 30 günde
+    /// dinlenmemiş; her gün başka bir seçki (12 parça).
+    fn rediscover(&mut self, liked: &[Track]) -> Vec<Track> {
+        let day = chrono::Datelike::ordinal(&chrono::Local::now()) as usize;
+        let key = (liked.len(), day);
+        if let Some((k, v)) = self.rediscover_cache.as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let recent: std::collections::HashSet<String> = self.engine.db.recent_tracks(500).unwrap_or_default().into_iter().map(|t| t.like_key()).collect();
+        let cutoff = chrono::Utc::now().timestamp_millis() - 60 * 86_400_000;
+        let pool: Vec<&Track> = liked.iter().filter(|t| t.is_loaded() && t.added_at.is_some_and(|a| a < cutoff) && !recent.contains(&t.like_key())).collect();
+        let mut out = Vec::new();
+        if !pool.is_empty() {
+            // Güne göre dönen, aralıklı seçki: aynı gün aynı, ertesi gün başka.
+            let step = (pool.len() / 12).max(1);
+            let start = (day * 7919) % pool.len();
+            let mut seen = std::collections::HashSet::new();
+            for k in 0..pool.len() {
+                let t = pool[(start + k * step) % pool.len()];
+                if seen.insert(t.artist_key()) {
+                    out.push(t.clone());
+                }
+                if out.len() == 12 {
+                    break;
+                }
+            }
+        }
+        self.rediscover_cache = Some((key, out.clone()));
+        out
     }
 
     /// Kısayol kartının görseli ve alt yazısı (bağlamın türüne göre).
@@ -263,7 +516,7 @@ impl App {
     }
 
     /// Kısayolu çal: liste ise listeyi, radyo ise radyoyu, albüm/sanatçıyı sayfası yüklenince.
-    pub(crate) fn play_context(&mut self, c: &PlayContext, sample: crate::model::Track) {
+    pub(crate) fn play_context(&mut self, c: &PlayContext, sample: Track) {
         if self.is_context(&c.ctx) {
             self.engine.send(Cmd::TogglePlay);
             return;
@@ -281,5 +534,41 @@ impl App {
             }
             Context::Tracks => self.play_tracks(vec![sample], 0, c.clone()),
         }
+    }
+}
+
+fn ctx_is(now: &Option<PlayContext>, c: &Context) -> bool {
+    now.as_ref().is_some_and(|n| &n.ctx == c)
+}
+
+/// Kaç gündür üst üste dinleniyor (bugün henüz dinlenmediyse dünden geriye sayılır).
+pub(crate) fn streak_days(days: &[(String, u64, u32)], today: chrono::NaiveDate) -> u32 {
+    let set: std::collections::HashSet<&str> = days.iter().map(|d| d.0.as_str()).collect();
+    let mut d = today;
+    if !set.contains(d.format("%Y-%m-%d").to_string().as_str()) {
+        d = d.pred_opt().unwrap_or(d);
+    }
+    let mut n = 0;
+    while set.contains(d.format("%Y-%m-%d").to_string().as_str()) {
+        n += 1;
+        d = match d.pred_opt() {
+            Some(p) => p,
+            None => break,
+        };
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streak_counts_consecutive_days() {
+        let d = |s: &str| (s.to_string(), 60_000u64, 1u32);
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
+        assert_eq!(streak_days(&[d("2026-10-26"), d("2026-10-25"), d("2026-10-24"), d("2026-10-20")], today), 3);
+        assert_eq!(streak_days(&[d("2026-10-25"), d("2026-10-24")], today), 2, "bugün henüz dinlenmediyse dünden say");
+        assert_eq!(streak_days(&[d("2026-10-23")], today), 0);
     }
 }

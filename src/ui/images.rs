@@ -21,7 +21,9 @@ use eframe::egui::{
     load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint},
 };
 
-const PARALLEL: usize = 8;
+const PARALLEL: usize = 12;
+/// Önden indirme (yalnız diske): ekrandakilerle yarışmasın diye az eşzamanlı.
+const PREFETCH_PARALLEL: usize = 4;
 
 enum Entry {
     Pending,
@@ -72,8 +74,55 @@ pub fn cache_size() -> u64 {
     std::fs::read_dir(cache_dir()).map(|d| d.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
 }
 
+/// Önden indirici: görünmeden önce gerekecek görselleri yalnız diske indirir (bellekte
+/// tutmaz). Ekrana girince disk önbelleğinden anında gelir.
+struct Prefetch {
+    rt: tokio::runtime::Handle,
+    http: reqwest::Client,
+    permits: Arc<tokio::sync::Semaphore>,
+    seen: Mutex<std::collections::HashSet<u64>>,
+}
+
+static PREFETCH: std::sync::OnceLock<Prefetch> = std::sync::OnceLock::new();
+
+/// Bu görselleri (zaten diskte değilse) arka planda diske indir. Aynı adres oturumda bir kez.
+pub fn prefetch<'a>(urls: impl IntoIterator<Item = &'a str>) {
+    let Some(p) = PREFETCH.get() else { return };
+    let dir = cache_dir();
+    for url in urls {
+        let url = net_url(url);
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            continue;
+        }
+        let mut h = DefaultHasher::new();
+        url.hash(&mut h);
+        if !p.seen.lock().unwrap().insert(h.finish()) {
+            continue;
+        }
+        let path = dir.join(file_name(url));
+        let (http, permits, url) = (p.http.clone(), p.permits.clone(), url.to_string());
+        p.rt.spawn(async move {
+            if tokio::fs::metadata(&path).await.is_ok() {
+                return;
+            }
+            let _permit = permits.acquire().await;
+            if let Ok(resp) = http.get(&url).send().await.and_then(|r| r.error_for_status())
+                && let Ok(b) = resp.bytes().await
+            {
+                let _ = tokio::fs::write(&path, &b).await;
+            }
+        });
+    }
+}
+
 impl CachedHttpLoader {
     pub fn new(rt: tokio::runtime::Handle) -> Self {
+        let _ = PREFETCH.set(Prefetch {
+            rt: rt.clone(),
+            http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().unwrap_or_default(),
+            permits: Arc::new(tokio::sync::Semaphore::new(PREFETCH_PARALLEL)),
+            seen: Mutex::default(),
+        });
         let dir = cache_dir();
         let _ = std::fs::create_dir_all(&dir);
         Self {

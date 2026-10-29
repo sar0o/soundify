@@ -76,6 +76,10 @@ pub enum Icon {
     Folder,
     Broom,
     Headphones,
+    Monitor,
+    Phone,
+    Television,
+    Bluetooth,
     Logout,
     Drag,
     Expand,
@@ -117,6 +121,7 @@ pub enum Icon {
     Gauge,
     Countdown,
     Camera,
+    PictureInPicture,
 }
 
 impl Icon {
@@ -188,6 +193,10 @@ impl Icon {
             Folder => (0xE256, false),
             Broom => (0xEC54, false),
             Headphones => (0xE2A6, false),
+            Monitor => (0xE32E, false),
+            Phone => (0xE1E0, false),
+            Television => (0xE754, false),
+            Bluetooth => (0xE0DA, false),
             Logout => (0xE42A, false),
             Drag => (0xEAE2, false),
             Expand => (0xE0A6, false),
@@ -229,6 +238,7 @@ impl Icon {
             Gauge => (0xE628, false),
             Countdown => (0xED2C, false),
             Camera => (0xE10E, false),
+            PictureInPicture => (0xE64C, false),
         };
         (char::from_u32(cp).unwrap_or(' '), fill)
     }
@@ -240,6 +250,16 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, col: Color32) {
     let size = rect.width().min(rect.height());
     let family = FontFamily::Name(if fill { FAMILY_FILL } else { FAMILY }.into());
     p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::new(size, family), col);
+}
+
+/// Ortası etrafında `angle` (radyan) döndürülmüş simge (yenile düğmesinin dönmesi gibi).
+pub fn paint_rotated(p: &egui::Painter, center: egui::Pos2, px: f32, icon: Icon, col: Color32, angle: f32) {
+    let (ch, fill) = icon.glyph();
+    let family = FontFamily::Name(if fill { FAMILY_FILL } else { FAMILY }.into());
+    let galley = p.layout_no_wrap(ch.to_string(), FontId::new(px, family), col);
+    let rot = egui::emath::Rot2::from_angle(angle);
+    let pos = center - rot * (galley.size() / 2.0);
+    p.add(egui::epaint::TextShape::new(pos, galley, col).with_angle(angle));
 }
 
 /// Ekranda kaplayacağı kare için: `px` görünür boyutta simge.

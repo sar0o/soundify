@@ -88,28 +88,33 @@ async fn scrape_client_id(http: &reqwest::Client) -> Result<String> {
     bail!("SoundCloud client_id bulunamadı")
 }
 
-/// API yanıtındaki bir parçayı ortak modele çevirir.
+/// API yanıtındaki parça. Sanatçı başlıktan çıkarılır (hayran yüklemelerinde yükleyen değil
+/// asıl sanatçı; bkz. `attribution`); yükleyen ayrıca tutulur.
 fn to_track(t: &Value) -> Option<Track> {
     let title = t["title"].as_str()?;
     let artwork = t["artwork_url"]
         .as_str()
         .or_else(|| t["user"]["avatar_url"].as_str())
         .map(String::from);
-    Some(Track {
+    let user = t["user"]["username"].as_str().unwrap_or("");
+    let user_id = t["user"]["id"].as_u64().map(|i| format!("sc-user:{i}")).unwrap_or_default();
+    let mut track = Track {
         source: Source::SoundCloud,
         id: t["id"].as_u64()?.to_string(),
-        title: title.to_string(),
-        artist: t["user"]["username"].as_str().unwrap_or("").to_string(),
+        title: String::new(),
+        artist: String::new(),
         duration_ms: t["full_duration"].as_u64().or(t["duration"].as_u64()).unwrap_or(0),
         artwork,
         album: t["publisher_metadata"]["album_title"].as_str().unwrap_or("").to_string(),
         added_at: None,
-        artist_id: t["user"]["id"].as_u64().map(|i| format!("sc-user:{i}")).unwrap_or_default(),
+        artist_id: String::new(),
         artists: String::new(),
-    })
+        uploader: String::new(),
+    };
+    crate::attribution::apply(&mut track, title, (user, &user_id), t["publisher_metadata"]["artist"].as_str());
+    Some(track)
 }
 
-/// API yanıtındaki bir kullanıcıyı sanatçı bağlantısına çevirir.
 fn to_artist(u: &Value) -> Option<ArtistRef> {
     Some(ArtistRef {
         key: format!("sc-user:{}", u["id"].as_u64()?),
@@ -492,7 +497,8 @@ impl SoundCloud {
     pub async fn fetch_audio(&self, track_id: &str) -> Result<Vec<u8>> {
         let t = self.get(&format!("{API}/tracks/{track_id}")).await?;
         let tcs = t["media"]["transcodings"].as_array().cloned().unwrap_or_default();
-        let tc = ["aac_160k", "aac_96k"]
+        // Go+ hesaplarda 256 kbps AAC ("hq") gelir; yoksa 160, en kötü 96 kbps.
+        let tc = ["aac_256k", "aac_160k", "aac_96k"]
             .iter()
             .find_map(|p| tcs.iter().find(|x| x["preset"] == *p))
             .ok_or_else(|| anyhow!("bu parça için AAC akışı yok"))?;

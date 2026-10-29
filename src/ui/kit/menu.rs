@@ -29,6 +29,8 @@ pub(crate) enum Extra {
     RemoveFromSpotify(usize),
     /// Kuyruktan çıkar.
     RemoveFromQueue(QueueItem),
+    /// Radyo/karışım/önerilerde: "Bunu önerme".
+    Hide,
 }
 
 /// Menü satırı: ikon + metin, tam genişlik, üzerine gelince açık zemin. egui menüyü açarken
@@ -48,7 +50,7 @@ pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn sep(ui: &mut egui::Ui) {
+pub(crate) fn sep(ui: &mut egui::Ui) {
     let w = if ui.is_sizing_pass() { 0.0 } else { ui.available_width() };
     let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
     ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::DIVIDER));
@@ -109,14 +111,20 @@ impl App {
         });
         let liked = self.is_liked(t);
         if item(ui, if liked { Icon::HeartFill } else { Icon::Heart }, if liked { "Beğenilerden çıkar" } else { "Beğenilen Şarkılar'a ekle" }).clicked() {
-            self.engine.send(Cmd::ToggleLike(t.clone()));
+            // Beğeniler listesindeyken satır da kalkar: animasyonla.
+            let in_liked = matches!(self.nav.cur, Route::List(ListId::LikedAll | ListId::Liked(_)));
+            if liked && in_liked {
+                self.remove_with_fx(t, Cmd::ToggleLike(t.clone()));
+            } else {
+                self.engine.send(Cmd::ToggleLike(t.clone()));
+            }
             ui.close();
         }
         for e in extras {
             match *e {
                 Extra::RemoveFromLocal(id, i) => {
                     if item(ui, Icon::Trash, "Bu playlist'ten çıkar").clicked() {
-                        self.engine.send(Cmd::RemoveFromLocal(id, i));
+                        self.remove_with_fx(t, Cmd::RemoveFromLocal(id, i));
                         ui.close();
                     }
                 }
@@ -124,13 +132,19 @@ impl App {
                     if let Route::List(ListId::Playlist(Source::Spotify, uri)) = self.nav.cur.clone()
                         && item(ui, Icon::Trash, "Bu playlist'ten çıkar").clicked()
                     {
-                        self.engine.send(Cmd::RemoveFromSpotify(uri, i, t.id.clone()));
+                        self.remove_with_fx(t, Cmd::RemoveFromSpotify(uri, i, t.id.clone()));
                         ui.close();
                     }
                 }
                 Extra::RemoveFromQueue(q) => {
                     if item(ui, Icon::Close, "Kuyruktan çıkar").clicked() {
-                        self.engine.send(Cmd::QueueRemove(q));
+                        self.remove_with_fx(t, Cmd::QueueRemove(q));
+                        ui.close();
+                    }
+                }
+                Extra::Hide => {
+                    if item(ui, Icon::EyeSlash, "Bunu önerme").clicked() {
+                        self.remove_with_fx(t, Cmd::HideTrack(t.clone()));
                         ui.close();
                     }
                 }
@@ -163,7 +177,14 @@ impl App {
             self.go(Route::Album(format!("parca:{}", t.id)));
             ui.close();
         }
-        if item(ui, Icon::Radio, "Parça radyosuna git").clicked() {
+        // Hayran yüklemesi: asıl sanatçı başlıktan bulundu, yükleyen hesap ayrıca açılabilir.
+        if let Some((name, id)) = t.uploader().filter(|(_, id)| !id.is_empty())
+            && item(ui, Icon::Cloud, &format!("Yükleyen: {name}")).clicked()
+        {
+            self.go(Route::Artist(id.to_string()));
+            ui.close();
+        }
+        if item(ui, Icon::Radio, "Benzer parçaları çal").clicked() {
             self.engine.send(Cmd::StartRadio(t.clone()));
             ui.close();
         }
@@ -272,10 +293,6 @@ impl App {
         resp.context_menu(|ui| self.list_menu_body(ui, id));
     }
 
-    pub(crate) fn list_menu_button(&mut self, ui: &egui::Ui, rect: Rect, id: &ListId) {
-        let resp = IconButton::new(Icon::Dots, "Diğer seçenekler").id(("liste-menu", id)).glyph(26.0).show(ui, rect);
-        egui::Popup::menu(&resp).show(|ui| self.list_menu_body(ui, id));
-    }
 
     /// Servis playlist kartı için kısa menü (henüz kütüphanede olmayan playlist'ler dahil).
     pub(crate) fn playlist_card_menu(&mut self, resp: &Response, p: &PlaylistInfo) {

@@ -1,23 +1,23 @@
-//! Profil: iki servisteki hesabın, takipçi/takip sayıları, Spotify'ın "en çok dinlediklerin"i
-//! (son 4 hafta / 6 ay / bütün zamanlar), Soundify'daki dinleme istatistiklerin (yerel geçmiş;
-//! gizli oturum sayılmaz), herkese açık playlist'lerin, takip ettiğin ve son dinlediğin
-//! sanatçılar.
+//! Profil: sahne kartında fotoğraf, ad ve takipçi/takip/playlist hapları; iki hesabın kartı;
+//! son 30 günün özeti (istatistik sayfasına götürür); Spotify'ın hesapladığı en çok
+//! dinlediklerin (son 4 hafta / 6 ay / bütün zamanlar); herkese açık playlist'ler, takip
+//! ettiğin ve son dinlediğin sanatçılar.
 
-use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Rect, Vec2, pos2, vec2};
 
-use super::scroll;
+use super::{Cover, Hero, scroll};
 use crate::{
-    engine::{Cmd, Conn},
+    engine::{Cmd, Conn, ToastKind},
     icons::{self, Icon},
     model::{ListId, Source},
     ui::{
         App, Route,
-        data::{fmt_long, grouped},
+        data::{compact, fmt_long, grouped},
         ds,
         kit::{
             self, button,
             card::{Art, Card},
-            states,
+            menu, states,
             track::{PlayAs, TrackList},
         },
     },
@@ -25,6 +25,9 @@ use crate::{
 
 /// En çok dinlenenlerin zaman aralıkları (Spotify'ın adları, görünen ad).
 pub(crate) const RANGES: [(&str, &str); 3] = [("SHORT_TERM", "Son 4 hafta"), ("MEDIUM_TERM", "Son 6 ay"), ("LONG_TERM", "Bütün zamanlar")];
+
+/// Son 30 günün özeti: (zaman, toplamlar, en çok dinlenen sanatçı, parça, seri).
+type Month = (f64, (u32, u64, u32, u32), Vec<crate::db::StatRow>, Vec<crate::db::StatRow>, u32);
 
 impl App {
     pub(crate) fn profile_page(&mut self, ui: &mut egui::Ui) {
@@ -35,102 +38,165 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             (st.me.clone(), st.top_content.get(RANGES[range].0).cloned(), st.spotify.clone(), st.soundcloud.clone(), st.sc_user.clone(), st.followed_artists.clone())
         };
-        // Yerel sayılar diskten: birkaç saniyede bir tazelenir.
-        let id = ui.make_persistent_id("istatistik-onbellek");
+        // Son 30 gün (yerel kayıt + içe aktarılan geçmiş): birkaç saniyede bir tazelenir.
+        let id = ui.make_persistent_id("profil-ay");
         let t = ui.input(|i| i.time);
-        type Cached = (f64, (u32, u64, u32), Vec<(String, String, u32, Option<String>)>);
-        let cached: Option<Cached> = ui.data(|d| d.get_temp(id));
-        let ((plays, ms, distinct), local_artists) = match cached {
-            Some((at, s, a)) if t - at < 5.0 => (s, a),
+        let cached: Option<Month> = ui.data(|d| d.get_temp(id));
+        let (_, month, m_artists, m_tracks, streak) = match cached {
+            Some(c) if t - c.0 < 10.0 => c,
             _ => {
-                let s = self.engine.db.listen_stats().unwrap_or_default();
-                let a = self.engine.db.top_artists_by_plays(12).unwrap_or_default();
-                ui.data_mut(|d| d.insert_temp(id, (t, s, a.clone())));
-                (s, a)
+                let since = chrono::Utc::now().timestamp_millis() - 30 * 86_400_000;
+                let db = &self.engine.db;
+                let days = db.daily_listening(60).unwrap_or_default();
+                let streak = super::home::streak_days(&days, chrono::Local::now().date_naive());
+                let c: Month = (t, db.stats_totals(since, "").unwrap_or_default(), db.stats_top(0, since, "", 1).unwrap_or_default(), db.stats_top(1, since, "", 1).unwrap_or_default(), streak);
+                ui.data_mut(|d| d.insert_temp(id, c.clone()));
+                c
             }
         };
-        let (local_top, _, _) = self.tracks_of(&ListId::Top);
+        let spotify_user = self.engine.state.lock().unwrap().spotify_user.clone();
 
         scroll(ui, "profil", |ui| {
             let w = ui.available_width();
-            // ---- başlık ----
-            let compact = w < 620.0;
-            let d = if compact { 132.0 } else { 196.0 };
-            let head = kit::space(ui, vec2(w, d + 2.0 * ds::S6));
-            kit::round_gradient(ui, head, ds::R_XL, ds::mix(ds::GREEN, ds::BG, 0.62), ds::mix(ds::GREEN, ds::BG, 0.9), true);
-            let c = pos2(head.left() + ds::S6 + d / 2.0, head.center().y);
-            kit::shadow(ui, Rect::from_center_size(c, Vec2::splat(d)), d / 2.0, 36, [0, 14], Color32::from_black_alpha(140));
-            self.person_avatar(ui, img.as_deref(), c, d / 2.0);
-            let x = c.x + d / 2.0 + ds::S6;
-            let tw = head.right() - x - ds::S6;
-            let mut meta = Vec::new();
+            // ---- sahne ----
+            let mut chips = Vec::new();
             if let Some(m) = &me {
-                if let Some(n) = m.playlists_total {
-                    meta.push(format!("{n} herkese açık playlist"));
-                }
                 if let Some(n) = m.followers {
-                    meta.push(format!("{} takipçi", grouped(n)));
+                    chips.push((Icon::Users, format!("{} takipçi", compact(n))));
                 }
                 if let Some(n) = m.following {
-                    meta.push(format!("{} takip", grouped(n)));
+                    chips.push((Icon::UserCheck, format!("{} takip", compact(n))));
+                }
+                if let Some(n) = m.playlists_total {
+                    chips.push((Icon::Playlist, format!("{n} herkese açık playlist")));
                 }
             }
-            kit::text(ui, pos2(x, head.bottom() - ds::S6 - 10.0), Align2::LEFT_CENTER, &meta.join("  •  "), ds::body(), Color32::from_white_alpha(225), tw);
-            let px = [72.0, 56.0, 40.0].into_iter().find(|s| kit::galley(ui, &name, crate::fonts::bold(*s), ds::TEXT, f32::INFINITY).size().x <= tw).unwrap_or(34.0);
-            let g = kit::galley(ui, &name, crate::fonts::bold(px), ds::TEXT, tw);
-            let ny = head.bottom() - ds::S6 - 28.0 - g.size().y;
-            ui.painter().galley(pos2(x, ny), g, ds::TEXT);
-            kit::text(ui, pos2(x, ny - 4.0), Align2::LEFT_BOTTOM, "Profil", ds::small(), ds::TEXT, tw);
+            if let Some((u, _)) = &sc_user {
+                chips.push((Icon::SoundCloudLogo, u.clone()));
+            }
+            let hero = Hero {
+                chips,
+                playable: false,
+                pill: Some(("İstatistiklerin", Icon::Stats, "Ayrıntılı dinleme istatistikleri")),
+                ..Hero::new("profil", "Profil", &name, Cover::Round(img.as_deref()))
+            };
+            let out = self.hero(ui, hero);
+            if out.pill {
+                self.go(Route::Stats);
+            }
+            egui::Popup::menu(&out.menu).show(|ui| {
+                if menu::item(ui, Icon::Stats, "İstatistiklerin").clicked() {
+                    self.go(Route::Stats);
+                    ui.close();
+                }
+                if menu::item(ui, Icon::Settings, "Hesap ayarları").clicked() {
+                    self.go(Route::Settings);
+                    ui.close();
+                }
+                if let Some(user) = &spotify_user
+                    && menu::item(ui, Icon::Link, "Spotify profil bağlantısını kopyala").clicked()
+                {
+                    ui.ctx().copy_text(format!("https://open.spotify.com/user/{user}"));
+                    self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                    ui.close();
+                }
+            });
 
             // ---- hesaplar ----
-            ui.add_space(ds::S4);
-            let row = kit::space(ui, vec2(w, 40.0));
-            let mut ax = row.left();
+            ui.add_space(ds::S2);
+            let row = kit::space(ui, vec2(w, 84.0));
+            let cw = (w - ds::S4) / 2.0;
             let status = |c: &Conn| match c {
-                Conn::Ready => ds::GREEN,
-                Conn::Connecting => ds::WARN,
-                Conn::Failed(_) => ds::DANGER,
+                Conn::Ready => ("bağlı", ds::GREEN),
+                Conn::Connecting => ("bağlanıyor…", ds::WARN),
+                Conn::Failed(_) => ("bağlanamadı", ds::DANGER),
             };
             let sc_line = match (&sc_user, me.as_ref().and_then(|m| m.sc_counts)) {
-                (Some((u, _)), Some((f, _, l))) => format!("SoundCloud · {u} · {} takipçi · {} beğeni", grouped(f), grouped(l)),
-                (Some((u, _)), None) => format!("SoundCloud · {u}"),
-                _ => "SoundCloud".into(),
+                (Some((u, _)), Some((f, _, l))) => format!("{u} · {} takipçi · {} beğeni", compact(f), compact(l)),
+                (Some((u, _)), None) => u.clone(),
+                _ => "Hesap bağlı değil".into(),
             };
-            for (label, col, url, icon) in [
-                (format!("Spotify · {name}"), status(&sp), None::<String>, Icon::SpotifyLogo),
-                (sc_line, status(&sc), me.as_ref().and_then(|m| m.sc_url.clone()), Icon::SoundCloudLogo),
-            ] {
-                let gw = kit::galley(ui, &label, ds::body(), ds::TEXT, 420.0).size().x;
-                let r = Rect::from_min_size(pos2(ax, row.top()), vec2(gw + 64.0, 40.0));
-                let resp = kit::click(ui, r, ("hesap", label.as_str()), &label);
-                let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-                ui.painter().rect_filled(r, 20.0, ds::mix(ds::SURFACE, ds::ITEM, hover));
-                icons::paint_at(ui.painter(), pos2(r.left() + 20.0, r.center().y), 18.0, icon, if icon == Icon::SpotifyLogo { ds::SPOTIFY } else { ds::SOUNDCLOUD });
-                kit::text(ui, pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, &label, ds::body(), ds::TEXT, gw + 4.0);
-                ui.painter().circle_filled(pos2(r.right() - 16.0, r.center().y), 4.0, col);
+            let sp_line = match &me {
+                Some(m) => format!("{name} · {} takipçi", m.followers.map(compact).unwrap_or_else(|| "–".into())),
+                None => name.clone(),
+            };
+            for (k, (svc, line, conn, icon, col, url)) in [
+                ("Spotify", sp_line, &sp, Icon::SpotifyLogo, ds::SPOTIFY, None::<String>),
+                ("SoundCloud", sc_line, &sc, Icon::SoundCloudLogo, ds::SOUNDCLOUD, me.as_ref().and_then(|m| m.sc_url.clone())),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = Rect::from_min_size(row.min + vec2(k as f32 * (cw + ds::S4), 0.0), vec2(cw, 84.0));
+                let resp = kit::click(ui, r, ("hesap", svc), svc);
+                let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::SURFACE, ds::ITEM, hv));
+                ui.painter().circle_filled(pos2(r.left() + 40.0, r.center().y), 22.0, kit::with_alpha(col, 30));
+                icons::paint_at(ui.painter(), pos2(r.left() + 40.0, r.center().y), 24.0, icon, col);
+                let (st, dot) = status(conn);
+                kit::text(ui, pos2(r.left() + 76.0, r.center().y - 2.0), Align2::LEFT_BOTTOM, svc, ds::title_bold(), ds::TEXT, cw - 150.0);
+                kit::text(ui, pos2(r.left() + 76.0, r.center().y + 2.0), Align2::LEFT_TOP, &line, ds::small(), ds::TEXT2, cw - 150.0);
+                ui.painter().circle_filled(pos2(r.right() - 74.0, r.center().y), 4.0, dot);
+                kit::text(ui, pos2(r.right() - 66.0, r.center().y), Align2::LEFT_CENTER, st, ds::tiny(), ds::TEXT2, 64.0);
                 if resp.clicked() {
                     match url {
                         Some(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
                         None => self.go(Route::Settings),
                     }
                 }
-                ax = r.right() + ds::S2;
             }
 
-            // ---- en çok dinlediklerin (Spotify) ----
-            kit::section(ui, "profil-top", "En çok dinlediklerin", None);
-            let row = kit::space(ui, vec2(w, 36.0));
-            let mut x = row.left();
-            for (i, (key, label)) in RANGES.iter().enumerate() {
-                let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("aralik", i), label, range == i);
-                if clicked {
-                    range = i;
-                    ui.data_mut(|d| d.insert_temp(range_id, i));
-                    self.engine.send(Cmd::LoadMe(key.to_string()));
-                }
-                x = r.right() + ds::S2;
+            // ---- son 30 gün ----
+            if kit::section(ui, "profil-ay", "Son 30 gün", Some("Bütün istatistikler")) {
+                self.go(Route::Stats);
             }
-            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, "Spotify'ın senin için hesapladığı", ds::small(), ds::TEXT2, row.right() - x);
+            if month.0 == 0 {
+                states::empty(ui, "profil-ay-bos", Icon::Stats, "Bu ay henüz dinleme yok", "En az 30 saniye dinlediğin parçalar sayılır. Bütün Spotify geçmişini İstatistikler'den içe aktarabilirsin.", None);
+            } else {
+                let row = kit::space(ui, vec2(w, 120.0));
+                let n = if w > 760.0 { 4 } else { 2 };
+                let tw = (w - ds::S3 * (n - 1) as f32) / n as f32;
+                let first_artist = m_artists.first();
+                let artist_img = first_artist.and_then(|a| self.artist_photo(&a.key, &a.name).or_else(|| a.art.clone()));
+                let tiles: Vec<(String, String, Option<String>, Icon, bool)> = vec![
+                    (fmt_long(month.1), format!("{} dinleme", grouped(month.0 as u64)), None, Icon::Clock, false),
+                    (first_artist.map(|a| a.name.clone()).unwrap_or_default(), "en çok dinlediğin sanatçı".into(), artist_img, Icon::User, true),
+                    (m_tracks.first().map(|a| a.name.clone()).unwrap_or_default(), m_tracks.first().map(|a| a.sub.clone()).unwrap_or_default(), m_tracks.first().and_then(|a| a.art.clone()), Icon::Note, false),
+                    (if streak > 0 { format!("{streak} gün") } else { "–".into() }, "üst üste dinleme".into(), None, Icon::Fire, false),
+                ];
+                for (k, (big, small, image, icon, round)) in tiles.into_iter().take(n).enumerate() {
+                    let r = Rect::from_min_size(row.min + vec2(k as f32 * (tw + ds::S3), 0.0), vec2(tw, 120.0));
+                    let resp = kit::click(ui, r, ("ay-karo", k), &big);
+                    let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                    ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::SURFACE, ds::ITEM, hv));
+                    match image {
+                        Some(u) => {
+                            let c = Rect::from_min_size(r.min + Vec2::splat(ds::S4), Vec2::splat(48.0));
+                            if round {
+                                self.avatar(ui, Some(&u), c.center(), 24.0);
+                            } else {
+                                self.image(ui, Some(&u), c, ds::R_S, ds::BOX);
+                            }
+                        }
+                        None => icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.top() + 32.0), 22.0, icon, ds::GREEN),
+                    }
+                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 40.0), Align2::LEFT_CENTER, &big, crate::fonts::bold(19.0), ds::TEXT, tw - 2.0 * ds::S4);
+                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 18.0), Align2::LEFT_CENTER, &small, ds::small(), ds::TEXT2, tw - 2.0 * ds::S4);
+                    if resp.clicked() {
+                        self.go(Route::Stats);
+                    }
+                }
+            }
+
+            // ---- Spotify'a göre en çok dinlediklerin ----
+            kit::section(ui, "profil-top", "Spotify'a göre en çok dinlediklerin", None);
+            let row = kit::space(ui, vec2(w, 40.0));
+            let items: Vec<(u8, &str, Option<Icon>)> = RANGES.iter().enumerate().map(|(i, (_, l))| (i as u8, *l, None)).collect();
+            if let Some(i) = button::segmented(ui, pos2(row.left(), row.center().y), "profil-aralik", &items, range as u8) {
+                range = i as usize;
+                ui.data_mut(|d| d.insert_temp(range_id, range));
+                self.engine.send(Cmd::LoadMe(RANGES[range].0.to_string()));
+            }
             ui.add_space(ds::S3);
             match &top {
                 None if matches!(sp, Conn::Ready | Conn::Connecting) => {
@@ -172,48 +238,6 @@ impl App {
                 }
             }
 
-            // ---- Soundify'daki dinlemelerin ----
-            kit::section(ui, "profil-yerel", "Soundify'daki dinlemelerin", None);
-            if plays == 0 && local_top.is_empty() {
-                states::empty(ui, "ist-bos", Icon::Stats, "Henüz istatistik yok", "En az 30 saniye dinlediğin parçalar sayılır. Gizli oturumdaki dinlemeler yazılmaz.", None);
-            } else {
-                let tiles = [(grouped(plays as u64), "dinleme", Icon::Headphones), (fmt_long(ms), "toplam süre", Icon::Clock), (grouped(distinct as u64), "farklı parça", Icon::Notes)];
-                let row = kit::space(ui, vec2(w, 96.0));
-                let tw = ((w - 2.0 * ds::S3) / 3.0).min(260.0);
-                for (i, (big, small, icon)) in tiles.iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(row.left() + i as f32 * (tw + ds::S3), row.top()), vec2(tw, 96.0));
-                    ui.painter().rect_filled(r, ds::R_M, ds::SURFACE);
-                    icons::paint_at(ui.painter(), pos2(r.left() + 26.0, r.top() + 28.0), 20.0, *icon, ds::GREEN);
-                    kit::text(ui, pos2(r.left() + 16.0, r.bottom() - 34.0), Align2::LEFT_CENTER, big, crate::fonts::bold(24.0), ds::TEXT, tw - 32.0);
-                    kit::text(ui, pos2(r.left() + 16.0, r.bottom() - 12.0), Align2::LEFT_BOTTOM, small, ds::small(), ds::TEXT2, tw - 32.0);
-                }
-                if !local_artists.is_empty() {
-                    ui.add_space(ds::S4);
-                    let images = self.top_artists();
-                    let cards: Vec<Card> = local_artists
-                        .iter()
-                        .map(|(n, k, p, art)| {
-                            let image = images.iter().find(|a| &a.key == k).and_then(|a| a.image.clone()).or_else(|| art.clone());
-                            Card::new(n, format!("{p} dinleme"), image).art(Art::Round)
-                        })
-                        .collect();
-                    if let Some((i, o)) = self.card_row(ui, "ist-sanatci", &cards, 140.0)
-                        && (o.open || o.play)
-                    {
-                        if o.play {
-                            self.autoplay = Some(local_artists[i].1.clone());
-                        }
-                        self.go(Route::Artist(local_artists[i].1.clone()));
-                    }
-                }
-                if !local_top.is_empty() {
-                    ui.add_space(ds::S3);
-                    let tl = TrackList { added: false, ..TrackList::new("ist-parca", PlayAs::List(ListId::Top)) };
-                    let rows: Vec<usize> = (0..local_top.len().min(10)).collect();
-                    self.track_rows(ui, &tl, &local_top, &rows, None);
-                }
-            }
-
             // ---- playlist'ler ve sanatçılar ----
             if let Some(m) = &me
                 && !m.public_playlists.is_empty()
@@ -243,5 +267,19 @@ impl App {
                 self.artist_cards(ui, "profil-son", &m.recent_artists, true);
             }
         });
+    }
+
+    /// Sanatçının bilinen fotoğrafı (sayfası, kütüphane özeti ya da diskteki önbellek).
+    pub(crate) fn artist_photo(&self, key: &str, name: &str) -> Option<String> {
+        {
+            let st = self.engine.state.lock().unwrap();
+            if let Some(i) = st.artist_pages.get(key).and_then(|p| p.image.clone()) {
+                return Some(i);
+            }
+            if let Some(i) = st.top_artists.iter().find(|a| a.key == key || a.name.eq_ignore_ascii_case(name)).and_then(|a| a.image.clone()) {
+                return Some(i);
+            }
+        }
+        self.engine.db.get(&format!("sanatci:{key}")).ok().flatten()
     }
 }

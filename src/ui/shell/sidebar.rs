@@ -124,6 +124,9 @@ impl App {
                     icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 16.0, if playing { Icon::Volume } else { Icon::VolumeLow }, ds::GREEN);
                 }
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if hover > 0.99 {
+                    self.prefetch_list(&r.id);
+                }
                 if resp.clicked() {
                     clicked = Some(i);
                 }
@@ -212,6 +215,13 @@ impl App {
 
     /// Kenar çubuğu gezinme satırı: seçiliyken koyu zemin ve kutusuz beyaz ikon, değilken
     /// kutulu ikon (referans). Tıklandıysa true.
+    /// Listenin üzerinde durulunca: ilk ekranın kapakları diske önden insin (açınca hazır).
+    fn prefetch_list(&self, id: &ListId) {
+        let (tracks, _, _) = self.tracks_of(id);
+        let urls: Vec<String> = tracks.iter().take(30).filter_map(|t| t.artwork.as_deref().map(|u| crate::ui::data::art(u, 80.0))).collect();
+        crate::ui::images::prefetch(urls.iter().map(String::as_str));
+    }
+
     fn nav_row(&self, ui: &egui::Ui, row: Rect, icon: Icon, label: &str, selected: bool) -> bool {
         let resp = kit::click(ui, row, ("gezinme", label), label);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);

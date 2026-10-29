@@ -71,8 +71,8 @@ pub(crate) fn error(ui: &mut egui::Ui, id: &str, msg: &str, retry: bool) -> bool
     false
 }
 
-/// Küçük dönen gösterge (yükleniyor).
-pub(crate) fn spinner(ui: &egui::Ui, center: egui::Pos2, r: f32) {
+/// Dönen yay (yükleniyor; oynat düğmesinin çevresinde arabellek göstergesi).
+pub(crate) fn arc_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, color: Color32) {
     let t = if ds::reduced(ui.ctx()) { 0.0 } else { ui.input(|i| i.time) as f32 };
     let start = t * 5.0;
     let n = 24;
@@ -82,7 +82,7 @@ pub(crate) fn spinner(ui: &egui::Ui, center: egui::Pos2, r: f32) {
             center + vec2(a.cos(), a.sin()) * r
         })
         .collect();
-    ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(2.0, ds::TEXT2)));
+    ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(2.0, color)));
     if !ds::reduced(ui.ctx()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
     }

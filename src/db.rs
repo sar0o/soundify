@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     album       TEXT NOT NULL DEFAULT '',
     artist_id   TEXT NOT NULL DEFAULT '',
     artists     TEXT NOT NULL DEFAULT '',
+    uploader    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source, id)
 );
 CREATE TABLE IF NOT EXISTS playlists (
@@ -51,6 +52,17 @@ CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS history (
+    ts     INTEGER NOT NULL,
+    ms     INTEGER NOT NULL,
+    title  TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album  TEXT NOT NULL DEFAULT '',
+    uri    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ts, title, artist)
+);
+CREATE INDEX IF NOT EXISTS history_ts ON history (ts);
+CREATE INDEX IF NOT EXISTS plays_ts ON plays (started_at);
 ";
 
 fn now_ms() -> i64 {
@@ -66,6 +78,39 @@ fn src_str(s: Source) -> &'static str {
 
 fn src_parse(s: &str) -> Source {
     if s == "soundcloud" { Source::SoundCloud } else { Source::Spotify }
+}
+
+/// Birleşik dinleme görünümü (istatistikler): Soundify'ın kendi kaydı ve içe aktarılan Spotify
+/// geçmişi. Göç sonrası kurulur (eski şemada sütunlar henüz yok).
+const VIEWS: &str = "
+DROP VIEW IF EXISTS listens;
+CREATE VIEW listens AS
+    SELECT p.started_at AS ts, p.listened_ms AS ms, p.source AS src, p.source || ':' || p.track_id AS tkey,
+           COALESCE(t.title, '') AS title, COALESCE(t.artist, '') AS artist, COALESCE(t.album, '') AS album,
+           CASE WHEN COALESCE(t.artist_id, '') != '' THEN t.artist_id ELSE 'ad:' || COALESCE(t.artist, '') END AS akey,
+           t.artwork AS art, 'soundify' AS origin,
+           lower(CASE WHEN instr(COALESCE(t.artist, ''), ', ') > 0 THEN substr(t.artist, 1, instr(t.artist, ', ') - 1) ELSE COALESCE(t.artist, '') END) AS aname
+    FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
+    UNION ALL
+    SELECT h.ts, h.ms, 'spotify', CASE WHEN h.uri != '' THEN 'spotify:' || h.uri ELSE 'ad:' || h.artist || '|' || h.title END,
+           h.title, h.artist, h.album,
+           CASE WHEN COALESCE(t2.artist_id, '') != '' THEN t2.artist_id ELSE 'ad:' || h.artist END,
+           t2.artwork, 'spotify-gecmis', lower(h.artist)
+    FROM history h LEFT JOIN tracks t2 ON t2.source = 'spotify' AND t2.id = h.uri;
+";
+
+/// Sanatçı dinleme özeti: (ad, sanatçı anahtarı, çalma sayısı, örnek kapak).
+pub type ArtistPlays = (String, String, u32, Option<String>);
+
+/// İstatistik satırı: ad, alt yazı (sanatçı), gruplama anahtarı, dinleme sayısı, süre, kapak.
+#[derive(Debug, Clone, Default)]
+pub struct StatRow {
+    pub name: String,
+    pub sub: String,
+    pub key: String,
+    pub plays: u32,
+    pub ms: u64,
+    pub art: Option<String>,
 }
 
 /// Şema sürümleri (PRAGMA user_version). İlk sürümde `tracks.album` yoktu.
@@ -125,6 +170,17 @@ fn migrate(conn: &Connection) -> Result<()> {
         // kimliklerini boşalt (motor açılışta kimliksiz parçaları yeniden çeker).
         conn.execute_batch("UPDATE tracks SET artist_id = '' WHERE source = 'spotify' AND artist LIKE '%, %'; PRAGMA user_version = 4")?;
     }
+    if version < 5 {
+        let has = conn
+            .prepare("PRAGMA table_info(tracks)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(|c| c.ok())
+            .any(|c| c == "uploader");
+        if !has {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN uploader TEXT NOT NULL DEFAULT ''")?;
+        }
+        conn.execute_batch("PRAGMA user_version = 5")?;
+    }
     Ok(())
 }
 
@@ -142,6 +198,7 @@ fn joined_track(r: &rusqlite::Row, source: Source, id: String, first: usize) -> 
             added_at: None,
             artist_id: r.get::<_, Option<String>>(first + 5)?.unwrap_or_default(),
             artists: r.get::<_, Option<String>>(first + 6)?.unwrap_or_default(),
+            uploader: r.get::<_, Option<String>>(first + 7)?.unwrap_or_default(),
         },
         None => Track::stub(source, id),
     })
@@ -176,6 +233,7 @@ impl Db {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
+        conn.execute_batch(VIEWS)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -186,16 +244,16 @@ impl Db {
         let tx = conn.transaction()?;
         {
             let mut st = tx.prepare_cached(
-                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at, album, artist_id, artists)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                 ON CONFLICT(source, id) DO UPDATE SET title=?3, artist=?4, duration_ms=?5, artwork=?6, updated_at=?7,
+                "INSERT INTO tracks (source, id, title, artist, duration_ms, artwork, updated_at, album, artist_id, artists, uploader)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(source, id) DO UPDATE SET title=?3, artist=?4, duration_ms=?5, artwork=?6, updated_at=?7, uploader=?11,
                      album = CASE WHEN ?8 = '' THEN album ELSE ?8 END,
                      artist_id = CASE WHEN ?9 = '' THEN artist_id ELSE ?9 END,
                      artists = CASE WHEN ?10 = '' AND ?9 = '' THEN artists ELSE ?10 END",
             )?;
             let now = now_ms();
             for t in tracks.iter().filter(|t| t.is_loaded()) {
-                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now, t.album, t.artist_id, t.artists])?;
+                st.execute(params![src_str(t.source), t.id, t.title, t.artist, t.duration_ms as i64, t.artwork, now, t.album, t.artist_id, t.artists, t.uploader])?;
             }
         }
         tx.commit()?;
@@ -205,7 +263,7 @@ impl Db {
     /// Bir kaynağın önbellekteki tüm parçaları (Spotify meta verisini açılışta belleğe almak için).
     pub fn tracks_of(&self, source: Source) -> Result<HashMap<String, Track>> {
         let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork, album, artist_id, artists FROM tracks WHERE source = ?1")?;
+        let mut st = conn.prepare("SELECT id, title, artist, duration_ms, artwork, album, artist_id, artists, uploader FROM tracks WHERE source = ?1")?;
         let rows = st.query_map([src_str(source)], |r| joined_track(r, source, r.get(0)?, 1))?;
         Ok(rows.filter_map(|r| r.ok()).map(|t| (t.id.clone(), t)).collect())
     }
@@ -303,6 +361,27 @@ impl Db {
         Ok(())
     }
 
+    /// Parçayı `index` konumuna koyar (sonrakiler bir kayar); eklenme tarihi parçanın
+    /// `added_at`'i (geri alınan çıkarmada eski tarih korunur), yoksa şimdi.
+    pub fn insert_at(&self, id: i64, index: usize, t: &Track) -> Result<()> {
+        self.upsert_tracks(std::slice::from_ref(t))?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let len: i64 = tx.query_row("SELECT COUNT(*) FROM playlist_items WHERE playlist_id = ?1", [id], |r| r.get(0))?;
+        let at = (index as i64).min(len);
+        // Birincil anahtar (liste, konum) çakışmasın: önce kaydırılacakları uzağa taşı.
+        tx.execute("UPDATE playlist_items SET pos = pos + 1000000 WHERE playlist_id = ?1 AND pos >= ?2", params![id, at])?;
+        tx.execute("UPDATE playlist_items SET pos = pos - 999999 WHERE playlist_id = ?1 AND pos >= 1000000", [id])?;
+        let now = now_ms();
+        tx.execute(
+            "INSERT INTO playlist_items (playlist_id, pos, source, track_id, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, at, src_str(t.source), t.id, t.added_at.unwrap_or(now)],
+        )?;
+        tx.execute("UPDATE playlists SET updated_at = ?2 WHERE id = ?1", params![id, now])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Mevcut öğeleri yeni sırayla yazar: `order[i]` yeni konum i'ye gelecek eski konum.
     /// Silme (eksik konum) ve taşıma aynı yoldan geçer; eklenme tarihleri korunur.
     pub fn reorder_playlist(&self, id: i64, order: &[usize]) -> Result<()> {
@@ -330,13 +409,13 @@ impl Db {
     pub fn playlist_tracks(&self, id: i64) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, i.added_at
+            "SELECT i.source, i.track_id, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, t.uploader, i.added_at
              FROM playlist_items i LEFT JOIN tracks t ON t.source = i.source AND t.id = i.track_id
              WHERE i.playlist_id = ?1 ORDER BY i.pos",
         )?;
         let rows = st.query_map([id], |r| {
             let mut t = joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 2)?;
-            t.added_at = r.get(9)?;
+            t.added_at = r.get(10)?;
             Ok(t)
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -360,7 +439,7 @@ impl Db {
     pub fn recent_contexts(&self, limit: usize) -> Result<Vec<(String, Track, i64)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.context, p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
+            "SELECT p.context, p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, t.uploader
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.context != '' GROUP BY p.context ORDER BY m DESC LIMIT ?1",
         )?;
@@ -389,7 +468,7 @@ impl Db {
     pub fn top_tracks(&self, limit: usize) -> Result<Vec<(Track, u32)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
+            "SELECT p.source, p.track_id, COUNT(*) AS n, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, t.uploader
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.listened_ms >= 30000
              GROUP BY p.source, p.track_id ORDER BY n DESC LIMIT ?1",
@@ -405,7 +484,7 @@ impl Db {
     pub fn recent_tracks(&self, limit: usize) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists
+            "SELECT p.source, p.track_id, MAX(p.started_at) AS m, t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, t.uploader
              FROM plays p LEFT JOIN tracks t ON t.source = p.source AND t.id = p.track_id
              WHERE p.listened_ms >= 5000 OR p.listened_ms = 0
              GROUP BY p.source, p.track_id ORDER BY m DESC LIMIT ?1",
@@ -428,8 +507,172 @@ impl Db {
         )?)
     }
 
+    // ---------- istatistikler (Soundify kaydı + içe aktarılan Spotify geçmişi) ----------
+
+    /// İstatistik özeti: (dinleme, toplam ms, farklı parça, farklı sanatçı). `since`: ms (0 =
+    /// hepsi); `origin`: "soundify" / "spotify-gecmis" / "" (hepsi). En az 30 sn dinlenenler.
+    pub fn stats_totals(&self, since: i64, origin: &str) -> Result<(u32, u64, u32, u32)> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(ms), 0), COUNT(DISTINCT tkey), COUNT(DISTINCT aname) FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND (?2 = '' OR origin = ?2)",
+            params![since, origin],
+            |r| Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)),
+        )?)
+    }
+
+    /// Gün gün dinlenen süre (yerel tarih, eskiden yeniye).
+    pub fn stats_days(&self, since: i64, origin: &str) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT date(ts / 1000, 'unixepoch', 'localtime') AS d, SUM(ms) FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND (?2 = '' OR origin = ?2) GROUP BY d ORDER BY d",
+        )?;
+        let rows = st.query_map(params![since, origin], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Günün saatlerine (0–23) ve haftanın günlerine (Pzt = 0) göre dinlenen süre.
+    pub fn stats_clock(&self, since: i64, origin: &str) -> Result<([u64; 24], [u64; 7])> {
+        let conn = self.conn.lock().unwrap();
+        let mut hours = [0u64; 24];
+        let mut days = [0u64; 7];
+        let mut st = conn.prepare(
+            "SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS h,
+                    CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS w, SUM(ms)
+             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND (?2 = '' OR origin = ?2) GROUP BY h, w",
+        )?;
+        let rows = st.query_map(params![since, origin], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? as u64)))?;
+        for (h, w, ms) in rows.filter_map(|r| r.ok()) {
+            hours[(h as usize).min(23)] += ms;
+            days[((w + 6) % 7) as usize] += ms;
+        }
+        Ok((hours, days))
+    }
+
+    /// En çok dinlenenler. `kind`: 0 sanatçı, 1 parça, 2 albüm. Satır: (ad, alt yazı, anahtar,
+    /// dinleme, süre ms, örnek kapak).
+    pub fn stats_top(&self, kind: u8, since: i64, origin: &str, limit: usize) -> Result<Vec<StatRow>> {
+        let conn = self.conn.lock().unwrap();
+        // Sanatçı ve albüm ilk sanatçının adıyla gruplanır: Soundify kaydı (kimlikli) ile içe
+        // aktarılan geçmiş (yalnız ad) aynı sanatçıda buluşsun. Anahtar varsa gerçek kimlik.
+        let (group, name, sub) = match kind {
+            0 => ("aname", "MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END)", "''"),
+            1 => ("tkey", "MAX(title)", "MAX(artist)"),
+            _ => ("lower(album) || '|' || aname", "MAX(album)", "MAX(artist)"),
+        };
+        let filter = if kind == 2 { "AND album != ''" } else { "" };
+        let sql = format!(
+            "SELECT {name}, {sub}, COALESCE(MAX(CASE WHEN akey LIKE 'ad:%' THEN NULL ELSE akey END), 'ad:' || MAX(artist)), COUNT(*), SUM(ms), MAX(art), {group} AS g FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND (?2 = '' OR origin = ?2) AND artist != '' {filter}
+             GROUP BY g ORDER BY SUM(ms) DESC LIMIT ?3"
+        );
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![since, origin, limit as i64], |r| {
+            // Parçada anahtar parçanın kendisi (çalmak için), diğerlerinde sanatçı.
+            let key: String = if kind == 1 { r.get(6)? } else { r.get(2)? };
+            Ok(StatRow { name: r.get(0)?, sub: r.get(1)?, key, plays: r.get::<_, i64>(3)? as u32, ms: r.get::<_, i64>(4)? as u64, art: r.get(5)? })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Kaynağa göre dinlenen süre: ("spotify" | "soundcloud", ms).
+    pub fn stats_sources(&self, since: i64, origin: &str) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare("SELECT src, SUM(ms) FROM listens WHERE ms >= 30000 AND ts >= ?1 AND (?2 = '' OR origin = ?2) GROUP BY src")?;
+        let rows = st.query_map(params![since, origin], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// İlk dinlemenin zamanı (ms) ve içe aktarılmış Spotify geçmişi satır sayısı.
+    pub fn stats_span(&self) -> Result<(Option<i64>, u64)> {
+        let conn = self.conn.lock().unwrap();
+        let first: Option<i64> = conn.query_row("SELECT MIN(ts) FROM listens WHERE ms >= 30000", [], |r| r.get(0))?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))?;
+        Ok((first, n as u64))
+    }
+
+    /// Spotify geçmişini içe aktar; aynı satırlar (zaman + ad + sanatçı) tekrar yazılmaz.
+    /// Yeni eklenen satır sayısı döner.
+    pub fn import_history(&self, rows: &[crate::history::HistoryRow]) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare("INSERT OR IGNORE INTO history (ts, ms, title, artist, album, uri) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+            for r in rows {
+                n += st.execute(params![r.ts, r.ms as i64, r.title, r.artist, r.album, r.uri])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn clear_history_import(&self) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM history", [])?;
+        Ok(())
+    }
+
+    /// Gün gün dinleme (yerel saatle): (gün "YYYY-MM-DD", dinlenen ms, dinleme sayısı), en yeni
+    /// önce. Yalnız en az 30 sn dinlenenler.
+    pub fn daily_listening(&self, days: u32) -> Result<Vec<(String, u64, u32)>> {
+        let conn = self.conn.lock().unwrap();
+        let since = now_ms() - days as i64 * 86_400_000;
+        let mut st = conn.prepare(
+            "SELECT date(started_at / 1000, 'unixepoch', 'localtime') AS d, SUM(listened_ms), COUNT(*)
+             FROM plays WHERE listened_ms >= 30000 AND started_at >= ?1 GROUP BY d ORDER BY d DESC",
+        )?;
+        let rows = st.query_map([since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u32)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Sanatçı başına dinleme profili: (sanatçı anahtarı, tam dinleme, atlama). Atlama: bir
+    /// dakikadan uzun parçanın 30 sn'den kısa dinlenmesi.
+    pub fn artist_listening(&self) -> Result<Vec<(String, u32, u32)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT CASE WHEN t.artist_id != '' THEN t.artist_id ELSE 'ad:' || t.artist END AS k,
+                    SUM(p.listened_ms >= 30000), SUM(p.listened_ms < 30000 AND t.duration_ms > 60000)
+             FROM plays p JOIN tracks t ON t.source = p.source AND t.id = p.track_id
+             WHERE t.artist != '' GROUP BY k",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32, r.get::<_, i64>(2)? as u32)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// En az iki kez 30 sn dolmadan geçilen parçalar (`Track::like_key` biçiminde).
+    pub fn skipped_tracks(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT p.source, p.track_id FROM plays p JOIN tracks t ON t.source = p.source AND t.id = p.track_id
+             WHERE p.listened_ms < 30000 AND t.duration_ms > 60000
+             GROUP BY p.source, p.track_id HAVING COUNT(*) >= 2",
+        )?;
+        let rows = st.query_map([], |r| Ok(format!("{}:{}", src_parse(&r.get::<_, String>(0)?).label(), r.get::<_, String>(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Dinleme oturumlarındaki geçişler: 15 dakikadan kısa arayla art arda tam dinlenen iki
+    /// parça → kaç kez. Anahtarlar `Track::like_key` biçiminde.
+    pub fn transitions(&self) -> Result<Vec<(String, String, u32)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT prev_src, prev_id, source, track_id, COUNT(*) FROM (
+                 SELECT source, track_id, listened_ms, started_at,
+                        LAG(source) OVER w AS prev_src, LAG(track_id) OVER w AS prev_id, LAG(started_at) OVER w AS prev_at,
+                        LAG(listened_ms) OVER w AS prev_ms
+                 FROM plays WINDOW w AS (ORDER BY started_at))
+             WHERE prev_id IS NOT NULL AND started_at - prev_at < 900000 AND listened_ms >= 30000 AND prev_ms >= 30000
+               AND NOT (prev_src = source AND prev_id = track_id)
+             GROUP BY 1, 2, 3, 4",
+        )?;
+        let key = |s: String, id: String| format!("{}:{id}", src_parse(&s).label());
+        let rows = st.query_map([], |r| Ok((key(r.get(0)?, r.get(1)?), key(r.get(2)?, r.get(3)?), r.get::<_, i64>(4)? as u32)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     /// En çok dinlenen sanatçılar: (ad, sanatçı anahtarı, çalma sayısı, örnek kapak).
-    pub fn top_artists_by_plays(&self, limit: usize) -> Result<Vec<(String, String, u32, Option<String>)>> {
+    pub fn top_artists_by_plays(&self, limit: usize) -> Result<Vec<ArtistPlays>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
             "SELECT t.artist, t.artist_id, COUNT(*) AS n, MAX(t.artwork)
@@ -485,6 +728,50 @@ mod tests {
         assert_eq!(sp["s1"].title, "yeni");
         assert_eq!(sp["s1"].album, "alb");
         assert_eq!(db.tracks_of(Source::SoundCloud).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn listening_profile_transitions_and_skips() {
+        let db = Db::in_memory().unwrap();
+        let long = |id: &str| Track { duration_ms: 200_000, ..t(Source::Spotify, id, id) };
+        db.upsert_tracks(&[long("a"), long("b"), long("c")]).unwrap();
+        // a (tam) → b (tam) → c (atlandı) → c (atlandı); yarım saat sonra a → b yeniden.
+        let plays = [("a", 0, 120_000), ("b", 200_000, 150_000), ("c", 400_000, 5_000), ("c", 410_000, 3_000), ("a", 2_400_000, 90_000), ("b", 2_600_000, 90_000)];
+        for (id, at, ms) in plays {
+            let pid = db.play_started(&long(id), "").unwrap();
+            db.play_finished(pid, ms).unwrap();
+            db.conn.lock().unwrap().execute("UPDATE plays SET started_at = ?2 WHERE id = ?1", params![pid, at]).unwrap();
+        }
+        let tr = db.transitions().unwrap();
+        assert!(tr.contains(&("Spotify:a".into(), "Spotify:b".into(), 2)), "a→b iki kez: {tr:?}");
+        assert!(!tr.iter().any(|(_, to, _)| to == "Spotify:c"), "atlanan parça geçiş sayılmaz");
+        assert_eq!(db.skipped_tracks().unwrap(), ["Spotify:c"]);
+        let artists = db.artist_listening().unwrap();
+        assert_eq!(artists, [("ad:a".to_string(), 4, 2)]);
+    }
+
+    #[test]
+    fn stats_merge_soundify_and_imported_history() {
+        let db = Db::in_memory().unwrap();
+        let mut tr = Track { duration_ms: 200_000, artist: "Young Thug, Gunna".into(), artist_id: "spotify:artist:thug".into(), ..t(Source::Spotify, "spotify:track:abc", "Stunna") };
+        tr.album = "Album".into();
+        db.upsert_tracks(std::slice::from_ref(&tr)).unwrap();
+        let pid = db.play_started(&tr, "").unwrap();
+        db.play_finished(pid, 120_000).unwrap();
+        let rows = crate::history::parse(r#"[{"ts":"2024-03-14T12:34:56Z","ms_played":180000,"master_metadata_track_name":"Stunna","master_metadata_album_artist_name":"Young Thug","master_metadata_album_album_name":"Album","spotify_track_uri":"spotify:track:abc"},
+                                            {"ts":"2024-03-15T12:34:56Z","ms_played":90000,"master_metadata_track_name":"Other","master_metadata_album_artist_name":"Future","master_metadata_album_album_name":"X","spotify_track_uri":"spotify:track:x"}]"#);
+        assert_eq!(db.import_history(&rows).unwrap(), 2);
+        assert_eq!(db.import_history(&rows).unwrap(), 0, "aynı geçmiş ikinci kez yazılmaz");
+        let (plays, ms, tracks, artists) = db.stats_totals(0, "").unwrap();
+        assert_eq!((plays, ms, tracks, artists), (3, 390_000, 2, 2), "aynı parça ve sanatçı iki kaynakta tek sayılır");
+        let top = db.stats_top(0, 0, "", 5).unwrap();
+        assert_eq!((top[0].name.as_str(), top[0].plays, top[0].key.as_str()), ("Young Thug", 2, "spotify:artist:thug"));
+        let albums = db.stats_top(2, 0, "", 5).unwrap();
+        assert_eq!(albums[0].plays, 2, "albüm de iki kaynakta birleşir");
+        assert_eq!(db.stats_totals(0, "spotify-gecmis").unwrap().0, 2);
+        let (hours, days) = db.stats_clock(0, "").unwrap();
+        assert_eq!(hours.iter().sum::<u64>(), 390_000);
+        assert_eq!(days.iter().sum::<u64>(), 390_000);
     }
 
     #[test]

@@ -36,12 +36,41 @@ const IMAGE_TTL: f64 = 20.0;
 /// Yazmayı bırakınca aramanın başlaması için beklenen süre (sn).
 const SEARCH_DEBOUNCE: f64 = 0.3;
 
+/// Bellekteki bir görselin kullanımı: en son çizildiği kare ve an (LRU), hazır olduğu an
+/// (belirme solması için) ve görüldüğünde henüz yüklenmemiş miydi.
+pub(crate) struct ImageUse {
+    pub frame: u64,
+    pub seen: f64,
+    pub ready_at: f64,
+    pub pending: bool,
+}
+
 /// Ses çıkışı: aygıt akışı ve ana mikseri ona bağlayan musluk (aygıt değiştirmek için).
 pub struct AudioOut {
     pub stream: rodio::OutputStream,
     pub output: crate::audio::Output,
-    /// Seçili aygıt (None = sistemin varsayılanı).
+    /// Şu an açık aygıt (None = sistemin varsayılanı).
     pub device: Option<String>,
+    /// Kullanıcının seçtiği aygıt: takılı değilken varsayılan çalar, bağlanınca ona dönülür.
+    pub preferred: Option<String>,
+    /// Varsayılan kipte akışın açıldığı aygıt (sistem çıkışı değişti mi diye).
+    pub opened_on: Option<String>,
+    /// Arka planda yoklanan aygıt listesi ve en son bakılan sürümü.
+    pub devices: std::sync::Arc<std::sync::Mutex<crate::audio::Devices>>,
+    pub seen_rev: u64,
+}
+
+impl AudioOut {
+    /// Varsayılan aygıtta açılmış akışla; aygıt değişince `repaint` arayüzü uyandırır.
+    pub fn new(stream: rodio::OutputStream, output: crate::audio::Output, repaint: impl Fn() + Send + 'static) -> Self {
+        Self { stream, output, device: None, preferred: None, opened_on: crate::audio::default_output(), devices: crate::audio::watch_devices(repaint), seen_rev: 0 }
+    }
+
+    /// Menüler için: (sistem varsayılanı, aygıtlar).
+    pub fn device_list(&self) -> (Option<String>, Vec<String>) {
+        let d = self.devices.lock().unwrap();
+        (d.default.clone(), d.list.clone())
+    }
 }
 
 pub struct App {
@@ -53,6 +82,20 @@ pub struct App {
     /// Sayfanın açıldığı an (kısa solma için).
     route_changed_at: f64,
     pub(crate) shell: shell::Shell,
+    /// Son karedeki içerik genişliği ve pencere; panel açılıp kapanınca içerik kısa bir solmayla
+    /// yeniden akar (`reflow_at`).
+    content_w: f32,
+    last_screen: egui::Rect,
+    reflow_at: f64,
+    /// Mini oynatıcı açıkken önceki pencere boyu.
+    pub(crate) mini: Option<shell::Mini>,
+    /// Oynatıcının animasyon durumu (parça geçişi, kapak rengi).
+    pub(crate) fx: shell::PlayerFx,
+    /// Kapağın büyük oynatıcıyı açtığını anlatan balon (bir kez görülür) ve belirdiği an.
+    pub(crate) hint_cover: bool,
+    pub(crate) hint_since: Option<f64>,
+    /// Etkinlik panelindeki yenile düğmesinin dönüşü: (başladığı an, bitmesi gereken an).
+    pub(crate) refresh_spin: Option<(f64, Option<f64>)>,
     // ---- arama ----
     pub(crate) search: String,
     pub(crate) search_focus: bool,
@@ -72,6 +115,9 @@ pub struct App {
     /// SoundCloud listeleri: "trending" ya da "top".
     pub(crate) chart_kind: &'static str,
     pub(crate) row_drag: Option<kit::track::RowDrag>,
+    /// Animasyonla çıkarılan satır ve ardından alttakilerin kayması.
+    pub(crate) removing: Option<kit::track::Removing>,
+    pub(crate) collapse: Option<kit::track::Collapse>,
     pub(crate) dialog: Option<kit::dialog::Dialog>,
     pub(crate) show_activity: bool,
     /// Dar pencerede Etkinlik çekmecesi açık.
@@ -86,12 +132,16 @@ pub struct App {
     /// Bu oturumda istenen sayfalar (sanatçı, albüm, kategori): her karede tekrar istenmez.
     requested_pages: HashSet<String>,
     /// Bellekteki görseller ve en son çizildikleri kare (LRU).
-    images: HashMap<String, (u64, f64)>,
+    images: HashMap<String, ImageUse>,
     /// Görülmeyen kapakların en son temizlendiği an.
     images_swept: f64,
     /// Önbellek temizlendi: bir sonraki karede bellekteki görseller de bırakılır.
     pub(crate) forget_images: bool,
     pub(crate) seek_drag: Option<f32>,
+    /// İstatistik sayfasının hesaplanmış verisi.
+    pub(crate) stats_cache: Option<pages::stats::StatsData>,
+    /// "Yeniden keşfet" seçkisi: (beğeni sayısı, gün) değişene dek aynı.
+    pub(crate) rediscover_cache: Option<((usize, usize), Vec<Track>)>,
     /// Albüm önbelleği: (beğenilerdeki yüklü parça sayısı, albümler).
     albums_cache: Option<(usize, std::rc::Rc<Vec<data::AlbumInfo>>)>,
     /// Geliştirme: `SOUNDIFY_SHOT=yol.png` verilirse açılıştan sonra pencerenin görüntüsünü kaydeder.
@@ -109,11 +159,14 @@ pub struct App {
     /// Şimdi çalıyor sekmesi (0 kapak, 1 sözler, 2 yorumlar) ve sözlerde elle kaydırma anı
     /// (birkaç saniye kendiliğinden kaydırma durur).
     pub(crate) now_tab: u8,
-    pub(crate) lyrics_touched: f64,
+    /// Söz ekranının kayma/geçiş durumu.
+    pub(crate) lv: pages::now::LyricsView,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
     pub(crate) find: String,
     pub(crate) find_edit_at: Option<f64>,
     pub(crate) find_sent: String,
+    /// Ekolayzer ve ses işleme ayarları (kalıcı; çıkış musluğuna uygulanır).
+    pub(crate) sound: crate::dsp::Settings,
     /// Pencere kapatılınca: true → gizle, müzik sürsün; false → çık.
     pub(crate) close_to_background: bool,
     #[cfg(target_os = "macos")]
@@ -168,7 +221,7 @@ impl App {
             Ok("profile") => Route::Profile,
             Ok("settings") => Route::Settings,
             Ok("now") => Route::NowPlaying,
-            Ok("sozler") => Route::NowPlaying,
+            Ok("sozler") | Ok("kunye") => Route::NowPlaying,
             Ok("liked") => Route::List(ListId::LikedAll),
             Ok("albums") => Route::Albums,
             Ok("artists") => Route::Artists,
@@ -188,6 +241,14 @@ impl App {
             media,
             nav: nav::Nav::new(Route::Home),
             route_changed_at: 0.0,
+            content_w: 0.0,
+            last_screen: egui::Rect::NOTHING,
+            reflow_at: f64::NEG_INFINITY,
+            refresh_spin: None,
+            mini: None,
+            fx: shell::PlayerFx::new(kv("kalan_sure").as_deref() == Some("1")),
+            hint_cover: kv("ipucu_buyuk_oynatici").is_none() && std::env::var_os("SOUNDIFY_SHOT").is_none(),
+            hint_since: None,
             shell: shell::Shell::compute(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0)), shell::Prefs::default()),
             search: String::new(),
             search_focus: false,
@@ -202,6 +263,8 @@ impl App {
             library_filter: 0,
             chart_kind: "trending",
             row_drag: None,
+            removing: None,
+            collapse: None,
             dialog: None,
             show_activity: kv("etkinlik_paneli").as_deref() != Some("0"),
             drawer_open: false,
@@ -216,17 +279,24 @@ impl App {
             forget_images: false,
             seek_drag: None,
             albums_cache: None,
+            rediscover_cache: None,
+            stats_cache: None,
             shot: std::env::var_os("SOUNDIFY_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
             shot_mode: std::env::var_os("SOUNDIFY_SHOT").is_some(),
             settings_anchor: None,
             quitting: false,
             open_created: false,
-            now_tab: if std::env::var("SOUNDIFY_ROUTE").as_deref() == Ok("sozler") { 1 } else { 0 },
-            lyrics_touched: f64::NEG_INFINITY,
+            now_tab: match std::env::var("SOUNDIFY_ROUTE").as_deref() {
+                Ok("sozler") => 1,
+                Ok("kunye") => 3,
+                _ => 0,
+            },
+            lv: pages::now::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
             find: String::new(),
             find_edit_at: None,
             find_sent: String::new(),
+            sound: kv("ses_isleme").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
             #[cfg(target_os = "macos")]
             menubar: None,
@@ -234,6 +304,10 @@ impl App {
             double_click: macos::double_click_action(),
             engine,
         };
+        // Kayıtlı ekolayzer/ses işleme ayarlarını çıkışa uygula.
+        if let Some(a) = &app.audio {
+            a.output.dsp.apply(&app.sound);
+        }
         // Kapak önbelleği sınırı (MB): açılışta arka planda uygulanır.
         let limit = kv("onbellek_siniri").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
         app._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
@@ -242,17 +316,32 @@ impl App {
         if let Some(z) = kv("arayuz_olcegi").and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }
-        // Kayıtlı çıkış aygıtı hâlâ takılıysa ona geç.
-        if let Some(dev) = kv("cikis_aygiti").filter(|d| !d.is_empty())
-            && app.audio.is_some()
-            && crate::audio::output_devices().iter().skip(1).any(|d| *d == dev)
-        {
-            app.set_output_device(Some(dev));
+        // Kayıtlı çıkış aygıtı: takılıysa ilk karede ona geçilir, değilse bağlanınca (bkz. follow_output).
+        if let Some(audio) = &mut app.audio {
+            audio.preferred = kv("cikis_aygiti").filter(|d| !d.is_empty());
         }
         app.engine.send(Cmd::LoadList(ListId::Recent));
         app.engine.send(Cmd::LoadList(ListId::Top));
         app.engine.send(Cmd::LoadList(ListId::LikedAll));
         app.go(start);
+        // Geliştirme: SOUNDIFY_IMPORT=<klasör ya da dosya> açılışta Spotify geçmişini içe aktarır
+        // (bırakma ile aynı yol; sürükle-bırak denenemeyen ekran görüntüsü kipinde).
+        if let Some(p) = std::env::var_os("SOUNDIFY_IMPORT") {
+            let files = crate::history::files_in(std::path::Path::new(&p));
+            let rows: Vec<crate::history::HistoryRow> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|t| crate::history::parse(&t)).collect();
+            let n = app.engine.db.import_history(&rows).unwrap_or(0);
+            log::info!("içe aktarıldı: {n} / {}", rows.len());
+        }
+        // Geliştirme: SOUNDIFY_MINI=1 mini oynatıcıyla açılır.
+        if std::env::var_os("SOUNDIFY_MINI").is_some() {
+            app.toggle_mini(ctx);
+        }
+        // Geliştirme: SOUNDIFY_TOAST=1 açılışta örnek bildirimler gösterir (görünüm denemesi).
+        if std::env::var_os("SOUNDIFY_TOAST").is_some() {
+            let mut st = app.engine.state.lock().unwrap();
+            st.notify(ToastKind::Success, "Kuyruğa eklendi");
+            st.notify_action(ToastKind::Info, "“Stunna” beğenilerden çıkarıldı", "Geri al", crate::engine::ToastAction::Open(ListId::LikedAll));
+        }
         // Geliştirme: SOUNDIFY_DIALOG=playlist açılışta yeni playlist diyaloğunu açar.
         if std::env::var("SOUNDIFY_DIALOG").as_deref() == Ok("playlist") {
             app.dialog = Some(kit::dialog::Dialog::new_playlist(app.new_local_name(), Vec::new()));
@@ -305,10 +394,11 @@ impl App {
                 self.engine.send(Cmd::LoadList(ListId::Recent));
                 self.engine.send(Cmd::LoadList(ListId::Top));
             }
-            Route::Stats | Route::Profile => {
+            Route::Profile => {
                 self.engine.send(Cmd::LoadList(ListId::Top));
                 self.engine.send(Cmd::LoadMe(pages::profile::RANGES[0].0.to_string()));
             }
+            Route::Stats => self.stats_cache = None,
             Route::Albums | Route::Artists | Route::Radio => self.ensure_list(&ListId::LikedAll),
             Route::Browse | Route::Search => self.engine.send(Cmd::LoadBrowse),
             Route::Category(uri) => self.engine.send(Cmd::LoadBrowsePage(uri.clone())),
@@ -418,19 +508,56 @@ impl App {
         }
     }
 
-    /// Çıkış aygıtını değiştir: yeni akışı aç, ana mikseri ona bağla (çalan ses kesilmez).
+    /// Çıkış aygıtını seç (None = sistemle aynı: macOS'ta AirPods ya da hoparlör seçilince onu izler).
     pub(crate) fn set_output_device(&mut self, name: Option<String>) {
+        let Some(audio) = &mut self.audio else { return };
+        audio.preferred = name.clone();
+        let _ = self.engine.db.set("cikis_aygiti", name.as_deref().unwrap_or(""));
+        let label = name.clone().or_else(crate::audio::default_output).unwrap_or_else(|| "varsayılan aygıt".into());
+        self.switch_output(name, Some(format!("Ses çıkışı: {label}")));
+    }
+
+    /// Akışı aygıtta yeniden aç ve ana mikseri ona bağla (çalan ses kesilmeden taşınır).
+    fn switch_output(&mut self, name: Option<String>, toast: Option<String>) {
         let Some(audio) = &mut self.audio else { return };
         match crate::audio::open_stream(name.as_deref()) {
             Ok(stream) => {
                 audio.output.attach(stream.mixer());
                 audio.stream = stream;
-                audio.device = name.clone();
-                let _ = self.engine.db.set("cikis_aygiti", name.as_deref().unwrap_or(""));
-                self.engine.notify(ToastKind::Success, format!("Ses çıkışı: {}", name.as_deref().unwrap_or("varsayılan aygıt")));
+                audio.opened_on = if name.is_some() { name.clone() } else { crate::audio::default_output() };
+                audio.device = name;
+                if let Some(t) = toast {
+                    self.engine.notify_keyed(ToastKind::Success, "cikis", t);
+                }
             }
-            Err(e) => self.engine.notify(ToastKind::Error, format!("Aygıt açılamadı: {e}")),
+            Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", format!("Aygıt açılamadı: {e}")),
         }
+    }
+
+    /// Aygıt değişimlerini izle (arka plan yoklaması yeni sürüm verdiyse, kare başına bir kilit):
+    /// "sistemle aynı" seçiliyken sistem çıkışı değişince (AirPods bağlandı) ona geç; seçili aygıt
+    /// ayrılınca varsayılana düş, yeniden bağlanınca ona dön.
+    fn follow_output(&mut self) {
+        let Some(audio) = &mut self.audio else { return };
+        let d = {
+            let d = audio.devices.lock().unwrap();
+            if d.rev == audio.seen_rev {
+                return;
+            }
+            d.clone()
+        };
+        let first = audio.seen_rev == 0;
+        audio.seen_rev = d.rev;
+        let default = d.default.clone().unwrap_or_else(|| "varsayılan aygıt".into());
+        let want = audio.preferred.clone().filter(|p| d.list.contains(p));
+        let (target, toast) = match (&want, &audio.device) {
+            (Some(p), cur) if cur.as_ref() != Some(p) => (Some(p.clone()), format!("{p} bağlandı · ses oradan çalıyor")),
+            (None, Some(cur)) => (None, format!("{cur} ayrıldı · ses {default} aygıtında")),
+            (None, None) if d.default.is_some() && d.default != audio.opened_on => (None, format!("Ses çıkışı: {default}")),
+            _ => return,
+        };
+        log::info!("ses çıkışı değişiyor: {:?} → {:?}", audio.device, target.as_deref().unwrap_or(&default));
+        self.switch_output(target, (!first).then_some(toast));
     }
 
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
@@ -460,16 +587,48 @@ impl App {
         if !self.demo_play {
             return;
         }
-        let ready = self.engine.state.lock().unwrap().lists.get(&ListId::LikedAll).is_some_and(|l| !l.tracks.is_empty());
+        // SOUNDIFY_DEMO_PLAY=uzak: telefonda çalıyormuş gibi (Connect yansıtma görünümü; ekran görüntüsü).
+        if std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "uzak") {
+            // Gerçek hesap durumu (Connect kaydı ve ilk liste) geldikten sonra; yoksa onu ezer.
+            static READY: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let (track, ready) = {
+                let st = self.engine.state.lock().unwrap();
+                (st.lists.get(&ListId::Liked(Source::Spotify)).and_then(|l| l.tracks.iter().find(|t| t.is_loaded()).cloned()), st.connect.ready)
+            };
+            let settled = ready && READY.get_or_init(std::time::Instant::now).elapsed().as_secs() >= 3;
+            if let Some(t) = track.filter(|_| settled) {
+                self.demo_play = false;
+                let phone = crate::connect::DeviceInfo { id: "demo-telefon".into(), name: "Sarp'ın iPhone'u".into(), kind: crate::connect::Kind::Phone, volume: 0.6 };
+                let tv = crate::connect::DeviceInfo { id: "demo-tv".into(), name: "Salon TV".into(), kind: crate::connect::Kind::Tv, volume: 0.3 };
+                self.engine.inject_cluster(crate::connect::Cluster { devices: vec![phone, tv], active: Some("demo-telefon".into()), playing: true, position_ms: 42_000, track: Some(t), ..Default::default() });
+            }
+            return;
+        }
+        // SOUNDIFY_DEMO_PLAY=spotify: Spotify beğenileri, Connect cihazı kaydolunca (Connect yolu).
+        let spotify = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "spotify");
+        let list = if spotify { ListId::Liked(Source::Spotify) } else { ListId::LikedAll };
+        let ready = {
+            let st = self.engine.state.lock().unwrap();
+            st.lists.get(&list).is_some_and(|l| !l.tracks.is_empty()) && (!spotify || st.connect.ready)
+        };
         if ready {
             self.demo_play = false;
             // Ekran görüntüsü denemelerinde ses çıkmasın: sessizde çal.
             self.engine.send(Cmd::SetMute(true));
-            self.engine.send(Cmd::PlayFrom(ListId::LikedAll, 0));
+            self.engine.send(Cmd::PlayFrom(list, 0));
         }
     }
 
     fn screenshot_hook(&mut self, ctx: &egui::Context) {
+        // Geliştirme: SOUNDIFY_KAPAN=<sn> o kadar sonra uygulamadan düzgün çıkar (kapanış işleri,
+        // Connect cihazının hesaptan silinmesi dahil; otomatik denemeler için).
+        if let Some(secs) = std::env::var("SOUNDIFY_KAPAN").ok().and_then(|s| s.parse::<f64>().ok()) {
+            if ctx.input(|i| i.time) >= secs && !self.quitting {
+                self.act(ctx, crate::ui::actions::Action::Quit);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
+        }
         let wait = std::env::var("SOUNDIFY_SHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
         if let Some((path, at)) = &self.shot {
             if at.elapsed().as_secs() >= wait {
@@ -508,7 +667,7 @@ impl App {
                         rail: self.rail,
                         activity: if self.shell.dockable { self.show_activity } else { self.drawer_open },
                         sleep: st.sleep.map(|s| s.choice),
-                        liked: st.queue.current().map(|t| st.liked.contains(&t.like_key())),
+                        liked: st.now_track().map(|t| st.liked.contains(&t.like_key())),
                     }
                 };
                 if let Some(m) = &mut self.menubar {
@@ -525,7 +684,8 @@ impl App {
                 }
                 ctx.request_repaint();
             }
-            if !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            macos::traffic_lights_hidden(frame, self.mini.is_some());
+            if self.mini.is_none() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                 let z = ctx.zoom_factor() as f64;
                 macos::place_traffic_lights(frame, chrome::LIGHTS_X as f64 * z, chrome::LIGHTS_CY as f64 * z);
             }
@@ -571,6 +731,13 @@ impl eframe::App for App {
             log::debug!("yazı atlası {}×{} (%{:.0} dolu)", size[0], size[1], fill * 100.0);
         }
         self.demo_hook();
+        // Geliştirme: SOUNDIFY_YENIDEN_CIZIM=1 hangi kodun yeniden çizim istediğini günlüğe yazar
+        // (boştayken CPU harcayan animasyonu bulmak için).
+        if std::env::var_os("SOUNDIFY_YENIDEN_CIZIM").is_some() {
+            for c in ctx.repaint_causes() {
+                log::info!("yeniden çizim: {c}");
+            }
+        }
         self.window_hooks(&ctx, frame);
         // Yeni oluşturulan playlist'e git (diyalogda "Oluşturunca aç").
         let created = self.engine.state.lock().unwrap().last_created.take();
@@ -579,9 +746,18 @@ impl eframe::App for App {
         {
             self.go(Route::List(ListId::Local(id)));
         }
+        self.follow_output();
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
-        self.frame(ui);
+        self.tick_removal(&ctx);
+        if self.mini.is_some() {
+            let now = self.now();
+            self.player_track_change(&now, ctx.input(|i| i.time));
+            self.mini_player(ui);
+            self.toasts(ui, ui.max_rect());
+        } else {
+            self.frame(ui);
+        }
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
         }

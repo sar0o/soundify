@@ -62,6 +62,42 @@ fn main() -> anyhow::Result<()> {
             anyhow::Ok(())
         });
     }
+    // `pf_probe kayipsiz <spotify:track:…>`: parçanın dosya biçimleri; FLAC varsa anahtarı alıp
+    // çözülen ilk baytlarda "fLaC" imzası var mı (lossless çalınabilir mi).
+    if args.get(1).map(String::as_str) == Some("kayipsiz") {
+        let uri = args.get(2).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let (mixer, _out) = soundify::audio::master();
+        return rt.block_on(async {
+            use librespot::audio::{AudioDecrypt, AudioFile};
+            use librespot::metadata::{Metadata, audio::AudioFileFormat};
+            use std::io::Read;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let id = librespot::core::SpotifyUri::from_uri(&uri)?;
+            let t = librespot::metadata::Track::get(&sp.session, &id).await?;
+            let mut formats: Vec<String> = t.files.keys().map(|f| format!("{f:?}")).collect();
+            formats.sort();
+            println!("{}: {formats:?}", t.name);
+            for fmt in [AudioFileFormat::FLAC_FLAC, AudioFileFormat::FLAC_FLAC_24BIT] {
+                let Some(&file) = t.files.get(&fmt) else {
+                    println!("{fmt:?}: yok");
+                    continue;
+                };
+                let tid = librespot::core::SpotifyId::from_base62(uri.rsplit(':').next().unwrap_or(""))?;
+                let key = sp.session.audio_key().request(tid, file).await;
+                println!("{fmt:?}: anahtar {}", if key.is_ok() { "alındı" } else { "ALINAMADI" });
+                let enc = AudioFile::open(&sp.session, file, 1024 * 1024).await?;
+                let mut dec = AudioDecrypt::new(key.ok(), enc);
+                let head = tokio::task::spawn_blocking(move || {
+                    let mut b = [0u8; 4];
+                    dec.read_exact(&mut b).map(|_| b)
+                })
+                .await??;
+                println!("{fmt:?}: ilk baytlar {:?} → {}", head, if &head == b"fLaC" { "FLAC (çalınabilir)" } else { "FLAC değil" });
+            }
+            anyhow::Ok(())
+        });
+    }
     if args.get(1).map(String::as_str) == Some("sozler") {
         let uri = args.get(2).cloned().unwrap_or_default();
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -72,7 +108,12 @@ fn main() -> anyhow::Result<()> {
             match sp.session.spclient().get_lyrics(&id).await {
                 Ok(bytes) => {
                     let v: serde_json::Value = serde_json::from_slice(&bytes)?;
-                    println!("{}", serde_json::to_string_pretty(&v)?.chars().take(1500).collect::<String>());
+                    // İlk iki satır ve satır dışı alanlar (renkler, eşitleme türü, hece zamanları).
+                    let mut short = v.clone();
+                    if let Some(lines) = short["lyrics"]["lines"].as_array_mut() {
+                        lines.truncate(2);
+                    }
+                    println!("{}", serde_json::to_string_pretty(&short)?);
                 }
                 Err(e) => println!("hata: {e:#}"),
             }

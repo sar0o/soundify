@@ -233,19 +233,22 @@ impl Queue {
         self.order.iter().enumerate().skip(start).take(limit).map(|(pos, &i)| (pos, &self.tracks[i]))
     }
 
-    pub fn remove(&mut self, item: QueueItem) {
+    /// Çıkarılan parçayı döner ("Geri al" için).
+    pub fn remove(&mut self, item: QueueItem) -> Option<Track> {
         match item {
             QueueItem::Manual(i) if i < self.manual.len() => {
-                self.manual.remove(i);
+                let t = self.manual.remove(i);
                 if i < self.next_inserts {
                     self.next_inserts -= 1;
                 }
+                t
             }
             // Sadece sırası çıkarılır; parçalar dizisi indeksler bozulmasın diye yerinde kalır.
             QueueItem::Context(p) if p < self.order.len() && self.cursor.is_none_or(|c| p > c) => {
-                self.order.remove(p);
+                let i = self.order.remove(p);
+                self.tracks.get(i).cloned()
             }
-            _ => {}
+            _ => None,
         }
     }
 
@@ -282,6 +285,25 @@ impl Queue {
             _ => return None,
         }
         self.current.as_ref()
+    }
+
+    /// Dışarıda (Spotify Connect oynatıcısında) çalan parçaya hizalan: bağlamda varsa imleç
+    /// oraya gelir (önce ileriye bakılır). Yoksa false: çalan, kuyruğun bilmediği bir bağlam.
+    pub fn follow(&mut self, key: (Source, &str)) -> bool {
+        if self.current.as_ref().is_some_and(|t| t.key() == key) {
+            return true;
+        }
+        let start = self.cursor.unwrap_or(0).min(self.order.len());
+        let found = (start..self.order.len()).chain(0..start).find(|&p| self.tracks[self.order[p]].key() == key);
+        match found {
+            Some(p) => {
+                self.cursor = Some(p);
+                self.current = Some(self.tracks[self.order[p]].clone());
+                self.from_manual = false;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Spotify meta verisi sonradan gelince kuyruktaki kopyaları da güncelle.
@@ -333,6 +355,19 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<String> {
         q.manual().map(|t| t.id.clone()).collect()
+    }
+
+    #[test]
+    fn follows_track_played_elsewhere() {
+        let mut q = Queue::default();
+        q.set(tracks(5), 0);
+        q.play_next(sc("x"));
+        assert!(q.follow((Source::Spotify, "3")), "telefondan ileri atlanan parça");
+        assert_eq!(q.current().unwrap().id, "3");
+        assert_eq!(q.peek_next().unwrap().id, "x", "elle eklenen sırada kalır");
+        assert!(q.follow((Source::Spotify, "1")), "geri de bulunur");
+        assert!(!q.follow((Source::Spotify, "yabanci")), "bilinmeyen bağlam");
+        assert_eq!(q.current().unwrap().id, "1");
     }
 
     #[test]

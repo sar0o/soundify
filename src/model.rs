@@ -42,6 +42,9 @@ pub struct Track {
     /// sanatçıda boş ve bellek ayırmaz; `artist_links` iki durumu da aynı biçimde verir.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub artists: String,
+    /// SoundCloud: sanatçı başlıktan çıkarıldıysa parçayı yükleyen hesap (`ad\u{1f}sc-user:…`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uploader: String,
 }
 
 /// Sanatçılar arası ve ad–kimlik arası ayraçlar (adlarda geçmeyen denetim karakterleri).
@@ -70,7 +73,17 @@ impl Track {
             added_at: None,
             artist_id: String::new(),
             artists: String::new(),
+            uploader: String::new(),
         }
+    }
+
+    /// Parçayı yükleyen (sanatçıdan farklıysa): (ad, `sc-user:…`).
+    pub fn set_uploader(&mut self, name: &str, id: &str) {
+        self.uploader = format!("{name}{FIELD_SEP}{id}");
+    }
+
+    pub fn uploader(&self) -> Option<(&str, &str)> {
+        self.uploader.split_once(FIELD_SEP).filter(|(n, _)| !n.is_empty())
     }
 
     /// Parçanın bütün sanatçıları: (ad, kimlik). Kimlik bilinmiyorsa boş.
@@ -121,6 +134,8 @@ pub enum ListId {
     /// SoundCloud sanatçısının bütün yüklemeleri ve repostları (sanatçı anahtarı `sc-user:…`).
     ArtistTracks(String),
     ArtistReposts(String),
+    /// Günlük karışım (sırası).
+    Mix(usize),
 }
 
 /// Kuyruğun nereden çaldığı: oynatıcıdaki bağlam bağlantısı ve "çalıyor" göstergeleri için.
@@ -212,7 +227,7 @@ pub struct Discography {
 }
 
 /// Başka bir sanatçıya bağlantı (benzer sanatçılar, arama sonuçları).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArtistRef {
     pub key: String,
     pub name: String,
@@ -327,13 +342,29 @@ pub struct AlbumPage {
     pub copyright: Vec<String>,
 }
 
-/// Şarkı sözleri (Spotify). Zamanlı ise her satırın başlangıcı (ms).
+/// Şarkı sözleri (Spotify ya da LRCLIB). Zamanlı ise her satırın başlangıcı (ms).
 #[derive(Debug, Clone, Default)]
 pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<(u64, String)>,
-    /// Sağlayıcı ("Musixmatch").
+    /// Kelime zamanları (satır başına: kelimenin başladığı an, satırdaki karakter konumu).
+    /// Yalnız kelime eşitlemeli sözlerde dolu; yoksa boş.
+    pub words: Vec<Vec<(u64, u16)>>,
+    /// Sağlayıcı ("Musixmatch", "LRCLIB").
     pub provider: String,
+    /// Spotify'ın bu parçanın söz ekranı için seçtiği zemin rengi.
+    pub color: Option<[u8; 3]>,
+}
+
+/// Künyede bir rol grubu: (grup adı, kişiler: ad, rol, sanatçı anahtarı).
+pub type CreditGroup = (String, Vec<(String, String, String)>);
+
+/// Parçanın künyesi: rol grupları (ad → katkıda bulunanlar: ad, rol, sanatçı anahtarı) ve
+/// plak şirketleri.
+#[derive(Debug, Clone, Default)]
+pub struct Credits {
+    pub groups: Vec<CreditGroup>,
+    pub sources: Vec<String>,
 }
 
 /// SoundCloud parça yorumu: parçanın neresine yazıldıysa o an (ms).
@@ -356,6 +387,17 @@ pub struct MyProfile {
     /// SoundCloud: (takipçi, takip, beğeni) sayıları.
     pub sc_counts: Option<(u64, u64, u64)>,
     pub sc_url: Option<String>,
+}
+
+/// Günlük karışım: öneri motorunun kütüphanendeki bir sanatçı kümesinden ürettiği liste
+/// (tanıdık parçalar + o çevreden yeniler).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mix {
+    pub title: String,
+    pub artists: Vec<ArtistRef>,
+    pub tracks: Vec<Track>,
+    /// Kartın vurgu rengi.
+    pub color: [u8; 3],
 }
 
 /// Kütüphaneden çıkarılan sanatçı özeti ("Top Artists", "Popular artists").

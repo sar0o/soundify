@@ -127,7 +127,8 @@ pub const SIDEBAR_W: f32 = 296.0;
 /// Daraltılmış kenar çubuğu (ikon rayı).
 pub const RAIL_W: f32 = 88.0;
 pub const TOPBAR_H: f32 = 84.0;
-pub const PLAYER_H: f32 = 96.0;
+/// Oynatıcı şeridi (içinde 12 px kenar boşluklu yüzen kart).
+pub const PLAYER_H: f32 = 104.0;
 pub const ACTIVITY_W: f32 = 340.0;
 /// İçerik kenar boşluğu.
 pub const GUTTER: f32 = 28.0;
@@ -166,6 +167,15 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
+}
+
+/// Kapağın baskın renginden ortam rengi: çok koyu/soluk kapaklarda da seçilebilir bir ton
+/// (oynatıcı ve şimdi çalıyor zemini için). Çok canlı renkler de biraz yatıştırılır.
+pub fn ambient(c: Color32) -> Color32 {
+    let mut h = egui::ecolor::Hsva::from(c);
+    h.v = h.v.clamp(0.42, 0.72);
+    h.s = if h.s < 0.08 { h.s } else { h.s.clamp(0.28, 0.78) };
+    Color32::from(h)
 }
 
 /// egui'nin kendi bileşenleri (metin kutusu, menü, ipucu, kaydırma çubuğu) aynı görünsün.

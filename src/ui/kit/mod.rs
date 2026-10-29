@@ -35,35 +35,56 @@ impl App {
     /// `image` gibi; kırpma `focus` noktasına yaslanır (0..1; geniş başlık görsellerinde
     /// yüzler üst kısımda: (0.5, 0.25)).
     pub(crate) fn image_at(&mut self, ui: &egui::Ui, url: Option<&str>, rect: Rect, radius: f32, fallback: Color32, focus: Vec2) {
-        if !ui.is_rect_visible(rect) {
+        let clip = ui.clip_rect();
+        if !clip.intersects(rect) {
+            // Görünür alanın hemen ötesindekiler (kayan raflar, sayfanın altı) önceden çözülür:
+            // kaydırınca kapak hazır gelir. Çizilmez.
+            // Bellek sınırına yaklaşıldıysa yapılmaz; önden yüklenenler sınır aşılınca ilk atılır
+            // (görünenler hiçbir zaman onlar için atılmaz).
+            let ahead = clip.expand2(vec2(clip.width() * 0.75, clip.height() * 0.75));
+            if let Some(u) = url.filter(|u| !u.is_empty())
+                && ahead.intersects(rect)
+                && self.images.len() < MAX_IMAGES * 3 / 4
+            {
+                let px = rect.width().max(rect.height()) * ui.ctx().pixels_per_point();
+                let uri = super::images::sized_uri(&data::art(u, px), px);
+                let frame = ui.ctx().cumulative_frame_nr().saturating_sub(3);
+                let now = ui.input(|i| i.time);
+                self.images.entry(uri.clone()).or_insert(super::ImageUse { frame, seen: now, ready_at: f64::NEG_INFINITY, pending: false });
+                let _ = ui.ctx().try_load_texture(&uri, egui::TextureOptions::default(), egui::SizeHint::default());
+            }
             return;
         }
         ui.painter().rect_filled(rect, radius, fallback);
         let Some(url) = url.filter(|u| !u.is_empty()) else { return };
         let px = rect.width().max(rect.height()) * ui.ctx().pixels_per_point();
         let url = super::images::sized_uri(&data::art(url, px), px);
-        let frame = ui.ctx().cumulative_frame_nr();
+        self.keep_image(ui, &url);
+        let tex = ui.ctx().try_load_texture(&url, egui::TextureOptions::default(), egui::SizeHint::default()).ok().and_then(|t| t.size());
+        // Görsel gelince (ilk görüldüğünde hazır değildiyse) kısa bir solmayla belirir.
         let now = ui.input(|i| i.time);
-        self.images.insert(url.clone(), (frame, now));
-        // Sınır aşılınca en uzun süredir çizilmeyeni at; bu karede görüneni asla atma.
-        while self.images.len() > MAX_IMAGES {
-            let Some(old) = self.images.iter().filter(|(_, (f, _))| *f < frame).min_by_key(|(_, (f, _))| *f).map(|(u, _)| u.clone()) else {
-                break;
-            };
-            self.images.remove(&old);
-            ui.ctx().forget_image(&old);
-        }
-        // Birkaç saniyede bir: uzun süredir görülmeyen kapakları bırak.
-        if now - self.images_swept > 5.0 {
-            self.images_swept = now;
-            let stale: Vec<String> = self.images.iter().filter(|(_, (f, t))| *f < frame && now - t > IMAGE_TTL).map(|(u, _)| u.clone()).collect();
-            for u in stale {
-                self.images.remove(&u);
-                ui.ctx().forget_image(&u);
+        let alpha = match (tex.is_some(), self.images.get_mut(&url)) {
+            (false, Some(st)) => {
+                st.pending = true;
+                0.0
             }
+            (true, Some(st)) if st.pending => {
+                st.pending = false;
+                st.ready_at = now;
+                0.0
+            }
+            (true, Some(st)) => (((now - st.ready_at) / 0.22) as f32).clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        if alpha < 1.0 && tex.is_some() && !ds::reduced(ui.ctx()) {
+            if std::env::var_os("SOUNDIFY_YENIDEN_CIZIM").is_some() {
+                log::info!("solma {url} alfa={alpha} hazır={:?}", self.images.get(&url).map(|s| (s.ready_at, s.pending, now)));
+            }
+            ui.ctx().request_repaint();
         }
+        let alpha = if ds::reduced(ui.ctx()) && tex.is_some() { 1.0 } else { alpha };
         // Kare görseller için; görselin gerçek oranı biliniyorsa ona göre (geniş başlıklar).
-        let tex_aspect = ui.ctx().try_load_texture(&url, egui::TextureOptions::default(), egui::SizeHint::default()).ok().and_then(|t| t.size()).map_or(1.0, |s| s.x / s.y.max(1.0));
+        let tex_aspect = tex.map_or(1.0, |s| s.x / s.y.max(1.0));
         let aspect = rect.width() / rect.height().max(1.0);
         let uv = if aspect >= tex_aspect {
             // Rect daha geniş: görselin bir yatay şeridi.
@@ -75,7 +96,56 @@ impl App {
             let x0 = ((1.0 - w) * focus.x).clamp(0.0, 1.0 - w);
             Rect::from_min_max(pos2(x0, 0.0), pos2(x0 + w, 1.0))
         };
-        egui::Image::new(url).uv(uv).corner_radius(CornerRadius::same(radius.clamp(0.0, 255.0) as u8)).paint_at(ui, rect);
+        if alpha > 0.0 {
+            egui::Image::new(url).uv(uv).corner_radius(CornerRadius::same(radius.clamp(0.0, 255.0) as u8)).tint(Color32::WHITE.gamma_multiply(alpha)).paint_at(ui, rect);
+        }
+    }
+
+    /// Görseli LRU'ya işle: sınır aşılınca en uzun süredir çizilmeyen, birkaç saniyede bir de
+    /// `IMAGE_TTL` boyunca görülmeyenler bellekten atılır (bu karede görünen asla atılmaz).
+    fn keep_image(&mut self, ui: &egui::Ui, uri: &str) {
+        let frame = ui.ctx().cumulative_frame_nr();
+        let now = ui.input(|i| i.time);
+        let e = self.images.entry(uri.to_string()).or_insert(super::ImageUse { frame, seen: now, ready_at: f64::NEG_INFINITY, pending: false });
+        e.frame = frame;
+        e.seen = now;
+        while self.images.len() > MAX_IMAGES {
+            let Some(old) = self.images.iter().filter(|(_, u)| u.frame < frame).min_by_key(|(_, u)| u.frame).map(|(u, _)| u.clone()) else {
+                break;
+            };
+            self.images.remove(&old);
+            ui.ctx().forget_image(&old);
+        }
+        if now - self.images_swept > 5.0 {
+            self.images_swept = now;
+            let stale: Vec<String> = self.images.iter().filter(|(_, u)| u.frame < frame && now - u.seen > IMAGE_TTL).map(|(u, _)| u.clone()).collect();
+            for u in stale {
+                self.images.remove(&u);
+                ui.ctx().forget_image(&u);
+            }
+        }
+    }
+
+    /// Kapaktan bulanık zemin: kapak 20 px'e küçültülüp ekran kartının yumuşak büyütmesiyle
+    /// gerilir (bulanıklık filtresi kadar pahalı değil; dokusu ~2 KB). `drift` verilirse
+    /// görselin içinde yavaşça dolaşan bir pencere gösterilir (canlı zemin). Görsel hazırsa true.
+    pub(crate) fn backdrop(&mut self, ui: &egui::Ui, url: Option<&str>, rect: Rect, radius: f32, drift: Option<f64>) -> bool {
+        let Some(url) = url.filter(|u| !u.is_empty()) else { return false };
+        let uri = format!("{}#20", data::art(url, 64.0));
+        self.keep_image(ui, &uri);
+        let ready = ui.ctx().try_load_texture(&uri, egui::TextureOptions::LINEAR, egui::SizeHint::default()).ok().is_some_and(|t| t.size().is_some());
+        if !ready {
+            return false;
+        }
+        let aspect = rect.height() / rect.width().max(1.0);
+        let (w, h) = if aspect <= 1.0 { (0.72, 0.72 * aspect) } else { (0.72 / aspect, 0.72) };
+        let (cx, cy) = match drift {
+            Some(t) => (0.5 + 0.13 * (t * 0.045 * std::f64::consts::TAU).sin() as f32, 0.5 + 0.13 * (t * 0.031 * std::f64::consts::TAU).cos() as f32),
+            None => (0.5, 0.5),
+        };
+        let uv = Rect::from_center_size(pos2(cx.clamp(w / 2.0, 1.0 - w / 2.0), cy.clamp(h / 2.0, 1.0 - h / 2.0)), vec2(w, h));
+        egui::Image::new(uri).uv(uv).corner_radius(CornerRadius::same(radius.clamp(0.0, 255.0) as u8)).paint_at(ui, rect);
+        true
     }
 
     /// Yuvarlak fotoğraf (avatar).
@@ -162,6 +232,75 @@ pub(crate) fn text(ui: &egui::Ui, pos: Pos2, align: Align2, s: &str, font: FontI
     w
 }
 
+/// Kayan yazı: sığan metin olduğu gibi çizilir. Sığmayan metin durağanken "…" ile kısalır;
+/// üzerine gelince (ve `auto` anından 1.5 sn sonra bir kez: parça değişince) yavaşça sola
+/// kayarak tamamını gösterir, arkasından kendisi tekrar gelir (kesintisiz şerit). Her turun
+/// başında kısa bir duraklama var. Dönüş: metnin kapladığı dikdörtgen.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn marquee(ui: &egui::Ui, id: egui::Id, pos: Pos2, align: Align2, s: &str, font: FontId, color: Color32, max_w: f32, auto: Option<f64>) -> Rect {
+    const PAUSE: f64 = 1.1;
+    const SPEED: f64 = 36.0;
+    const GAP: f32 = 44.0;
+    let full = galley(ui, s, font.clone(), color, f32::INFINITY);
+    if full.size().x <= max_w + 0.5 {
+        let r = align.anchor_size(pos, full.size());
+        ui.painter().galley(r.min, full, color);
+        return r;
+    }
+    let area = align.anchor_size(pos, vec2(max_w, full.size().y));
+    let now = ui.input(|i| i.time);
+    let cycle = (full.size().x + GAP) as f64;
+    let turn = PAUSE + cycle / SPEED;
+    let hovered = ui.rect_contains_pointer(area);
+    // Üzerine gelinen an (bırakınca sıfırlanır): kayma oradan başlar.
+    let since_id = id.with("kayan-baslangic");
+    let since: Option<f64> = ui.data(|d| d.get_temp(since_id));
+    let since = match (hovered, since) {
+        (true, Some(t)) => Some(t),
+        (true, None) => {
+            ui.data_mut(|d| d.insert_temp(since_id, now));
+            Some(now)
+        }
+        (false, Some(_)) => {
+            ui.data_mut(|d| d.remove::<f64>(since_id));
+            None
+        }
+        (false, None) => None,
+    };
+    let reduced = ds::reduced(ui.ctx());
+    let offset = match (since, auto) {
+        _ if reduced => None,
+        (Some(t), _) => Some(((now - t) % turn - PAUSE).max(0.0) * SPEED),
+        (None, Some(a)) if (now - a - 1.5) >= 0.0 && now - a - 1.5 < turn => Some((now - a - 1.5 - PAUSE).max(0.0) * SPEED),
+        (None, Some(a)) if now - a < 1.5 => {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(1.5 - (now - a)));
+            None
+        }
+        _ => None,
+    };
+    match offset {
+        Some(off) if off > 0.0 => {
+            let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+            let x = area.left() - off as f32;
+            painter.galley(pos2(x, area.top()), full.clone(), color);
+            painter.galley(pos2(x + cycle as f32, area.top()), full, color);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        Some(_) => {
+            // Tur başındaki duraklama: baştan görünen hâli, kısaltmadan.
+            let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+            painter.galley(area.min, full, color);
+            let t = since.map_or(0.0, |t| (now - t) % turn);
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((PAUSE - t).max(0.016)));
+        }
+        None => {
+            let g = galley(ui, s, font, color, max_w);
+            ui.painter().galley(area.min, g, color);
+        }
+    }
+    area
+}
+
 /// Çok satırlı metin: en fazla `rows` satır; yüksekliği döner.
 pub(crate) fn text_wrapped(ui: &egui::Ui, pos: Pos2, s: &str, font: FontId, color: Color32, max_w: f32, rows: usize) -> f32 {
     let mut job = LayoutJob::single_section(s.to_owned(), TextFormat::simple(font, color));
@@ -197,6 +336,12 @@ pub(crate) fn text_spaced(ui: &egui::Ui, pos: Pos2, align: Align2, s: &str, colo
     let g = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section(s.to_owned(), fmt)));
     let r = align.anchor_size(pos, g.size());
     ui.painter().galley(r.min, g, color);
+}
+
+/// Yumuşak renkli parıltı (kapağın arkası): dışa doğru sönen katmanlar. `spread` kadar taşar.
+pub(crate) fn glow(ui: &egui::Ui, rect: Rect, radius: f32, color: Color32, spread: f32) {
+    let s = Shadow { offset: [0, 0], blur: (spread * 2.0).min(255.0) as u8, spread: (spread * 0.25) as u8, color };
+    ui.painter().add(s.as_shape(rect, CornerRadius::same(radius.clamp(0.0, 255.0) as u8)));
 }
 
 /// Yumuşak gölge.

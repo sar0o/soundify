@@ -3,28 +3,45 @@
 
 use eframe::egui::{self, Align2, Color32, Key, Rect, Response, Sense, pos2, vec2};
 
-use super::{focus_ring, label, text};
+use super::{focus_ring, label};
 use crate::{
     engine::Cmd,
     model::fmt_duration,
     ui::{App, data::Now, ds},
 };
 
-/// Çizgi kaydırıcı. Dönüş: (yanıt, bu karede seçilen değer).
+/// Çizgi kaydırıcı. Dönüş: (yanıt, bu karede seçilen değer). Üzerine gelince kalınlaşır,
+/// tutamaç belirir ve imleçle doldurulmuş kısım arası açık renkle önizlenir.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn line(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, name: &str, frac: f32, fill: Color32, thickness: f32, step: f32) -> (Response, Option<f32>) {
-    let hit = rect.expand2(vec2(0.0, (16.0 - rect.height()).max(0.0) / 2.0 + 4.0));
+    let hit = rect.expand2(vec2(6.0, (18.0 - rect.height()).max(0.0) / 2.0 + 4.0));
     let resp = ui.interact(hit, ui.scope_id().with(("kaydirici", id)), Sense::click_and_drag());
     label(&resp, egui::Role::Slider, name);
-    let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), ds::FAST);
+    let active = resp.hovered() || resp.dragged();
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), active, ds::FAST);
     let th = thickness + 2.0 * hover;
     let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), th));
     let f = frac.clamp(0.0, 1.0);
     ui.painter().rect_filled(bar, th / 2.0, ds::TRACK);
+    // İmlecin olduğu yere kadar açık önizleme (sürüklemiyorken).
+    if resp.hovered()
+        && !resp.dragged()
+        && let Some(p) = resp.hover_pos()
+    {
+        let hx = p.x.clamp(bar.left(), bar.right());
+        if hx > bar.left() + bar.width() * f {
+            ui.painter().rect_filled(Rect::from_min_max(bar.min, pos2(hx, bar.bottom())), th / 2.0, Color32::from_white_alpha(46));
+        }
+    }
     let filled = Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * f, bar.bottom()));
     ui.painter().rect_filled(filled, th / 2.0, if hover > 0.0 { ds::mix(fill, ds::GREEN, hover) } else { fill });
     if hover > 0.01 {
-        ui.painter().circle_filled(pos2(filled.right(), bar.center().y), 6.0 * hover, Color32::WHITE);
+        let knob = pos2(filled.right(), bar.center().y);
+        ui.painter().circle_filled(knob + vec2(0.0, 1.0), 7.0 * hover, Color32::from_black_alpha(90));
+        ui.painter().circle_filled(knob, (6.0 + if resp.dragged() { 1.5 } else { 0.0 }) * hover, Color32::WHITE);
+    }
+    if active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     focus_ring(ui, &resp, bar, th / 2.0);
     let mut out = None;
@@ -42,6 +59,20 @@ pub(crate) fn line(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, name: &st
     (resp, out)
 }
 
+/// Kaydırıcının üstünde süzülen küçük balon (imlecin olduğu an, ses yüzdesi).
+pub(crate) fn bubble(ui: &egui::Ui, anchor: egui::Pos2, text_s: &str) {
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("kaydirici-balon"));
+    let painter = ui.ctx().layer_painter(layer);
+    let g = super::galley(ui, text_s, ds::mono(), ds::TEXT, 120.0);
+    let r = Rect::from_center_size(anchor - vec2(0.0, 16.0), g.size() + vec2(16.0, 10.0));
+    painter.add(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(r, egui::CornerRadius::same(7)));
+    painter.rect_filled(r, 7.0, ds::POPUP);
+    painter.rect_stroke(r, 7.0, egui::Stroke::new(1.0, Color32::from_white_alpha(18)), egui::StrokeKind::Inside);
+    let tip = [pos2(anchor.x - 5.0, r.bottom() - 0.5), pos2(anchor.x + 5.0, r.bottom() - 0.5), pos2(anchor.x, r.bottom() + 5.0)];
+    painter.add(egui::Shape::convex_polygon(tip.to_vec(), ds::POPUP, egui::Stroke::NONE));
+    painter.galley(Align2::CENTER_CENTER.anchor_size(r.center(), g.size()).min, g, ds::TEXT);
+}
+
 impl App {
     /// Çalma ilerlemesi: sürüklerken yalnız önizler (`seek_drag`), bırakınca ya da tıklayınca
     /// bir kez atlar. Üzerine gelince imlecin olduğu yerin zamanı ipucu olarak görünür.
@@ -52,10 +83,11 @@ impl App {
         if !enabled {
             return;
         }
-        if let Some(p) = resp.hover_pos().or(resp.interact_pointer_pos()) {
+        // İmlecin olduğu an, çubuğun üstünde balonda (sürüklerken bırakılacak an).
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()).or(resp.hover_pos()) {
             let f = ((p.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
             let at = (f as f64 * now.dur as f64) as u64;
-            resp.clone().on_hover_text_at_pointer(fmt_duration(at));
+            bubble(ui, pos2(rect.left() + rect.width() * f, rect.top() - 4.0), &fmt_duration(at));
         }
         let down = ui.input(|i| i.pointer.primary_down());
         let keyboard = resp.has_focus() && v.is_some() && !resp.dragged() && !resp.clicked();
@@ -74,14 +106,6 @@ impl App {
             self.engine.send(Cmd::Seek((f as f64 * now.dur as f64) as u64));
         }
     }
-
-    /// Süre etiketleri: "1:23" solda, "3:45" sağda (`left`/`right` noktalarına).
-    pub(crate) fn time_labels(&self, ui: &egui::Ui, now: &Now, left: egui::Pos2, right: egui::Pos2) {
-        let pos = self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos);
-        let (a, b) = if now.dur > 0 { (fmt_duration(pos.min(now.dur)), fmt_duration(now.dur)) } else { ("-:--".into(), "-:--".into()) };
-        text(ui, left, Align2::RIGHT_CENTER, &a, ds::mono(), ds::TEXT2, 60.0);
-        text(ui, right, Align2::LEFT_CENTER, &b, ds::mono(), ds::TEXT2, 60.0);
-    }
 }
 
 /// Ses: referanstaki yeşil "anahtar" hapı. Tıklanan/sürüklenen değeri döner.
@@ -97,12 +121,21 @@ pub(crate) fn volume_pill(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) ->
     ui.painter().rect_filled(Rect::from_min_max(rect.min, pos2(kx + r, rect.bottom())), r, fill);
     ui.painter().circle_filled(pos2(kx, rect.center().y), r - 3.0, Color32::WHITE);
     focus_ring(ui, &resp, rect, r);
-    let tip = format!("Ses %{}", (v * 100.0).round());
-    let resp = resp.on_hover_text(tip);
+    if resp.hovered() || resp.dragged() {
+        bubble(ui, pos2(kx, rect.top() - 2.0), &format!("%{}", (v * 100.0).round()));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if (resp.dragged() || resp.clicked())
         && let Some(p) = resp.interact_pointer_pos()
     {
         return Some(((p.x - rect.left() - r) / (rect.width() - 2.0 * r)).clamp(0.0, 1.0));
+    }
+    // Üzerindeyken tekerlek/iki parmakla kaydırma sesi açar-kısar.
+    if resp.hovered() {
+        let d = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
+        if d.abs() > 0.1 {
+            return Some((v + d * 0.0015).clamp(0.0, 1.0));
+        }
     }
     if resp.has_focus() {
         let (l, rr) = ui.input(|i| (i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight)));
