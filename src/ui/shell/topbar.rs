@@ -90,6 +90,7 @@ impl App {
             Conn::Ready => ("bağlı", ds::GREEN),
             Conn::Connecting => ("bağlanıyor…", ds::WARN),
             Conn::Failed(_) => ("bağlanamadı", ds::DANGER),
+            Conn::LoggedOut => ("giriş yapılmadı", ds::TEXT3),
         };
         for (svc, c, who) in [("Spotify", &sp, None), ("SoundCloud", &sc, sc_user.as_ref().map(|u| u.0.clone()))] {
             let (r, _) = ui.allocate_exact_size(vec2(250.0, 24.0), egui::Sense::hover());

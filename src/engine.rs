@@ -68,6 +68,8 @@ pub enum Conn {
     Connecting,
     Ready,
     Failed(String),
+    /// Giriş yapılmamış (yeni kurulum ya da çıkış yapıldı): kurulum ekranı ya da Ayarlar'dan bağlanır.
+    LoggedOut,
 }
 
 #[derive(Default)]
@@ -481,6 +483,12 @@ pub enum Cmd {
     FollowArtist(String, bool),
     /// Albümü Spotify kütüphanesine kaydet / çıkar (`key`: albüm sayfası anahtarı).
     SaveAlbum { key: String, uri: String, save: bool },
+    /// Giriş: Spotify'da tarayıcıda izin sayfası açılır; SoundCloud'da tarayıcıdan kopyalanan
+    /// `oauth_token` doğrulanıp kaydedilir.
+    Login(Source),
+    SoundCloudLogin(String),
+    /// Çıkış: kayıtlı giriş silinir, o servisin kütüphanesi bu cihazdan kalkar.
+    Logout(Source),
     /// Spotify Connect: çalmayı bu cihaza aktar / başka cihazdakini buraya al.
     ConnectTransfer(String),
     ConnectPull,
@@ -895,8 +903,17 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
 
     if opts.online {
         let _guard = rt.enter();
-        engine.connect(Source::Spotify);
-        engine.connect(Source::SoundCloud);
+        // Giriş yapılmamışsa bağlanma (Spotify'da tarayıcı habersiz açılmasın): kurulum ekranı sorar.
+        if crate::spotify::has_login() {
+            engine.connect(Source::Spotify);
+        } else {
+            engine.st().spotify = Conn::LoggedOut;
+        }
+        if crate::soundcloud::has_token() {
+            engine.connect(Source::SoundCloud);
+        } else {
+            engine.st().soundcloud = Conn::LoggedOut;
+        }
     }
     {
         let tx = tx.clone();
@@ -1493,6 +1510,24 @@ impl Engine {
                     self.play_current(0);
                 }
             }
+            Cmd::Login(source) => {
+                let busy = {
+                    let st = self.st();
+                    matches!(if source == Source::Spotify { &st.spotify } else { &st.soundcloud }, Conn::Ready | Conn::Connecting)
+                };
+                if !busy {
+                    self.connect(source);
+                }
+            }
+            Cmd::SoundCloudLogin(raw) => {
+                self.soundcloud = None;
+                self.st().soundcloud = Conn::Connecting;
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Ev::SoundCloudReady(SoundCloud::login(&raw).await));
+                });
+            }
+            Cmd::Logout(source) => self.logout(source),
             Cmd::ConnectTransfer(to) => self.transfer_to(to),
             Cmd::ConnectPull => self.pull_here(),
             Cmd::SetConnect(on) => {
@@ -2116,6 +2151,56 @@ impl Engine {
                 let _ = done.send(());
             }
         }
+    }
+
+    /// Hesaptan çık: oturum kapanır, kayıtlı giriş silinir, o servisin beğenileri ve playlist'leri
+    /// bu cihazdan kalkar (başka hesapla girilince karışmasın). Soundify playlist'leri ve geçmiş kalır.
+    fn logout(&mut self, source: Source) {
+        for i in 0..DECKS {
+            if self.decks[i].source() == Some(source) {
+                self.stop_deck(i);
+            }
+        }
+        match source {
+            Source::Spotify => {
+                self.stop_connect();
+                self.spotify = None;
+                crate::spotify::forget_login();
+                let _ = self.db.delete("liste:begeni:sp");
+            }
+            Source::SoundCloud => {
+                self.soundcloud = None;
+                crate::soundcloud::forget_token();
+                let _ = self.db.delete("liste:begeni:sc");
+            }
+        }
+        {
+            let mut st = self.st();
+            if source == Source::Spotify {
+                st.spotify = Conn::LoggedOut;
+                st.spotify_user = None;
+                st.friends.clear();
+                st.me = None;
+                st.saved_albums = None;
+                st.followed_artists = None;
+            } else {
+                st.soundcloud = Conn::LoggedOut;
+                st.sc_user = None;
+            }
+            st.profile = match source {
+                Source::Spotify => st.sc_user.clone(),
+                Source::SoundCloud if matches!(st.spotify, Conn::Ready) => st.profile.clone(),
+                Source::SoundCloud => None,
+            };
+            st.playlists.retain(|p| p.source != source);
+            st.lists.remove(&ListId::Liked(source));
+            if st.queue.current().is_some_and(|t| t.source == source) {
+                st.playing = false;
+                st.buffering = false;
+            }
+            st.notify(ToastKind::Info, format!("{} hesabından çıkıldı", source.label()));
+        }
+        self.rebuild_liked();
     }
 
     /// Boştayken kuyruğa eklenen parça hemen çalsın.

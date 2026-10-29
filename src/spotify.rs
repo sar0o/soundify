@@ -36,6 +36,17 @@ fn token_path() -> PathBuf {
     crate::config_dir().join("spotify_refresh_token")
 }
 
+/// Daha önce giriş yapılmış mı (kayıtlı refresh token). Yoksa açılışta tarayıcı habersiz açılmaz;
+/// giriş kurulum ekranından ya da Ayarlar'dan başlatılır.
+pub fn has_login() -> bool {
+    fs::read_to_string(token_path()).is_ok_and(|t| !t.trim().is_empty())
+}
+
+/// Çıkış: kayıtlı refresh token silinir (bir dahaki girişte tarayıcı yeniden sorar).
+pub fn forget_login() {
+    let _ = fs::remove_file(token_path());
+}
+
 /// Kayıtlı refresh token varsa sessizce, yoksa tarayıcıda giriş açarak erişim token'ı alır.
 async fn access_token(client_id: &str) -> Result<String> {
     let oauth = OAuthClientBuilder::new(client_id, REDIRECT, SCOPES.to_vec())
@@ -43,16 +54,23 @@ async fn access_token(client_id: &str) -> Result<String> {
         .with_custom_message("Soundify'a bağlandın. Bu sekmeyi kapatabilirsin.")
         .build()?;
 
+    // Tarayıcıdaki giriş beklenir; sekme kapatılırsa sonsuza dek beklemesin (yeniden denenebilsin).
+    let interactive = || async {
+        tokio::time::timeout(std::time::Duration::from_secs(240), oauth.get_access_token_async())
+            .await
+            .map_err(|_| anyhow::anyhow!("Tarayıcıdaki giriş tamamlanmadı (4 dk). Yeniden deneyebilirsin."))?
+            .map_err(anyhow::Error::from)
+    };
     let token = match fs::read_to_string(token_path()) {
         Ok(rt) => match oauth.refresh_token_async(rt.trim()).await {
             Ok(t) => t,
             // Token iptal edilmiş olabilir: bir kez etkileşimli girişe düş.
             Err(e) => {
                 log::warn!("refresh başarısız ({e}), tarayıcıda giriş açılıyor");
-                oauth.get_access_token_async().await?
+                interactive().await?
             }
         },
-        Err(_) => oauth.get_access_token_async().await?,
+        Err(_) => interactive().await?,
     };
     crate::write_private(&token_path(), token.refresh_token.as_bytes())?;
     Ok(token.access_token)

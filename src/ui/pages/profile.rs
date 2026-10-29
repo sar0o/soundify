@@ -110,6 +110,7 @@ impl App {
                 Conn::Ready => ("bağlı", ds::GREEN),
                 Conn::Connecting => ("bağlanıyor…", ds::WARN),
                 Conn::Failed(_) => ("bağlanamadı", ds::DANGER),
+                Conn::LoggedOut => ("giriş yapılmadı", ds::TEXT3),
             };
             let sc_line = match (&sc_user, me.as_ref().and_then(|m| m.sc_counts)) {
                 (Some((u, _)), Some((f, _, l))) => format!("{u} · {} takipçi · {} beğeni", compact(f), compact(l)),

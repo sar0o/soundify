@@ -17,9 +17,10 @@ pub(crate) struct MediaKeys {
 }
 
 impl MediaKeys {
-    /// Windows'ta pencere tutamacı gerekiyor; o yol henüz yok (None döner, uygulama çalışır).
-    pub fn new(engine: Handle) -> Option<Self> {
-        let config = PlatformConfig { dbus_name: "soundify", display_name: "Soundify", hwnd: None };
+    /// `hwnd`: Windows'ta pencere tutamacı (sistem medya denetimleri pencereye bağlanır);
+    /// diğer sistemlerde None.
+    pub fn new(engine: Handle, hwnd: Option<*mut std::ffi::c_void>) -> Option<Self> {
+        let config = PlatformConfig { dbus_name: "soundify", display_name: "Soundify", hwnd };
         let mut controls = MediaControls::new(config).map_err(|e| log::warn!("medya denetimleri açılamadı: {e:?}")).ok()?;
         let h = engine.clone();
         controls

@@ -109,7 +109,7 @@ impl<'a> IconButton<'a> {
             ui.painter().circle_filled(pos2(rect.center().x, rect.center().y + g * 0.5 + 5.0), 2.0, ds::GREEN);
         }
         focus_ring(ui, &resp, if self.bg.is_some() { rect } else { hit }, d / 2.0);
-        resp.on_hover_text(self.tip.unwrap_or(self.name))
+        resp.on_hover_text(super::keys(self.tip.unwrap_or(self.name)))
     }
 }
 

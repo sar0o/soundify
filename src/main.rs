@@ -12,8 +12,44 @@ use soundify::{audio, engine, ui};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Günlük: terminalden açıldıysa ekrana, değilse (Finder, Başlat menüsü; Windows'ta konsol yok)
+/// ayar klasöründeki `soundify.log`'a. Sorun olunca bu dosya gönderilir. Çökme de oraya yazılır.
+fn init_logging() {
+    use std::io::IsTerminal;
+    let mut b = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,soundify=info"));
+    if !std::io::stderr().is_terminal() {
+        let path = soundify::config_dir().join("soundify.log");
+        // Büyümesin: 2 MB'ı geçince baştan.
+        let append = std::fs::metadata(&path).is_ok_and(|m| m.len() < 2 * 1024 * 1024);
+        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(append).write(true).truncate(!append).open(&path) {
+            b.target(env_logger::Target::Pipe(Box::new(f)));
+        }
+    }
+    b.init();
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("çökme: {info}\n{}", std::backtrace::Backtrace::force_capture());
+        default(info);
+    }));
+}
+
+/// Pencere açılamadıysa (örn. ekran kartı sürücüsü OpenGL vermiyor) kullanıcıya söyle: Windows'ta
+/// konsol olmadığından aksi hâlde uygulama sessizce kapanır.
+fn report_fatal(msg: &str) {
+    log::error!("{msg}");
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (text, title) = (wide(msg), wide("Soundify açılamadı"));
+        // SAFETY: iki dizi de sıfırla biten UTF-16; sahipsiz ileti kutusu.
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+}
+
 fn main() -> eframe::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,soundify=info")).init();
+    init_logging();
+    log::info!("Soundify {} başlıyor ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
 
     // İki çalışan thread yeterli: işlerin neredeyse tamamı ağ beklemesi.
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -22,8 +58,17 @@ fn main() -> eframe::Result {
     // Aygıt değişince yalnız musluk taşınır (bkz. audio.rs). OutputStream thread'ler arası
     // taşınamıyor; burada açıp pencereyle birlikte yaşatıyoruz.
     let (mixer, output) = audio::master();
-    let stream = audio::open_stream(None).expect("ses çıkışı açılamadı");
-    output.attach(stream.mixer());
+    // Ses aygıtı yoksa (kapalı, sürücü sorunu) uygulama yine açılır; ses olmadan.
+    let stream = match audio::open_stream(None) {
+        Ok(s) => {
+            output.attach(s.mixer());
+            Some(s)
+        }
+        Err(e) => {
+            log::error!("ses çıkışı açılamadı: {e}");
+            None
+        }
+    };
 
     // Geliştirme: SOUNDIFY_SIZE=1711x1210 ile pencere boyu (ekran görüntüsü karşılaştırması).
     let size = std::env::var("SOUNDIFY_SIZE")
@@ -49,7 +94,7 @@ fn main() -> eframe::Result {
         viewport = viewport.with_always_on_top();
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Soundify",
         options,
         Box::new(move |cc| {
@@ -76,8 +121,18 @@ fn main() -> eframe::Result {
                 });
             }
             let wake = cc.egui_ctx.clone();
-            let audio = ui::AudioOut::new(stream, output, move || wake.request_repaint());
-            Ok(Box::new(ui::App::new(cc, handle, rt, Some(audio))))
+            let audio = stream.map(|s| ui::AudioOut::new(s, output, move || wake.request_repaint()));
+            if audio.is_none() {
+                handle.notify(engine::ToastKind::Error, "Ses çıkışı açılamadı: bir hoparlör ya da kulaklık bağlı mı? Bağlayıp Soundify'ı yeniden aç.");
+            }
+            Ok(Box::new(ui::App::new(cc, handle, rt, audio)))
         }),
-    )
+    );
+    if let Err(e) = &result {
+        report_fatal(&format!(
+            "Pencere açılamadı: {e}\n\nEkran kartı sürücüsünün güncel olduğundan emin ol (Soundify OpenGL 3 kullanır). Ayrıntılar: {}",
+            soundify::config_dir().join("soundify.log").display()
+        ));
+    }
+    result
 }

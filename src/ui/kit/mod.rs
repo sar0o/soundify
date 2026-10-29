@@ -223,6 +223,42 @@ pub(crate) fn galley(ui: &egui::Ui, text: &str, font: FontId, color: Color32, ma
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+/// Kısayol yazımı: macOS sembolleri (⌘ ⌥ ⇧ ⌃) Windows ve Linux'ta Ctrl/Alt/Shift olur
+/// ("Sonraki (⌃⌘→)" → "Sonraki (Ctrl+→)"). macOS'ta olduğu gibi kalır.
+pub(crate) fn keys(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") || !s.contains(['⌘', '⌥', '⇧', '⌃']) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    std::borrow::Cow::Owned(pc_keys(s))
+}
+
+fn pc_keys(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut mods: Vec<&str> = Vec::new();
+    for c in s.chars() {
+        match c {
+            // ⌃⌘ ikisi de Ctrl; Ctrl hep önde ("Ctrl+Alt+L").
+            '⌘' | '⌃' => {
+                if !mods.contains(&"Ctrl") {
+                    mods.insert(0, "Ctrl");
+                }
+            }
+            '⌥' => mods.push("Alt"),
+            '⇧' => mods.push("Shift"),
+            // "⌘ ↑": değiştiriciyle tuş arasındaki boşluk düşer.
+            c if c.is_whitespace() && !mods.is_empty() => {}
+            _ => {
+                for m in mods.drain(..) {
+                    out.push_str(m);
+                    out.push('+');
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
 /// Metni `pos`'a, `align`'a göre yerleştirip çizer; genişliği döner.
 pub(crate) fn text(ui: &egui::Ui, pos: Pos2, align: Align2, s: &str, font: FontId, color: Color32, max_w: f32) -> f32 {
     let g = galley(ui, s, font, color, max_w);
@@ -448,4 +484,18 @@ pub(crate) fn section(ui: &mut egui::Ui, id: &str, title: &str, more: Option<&st
     }
     ui.add_space(ds::S3);
     clicked
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::pc_keys;
+
+    #[test]
+    fn shortcut_symbols_become_pc_keys() {
+        assert_eq!(pc_keys("Sonraki (⌃⌘→)"), "Sonraki (Ctrl+→)");
+        assert_eq!(pc_keys("Sözler (⌥⌘L)"), "Sözler (Ctrl+Alt+L)");
+        assert_eq!(pc_keys("⇧⌘ S"), "Ctrl+Shift+S");
+        assert_eq!(pc_keys("⌘ ↑  /  ⌘ ↓"), "Ctrl+↑  /  Ctrl+↓");
+        assert_eq!(pc_keys("⇧ →"), "Shift+→");
+    }
 }

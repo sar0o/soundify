@@ -21,8 +21,10 @@ const ZOOM_MIN: f32 = 0.8;
 const ZOOM_MAX: f32 = 1.5;
 const ZOOM_STEP: f32 = 0.1;
 
-/// Düzen menüsü: odaktaki metin kutusuna klavye olayı olarak verilir.
+/// Düzen menüsü: odaktaki metin kutusuna klavye olayı olarak verilir. Yalnız macOS menü
+/// çubuğu üretir (Windows'ta metin kutuları kısayolları kendisi işler).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum EditOp {
     Undo,
     Redo,
@@ -32,7 +34,9 @@ pub(crate) enum EditOp {
     SelectAll,
 }
 
+// Bazı eylemleri (Düzen, uyku, gizli oturum) yalnız macOS menü çubuğu üretir.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum Action {
     Edit(EditOp),
     PlayPause,

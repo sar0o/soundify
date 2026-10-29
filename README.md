@@ -22,10 +22,23 @@ Mac'te gerçek bir uygulama olarak (`target/release/Soundify.app`, ikonlu):
 ./scripts/bundle-macos.sh
 ```
 
-Windows ve macOS derlemeleri her push'ta GitHub Actions'ta üretilir (Actions → çalıştırma → Artifacts).
+Windows paketi (Mac'ten çapraz derleme; `rustup target add x86_64-pc-windows-gnu`, `brew install mingw-w64 makensis`):
 
-İlk açılışta tarayıcıda Spotify girişi açılır; refresh token ayar dizinine (macOS: `~/Library/Application Support/soundify/`, Windows: `%APPDATA%\soundify\`) `0600` izniyle kaydedilir.
-SoundCloud token'ı ayar dizinindeki `soundcloud.json` (`{"token": "2-…"}`) içinden, yoksa sc-likes-bot'un ayarından okunur.
+```bash
+./scripts/package-windows.sh
+```
+
+`dist/Soundify.exe` tek başına çalışır (taşınabilir); `dist/Soundify-Kurulum-<sürüm>.exe` kurulum programıdır: yönetici izni istemeden `%LOCALAPPDATA%\Programs\Soundify`'a kurar, Başlat menüsü ve masaüstü kısayolu ekler, "Uygulamalar ve özellikler"den kaldırılır (kaldırırken hesap ve geçmiş verisinin silinip silinmeyeceğini sorar). İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" ister. GitHub Actions da her push'ta Windows'ta exe ve kurulum programını, macOS'ta `.app`'i üretir (Actions → çalıştırma → Artifacts).
+
+### İlk kurulum
+
+Yeni bir bilgisayarda ilk açılışta kurulum ekranı gelir (Ayarlar → Hesaplar → "Kurulumu aç" ile yeniden açılır):
+
+1. **Spotify** (Premium): "Spotify ile giriş yap" tarayıcıda Spotify'ın izin sayfasını açar; refresh token ayar dizinine (macOS: `~/Library/Application Support/soundify/`, Windows: `%APPDATA%\soundify\`) kaydedilir.
+2. **SoundCloud**: resmi giriş olmadığından tarayıcıdaki oturumun `oauth_token` çerezi yapıştırılır (soundcloud.com → F12 → Application → Cookies). Doğrulanınca ayar dizinindeki `soundcloud.json`'a yazılır.
+3. Her ikisi de atlanabilir; Ayarlar → Hesaplar'dan sonra bağlanır, çıkış yapılır.
+
+Günlük: terminalden açılmadıysa ayar dizinindeki `soundify.log` (sorun olursa bu dosya).
 
 ## Kullanım
 

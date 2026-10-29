@@ -424,3 +424,31 @@ fn mirrors_playback_on_another_connect_device() {
     until(&mut h, "yansıtma bitti", |a| a.engine.state.lock().unwrap().connect.remote.is_none());
     assert!(!h.state().now().playing);
 }
+
+#[test]
+fn first_run_setup_walks_through_and_finishes() {
+    use crate::ui::pages::setup::{Setup, Step};
+    let mut h = app();
+    assert!(h.state().setup.is_none(), "çevrimdışı motorda (giriş yapılmamış değil) kurulum açılmaz");
+    h.state_mut().setup = Some(Setup::new());
+    h.run_steps(3);
+    let step = |h: &Harness<'static, App>| h.state().setup.as_ref().map(|s| s.step);
+    click(&mut h, "Başlayalım");
+    h.run_steps(20);
+    assert_eq!(step(&h), Some(Step::Spotify));
+    click(&mut h, "Şimdilik atla");
+    h.run_steps(20);
+    assert_eq!(step(&h), Some(Step::SoundCloud));
+    click(&mut h, "← Geri");
+    h.run_steps(20);
+    assert_eq!(step(&h), Some(Step::Spotify), "geri döner");
+    click(&mut h, "Şimdilik atla");
+    h.run_steps(20);
+    click(&mut h, "Şimdilik atla");
+    h.run_steps(20);
+    assert_eq!(step(&h), Some(Step::Done));
+    click(&mut h, "Soundify'ı aç");
+    assert!(h.state().setup.is_none());
+    assert_eq!(h.state().engine.db.get("kurulum").unwrap().as_deref(), Some("tamam"), "bir daha kendiliğinden açılmaz");
+    assert_eq!(h.state().nav.cur, Route::Home);
+}

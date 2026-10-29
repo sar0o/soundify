@@ -5015,6 +5015,7 @@ dependencies = [
  "serde_json",
  "souvlaki",
  "tokio",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

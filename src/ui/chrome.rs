@@ -72,3 +72,34 @@ impl App {
         }
     }
 }
+
+/// Windows/Linux: çerçevesiz pencere kenarlardan ve köşelerden boyutlandırılır (sistem çerçevesi
+/// yok; macOS'ta sistem halleder). Ekranın en üstünde, içerikten sonra eklenir ki tıklama ona gitsin.
+pub(crate) fn resize_edges(ui: &egui::Ui) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (max, full) = ui.ctx().input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+    if max || full {
+        return;
+    }
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    let r = ui.ctx().content_rect();
+    let (e, k) = (5.0, 12.0);
+    let zones = [
+        (Rect::from_min_max(r.left_top(), r.left_top() + vec2(k, k)), D::NorthWest, C::ResizeNwSe),
+        (Rect::from_min_max(r.right_bottom() - vec2(k, k), r.right_bottom()), D::SouthEast, C::ResizeNwSe),
+        (Rect::from_min_max(pos2(r.right() - k, r.top()), pos2(r.right(), r.top() + k)), D::NorthEast, C::ResizeNeSw),
+        (Rect::from_min_max(pos2(r.left(), r.bottom() - k), pos2(r.left() + k, r.bottom())), D::SouthWest, C::ResizeNeSw),
+        (Rect::from_min_max(r.left_top(), pos2(r.right(), r.top() + e)), D::North, C::ResizeVertical),
+        (Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.right_bottom()), D::South, C::ResizeVertical),
+        (Rect::from_min_max(r.left_top(), pos2(r.left() + e, r.bottom())), D::West, C::ResizeHorizontal),
+        (Rect::from_min_max(pos2(r.right() - e, r.top()), r.right_bottom()), D::East, C::ResizeHorizontal),
+    ];
+    for (i, (zone, dir, cursor)) in zones.into_iter().enumerate() {
+        let resp = ui.interact(zone, egui::Id::NULL.with(("pencere-boyut", i)), Sense::drag()).on_hover_cursor(cursor);
+        if resp.drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
+        }
+    }
+}

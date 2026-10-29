@@ -301,28 +301,56 @@ impl App {
                 Conn::Ready => ("Bağlı", ds::GREEN),
                 Conn::Connecting => ("Bağlanıyor…", ds::WARN),
                 Conn::Failed(_) => ("Bağlanamadı", ds::DANGER),
+                Conn::LoggedOut => ("Giriş yapılmadı", ds::TEXT3),
             };
             let desc = match (&conn, &user) {
                 (Conn::Failed(e), _) => e.lines().next().unwrap_or("").to_string(),
+                (Conn::LoggedOut, _) if src == Source::Spotify => "Spotify Premium hesabınla tarayıcıda giriş yap.".to_string(),
+                (Conn::LoggedOut, _) => "Tarayıcıdaki SoundCloud oturumunla bağla.".to_string(),
                 (_, Some((name, _))) => format!("{name} olarak bağlı"),
                 (Conn::Connecting, _) => "Bağlanıyor…".to_string(),
                 _ => String::new(),
             };
+            // Duruma göre tek eylem: giriş yap / bağla, yeniden bağlan ya da çıkış yap.
+            let action = match (&conn, src) {
+                (Conn::Ready, _) => Some(("Çıkış yap", Icon::Logout)),
+                (Conn::Connecting, _) => None,
+                (Conn::LoggedOut, Source::Spotify) => Some(("Giriş yap", Icon::SpotifyLogo)),
+                (Conn::LoggedOut | Conn::Failed(_), Source::SoundCloud) => Some(("Bağla", Icon::SoundCloudLogo)),
+                (Conn::Failed(_), Source::Spotify) => Some(("Yeniden bağlan", Icon::Refresh)),
+            };
             let img = user.and_then(|(_, i)| i);
-            row(self, ui, w, pos_of(i, 2), 76.0, service, &desc, |app, ui, ctrl| {
-                // Sağdan: yeniden bağlan, durum, avatar.
-                let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("yeniden", service), "Yeniden bağlan", Some(Icon::Refresh));
-                if resp.on_hover_text("Oturumu yenile (bağlantı koptuysa ya da ayar değiştiyse)").clicked() {
-                    app.engine.send(Cmd::Reconnect(src));
+            row(self, ui, w, pos_of(i, 3), 76.0, service, &desc, |app, ui, ctrl| {
+                // Sağdan: eylem, durum, avatar.
+                let mut lx = ctrl.right();
+                if let Some((text, icon)) = action {
+                    let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("hesap", service), text, Some(icon));
+                    lx = pr.left() - ds::S4;
+                    if resp.clicked() {
+                        match (&conn, src) {
+                            (Conn::Ready, _) => {
+                                let body = format!("Bu bilgisayarda {service} oturumu kapanır; {service} beğenileri ve playlist'leri buradan kalkar. Soundify playlist'lerin ve geçmişin kalır.");
+                                app.dialog = Some(Dialog::confirm(format!("{service} hesabından çıkılsın mı?"), body, "Çıkış yap", Confirmed::Logout(src)));
+                            }
+                            (_, Source::SoundCloud) => app.setup = Some(crate::ui::pages::setup::Setup::only(crate::ui::pages::setup::Step::SoundCloud)),
+                            (Conn::LoggedOut, Source::Spotify) => app.engine.send(Cmd::Login(Source::Spotify)),
+                            _ => app.engine.send(Cmd::Reconnect(src)),
+                        }
+                    }
                 }
                 let g = kit::galley(ui, label, ds::body(), ds::TEXT2, 160.0);
-                let lx = pr.left() - ds::S4;
                 kit::text(ui, pos2(lx, ctrl.center().y), Align2::RIGHT_CENTER, label, ds::body(), ds::TEXT2, 160.0);
                 ui.painter().circle_filled(pos2(lx - g.size().x - 10.0, ctrl.center().y), 4.5, dot);
                 let c = pos2(lx - g.size().x - 40.0, ctrl.center().y);
                 app.person_avatar(ui, img.as_deref(), c, 16.0);
             });
         }
+        row(self, ui, w, Pos::Last, 76.0, "Kurulum", "Hoş geldin ekranı: hesapları adım adım bağla (yeni bilgisayarda ilk açılışta kendiliğinden gelir).", |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-kurulum", "Kurulumu aç", Some(Icon::Sparkle));
+            if resp.clicked() {
+                app.setup = Some(crate::ui::pages::setup::Setup::new());
+            }
+        });
     }
 
     fn settings_playback(&mut self, ui: &mut egui::Ui, w: f32) {
@@ -567,11 +595,11 @@ impl App {
 
     fn settings_shortcuts(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, "Klavye kısayolları");
-        let c = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
-        let ctrl = if cfg!(target_os = "macos") { "⌃" } else { "Ctrl+" };
+        // macOS sembolleriyle yazılır; diğer sistemlerde `kit::keys` Ctrl/Alt/Shift'e çevirir.
+        let c = "⌘";
         let rows = [
             ("Çal / duraklat", "Boşluk".to_string()),
-            ("Sonraki / önceki parça", format!("{ctrl}{c} →  /  {ctrl}{c} ←")),
+            ("Sonraki / önceki parça", format!("⌃{c}→  /  ⌃{c}←")),
             ("5 sn ileri / geri sar", "⇧ →  /  ⇧ ←".to_string()),
             ("Sesi aç / kıs", format!("{c} ↑  /  {c} ↓")),
             ("Sessize al", "M".to_string()),
@@ -593,8 +621,9 @@ impl App {
         ];
         let n = rows.len();
         for (i, (what, keys)) in rows.into_iter().enumerate() {
+            let keys = kit::keys(&keys).into_owned();
             row(self, ui, w, pos_of(i, n), 46.0, what, "", |_, ui, ctrl| {
-                let g = kit::galley(ui, &keys, ds::mono(), ds::TEXT, 260.0);
+                let g = kit::galley(ui, &keys, ds::mono(), ds::TEXT, 300.0);
                 let r = Align2::RIGHT_CENTER.anchor_size(ctrl.right_center(), g.size() + vec2(16.0, 8.0));
                 ui.painter().rect_filled(r, 6.0, ds::HOVER);
                 ui.painter().galley(r.min + vec2(8.0, 4.0), g, ds::TEXT);

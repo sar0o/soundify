@@ -56,10 +56,36 @@ fn read_json(path: std::path::PathBuf) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+fn token_file() -> std::path::PathBuf {
+    crate::config_dir().join("soundcloud.json")
+}
+
+/// Kendi dosyası varsa yalnız o (çıkışta token boşaltılır); yoksa sc-likes-bot'un ayarı.
 fn load_token() -> Option<String> {
-    let own = read_json(crate::config_dir().join("soundcloud.json"));
-    let bot = read_json(dirs::home_dir()?.join(".config/sc-likes-bot/config.json"));
-    [own, bot].into_iter().flatten().find_map(|v| v["token"].as_str().map(String::from))
+    let token = |v: Value| v["token"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+    if token_file().exists() {
+        return read_json(token_file()).and_then(token);
+    }
+    read_json(dirs::home_dir()?.join(".config/sc-likes-bot/config.json")).and_then(token)
+}
+
+/// Kayıtlı token var mı (açılışta bağlanmayı denemeye değer mi).
+pub fn has_token() -> bool {
+    load_token().is_some()
+}
+
+/// Çıkış: token boşaltılır (sc-likes-bot'unki de artık kullanılmaz).
+pub fn forget_token() {
+    let _ = crate::write_private(&token_file(), br#"{"token": null}"#);
+}
+
+/// Tarayıcıdan kopyalanan `oauth_token`'ı ayıkla: çerez satırı ("oauth_token=2-…"), tırnak ya da
+/// "OAuth 2-…" başlığı olarak yapıştırılmış olabilir.
+pub fn clean_token(raw: &str) -> String {
+    let t = raw.trim().trim_matches(['"', '\'', ';', ' ']);
+    let t = t.rsplit("oauth_token=").next().unwrap_or(t);
+    let t = t.strip_prefix("OAuth ").unwrap_or(t);
+    t.split([';', ' ', '\n']).next().unwrap_or("").trim().to_string()
 }
 
 fn cached_client_id() -> Option<String> {
@@ -150,7 +176,22 @@ fn to_playlist(p: &Value, made_for_you: bool) -> Option<PlaylistInfo> {
 
 impl SoundCloud {
     pub async fn connect() -> Result<Self> {
-        let token = load_token().ok_or_else(|| anyhow!("SoundCloud token yok (ayar dizininde soundcloud.json)"))?;
+        let token = load_token().ok_or_else(|| anyhow!("SoundCloud hesabı bağlı değil"))?;
+        Self::connect_with(token).await
+    }
+
+    /// Kurulum ekranında yapıştırılan token: doğrulanırsa (`/me` yanıt verirse) kaydedilir.
+    pub async fn login(raw: &str) -> Result<Self> {
+        let token = clean_token(raw);
+        if token.len() < 20 {
+            bail!("Bu bir SoundCloud oauth_token'ı gibi görünmüyor (“2-” ile başlayan uzun bir değer olmalı)");
+        }
+        let sc = Self::connect_with(token.clone()).await.map_err(|e| anyhow!("SoundCloud bu token'ı kabul etmedi ({e:#}). Tarayıcıda oturum açık mı, değer tam kopyalandı mı?"))?;
+        crate::write_private(&token_file(), serde_json::json!({ "token": token }).to_string().as_bytes())?;
+        Ok(sc)
+    }
+
+    async fn connect_with(token: String) -> Result<Self> {
         let http = reqwest::Client::builder().user_agent(UA).timeout(Duration::from_secs(20)).build()?;
         let client_id = match cached_client_id() {
             Some(c) => c,
@@ -556,6 +597,16 @@ fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pasted_token_is_cleaned() {
+        let t = "2-312345-123456789-AbCdEfGhIjKl";
+        assert_eq!(super::clean_token(t), t);
+        assert_eq!(super::clean_token(&format!("  \"{t}\"  ")), t, "tırnak ve boşluk");
+        assert_eq!(super::clean_token(&format!("oauth_token={t}; Path=/; Secure")), t, "çerez satırı");
+        assert_eq!(super::clean_token(&format!("OAuth {t}")), t, "Authorization başlığı");
+        assert_eq!(super::clean_token(&format!("{t}\n")), t);
+    }
+
     #[test]
     fn query_params_are_encoded() {
         let u = super::url("/search/tracks", &[("q", "drum & bass #1?"), ("limit", "30")]);

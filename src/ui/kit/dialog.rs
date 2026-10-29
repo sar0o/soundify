@@ -42,6 +42,7 @@ pub(crate) enum Confirmed {
     ClearCache,
     ClearSearchHistory,
     ClearHistory,
+    Logout(crate::model::Source),
 }
 
 impl Dialog {
@@ -253,6 +254,7 @@ impl App {
                 self.search_history.clear();
                 self.save_search_history();
             }
+            Confirmed::Logout(source) => self.engine.send(Cmd::Logout(*source)),
         }
     }
 }

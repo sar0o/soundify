@@ -708,6 +708,11 @@ impl Db {
         )?;
         Ok(())
     }
+
+    pub fn delete(&self, key: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

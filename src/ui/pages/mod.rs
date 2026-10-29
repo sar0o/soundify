@@ -13,6 +13,7 @@ mod radio;
 pub(crate) mod search;
 pub(crate) mod profile;
 mod settings;
+pub(crate) mod setup;
 pub(crate) mod stats;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};

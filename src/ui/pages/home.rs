@@ -34,11 +34,12 @@ const HERO: f32 = 300.0;
 impl App {
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
         let mfy = self.made_for_you();
-        let (connecting, offline, mixes, mixes_loading, browse) = {
+        let (connecting, offline, logged_out, mixes, mixes_loading, browse) = {
             let st = self.engine.state.lock().unwrap();
             let c = |x: &Conn| matches!(x, Conn::Connecting);
-            let f = |x: &Conn| matches!(x, Conn::Failed(_));
-            (c(&st.spotify) || c(&st.soundcloud), f(&st.spotify) && f(&st.soundcloud), st.mixes.clone(), st.mixes_loading, st.browse.clone())
+            let f = |x: &Conn| matches!(x, Conn::Failed(_) | Conn::LoggedOut);
+            let o = |x: &Conn| matches!(x, Conn::LoggedOut);
+            (c(&st.spotify) || c(&st.soundcloud), f(&st.spotify) && f(&st.soundcloud), o(&st.spotify) && o(&st.soundcloud), st.mixes.clone(), st.mixes_loading, st.browse.clone())
         };
         let recent_ctx = self.engine.state.lock().unwrap().recent_contexts.clone();
         let artists = self.top_artists();
@@ -251,7 +252,13 @@ impl App {
                 }
             }
 
-            if offline
+            if logged_out
+                && liked.is_empty()
+                && kit::states::empty(ui, "ana-giris", Icon::User, "Henüz bir hesap bağlı değil", "Spotify ya da SoundCloud hesabını bağla; beğenilerin, listelerin ve önerilerin burada belirir.", Some("Hesapları bağla"))
+            {
+                self.setup = Some(crate::ui::pages::setup::Setup::new());
+            } else if offline
+                && !logged_out
                 && liked.is_empty()
                 && mfy.is_empty()
                 && kit::states::empty(ui, "ana-bos", Icon::Cloud, "Servislere bağlanılamadı", "Spotify ve SoundCloud bağlantısı kurulamadı. Hesap durumunu Ayarlar'da görebilirsin.", Some("Ayarlar'ı aç"))

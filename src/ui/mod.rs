@@ -167,6 +167,8 @@ pub struct App {
     pub(crate) find_sent: String,
     /// Ekolayzer ve ses işleme ayarları (kalıcı; çıkış musluğuna uygulanır).
     pub(crate) sound: crate::dsp::Settings,
+    /// İlk kurulum ekranı (pencerenin tamamı) açıksa durumu.
+    pub(crate) setup: Option<pages::setup::Setup>,
     /// Pencere kapatılınca: true → gizle, müzik sürsün; false → çık.
     pub(crate) close_to_background: bool,
     #[cfg(target_os = "macos")]
@@ -179,6 +181,16 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, engine: Handle, rt: tokio::runtime::Runtime, audio: Option<AudioOut>) -> Self {
         #[allow(unused_mut)]
         let mut app = Self::build(&cc.egui_ctx, engine, rt, audio);
+        // Windows: medya tuşları ve görev çubuğundaki "Şimdi çalıyor" penceresi (SMTC).
+        #[cfg(windows)]
+        if app.audio.is_some() {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = cc.window_handle()
+                && let RawWindowHandle::Win32(w) = h.as_raw()
+            {
+                app.media = media::MediaKeys::new(app.engine.clone(), Some(w.hwnd.get() as *mut std::ffi::c_void));
+            }
+        }
         #[cfg(target_os = "macos")]
         {
             let ctx = cc.egui_ctx.clone();
@@ -234,7 +246,8 @@ impl App {
         };
         let reduce_motion = kv("hareketi_azalt").map(|v| v == "1").unwrap_or_else(system_reduce_motion);
         ds::set_reduced(ctx, reduce_motion);
-        let media = audio.as_ref().and_then(|_| media::MediaKeys::new(engine.clone()));
+        // Windows'ta pencere tutamacı gerekiyor: `new` kurar.
+        let media = if cfg!(windows) { None } else { audio.as_ref().and_then(|_| media::MediaKeys::new(engine.clone(), None)) };
         let mut app = Self {
             _rt: rt,
             audio,
@@ -297,6 +310,12 @@ impl App {
             find_edit_at: None,
             find_sent: String::new(),
             sound: kv("ses_isleme").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            // Yeni kurulum (giriş yapılmamış) ya da SOUNDIFY_KURULUM=1 (geliştirme): kurulum ekranı.
+            setup: {
+                let st = engine.state.lock().unwrap();
+                let forced = std::env::var("SOUNDIFY_KURULUM").ok().map(|v| v.parse::<usize>().unwrap_or(0));
+                (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some()).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
+            },
             close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
             #[cfg(target_os = "macos")]
             menubar: None,
@@ -750,7 +769,9 @@ impl eframe::App for App {
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
         self.tick_removal(&ctx);
-        if self.mini.is_some() {
+        if self.setup.is_some() {
+            self.setup_page(ui);
+        } else if self.mini.is_some() {
             let now = self.now();
             self.player_track_change(&now, ctx.input(|i| i.time));
             self.mini_player(ui);
@@ -758,6 +779,7 @@ impl eframe::App for App {
         } else {
             self.frame(ui);
         }
+        chrome::resize_edges(ui);
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
         }
