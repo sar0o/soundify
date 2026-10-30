@@ -21,11 +21,20 @@ use super::{App, Route, ds};
 const MIN_CONTENT: f32 = 600.0;
 /// Bu pencere genişliğinin altında kenar çubuğu ray olur.
 const RAIL_BELOW: f32 = 1000.0;
+/// Kenar çubuğu sürüklenerek bu aralıkta genişler; bu genişliğin altına itilince raya iner.
+pub(crate) const SIDE_MIN: f32 = 230.0;
+pub(crate) const SIDE_MAX: f32 = 440.0;
+const SIDE_SNAP: f32 = 170.0;
+/// Bu genişliğin altında kenar çubuğu ray düzeniyle çizilir (genişlik geçişinin ortası).
+const RAIL_DRAW: f32 = 180.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Prefs {
     /// Kullanıcı kenar çubuğunu daralttı.
     pub rail: bool,
+    /// Kenar çubuğunun genişliği (sürüklenerek ayarlanır; geçiş sırasında ara değerler).
+    /// 0 = varsayılan.
+    pub side_w: f32,
     /// Etkinlik paneli açık (sığıyorsa sütun olarak).
     pub activity: bool,
     /// Panel sığmadığında kullanıcı çekmeceyi açtı.
@@ -51,8 +60,14 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub fn compute(screen: Rect, p: Prefs) -> Shell {
-        let rail = p.rail || screen.width() < RAIL_BELOW;
-        let side_w = if rail { ds::RAIL_W } else { ds::SIDEBAR_W };
+        let side_w = if p.rail || screen.width() < RAIL_BELOW {
+            ds::RAIL_W
+        } else if p.side_w > 0.0 {
+            p.side_w.clamp(ds::RAIL_W, SIDE_MAX.min(screen.width() * 0.36))
+        } else {
+            ds::SIDEBAR_W
+        };
+        let rail = side_w < RAIL_DRAW;
         let side = Rect::from_min_max(screen.min, pos2(screen.left() + side_w, screen.bottom()));
         let player = Rect::from_min_max(pos2(side.right(), screen.bottom() - ds::PLAYER_H), screen.max);
         let main = Rect::from_min_max(pos2(side.right(), screen.top()), pos2(screen.right(), player.top()));
@@ -72,6 +87,71 @@ impl Shell {
         let content = Rect::from_min_max(pos2(body.left() + ds::GUTTER, body.top()), pos2(content_right, body.bottom()));
         Shell { side, rail, main, topbar, content, activity, drawer, dockable, player }
     }
+}
+
+/// Bir değeri hedefe yumuşakça yaklaştır (kenar çubuğu genişliği): üstel yaklaşma, ~0.25 sn.
+fn ease_to(ctx: &egui::Context, id: &str, target: f32) -> f32 {
+    let id = egui::Id::NULL.with(id);
+    let cur: f32 = ctx.data(|d| d.get_temp(id)).unwrap_or(target);
+    let v = if ds::reduced(ctx) {
+        target
+    } else {
+        let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 30.0);
+        let v = cur + (target - cur) * (1.0 - (-14.0 * dt).exp());
+        if (target - v).abs() < 0.5 {
+            target
+        } else {
+            ctx.request_repaint();
+            v
+        }
+    };
+    ctx.data_mut(|d| d.insert_temp(id, v));
+    v
+}
+
+impl App {
+    /// Kenar çubuğunun sağ kenarı: çekerek genişlet, iterek daralt (eşiğin altında ikon rayına
+    /// iner, raydayken çekince açılır); çift tık daralt/genişlet. Genişlik kalıcı.
+    fn side_handle(&mut self, ui: &mut egui::Ui, side: Rect, screen: Rect) {
+        let zone = Rect::from_min_max(pos2(side.right() - 4.0, side.top() + super::chrome::LIGHTS.y), pos2(side.right() + 4.0, side.bottom()));
+        let resp = ui.interact(zone, egui::Id::NULL.with("kenar-tutamak"), egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let active = resp.hovered() || resp.dragged();
+        let a = ds::anim(ui.ctx(), resp.id.with("h"), active, ds::FAST);
+        if a > 0.01 {
+            // Tutulabildiğini gösteren ince çizgi.
+            let x = side.right();
+            ui.painter().line_segment([pos2(x, side.top() + 60.0), pos2(x, side.bottom() - 20.0)], egui::Stroke::new(2.0, kit_alpha(ds::TEXT3, a)));
+        }
+        if resp.drag_started() {
+            self.side_drag = Some(side.width());
+        }
+        if resp.dragged()
+            && let Some(p) = ui.ctx().pointer_interact_pos()
+        {
+            let w = p.x - screen.left();
+            if w < SIDE_SNAP {
+                if !self.rail {
+                    self.rail = true;
+                }
+            } else {
+                self.rail = false;
+                self.side_w = w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36));
+            }
+        }
+        if resp.drag_stopped() {
+            self.side_drag = None;
+            self.set_rail(self.rail);
+            let _ = self.engine.db.set("kenar_genislik", &format!("{:.0}", self.side_w));
+        }
+        if resp.double_clicked() {
+            self.set_rail(!self.rail);
+        }
+        resp.on_hover_text("Sürükle: kenar çubuğunu genişlet ya da daralt · çift tık: daralt/aç");
+    }
+}
+
+fn kit_alpha(c: egui::Color32, a: f32) -> egui::Color32 {
+    c.gamma_multiply(a)
 }
 
 /// Panelin kayma oranı (0 kapalı, 1 açık): hedefe üstel yaklaşır. Hareket tıklandığı an
@@ -102,30 +182,24 @@ impl App {
     /// Tüm pencere: kabuk + geçerli sayfa + bildirimler + diyalog.
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui) {
         let screen = ui.max_rect();
-        let prefs = Prefs { rail: self.rail, activity: self.show_activity, drawer: self.drawer_open };
+        // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
+        let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
+        let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };
+        let prefs = Prefs { rail: false, side_w, activity: self.show_activity, drawer: self.drawer_open };
         let mut shell = Shell::compute(screen, prefs);
-        // Panel açılıp kapanırken: içerik genişliği tek seferde değişir (her karede yeniden
-        // akmasın, kartlar zıplamasın), panel sağdan kayarak girer/çıkar. Açılırken içerik hemen
-        // daralır ve panel boşluğa yerleşir; kapanırken panel önce çıkar, sonra içerik genişler.
-                let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
+        // Panel açılıp kapanırken içerik genişliği panelle aynı eğride yumuşakça değişir (sayfa
+        // her karede yeniden akar; kartlar ve sütunlar kayarak yerine oturur), panel sağdan kayar.
+        let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
         let want_col = shell.dockable && self.show_activity;
         let t_col = slide(ui.ctx(), "panel-sutun", want_col);
         let t_drawer = slide(ui.ctx(), "panel-cekmece", !shell.dockable && self.drawer_open);
         if shell.dockable {
-            // Panel görünür olduğu sürece içerik dar kalır.
-            if want_col || t_col > 0.0 {
-                shell.content.max.x = open.content.right();
-            }
+            let closed_right = Shell::compute(screen, Prefs { activity: false, drawer: false, ..prefs }).content.right();
+            shell.content.max.x = closed_right + (open.content.right() - closed_right) * t_col;
             shell.activity = open.activity.filter(|_| t_col > 0.0).map(|a| a.translate(vec2((1.0 - t_col) * (a.width() + ds::S8), 0.0)));
         }
         shell.drawer = open.drawer.filter(|_| t_drawer > 0.0).map(|d| d.translate(vec2((1.0 - t_drawer) * (d.width() + ds::S8), 0.0)));
-        // Pencere aynıyken içerik genişliği değiştiyse (panel) kısa bir solma: yeniden akış
-        // göze sıçrama gibi gelmesin.
-        let w = shell.content.width();
-        if (w - self.content_w).abs() > 1.0 && self.content_w > 0.0 && screen == self.last_screen {
-            self.reflow_at = ui.input(|i| i.time);
-        }
-        self.content_w = w;
+        self.content_w = shell.content.width();
         self.last_screen = screen;
         self.shell = shell;
         ui.painter().rect_filled(screen, 0.0, ds::BG);
@@ -136,6 +210,9 @@ impl App {
         let now = self.now();
         self.player_track_change(&now, ui.input(|i| i.time));
         self.sidebar(ui, shell.side, shell.rail);
+        if screen.width() >= RAIL_BELOW {
+            self.side_handle(ui, shell.side, screen);
+        }
         self.topbar(ui, shell.topbar);
         self.page_area(ui, shell.content);
         if let Some(a) = shell.activity {
@@ -160,11 +237,6 @@ impl App {
             child.set_opacity((since / ds::FAST as f64) as f32);
             ui.ctx().request_repaint();
         }
-        let reflow = now - self.reflow_at;
-        if !ds::reduced(ui.ctx()) && (0.0..0.22).contains(&reflow) {
-            child.multiply_opacity(0.55 + 0.45 * (reflow / 0.22) as f32);
-            ui.ctx().request_repaint();
-        }
         match self.nav.cur.clone() {
             Route::Home => self.home_page(&mut child),
             Route::Search => self.search_page(&mut child),
@@ -174,6 +246,7 @@ impl App {
             Route::Library => self.library_page(&mut child),
             Route::List(id) => self.list_page(&mut child, &id),
             Route::MadeForYou => self.made_for_you_page(&mut child),
+            Route::NewReleases => self.new_releases_page(&mut child),
             Route::Albums => self.albums_page(&mut child),
             Route::Album(key) => self.album_page(&mut child, &key),
             Route::Artists => self.artists_page(&mut child),
@@ -210,7 +283,7 @@ mod tests {
     #[test]
     fn wide_window_docks_panel() {
         let scr = screen(1711.0, 1210.0);
-        let s = Shell::compute(scr, Prefs { rail: false, activity: true, drawer: true });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true });
         assert!(!s.rail && s.activity.is_some() && s.drawer.is_none());
         sane(&s, scr);
     }
@@ -218,9 +291,9 @@ mod tests {
     #[test]
     fn medium_window_turns_panel_into_drawer_only_on_request() {
         let scr = screen(1180.0, 760.0);
-        let s = Shell::compute(scr, Prefs { rail: false, activity: true, drawer: false });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false });
         assert!(s.activity.is_none() && s.drawer.is_none() && !s.dockable, "dar pencerede panel kendiliğinden içeriği örtmez");
-        let s = Shell::compute(scr, Prefs { rail: false, activity: true, drawer: true });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true });
         assert!(s.drawer.is_some());
         sane(&s, scr);
     }
@@ -236,8 +309,8 @@ mod tests {
     #[test]
     fn closed_panel_gives_space_to_content() {
         let scr = screen(1440.0, 900.0);
-        let open = Shell::compute(scr, Prefs { rail: false, activity: true, drawer: false });
-        let closed = Shell::compute(scr, Prefs { rail: false, activity: false, drawer: false });
+        let open = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false });
+        let closed = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: false, drawer: false });
         assert!(closed.content.width() > open.content.width());
         sane(&open, scr);
         sane(&closed, scr);

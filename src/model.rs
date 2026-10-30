@@ -269,6 +269,17 @@ pub struct Shelf {
     pub playlists: Vec<PlaylistInfo>,
 }
 
+/// "Yenilikler": takip edilen sanatçının yeni yayını.
+#[derive(Debug, Clone)]
+pub struct NewRelease {
+    pub card: AlbumCard,
+    /// Yayın günü "YYYY-AA-GG" (sıralama ve gruplama için).
+    pub day: String,
+    pub artist_key: String,
+    pub artist_name: String,
+    pub artist_image: Option<String>,
+}
+
 /// Servisten çekilen sanatçı sayfası.
 #[derive(Debug, Clone, Default)]
 pub struct ArtistPage {
@@ -279,6 +290,8 @@ pub struct ArtistPage {
     pub image: Option<String>,
     /// Geniş başlık görseli (SoundCloud kapak bandı); yoksa portre kullanılır.
     pub banner: Option<String>,
+    /// Spotify sanatçı galerisi (fotoğraflar; büyük oynatıcının "sanatçı" zemini).
+    pub gallery: Vec<String>,
     pub followers: Option<u64>,
     pub bio: String,
     /// Popüler parçalar.

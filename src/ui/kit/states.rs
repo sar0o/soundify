@@ -62,13 +62,16 @@ pub(crate) fn error(ui: &mut egui::Ui, id: &str, msg: &str, retry: bool) -> bool
     let row = Rect::from_min_size(r.min, vec2(w.min(720.0), 44.0));
     ui.painter().rect_filled(row, ds::R_S, Color32::from_rgb(52, 26, 30));
     icons::paint_at(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), 18.0, Icon::Warning, ds::DANGER);
-    let tw = row.width() - if retry { 170.0 } else { 56.0 };
-    text(ui, egui::pos2(row.left() + 42.0, row.center().y), Align2::LEFT_CENTER, msg, ds::body(), ds::TEXT, tw);
+    // Düğme önce yerleşir; yazı onun soluna sığacak kadar kısalır.
+    let mut tw = row.width() - 56.0;
+    let mut clicked = false;
     if retry {
-        let (_, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), "Tekrar dene", Some(Icon::Refresh));
-        return resp.clicked();
+        let (pr, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), "Tekrar dene", Some(Icon::Refresh));
+        tw = pr.left() - ds::S3 - (row.left() + 42.0);
+        clicked = resp.clicked();
     }
-    false
+    text(ui, egui::pos2(row.left() + 42.0, row.center().y), Align2::LEFT_CENTER, msg, ds::body(), ds::TEXT, tw);
+    clicked
 }
 
 /// Dönen yay (yükleniyor; oynat düğmesinin çevresinde arabellek göstergesi).

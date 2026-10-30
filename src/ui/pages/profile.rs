@@ -84,7 +84,7 @@ impl App {
             if out.pill {
                 self.go(Route::Stats);
             }
-            egui::Popup::menu(&out.menu).show(|ui| {
+            crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
                 if menu::item(ui, Icon::Stats, "İstatistiklerin").clicked() {
                     self.go(Route::Stats);
                     ui.close();

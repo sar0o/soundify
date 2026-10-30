@@ -37,7 +37,22 @@ pub(crate) enum Extra {
 /// görünmez bir ölçme turu çalıştırır; o turda satır yalnız metninin sığacağı kadar yer ister
 /// (yoksa menü pencere genişliğine yayılır), sonra menünün genişliğini doldurur.
 pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
-    let natural = galley(ui, text, ds::body(), ds::TEXT, f32::INFINITY).size().x + 60.0;
+    row(ui, icon, text, false)
+}
+
+/// Alt menü satırı: öbür satırlarla aynı hizada simge ve yazı, sağda ok; üzerine gelince ya
+/// da tıklayınca alt menü yanında açılır. (Kapanış canlandırmasının etkileşimsiz kopyasında
+/// yalnız satır çizilir.)
+pub(crate) fn submenu<R>(ui: &mut egui::Ui, icon: Icon, text: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let resp = row(ui, icon, text, true);
+    if !ui.is_enabled() {
+        return None;
+    }
+    egui::containers::menu::SubMenu::new().show(ui, &resp, add).map(|r| r.inner)
+}
+
+fn row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
+    let natural = galley(ui, text, ds::body(), ds::TEXT, f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
     let w = if ui.is_sizing_pass() { natural.clamp(220.0, ds::MENU_MAX_W) } else { ui.available_width().max(220.0) };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
     label(&resp, egui::Role::Button, text);
@@ -45,9 +60,103 @@ pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
         ui.painter().rect_filled(rect, 6.0, ds::HOVER);
     }
     icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::TEXT2);
-    let g = galley(ui, text, ds::body(), ds::TEXT, w - 48.0);
+    let g = galley(ui, text, ds::body(), ds::TEXT, w - if chevron { 72.0 } else { 48.0 });
     ui.painter().galley(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+    if chevron {
+        icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::TEXT2);
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Açılır menünün canlandırma durumu (bellekte, menü kimliğiyle).
+#[derive(Clone, Copy, Default)]
+struct Anim {
+    opened_at: f64,
+    last_frame: u64,
+    rect: Option<Rect>,
+    closing_at: Option<f64>,
+}
+
+const OPEN_S: f64 = 0.16;
+const CLOSE_S: f64 = 0.12;
+
+/// Düğmeye bağlı açılır menü: kısa bir solma ve kaymayla açılır, kapanırken de sönerek
+/// kaybolur. egui menüyü anında kapattığı için kapanış, son görüntünün etkileşimsiz bir
+/// kopyasıyla oynatılır.
+pub(crate) fn popup_menu<R>(resp: &Response, align: egui::RectAlign, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    animated(egui::Popup::menu(resp).align(align).gap(ds::S2), resp, add)
+}
+
+/// Herhangi bir egui `Popup`'ı (sağ tık menüsü dahil) aynı canlandırmayla göster.
+pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let ctx = anchor.ctx.clone();
+    let key = egui::Popup::default_response_id(anchor).with("canlandirma");
+    let now = ctx.input(|i| i.time);
+    let frame_nr = ctx.cumulative_frame_nr();
+    let reduced = ds::reduced(&ctx);
+    let mut st: Anim = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
+    let mut add = Some(add);
+    let shown = popup.frame(egui::Frame::NONE).show(|ui| {
+        if st.last_frame + 1 < frame_nr {
+            st.opened_at = now;
+        }
+        st.last_frame = frame_nr;
+        st.closing_at = None;
+        let k = if reduced { 1.0 } else { ((now - st.opened_at) / OPEN_S).clamp(0.0, 1.0) as f32 };
+        let e = 1.0 - (1.0 - k).powi(3);
+        if k < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        ui.set_opacity(e);
+        ui.add_space((1.0 - e) * 8.0);
+        egui::Frame::menu(ui.style()).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
+    });
+    let out = match shown {
+        Some(r) => {
+            st.rect = Some(r.response.rect);
+            Some(r.inner)
+        }
+        None => {
+            // Geçen kare açıktı: kapanış başlar.
+            if st.last_frame + 1 == frame_nr && !reduced {
+                st.closing_at = Some(now);
+                st.last_frame = 0;
+            }
+            if let (Some(at), Some(rect), Some(add)) = (st.closing_at, st.rect, add.take()) {
+                let k = ((now - at) / CLOSE_S).clamp(0.0, 1.0) as f32;
+                if k < 1.0 {
+                    egui::Area::new(key.with("kapanis"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(rect.min - egui::vec2(0.0, 0.0))
+                        .interactable(false)
+                        .show(&ctx, |ui| {
+                            egui::containers::menu::menu_style(ui.style_mut());
+                            ui.disable();
+                            ui.set_opacity(1.0 - k);
+                            ui.set_width(rect.width());
+                            ui.add_space(k * 6.0);
+                            egui::Frame::menu(ui.style()).show(ui, |ui| add(ui));
+                        });
+                    ctx.request_repaint();
+                } else {
+                    st.closing_at = None;
+                }
+            }
+            None
+        }
+    };
+    ctx.data_mut(|d| d.insert_temp(key, st));
+    out
+}
+
+/// Satırdaki "⋯" menüsü açık mı ya da kapanış canlandırması sürüyor mu: satırın üzerinden
+/// çıkılsa da düğme çizilmeye devam etmeli (yoksa menü bağlandığı düğmeyle birlikte kaybolur).
+pub(crate) fn row_menu_active(ui: &egui::Ui, id: impl egui::AsIdSalt) -> bool {
+    let popup = ui.scope_id().with(egui::Id::NULL.with(("satir-menu", id))).with("popup");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup);
+    let now = ui.input(|i| i.time);
+    let closing = ui.data(|d| d.get_temp::<Anim>(popup.with("canlandirma"))).and_then(|a| a.closing_at).is_some_and(|at| now - at < CLOSE_S);
+    open || closing
 }
 
 pub(crate) fn sep(ui: &mut egui::Ui) {
@@ -80,7 +189,7 @@ impl App {
         }
         sep(ui);
         let locals = self.locals();
-        ui.menu_button("     Playlist'e ekle", |ui| {
+        submenu(ui, Icon::ListPlus, "Playlist'e ekle", |ui| {
             ui.set_min_width(220.0);
             if item(ui, Icon::Plus, "Yeni playlist…").clicked() {
                 self.dialog = Some(Dialog::new_playlist(self.new_local_name(), vec![t.clone()]));
@@ -114,7 +223,8 @@ impl App {
             // Beğeniler listesindeyken satır da kalkar: animasyonla.
             let in_liked = matches!(self.nav.cur, Route::List(ListId::LikedAll | ListId::Liked(_)));
             if liked && in_liked {
-                self.remove_with_fx(t, Cmd::ToggleLike(t.clone()));
+                let now = ui.input(|i| i.time);
+                self.unlike_with_grace(t, now);
             } else {
                 self.engine.send(Cmd::ToggleLike(t.clone()));
             }
@@ -156,7 +266,7 @@ impl App {
         let key = |name: &str, id: &str| if id.is_empty() { format!("ad:{name}") } else { id.to_string() };
         if t.is_loaded() && links.len() > 1 {
             let mut go = None;
-            ui.menu_button("     Sanatçıya git", |ui| {
+            submenu(ui, Icon::User, "Sanatçıya git", |ui| {
                 ui.set_min_width(200.0);
                 for (name, id) in &links {
                     if item(ui, Icon::User, name).clicked() {
@@ -202,15 +312,19 @@ impl App {
     /// Sağ tık menüsü.
     pub(crate) fn track_menu(&mut self, resp: &Response, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let mut pick = None;
-        resp.context_menu(|ui| pick = self.track_menu_body(ui, t, extras));
+        animated(egui::Popup::context_menu(resp), resp, |ui| pick = self.track_menu_body(ui, t, extras));
         pick
     }
 
     /// Satırdaki "⋯" düğmesi: aynı menüyü düğmenin altında açar.
     pub(crate) fn track_menu_button(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let resp = IconButton::new(Icon::Dots, "Diğer seçenekler").id(("satir-menu", id)).glyph(20.0).show(ui, rect);
+        if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size()), rect.height() / 2.0, ds::HOVER.gamma_multiply(0.8));
+            icons::paint_at(ui.painter(), rect.center(), 20.0, Icon::Dots, ds::TEXT);
+        }
         let mut pick = None;
-        egui::Popup::menu(&resp).show(|ui| pick = self.track_menu_body(ui, t, extras));
+        crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| pick = self.track_menu_body(ui, t, extras));
         pick
     }
 
@@ -228,6 +342,30 @@ impl App {
         if !matches!(self.nav.cur, Route::List(ref cur) if cur == id) && item(ui, Icon::External, "Aç").clicked() {
             self.go(Route::List(id.clone()));
             ui.close();
+        }
+        // Sabitle: kütüphanede ve kenar çubuğunda en üstte.
+        if let Some(key) = Self::cover_key(id) {
+            let pinned = self.pinned.contains(&key);
+            if item(ui, Icon::MapPin, if pinned { "Sabitlemeyi kaldır" } else { "Sabitle" }).clicked() {
+                if pinned {
+                    self.pinned.retain(|k| *k != key);
+                } else {
+                    self.pinned.push(key);
+                }
+                let _ = self.engine.db.set("sabitli", &serde_json::to_string(&self.pinned).unwrap_or_default());
+                ui.close();
+            }
+        }
+        // Kapak: Soundify listelerinde ve servis listelerinde (servis listesinde yalnız burada görünür).
+        if let Some(key) = Self::cover_key(id) {
+            if item(ui, Icon::Image, "Kapağı değiştir…").clicked() {
+                ui.close();
+                self.pick_cover(id);
+            }
+            if self.custom_covers.contains_key(&key) && item(ui, Icon::Refresh, "Kapağı eski hâline getir").clicked() {
+                self.reset_cover(id);
+                ui.close();
+            }
         }
         let (tracks, _, _) = self.tracks_of(id);
         if !tracks.is_empty() {
@@ -290,7 +428,7 @@ impl App {
     }
 
     pub(crate) fn list_menu(&mut self, resp: &Response, id: &ListId) {
-        resp.context_menu(|ui| self.list_menu_body(ui, id));
+        animated(egui::Popup::context_menu(resp), resp, |ui| self.list_menu_body(ui, id));
     }
 
 

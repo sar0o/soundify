@@ -116,7 +116,7 @@ impl App {
                 self.play_tracks(tracks.clone(), start, ctx.clone());
             }
             let album_url = page.as_ref().and_then(|p| p.id.strip_prefix("spotify:album:").map(|id| format!("https://open.spotify.com/album/{id}")));
-            egui::Popup::menu(&out.menu).show(|ui| {
+            crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
                 if !tracks.is_empty() && menu::item(ui, Icon::List, "Tümünü kuyruğa ekle").clicked() {
                     for t in &tracks {
                         self.engine.send(Cmd::Enqueue(t.clone()));

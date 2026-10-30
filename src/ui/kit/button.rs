@@ -259,17 +259,55 @@ pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: im
 
 /// Beğeni kalbi: beğenildiyse yeşil dolu; değişince kısa bir "pop".
 pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: bool) -> Response {
-    let name = if liked { "Beğenilerden çıkar" } else { "Beğen" };
+    let name = if liked { "Beğenilen şarkılardan çıkar" } else { "Beğenilen şarkılara ekle" };
     let resp = ui.interact(Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(ds::HIT))), ui.scope_id().with(("kalp", id)), Sense::click());
     label(&resp, egui::Role::Button, name);
-    let hover = resp.hovered();
-    // "Pop": beğenildiği an büyüyüp geri döner.
-    let t = ds::anim(ui.ctx(), resp.id.with("pop"), liked, ds::MED);
-    let pop = if liked && t < 1.0 { 1.0 + 0.25 * (t * std::f32::consts::PI).sin() } else { 1.0 };
-    let col = if liked { ds::GREEN } else if hover { ds::TEXT } else { ds::TEXT2 };
-    icons::paint_at(ui.painter(), rect.center(), rect.height() * 0.8 * pop, if liked { Icon::HeartFill } else { Icon::Heart }, col);
+    // Durum değiştiği an (bu karede ya da başka yerden: kısayol, öbür kalp) geçiş oynar.
+    let now = ui.input(|i| i.time);
+    let key = resp.id.with("gecis");
+    let (was, at) = ui.data(|d| d.get_temp::<(bool, f64)>(key)).unwrap_or((liked, f64::NEG_INFINITY));
+    let at = if was != liked { now } else { at };
+    ui.data_mut(|d| d.insert_temp(key, (liked, at)));
+    let k = if ds::reduced(ui.ctx()) { 1.0 } else { ((now - at) / 0.5).clamp(0.0, 1.0) as f32 };
+    if k < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.06);
+    let c = rect.center();
+    let size = rect.height() * 0.8 * (1.0 + 0.08 * hover - 0.12 * press);
+    if liked {
+        // Beğenildi: yeşil kalp esneyerek gelir (aşıp geri döner), çevresine yeşil kıvılcımlar saçılır.
+        let s = if k < 1.0 { back_out(k) } else { 1.0 };
+        icons::paint_at(ui.painter(), c, size * (0.4 + 0.6 * s), Icon::HeartFill, ds::GREEN);
+        if k < 1.0 {
+            let spread = rect.height() * (0.55 + 0.6 * k);
+            let a = ((1.0 - k) * 230.0) as u8;
+            for n in 0..7 {
+                let ang = n as f32 / 7.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let p = c + vec2(ang.cos(), ang.sin()) * spread;
+                ui.painter().circle_filled(p, 2.2 * (1.0 - k) + 0.6, Color32::from_rgba_unmultiplied(30, 215, 96, a));
+            }
+            ui.painter().circle_stroke(c, rect.height() * (0.4 + 0.5 * k), Stroke::new(2.0 * (1.0 - k), Color32::from_rgba_unmultiplied(30, 215, 96, a / 2)));
+        }
+    } else {
+        // Beğenilmedi: yuvarlak içinde artı; çıkarıldıysa kalp sönerken artı belirir.
+        if k < 1.0 {
+            let f = 1.0 - k;
+            icons::paint_at(ui.painter(), c, size * (0.5 + 0.5 * f), Icon::HeartFill, ds::GREEN.gamma_multiply(f));
+        }
+        let col = ds::mix(ds::TEXT2, ds::TEXT, hover);
+        icons::paint_at(ui.painter(), c, size * (0.7 + 0.3 * k), Icon::PlusCircle, col.gamma_multiply(k.max(0.15)));
+    }
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
+}
+
+/// Esneyerek oturma: hedefi biraz aşıp geri döner (0..1 → 0..1).
+fn back_out(t: f32) -> f32 {
+    let c1 = 1.70158;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
 /// Kayan vurgulu sekme şeridi: seçili sekmenin arkasındaki beyaz hap yeni sekmeye kayar,

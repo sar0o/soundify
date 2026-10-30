@@ -75,7 +75,7 @@ impl App {
             icons::paint_at(ui.painter(), avatar.center(), 20.0, Icon::User, ds::ICON);
         }
         kit::focus_ring(ui, &resp, avatar, d / 2.0);
-        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).gap(ds::S2).show(|ui| self.account_menu(ui, &name));
+        crate::ui::kit::menu::animated(egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).gap(ds::S2), &resp, |ui| self.account_menu(ui, &name));
     }
 
     fn account_menu(&mut self, ui: &mut egui::Ui, name: &str) {

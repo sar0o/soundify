@@ -756,6 +756,7 @@ impl Spotify {
                 .map(|o| o["profile"]["playlistsV2"]["items"].as_array().cloned().unwrap_or_default().iter().filter_map(|p| pf_playlist(&p["data"])).collect())
                 .unwrap_or_default(),
             following: a_ov.and_then(|o| o["saved"].as_bool()),
+            gallery: a_ov.map(|o| o["visuals"]["gallery"]["items"].as_array().cloned().unwrap_or_default().iter().filter_map(|g| pf_image(&g["sources"], 1000)).take(12).collect()).unwrap_or_default(),
             url: uri.strip_prefix("spotify:artist:").map(|id| format!("https://open.spotify.com/artist/{id}")),
             ..Default::default()
         })
@@ -799,6 +800,20 @@ impl Spotify {
             }
         }
         Ok(out)
+    }
+
+    /// Sanatçının en yeni yayınları (en yeni önce): (kart, "YYYY-AA-GG").
+    pub async fn latest_releases(&self, uri: &str, limit: usize) -> Result<Vec<(AlbumCard, String)>> {
+        let v = self.pf(&pathfinder::DISCOGRAPHY_ALL, json!({"uri": uri, "offset": 0, "limit": limit, "order": "DATE_DESC"})).await?;
+        let items = v["data"]["artistUnion"]["discography"]["all"]["items"].as_array().cloned().unwrap_or_default();
+        Ok(items
+            .iter()
+            .filter_map(|x| {
+                let r = &x["releases"]["items"][0];
+                let day = r["date"]["isoString"].as_str().and_then(|s| s.get(..10)).map(String::from)?;
+                Some((pf_release(r)?, day))
+            })
+            .collect())
     }
 
     /// Kullanıcının en çok dinledikleri. `range`: "SHORT_TERM" (son 4 hafta), "MEDIUM_TERM"
@@ -1026,6 +1041,7 @@ fn parse_overview(uri: &str, a: &Value) -> ArtistPage {
             .collect(),
         playlists,
         following: a["saved"].as_bool(),
+        gallery: items(&a["visuals"]["gallery"]).iter().filter_map(|g| pf_image(&g["sources"], 1000)).take(12).collect(),
         color: rgb(&a["visualIdentity"]["wideFullBleedImage"]["extractedColorSet"]["highContrast"]["backgroundBase"]),
         url: a["sharingInfo"]["shareUrl"].as_str().map(|u| u.split('?').next().unwrap_or(u).to_string()).or_else(|| uri.strip_prefix("spotify:artist:").map(|id| format!("https://open.spotify.com/artist/{id}"))),
         ..Default::default()

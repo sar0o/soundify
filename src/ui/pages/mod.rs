@@ -162,9 +162,9 @@ impl App {
                 self.image_at(ui, Some(b), band, ds::R_XL, Color32::TRANSPARENT, vec2(0.6, 0.3));
                 ui.painter().rect_filled(band, CornerRadius { nw: 0, sw: 0, ne: rr, se: rr }, Color32::from_black_alpha(70));
                 // Solu tam renk, sağa doğru açılır: yazılar her zaman düz zeminde.
-                let solid = Rect::from_min_max(band.min, pos2(band.left() + band.width() * 0.22, band.bottom()));
+                let solid = Rect::from_min_max(band.min, pos2(band.left() + band.width() * 0.32, band.bottom()));
                 ui.painter().rect_filled(solid, 0.0, dark);
-                let fade = Rect::from_min_max(solid.right_top(), pos2(band.left() + band.width() * 0.62, band.bottom()));
+                let fade = Rect::from_min_max(solid.right_top(), pos2(band.left() + band.width() * 0.78, band.bottom()));
                 kit::round_gradient(ui, fade, 0.0, dark, kit::with_alpha(dark, 0), false);
                 kit::round_gradient(ui, band, CornerRadius { nw: 0, sw: 0, ne: rr, se: rr }, Color32::from_black_alpha(0), Color32::from_black_alpha(110), true);
                 if compact {
@@ -203,7 +203,11 @@ impl App {
 
         // ---- metinler ----
         let x = cover.right() + if compact { 18.0 } else { 28.0 };
-        let right = r.right() - pad;
+        // Bant görseli varsa yazılar onun görünen kısmına taşmaz (düz zeminde kalır).
+        let right = match (&h.banner, compact) {
+            (Some(_), false) => (r.left() + r.width() * 0.38 + (r.width() * 0.62) * 0.62).min(r.right() - pad),
+            _ => r.right() - pad,
+        };
         let tw = (right - x).max(80.0);
         let fade_in = |c: Color32| c.gamma_multiply(0.25 + 0.75 * enter);
         let dy = (1.0 - enter) * 10.0;
@@ -256,9 +260,10 @@ impl App {
             kit::text(ui, pos2(x, y), Align2::LEFT_TOP, h.desc, ds::body(), fade_in(Color32::from_white_alpha(200)), tw);
             y += desc_h;
         }
-        // Bağlantılar ve bilgi hapları tek satırda.
+        // Bağlantılar ve bilgi hapları tek satırda; eylem satırına yer kalmazsa gösterilmez
+        // (alçak kartta düğmelerin üstüne binmesin).
         let mut clicked = None;
-        if meta_h > 0.0 {
+        if meta_h > 0.0 && y + 28.0 <= actions_y - 28.0 {
             let my = y + 14.0;
             let mut lx = x;
             if let Some(a) = &h.avatar {

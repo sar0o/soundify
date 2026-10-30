@@ -51,6 +51,10 @@ impl App {
         if browse.is_empty() && self.requested_pages.insert("ana-gozat".into()) {
             self.engine.send(Cmd::LoadBrowse);
         }
+        // Yenilikler bir kez arka planda: kenar çubuğundaki "yeni" noktası için.
+        if self.requested_pages.insert("yenilikler".into()) {
+            self.engine.send(Cmd::LoadNewReleases);
+        }
         let albums = self.albums();
         let sc_shelf = self.engine.state.lock().unwrap().sc_shelves.first().cloned();
         let now = self.now();
@@ -274,20 +278,17 @@ impl App {
         use chrono::Timelike;
         let w = ui.available_width();
         let hour = chrono::Local::now().hour();
-        let (hello, sky) = match hour {
-            5..=11 => ("Günaydın", Color32::from_rgb(255, 170, 90)),
-            12..=17 => ("İyi günler", Color32::from_rgb(90, 190, 255)),
-            18..=22 => ("İyi akşamlar", Color32::from_rgb(170, 110, 255)),
-            _ => ("İyi geceler", Color32::from_rgb(70, 90, 200)),
+        let hello = match hour {
+            5..=11 => "Günaydın",
+            12..=17 => "İyi günler",
+            18..=22 => "İyi akşamlar",
+            _ => "İyi geceler",
         };
         let name = self.profile().0;
         let first = name.split_whitespace().next().unwrap_or("").to_string();
         let title = if first.is_empty() || first == "Sen" { hello.to_string() } else { format!("{hello}, {first}") };
         let r = kit::space(ui, vec2(w, 92.0));
-        // Selamın başında günün saatini anlatan küçük renkli nokta.
-        ui.painter().circle_filled(pos2(r.left() + 7.0, r.top() + 34.0), 6.0, sky);
-        ui.painter().circle_stroke(pos2(r.left() + 7.0, r.top() + 34.0), 10.0, egui::Stroke::new(2.0, kit::with_alpha(sky, 70)));
-        kit::text(ui, r.left_top() + vec2(26.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::TEXT, w - 26.0);
+        kit::text(ui, r.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::TEXT, w);
         // Bugün ve seri (yerel geçmişten; birkaç saniyede bir tazelenir).
         let id = ui.make_persistent_id("bugun-ozet");
         let t = ui.input(|i| i.time);
@@ -312,13 +313,13 @@ impl App {
         if streak >= 2 {
             parts.push(format!("{streak} gündür her gün"));
         }
-        let mut x = r.left() + 26.0;
+        let mut x = r.left();
         let y = r.top() + 70.0;
         for (i, p) in parts.iter().enumerate() {
             let icon = if i == 0 { Icon::Headphones } else { Icon::Fire };
             let col = if i == 0 { ds::TEXT2 } else { ds::WARN };
             icons::paint_at(ui.painter(), pos2(x + 8.0, y), 15.0, icon, col);
-            x += 22.0 + kit::text(ui, pos2(x + 20.0, y), Align2::LEFT_CENTER, p, ds::body(), ds::TEXT2, w);
+            x += 24.0 + kit::text(ui, pos2(x + 22.0, y), Align2::LEFT_CENTER, p, ds::body(), ds::TEXT2, w);
             x += ds::S4;
         }
         let stats = Rect::from_min_size(pos2(x, y - 13.0), vec2(170.0, 26.0));

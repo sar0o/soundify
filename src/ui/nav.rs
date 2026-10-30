@@ -17,6 +17,8 @@ pub enum Route {
     List(ListId),
     /// Servislerin sana özel ürettiği listeler (daylist, Daily Drops…).
     MadeForYou,
+    /// Takip ettiğin sanatçıların yeni yayınları.
+    NewReleases,
     /// Kütüphanendeki albümler.
     Albums,
     /// Albüm anahtarı: "spotify:album:…", kütüphane anahtarı ("ad|sanatçı") ya da

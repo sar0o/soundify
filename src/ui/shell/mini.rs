@@ -92,7 +92,8 @@ impl App {
         if let Some(t) = now.track.clone()
             && button::heart(ui, Rect::from_center_size(pos2(x + 146.0, cy), Vec2::splat(22.0)), "mini", now.liked).clicked()
         {
-            self.engine.send(Cmd::ToggleLike(t));
+            let at = ui.input(|i| i.time);
+            self.toggle_like_ui(&t, now.liked, at);
         }
         // Sağ üst: büyük pencereye dön.
         let back = Rect::from_center_size(pos2(r.right() - 22.0, r.top() + 22.0), Vec2::splat(30.0));

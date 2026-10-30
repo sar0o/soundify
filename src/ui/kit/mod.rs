@@ -416,16 +416,38 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Min)));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let target_id = ui.make_persistent_id(("serit-hedef", id));
+    let pos_id = ui.make_persistent_id(("serit-konum", id));
     let mut area = egui::ScrollArea::horizontal()
         .id_salt(id)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .auto_shrink([false, false]);
-    if let Some(t) = ui.data_mut(|d| d.remove_temp::<f32>(target_id)) {
-        area = area.horizontal_scroll_offset(t);
+    // Ok düğmeleriyle kaydırma: hedefe birkaç karede yumuşakça varılır (sıçramaz).
+    if let Some(t) = ui.data(|d| d.get_temp::<f32>(target_id)) {
+        let cur = ui.data(|d| d.get_temp::<f32>(pos_id)).unwrap_or(t);
+        let dt = ui.input(|i| i.unstable_dt).min(1.0 / 30.0);
+        let next = if ds::reduced(ui.ctx()) { t } else { cur + (t - cur) * (1.0 - (-12.0 * dt).exp()) };
+        if (t - next).abs() < 0.5 {
+            ui.data_mut(|d| d.remove_temp::<f32>(target_id));
+            area = area.horizontal_scroll_offset(t);
+        } else {
+            area = area.horizontal_scroll_offset(next);
+            ui.ctx().request_repaint();
+        }
     }
     let out = area.show(&mut child, |ui| add(ui));
     let offset = out.state.clamped_offset().x;
+    ui.data_mut(|d| d.insert_temp(pos_id, offset));
     let max = (out.content_size.x - out.inner_rect.width()).max(0.0);
+    // Kenarlarda devamı olduğunu gösteren yumuşak solma (kart kenarda aniden kesilmesin).
+    let fade = 56.0;
+    if offset < max - 1.0 {
+        let f = Rect::from_min_max(pos2(rect.right() - fade, rect.top()), rect.max);
+        round_gradient(ui, f, 0.0, Color32::TRANSPARENT, ds::BG, false);
+    }
+    if offset > 1.0 {
+        let f = Rect::from_min_max(rect.min, pos2(rect.left() + fade, rect.bottom()));
+        round_gradient(ui, f, 0.0, ds::BG, Color32::TRANSPARENT, false);
+    }
     if max > 1.0 && ui.rect_contains_pointer(rect) {
         let step = rect.width() * 0.8;
         // Kapakların ortası (alttaki metin satırları hariç).
@@ -433,13 +455,15 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
         if offset > 1.0 {
             let b = Rect::from_center_size(pos2(rect.left() + 22.0, y), Vec2::splat(38.0));
             if button::IconButton::new(crate::icons::Icon::Back, "Sola kaydır").id(("serit-sol", id)).circle(ds::POPUP).fg(ds::TEXT).glyph(18.0).show(ui, b).clicked() {
-                ui.data_mut(|d| d.insert_temp(target_id, (offset - step).max(0.0)));
+                let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
+                ui.data_mut(|d| d.insert_temp(target_id, (from - step).max(0.0)));
             }
         }
         if offset < max - 1.0 {
             let b = Rect::from_center_size(pos2(rect.right() - 22.0, y), Vec2::splat(38.0));
             if button::IconButton::new(crate::icons::Icon::Forward, "Sağa kaydır").id(("serit-sag", id)).circle(ds::POPUP).fg(ds::TEXT).glyph(18.0).show(ui, b).clicked() {
-                ui.data_mut(|d| d.insert_temp(target_id, (offset + step).min(max)));
+                let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
+                ui.data_mut(|d| d.insert_temp(target_id, (from + step).min(max)));
             }
         }
     }

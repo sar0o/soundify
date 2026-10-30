@@ -198,12 +198,13 @@ impl App {
     /// (çalıyor çubukları ya da zaman).
     fn entry_text(&self, ui: &egui::Ui, r: Rect, t: &Track, icon: Icon, ctx: &str, tail: Tail) {
         let tx = r.left() + 88.0;
+        // Sağdaki zaman ("3 gün önce") ölçülür: başlık ona hiç değmeden kısalır.
         let tail_w = match &tail {
             Tail::Eq => 30.0,
-            Tail::Text(s) if !s.is_empty() => 64.0,
+            Tail::Text(s) if !s.is_empty() => kit::galley(ui, s, ds::tiny(), ds::TEXT2, 120.0).size().x + 14.0,
             _ => 8.0,
         };
-        let tw = r.right() - tx - tail_w - 8.0;
+        let tw = r.right() - tx - tail_w - 10.0;
         let title = if t.is_loaded() || !t.title.is_empty() { t.title.as_str() } else { "…" };
         kit::text(ui, pos2(tx, r.center().y - 21.0), Align2::LEFT_TOP, title, ds::title_bold(), ds::TEXT, tw);
         kit::text(ui, pos2(tx, r.center().y - 1.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::TEXT2, tw);
@@ -212,7 +213,7 @@ impl App {
         match tail {
             Tail::Eq => equalizer(ui, Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(14.0)), true),
             Tail::Text(s) => {
-                kit::text(ui, pos2(r.right() - 14.0, r.center().y - 21.0), Align2::RIGHT_TOP, &s, ds::tiny(), ds::TEXT2, 64.0);
+                kit::text(ui, pos2(r.right() - 14.0, r.center().y - 19.0), Align2::RIGHT_TOP, &s, ds::tiny(), ds::TEXT2, 120.0);
             }
             Tail::None => {}
         }

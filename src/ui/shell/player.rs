@@ -48,6 +48,30 @@ impl PlayerFx {
 }
 
 const NEUTRAL: Color32 = Color32::from_rgb(64, 64, 72);
+/// Süre yazılarının yeri ("12:34" ve kalan "-1:02:03" sığar).
+const TIME_W: f32 = 44.0;
+
+/// Oynatıcı kartının üç sütunu: (sol, orta, sağ). Geniş pencerede sol ve sağ eşit (%30);
+/// orta en az ~330 px'e kadar önce sağ, sonra sol daralır.
+pub(crate) fn columns(card: Rect) -> (Rect, Rect, Rect) {
+    const LEFT_MIN: f32 = 240.0;
+    const RIGHT_MIN: f32 = 96.0;
+    const CENTER_MIN: f32 = 330.0;
+    let w = card.width();
+    let side = (w * 0.3).min(420.0);
+    let (mut lw, mut rw) = (side.max(LEFT_MIN), side.max(RIGHT_MIN));
+    let short = CENTER_MIN - (w - lw - rw);
+    if short > 0.0 {
+        let take_r = (rw - RIGHT_MIN).max(0.0).min(short);
+        rw -= take_r;
+        lw -= (lw - LEFT_MIN).max(0.0).min(short - take_r);
+    }
+    // Çok dar: orta neyse o (karıştır/tekrar gizlenir), sütunlar yine örtüşmez.
+    let l = Rect::from_min_max(card.min, pos2(card.left() + lw, card.bottom()));
+    let r = Rect::from_min_max(pos2((card.right() - rw).max(l.right()), card.top()), card.max);
+    let c = Rect::from_min_max(pos2(l.right(), card.top()), pos2(r.left(), card.bottom()));
+    (l, c, r)
+}
 const CARD: Color32 = Color32::from_rgb(22, 22, 24);
 /// Parça geçişi (sn).
 const SWAP: f64 = 0.32;
@@ -67,17 +91,15 @@ impl App {
         kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, ds::mix(CARD, tint, 0.30), CARD, false);
         ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, Color32::from_white_alpha(12)), egui::StrokeKind::Inside);
 
-        // Esnek yerleşim: başlığa en az ~180 px kalır; denetimler ortada (yer yoksa sağa kayar);
-        // sağdaki düğmelerden sığmayanlar "⋯" menüsüne geçer.
-        let w = card.width();
-        let bw = (w * 0.30).clamp(180.0, 480.0);
-        let show_modes = w > 600.0;
-        let half = (bw / 2.0 + 58.0).max(if show_modes { 116.0 } else { 72.0 });
-        let left_min = card.left() + ds::S4 + 62.0 + ds::S4 + 170.0 + 76.0;
-        let c = card.center().x.max(left_min + half);
-        self.player_left(ui, card, c - half, &now, t_now);
-        self.player_center(ui, card, c, bw, &now, show_modes, t_now);
-        self.player_right(ui, card, &now, c + half + ds::S3);
+        // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı
+        // genişlikte ki denetimler gerçekten ortada dursun. Yer azalınca önce sağ, sonra sol
+        // sütun daralır; sağdaki düğmeler "⋯"ye, ses kaydırıcısı simgeye, en son karıştır ve
+        // tekrar gizlenir. Sütunlar birbirine hiç taşmaz (her biri yalnız kendi alanına çizer).
+        let (l, c, r) = columns(card);
+        let show_modes = c.width() >= 270.0;
+        self.player_left(ui, card, l.right(), &now, t_now);
+        self.player_center(ui, card, c, &now, show_modes, t_now);
+        self.player_right(ui, card, r, &now);
     }
 
     /// Parça değişti mi: değiştiyse eskisini geçiş için sakla (her karenin başında, sayfalar
@@ -160,7 +182,9 @@ impl App {
 
         // Yazılar: geçişte eskisi yukarı kayıp söner, yenisi aşağıdan gelir.
         let tx = base.right() + ds::S4;
-        let actions_w = 64.0;
+        // Dar sütunda "playlist'e ekle" sağ tık menüsüne kalır; başlığa yer açılır.
+        let roomy = left_end - tx - 64.0 - ds::S2 >= 150.0;
+        let actions_w = if roomy { 64.0 } else { 30.0 };
         let tw = (left_end - tx - actions_w - ds::S2).clamp(60.0, 300.0);
         let dy = (1.0 - ease) * 10.0;
         if let Some((old, _)) = self.fx.prev.clone().filter(|_| k < 1.0) {
@@ -219,24 +243,24 @@ impl App {
         let hx = tx + tw + ds::S4;
         let heart = Rect::from_center_size(pos2(hx, cy), Vec2::splat(22.0));
         if button::heart(ui, heart, "oynatici", now.liked).clicked() {
-            self.engine.send(Cmd::ToggleLike(t.clone()));
+            self.toggle_like_ui(&t, now.liked, t_now);
         }
-        let add = Rect::from_center_size(pos2(hx + 34.0, cy), Vec2::splat(28.0));
-        let resp = IconButton::new(Icon::PlusCircle, "Playlist'e ekle").glyph(21.0).id("oynatici-ekle").show(ui, add);
-        egui::Popup::menu(&resp).align(egui::RectAlign::TOP_START).gap(ds::S2).show(|ui| self.add_to_playlist_menu(ui, &t));
+        if roomy {
+            let add = Rect::from_center_size(pos2(hx + 34.0, cy), Vec2::splat(28.0));
+            let resp = IconButton::new(Icon::ListPlus, "Playlist'e ekle").glyph(21.0).id("oynatici-ekle").show(ui, add);
+            menu::popup_menu(&resp, egui::RectAlign::TOP_START, |ui| self.add_to_playlist_menu(ui, &t));
+        }
 
         // Sağ tık: parçanın bütün seçenekleri (sanatçıya, albüme git, radyo, bağlantı…).
         let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(info);
-        egui::Popup::menu(&bg)
-            .open_memory(right.then_some(egui::SetOpenCommand::Bool(true)))
-            .at_pointer_fixed()
-            .show(|ui| {
-                let radio = matches!(now.context.as_ref().map(|c| &c.ctx), Some(crate::model::Context::Radio(..) | crate::model::Context::List(crate::model::ListId::Mix(_))));
-                let extras: &[menu::Extra] = if radio { &[menu::Extra::Hide] } else { &[] };
-                if self.track_menu_body(ui, &t, extras) == Some(menu::Pick::PlayNow) {
-                    self.engine.send(Cmd::Seek(0));
-                }
-            });
+        let popup = egui::Popup::menu(&bg).open_memory(right.then_some(egui::SetOpenCommand::Bool(true))).at_pointer_fixed();
+        menu::animated(popup, &bg, |ui| {
+            let radio = matches!(now.context.as_ref().map(|c| &c.ctx), Some(crate::model::Context::Radio(..) | crate::model::Context::List(crate::model::ListId::Mix(_))));
+            let extras: &[menu::Extra] = if radio { &[menu::Extra::Hide] } else { &[] };
+            if self.track_menu_body(ui, &t, extras) == Some(menu::Pick::PlayNow) {
+                self.engine.send(Cmd::Seek(0));
+            }
+        });
     }
 
     /// "Playlist'e ekle" menüsü (oynatıcıdaki + düğmesi).
@@ -330,9 +354,9 @@ impl App {
 
     // ------------------------------------------------------------------ orta: denetimler
 
-    #[allow(clippy::too_many_arguments)]
-    fn player_center(&mut self, ui: &mut egui::Ui, card: Rect, c: f32, bw: f32, now: &crate::ui::data::Now, show_modes: bool, t_now: f64) {
+    fn player_center(&mut self, ui: &mut egui::Ui, card: Rect, col: Rect, now: &crate::ui::data::Now, show_modes: bool, t_now: f64) {
         let has = now.track.is_some();
+        let c = col.center().x;
         let cy = card.top() + 32.0;
         let nudge = |at: f64, dir: f32| -> f32 {
             let k = ((t_now - at) / 0.28) as f32;
@@ -379,8 +403,9 @@ impl App {
                 self.engine.send(Cmd::CycleRepeat);
             }
         }
-        // İlerleme çubuğu ve süreler.
-        let sy = card.top() + 66.0;
+        // İlerleme çubuğu ve iki yanında süreler (sütunun içinde kalır, en fazla 600 px).
+        let sy = card.top() + 68.0;
+        let bw = (col.width() - 2.0 * (TIME_W + ds::S3)).clamp(80.0, 600.0);
         let bar = Rect::from_center_size(pos2(c, sy), vec2(bw, 4.0));
         self.seek_bar(ui, bar, "oynatici-ilerleme", now, 4.0);
         if has {
@@ -391,8 +416,9 @@ impl App {
             } else {
                 ("-:--".into(), "-:--".into())
             };
-            kit::text(ui, pos2(bar.left() - ds::S3, sy), Align2::RIGHT_CENTER, &a, ds::mono(), ds::TEXT2, 60.0);
-            let g = kit::galley(ui, &b, ds::mono(), ds::TEXT2, 60.0);
+            // Süreler arayüzün yazı tipiyle (Inter), küçük ve sakin; çubuğa yaslı.
+            kit::text(ui, pos2(bar.left() - ds::S3, sy), Align2::RIGHT_CENTER, &a, ds::time(), ds::TEXT2, TIME_W);
+            let g = kit::galley(ui, &b, ds::time(), ds::TEXT2, TIME_W);
             let br = Align2::LEFT_CENTER.anchor_size(pos2(bar.right() + ds::S3, sy), g.size());
             let resp = kit::click(ui, br.expand(4.0), "kalan-sure", "Kalan süreyi göster");
             ui.painter().galley(br.min, g, if resp.hovered() { ds::TEXT } else { ds::TEXT2 });
@@ -437,20 +463,11 @@ impl App {
 
     // ------------------------------------------------------------------ sağ: yardımcılar, ses
 
-    fn player_right(&mut self, ui: &mut egui::Ui, card: Rect, now: &crate::ui::data::Now, min_x: f32) {
+    fn player_right(&mut self, ui: &mut egui::Ui, card: Rect, col: Rect, now: &crate::ui::data::Now) {
         let cy = card.center().y;
-        // Ses hapı yer azsa önce o kısalır (düğmeler menüye ancak sonra geçer).
-        let pill_w = (card.right() - ds::S5 - min_x - 60.0 - 6.0 * 38.0).clamp(64.0, 104.0);
-        let pill = Rect::from_min_size(pos2(card.right() - ds::S5 - pill_w, cy - 12.0), vec2(pill_w, 24.0));
-        if let Some(v) = slider::volume_pill(ui, pill, now.volume, now.muted) {
-            self.engine.send(Cmd::SetVolume(v));
-        }
-        let vol = Rect::from_center_size(pos2(pill.left() - 22.0, cy), Vec2::splat(30.0));
-        let level = if now.muted { 0.0 } else { now.volume };
-        let vicon = if level <= 0.0 { Icon::Mute } else if level < 0.5 { Icon::VolumeLow } else { Icon::Volume };
-        if IconButton::new(vicon, if now.muted { "Sesi aç" } else { "Sessize al" }).tip(if now.muted { "Sesi aç (M)" } else { "Sessize al (M)" }).glyph(20.0).show(ui, vol).clicked() {
-            self.toggle_mute();
-        }
+        let step = 36.0;
+        let min_x = col.left() + ds::S2;
+        let mut x = col.right() - ds::S5;
         // Önem sırasıyla (önce sığan yerleşir): kuyruk, sözler, yorumlar, büyük oynatıcı,
         // çıkış aygıtı, mini oynatıcı. Sığmayanlar "⋯" menüsünde.
         let has = now.track.is_some();
@@ -469,24 +486,47 @@ impl App {
         if has {
             items.push(Side::Mini);
         }
-        let step = 38.0;
-        let mut x = vol.left() - 22.0;
+        // Ses kaydırıcısı yer varsa (simge + kaydırıcı + en az iki düğme sığıyorsa).
+        let slider_w = 96.0;
+        let with_slider = x - slider_w - step - 3.0 * step >= min_x;
+        if with_slider {
+            let s = Rect::from_min_max(pos2(x - slider_w, cy - 10.0), pos2(x, cy + 10.0));
+            if let Some(v) = slider::volume(ui, s, now.volume, now.muted) {
+                self.engine.send(Cmd::SetVolume(v));
+            }
+            x = s.left() - ds::S2;
+        }
+        let vol = Rect::from_center_size(pos2(x - 15.0, cy), Vec2::splat(30.0));
+        let level = if now.muted { 0.0 } else { now.volume };
+        let vicon = if level <= 0.0 { Icon::Mute } else if level < 0.5 { Icon::VolumeLow } else { Icon::Volume };
+        let vresp = IconButton::new(vicon, if now.muted { "Sesi aç" } else { "Sessize al" }).tip(if now.muted { "Sesi aç (M)" } else { "Sessize al (M) · tekerlekle ses" }).glyph(20.0).show(ui, vol);
+        // Kaydırıcı sığmadıysa ses düğmesinin üstünde tekerlekle açılıp kısılır.
+        if vresp.hovered() && !with_slider {
+            let d = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
+            if d.abs() > 0.1 {
+                self.engine.send(Cmd::SetVolume((level + d * 0.0015).clamp(0.0, 1.0)));
+            }
+        }
+        if vresp.clicked() {
+            self.toggle_mute();
+        }
+        x = vol.left() - ds::S1;
         let mut overflow = Vec::new();
         for (k, it) in items.iter().enumerate() {
             // Son öğe değilse "⋯" için de yer kalsın.
             let need = if k + 1 < items.len() { step } else { 0.0 };
-            if x - 15.0 - need < min_x || !overflow.is_empty() {
+            if x - step - need < min_x || !overflow.is_empty() {
                 overflow.push(*it);
                 continue;
             }
-            let r = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
+            let r = Rect::from_center_size(pos2(x - step / 2.0, cy), Vec2::splat(30.0));
             self.side_button(ui, r, *it);
             x -= step;
         }
         if !overflow.is_empty() {
-            let r = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
+            let r = Rect::from_center_size(pos2(x - step / 2.0, cy), Vec2::splat(30.0));
             let resp = IconButton::new(Icon::Dots, "Diğer").tip("Diğer").glyph(20.0).id("oynatici-diger").show(ui, r);
-            egui::Popup::menu(&resp).align(egui::RectAlign::TOP_END).gap(ds::S3).show(|ui| {
+            menu::popup_menu(&resp, egui::RectAlign::TOP_END, |ui| {
                 ui.set_min_width(220.0);
                 for it in &overflow {
                     let (icon, label) = it.label();
@@ -506,7 +546,7 @@ impl App {
                 None => "parça sonu".into(),
             };
             let g = kit::galley(ui, &label, ds::tiny(), ds::TEXT2, 120.0);
-            let r = Align2::RIGHT_CENTER.anchor_size(pos2(x + 15.0, cy), vec2(g.size().x + 30.0, 24.0));
+            let r = Align2::RIGHT_CENTER.anchor_size(pos2(x - ds::S1, cy), vec2(g.size().x + 30.0, 24.0));
             if r.left() >= min_x {
                 let resp = kit::click(ui, r, "uyku-rozet", "Uyku zamanlayıcısı");
                 ui.painter().rect_filled(r, 12.0, if resp.hovered() { ds::HOVER } else { ds::ITEM });
@@ -548,11 +588,8 @@ impl App {
             static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             let open = std::env::var("SOUNDIFY_AYGIT_MENU").ok().and_then(|s| s.parse::<f64>().ok()).is_some_and(|at| ui.input(|i| i.time) >= at)
                 && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed);
-            egui::Popup::menu(&resp)
-                .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
-                .align(egui::RectAlign::TOP_END)
-                .gap(ds::S3)
-                .show(|ui| self.device_menu(ui));
+            let popup = egui::Popup::menu(&resp).open_memory(open.then_some(egui::SetOpenCommand::Bool(true))).align(egui::RectAlign::TOP_END).gap(ds::S3);
+            menu::animated(popup, &resp, |ui| self.device_menu(ui));
             return;
         }
         if resp.clicked() {
@@ -726,4 +763,22 @@ fn mode_button(ui: &egui::Ui, icon: Icon, name: &str, tip: &str, rect: Rect, on:
     let t = ds::anim(ui.ctx(), ui.make_persistent_id(("mod-pop", name)), on, ds::MED);
     let pop = if on && t < 1.0 { 1.0 + 0.25 * (t * std::f32::consts::PI).sin() } else { 1.0 };
     IconButton::new(icon, name).tip(tip).active(on).glyph(18.0 * pop).show(ui, rect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_never_overlap_and_center_is_centered_when_wide() {
+        for w in [520.0, 640.0, 760.0, 900.0, 1100.0, 1500.0, 2200.0] {
+            let card = Rect::from_min_size(pos2(100.0, 0.0), vec2(w, 88.0));
+            let (l, c, r) = columns(card);
+            assert!(l.right() <= c.left() + 0.01 && c.right() <= r.left() + 0.01, "{w}: örtüşme");
+            assert!((l.left() - card.left()).abs() < 0.01 && (r.right() - card.right()).abs() < 0.01, "{w}: kartı doldurur");
+            if w >= 1100.0 {
+                assert!((c.center().x - card.center().x).abs() < 0.5, "{w}: orta grup ortada");
+            }
+        }
+    }
 }

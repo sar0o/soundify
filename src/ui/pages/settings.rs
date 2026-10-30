@@ -164,7 +164,7 @@ impl App {
                 app.set_sound(crate::dsp::Settings { eq: !s.eq, ..s.clone() });
             }
             let (_, resp) = button::pill(ui, ctrl.right_center() - vec2(60.0, 0.0), Align2::RIGHT_CENTER, "eq-hazir", &s.preset, Some(Icon::Sliders));
-            egui::Popup::menu(&resp).show(|ui| {
+            crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
                 ui.set_min_width(240.0);
                 for (name, gains) in crate::dsp::PRESETS {
                     if menu::item(ui, if s.preset == name { Icon::Check } else { Icon::Equalizer }, name).clicked() {
@@ -393,7 +393,7 @@ impl App {
             let desc = "Kulaklık, Bluetooth ya da AirPlay hoparlör bağlanınca ses kendiliğinden geçer. Spotify Connect cihazları da burada.";
             row(self, ui, w, Pos::Middle, 76.0, "Ses çıkışı", desc, |app, ui, ctrl| {
                 let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-aygit", &cur, Some(icon));
-                egui::Popup::menu(&resp).show(|ui| app.device_menu(ui));
+                crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| app.device_menu(ui));
             });
         }
         // Spotify Connect: telefonda "Soundify" cihazı ve Soundify'da çalanın orada görünmesi.
@@ -429,7 +429,7 @@ impl App {
         row(self, ui, w, Pos::Last, 76.0, "Uyku zamanlayıcısı", &desc, |app, ui, ctrl| {
             let cur = SLEEP_CHOICES.iter().find(|(c, _)| *c == sleep.map(|s| s.choice)).map_or("Kapalı", |c| c.1);
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-uyku", cur, Some(Icon::Moon));
-            egui::Popup::menu(&resp).show(|ui| {
+            crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
                 for (choice, label) in SLEEP_CHOICES {
                     if menu::item(ui, if choice == sleep.map(|s| s.choice) { Icon::Check } else { Icon::Timer }, label).clicked() {
                         app.engine.send(Cmd::SetSleep(choice));
@@ -623,7 +623,7 @@ impl App {
         for (i, (what, keys)) in rows.into_iter().enumerate() {
             let keys = kit::keys(&keys).into_owned();
             row(self, ui, w, pos_of(i, n), 46.0, what, "", |_, ui, ctrl| {
-                let g = kit::galley(ui, &keys, ds::mono(), ds::TEXT, 300.0);
+                let g = kit::galley(ui, &keys, ds::time(), ds::TEXT, 300.0);
                 let r = Align2::RIGHT_CENTER.anchor_size(ctrl.right_center(), g.size() + vec2(16.0, 8.0));
                 ui.painter().rect_filled(r, 6.0, ds::HOVER);
                 ui.painter().galley(r.min + vec2(8.0, 4.0), g, ds::TEXT);

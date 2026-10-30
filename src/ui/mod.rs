@@ -45,6 +45,9 @@ pub(crate) struct ImageUse {
     pub pending: bool,
 }
 
+/// Arka planda hazırlanan playlist kapakları: (kapak anahtarı, file:// adresi ya da hata).
+pub(crate) type CoverJobs = std::sync::Arc<std::sync::Mutex<Vec<(String, Result<String, String>)>>>;
+
 /// Ses çıkışı: aygıt akışı ve ana mikseri ona bağlayan musluk (aygıt değiştirmek için).
 pub struct AudioOut {
     pub stream: rodio::OutputStream,
@@ -82,11 +85,9 @@ pub struct App {
     /// Sayfanın açıldığı an (kısa solma için).
     route_changed_at: f64,
     pub(crate) shell: shell::Shell,
-    /// Son karedeki içerik genişliği ve pencere; panel açılıp kapanınca içerik kısa bir solmayla
-    /// yeniden akar (`reflow_at`).
+    /// Son karedeki içerik genişliği ve pencere.
     content_w: f32,
     last_screen: egui::Rect,
-    reflow_at: f64,
     /// Mini oynatıcı açıkken önceki pencere boyu.
     pub(crate) mini: Option<shell::Mini>,
     /// Oynatıcının animasyon durumu (parça geçişi, kapak rengi).
@@ -123,6 +124,16 @@ pub struct App {
     /// Dar pencerede Etkinlik çekmecesi açık.
     pub(crate) drawer_open: bool,
     pub(crate) rail: bool,
+    /// Kenar çubuğunun (açıkken) genişliği ve sürüklenirken başladığı genişlik.
+    pub(crate) side_w: f32,
+    pub(crate) side_drag: Option<f32>,
+    /// Beğeniden çıkarılmayı bekleyen satırlar (geri alma süresi).
+    pub(crate) unliking: Vec<kit::track::Unliking>,
+    /// Kullanıcının seçtiği playlist kapakları (anahtar → file:// adresi) ve hazırlananlar.
+    pub(crate) custom_covers: HashMap<String, String>,
+    /// Kütüphanede sabitlenen listeler (kapak anahtarlarıyla, sabitleme sırasıyla).
+    pub(crate) pinned: Vec<String>,
+    pub(crate) cover_jobs: CoverJobs,
     pub(crate) reduce_motion: bool,
     /// Başka sayfadan "çal" ile açılan albüm/sanatçı: verisi gelince çalınır.
     pub(crate) autoplay: Option<String>,
@@ -230,6 +241,7 @@ impl App {
             _ => match std::env::var("SOUNDIFY_ROUTE").as_deref() {
             Ok("library") => Route::Library,
             Ok("stats") => Route::Stats,
+            Ok("yenilikler") => Route::NewReleases,
             Ok("profile") => Route::Profile,
             Ok("settings") => Route::Settings,
             Ok("now") => Route::NowPlaying,
@@ -256,7 +268,6 @@ impl App {
             route_changed_at: 0.0,
             content_w: 0.0,
             last_screen: egui::Rect::NOTHING,
-            reflow_at: f64::NEG_INFINITY,
             refresh_spin: None,
             mini: None,
             fx: shell::PlayerFx::new(kv("kalan_sure").as_deref() == Some("1")),
@@ -282,6 +293,12 @@ impl App {
             show_activity: kv("etkinlik_paneli").as_deref() != Some("0"),
             drawer_open: false,
             rail: kv("kenar_ray").as_deref() == Some("1"),
+            side_w: kv("kenar_genislik").and_then(|v| v.parse::<f32>().ok()).unwrap_or(ds::SIDEBAR_W).clamp(shell::SIDE_MIN, shell::SIDE_MAX),
+            side_drag: None,
+            unliking: Vec::new(),
+            custom_covers: db.kv_prefix("kapak-ozel:").unwrap_or_default().into_iter().map(|(k, v)| (k["kapak-ozel:".len()..].to_string(), v)).collect(),
+            cover_jobs: Default::default(),
+            pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
             autoplay: None,
             requested_meta: HashSet::new(),
@@ -332,7 +349,8 @@ impl App {
         app._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
         // Arayüz ölçeği (⌘+ / ⌘−); egui'nin kendi kısayolu kapalı, menüden ve buradan yönetilir.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        if let Some(z) = kv("arayuz_olcegi").and_then(|v| v.parse::<f32>().ok()) {
+        // Geliştirme: SOUNDIFY_OLCEK=1.25 ölçeği zorlar (yerleşim denetimi).
+        if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }
         // Kayıtlı çıkış aygıtı: takılıysa ilk karede ona geçilir, değilse bağlanınca (bkz. follow_output).
@@ -625,7 +643,14 @@ impl App {
         }
         // SOUNDIFY_DEMO_PLAY=spotify: Spotify beğenileri, Connect cihazı kaydolunca (Connect yolu).
         let spotify = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "spotify");
-        let list = if spotify { ListId::Liked(Source::Spotify) } else { ListId::LikedAll };
+        let sc = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "sc");
+        let list = if spotify {
+            ListId::Liked(Source::Spotify)
+        } else if sc {
+            ListId::Liked(Source::SoundCloud)
+        } else {
+            ListId::LikedAll
+        };
         let ready = {
             let st = self.engine.state.lock().unwrap();
             st.lists.get(&list).is_some_and(|l| !l.tracks.is_empty()) && (!spotify || st.connect.ready)
@@ -766,6 +791,7 @@ impl eframe::App for App {
             self.go(Route::List(ListId::Local(id)));
         }
         self.follow_output();
+        self.apply_cover_jobs();
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
         self.tick_removal(&ctx);

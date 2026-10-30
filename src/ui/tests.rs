@@ -212,9 +212,12 @@ fn panel_and_sidebar_toggles() {
     assert_eq!(h.state().show_activity, open);
 
     click(&mut h, "Kenar çubuğunu daralt");
-    assert!(h.state().rail && h.state().shell.rail);
+    assert!(h.state().rail);
+    // Genişlik yumuşakça daralır: ray düzenine birkaç karede geçer.
+    until(&mut h, "kenar çubuğu raya insin", |a| a.shell.rail && a.shell.side.width() <= crate::ui::ds::RAIL_W + 1.0);
     click(&mut h, "Kenar çubuğunu genişlet");
     assert!(!h.state().rail);
+    until(&mut h, "kenar çubuğu açılsın", |a| !a.shell.rail);
 }
 
 #[test]
@@ -451,4 +454,34 @@ fn first_run_setup_walks_through_and_finishes() {
     assert!(h.state().setup.is_none());
     assert_eq!(h.state().engine.db.get("kurulum").unwrap().as_deref(), Some("tamam"), "bir daha kendiliğinden açılmaz");
     assert_eq!(h.state().nav.cur, Route::Home);
+}
+
+#[test]
+fn custom_playlist_cover_replaces_mosaic_and_resets() {
+    let mut h = app();
+    let (pid, _, _) = local_playlists(h.state())[0].clone();
+    let key = format!("yerel:{pid}");
+    // Dosya seçme penceresi başsız açılamaz: hazırlanmış kapak doğrudan kuyruğa konur.
+    h.state().cover_jobs.lock().unwrap().push((key.clone(), Ok("file:///yok/kapak.jpg".into())));
+    h.run_steps(2);
+    let covers = h.state().locals().into_iter().find(|p| p.id == pid).unwrap().covers;
+    assert_eq!(covers, vec!["file:///yok/kapak.jpg".to_string()], "mozaik yerine seçilen kapak");
+    assert_eq!(h.state().engine.db.get(&format!("kapak-ozel:{key}")).unwrap().as_deref(), Some("file:///yok/kapak.jpg"), "kalıcı");
+    h.state_mut().reset_cover(&ListId::Local(pid));
+    assert!(h.state().locals().into_iter().find(|p| p.id == pid).unwrap().covers.iter().all(|c| !c.starts_with("file://")));
+    assert_eq!(h.state().engine.db.get(&format!("kapak-ozel:{key}")).unwrap(), None);
+}
+
+#[test]
+fn pin_playlist_from_menu() {
+    let mut h = app();
+    let (pid, name, _) = local_playlists(h.state())[0].clone();
+    right_click(&mut h, &name);
+    click(&mut h, "Sabitle");
+    assert_eq!(h.state().pinned, vec![format!("yerel:{pid}")]);
+    assert_eq!(h.state().engine.db.get("sabitli").unwrap().as_deref(), Some(format!("[\"yerel:{pid}\"]").as_str()), "kalıcı");
+    h.run_steps(30);
+    right_click(&mut h, &name);
+    click(&mut h, "Sabitlemeyi kaldır");
+    assert!(h.state().pinned.is_empty());
 }

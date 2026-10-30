@@ -13,7 +13,7 @@ use crate::icons::{self, Icon};
 /// Trafik ışıkları (macOS): ilk düğmenin sol kenarı ve düğmelerin dikey ortası (üst çubuğun
 /// düğme satırıyla aynı).
 pub const LIGHTS_X: f32 = 22.0;
-pub const LIGHTS_CY: f32 = ds::TOPBAR_H / 2.0 - 2.0;
+pub const LIGHTS_CY: f32 = ds::TOPBAR_H / 2.0 - 12.0;
 /// Kenar çubuğunun üstünde trafik ışıklarına bırakılan alan.
 pub const LIGHTS: Vec2 = if cfg!(target_os = "macos") { vec2(LIGHTS_X + 60.0, LIGHTS_CY + 12.0) } else { vec2(0.0, 0.0) };
 

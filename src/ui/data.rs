@@ -173,11 +173,84 @@ impl App {
     }
 
     pub(crate) fn playlists(&self) -> Vec<PlaylistInfo> {
-        self.engine.state.lock().unwrap().playlists.clone()
+        let mut v = self.engine.state.lock().unwrap().playlists.clone();
+        for p in &mut v {
+            if let Some(c) = self.custom_covers.get(&p.id) {
+                p.image = Some(c.clone());
+            }
+        }
+        v
     }
 
+    /// Soundify playlist'leri; kullanıcı kapak seçtiyse mozaik yerine o.
     pub(crate) fn locals(&self) -> Vec<LocalPlaylist> {
-        self.engine.state.lock().unwrap().local_playlists.clone()
+        let mut v = self.engine.state.lock().unwrap().local_playlists.clone();
+        for p in &mut v {
+            if let Some(c) = self.custom_covers.get(&format!("yerel:{}", p.id)) {
+                p.covers = vec![c.clone()];
+            }
+        }
+        v
+    }
+
+    /// Kullanıcının seçtiği kapağın anahtarı (Soundify playlist'i "yerel:<n>", servis listesi kimliği).
+    pub(crate) fn cover_key(id: &ListId) -> Option<String> {
+        match id {
+            ListId::Local(n) => Some(format!("yerel:{n}")),
+            ListId::Playlist(_, pid) => Some(pid.clone()),
+            _ => None,
+        }
+    }
+
+    /// Playlist kapağını değiştir: dosya seçilir, kare kırpılıp 640 px'e küçültülerek ayar
+    /// klasörüne yazılır (arka planda; büyük fotoğraf arayüzü bekletmesin).
+    pub(crate) fn pick_cover(&mut self, id: &ListId) {
+        let Some(key) = Self::cover_key(id) else { return };
+        let Some(path) = rfd::FileDialog::new().set_title("Playlist kapağı seç").add_filter("Görsel", &["jpg", "jpeg", "png"]).pick_file() else { return };
+        let jobs = self.cover_jobs.clone();
+        let ctx_dir = crate::config_dir().join("kapaklar");
+        std::thread::spawn(move || {
+            let r = (|| -> anyhow::Result<String> {
+                let img = image::open(&path)?;
+                let s = img.width().min(img.height());
+                let sq = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).resize_exact(640, 640, image::imageops::FilterType::Lanczos3);
+                std::fs::create_dir_all(&ctx_dir)?;
+                let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let out = ctx_dir.join(format!("{safe}-{stamp}.jpg"));
+                let mut f = std::io::BufWriter::new(std::fs::File::create(&out)?);
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 90).encode_image(&sq.to_rgb8())?;
+                Ok(format!("file://{}", out.display()))
+            })();
+            jobs.lock().unwrap().push((key, r.map_err(|e| format!("{e:#}"))));
+        });
+    }
+
+    /// Kapak değişikliğini kaldır (servisin ya da parçaların mozaiği geri gelir).
+    pub(crate) fn reset_cover(&mut self, id: &ListId) {
+        let Some(key) = Self::cover_key(id) else { return };
+        if let Some(old) = self.custom_covers.remove(&key) {
+            let _ = std::fs::remove_file(old.trim_start_matches("file://"));
+        }
+        let _ = self.engine.db.delete(&format!("kapak-ozel:{key}"));
+        self.engine.notify(crate::engine::ToastKind::Info, "Kapak eski hâline döndü");
+    }
+
+    /// Arka planda hazırlanan kapakları uygula (her karede).
+    pub(crate) fn apply_cover_jobs(&mut self) {
+        let done: Vec<(String, Result<String, String>)> = std::mem::take(&mut *self.cover_jobs.lock().unwrap());
+        for (key, r) in done {
+            match r {
+                Ok(url) => {
+                    if let Some(old) = self.custom_covers.insert(key.clone(), url.clone()) {
+                        let _ = std::fs::remove_file(old.trim_start_matches("file://"));
+                    }
+                    let _ = self.engine.db.set(&format!("kapak-ozel:{key}"), &url);
+                    self.engine.notify(crate::engine::ToastKind::Success, "Kapak değişti");
+                }
+                Err(e) => self.engine.notify(crate::engine::ToastKind::Error, format!("Kapak kaydedilemedi: {e}")),
+            }
+        }
     }
 
     pub(crate) fn friends(&self) -> Vec<Friend> {

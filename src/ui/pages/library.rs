@@ -44,6 +44,20 @@ impl App {
                 }
                 x = r.right() + ds::S2;
             }
+            // Sıralama (Spotify'daki gibi): varsayılan, alfabetik, parça sayısı. Sabitlenenler hep önde.
+            let sort_id = ui.make_persistent_id("kutuphane-sira");
+            let sort: u8 = ui.data(|d| d.get_temp(sort_id)).unwrap_or_else(|| self.engine.db.get("kutuphane_sira").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0));
+            let labels = ["Özel sıra", "Alfabetik", "Parça sayısı"];
+            let (_, sresp) = button::pill(ui, pos2(row.right(), row.center().y), Align2::RIGHT_CENTER, "kutuphane-sirala", labels[sort as usize % 3], Some(Icon::SortDown));
+            kit::menu::popup_menu(&sresp, egui::RectAlign::BOTTOM_END, |ui| {
+                for (i, l) in labels.iter().enumerate() {
+                    if kit::menu::item(ui, if i as u8 == sort { Icon::Check } else { Icon::SortDown }, l).clicked() {
+                        ui.data_mut(|d| d.insert_temp(sort_id, i as u8));
+                        let _ = self.engine.db.set("kutuphane_sira", &i.to_string());
+                        ui.close();
+                    }
+                }
+            });
             ui.add_space(ds::S4);
             let f = self.library_filter;
             let mut ids = Vec::new();
@@ -79,6 +93,26 @@ impl App {
                 }
                 return;
             }
+            // Sırala: beğenilenler başta kalır; sabitlenenler (sabitleme sırasıyla) önde.
+            let start = usize::from(f == 0);
+            let mut order: Vec<usize> = (start..cards.len()).collect();
+            let name = |i: usize| cards[i].title.to_lowercase();
+            match sort {
+                1 => order.sort_by_key(|&i| name(i)),
+                2 => order.sort_by_key(|&i| std::cmp::Reverse(cards[i].subtitle.split(" · ").last().and_then(|s| s.split(' ').next()).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0))),
+                _ => {}
+            }
+            let pin_rank = |i: usize| App::cover_key(&ids[i]).and_then(|k| self.pinned.iter().position(|p| *p == k)).unwrap_or(usize::MAX);
+            order.sort_by_key(|&i| pin_rank(i));
+            let order: Vec<usize> = (0..start).chain(order).collect();
+            let ids: Vec<ListId> = order.iter().map(|&i| ids[i].clone()).collect();
+            let cards: Vec<Card> = order
+                .iter()
+                .map(|&i| {
+                    let c = cards[i].clone();
+                    if pin_rank(i) != usize::MAX { c.pinned(true) } else { c }
+                })
+                .collect();
             if let Some((i, o)) = self.card_grid(ui, "kutuphane", &cards, 150.0) {
                 self.list_menu(&o.resp, &ids[i]);
                 if o.play {
@@ -249,5 +283,78 @@ impl App {
                 }
             }
         });
+    }
+}
+
+impl App {
+    /// Yenilikler: takip ettiğin Spotify sanatçılarının son dört ayda çıkardıkları, en yeni
+    /// önce; "Bu hafta", "Bu ay", "Daha önce" diye gruplu.
+    pub(crate) fn new_releases_page(&mut self, ui: &mut egui::Ui) {
+        let (list, loading) = {
+            let st = self.engine.state.lock().unwrap();
+            (st.new_releases.clone(), st.new_releases_loading)
+        };
+        if list.is_none() && !loading && self.requested_pages.insert("yenilikler".into()) {
+            self.engine.send(Cmd::LoadNewReleases);
+        }
+        // Görüldü: kenar çubuğundaki "yeni" noktası söner.
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if self.engine.db.get("yenilikler_goruldu").ok().flatten().as_deref() != Some(today.as_str()) {
+            let _ = self.engine.db.set("yenilikler_goruldu", &today);
+        }
+        scroll(ui, "yenilikler", |ui| {
+            self.page_title(ui, "Yenilikler", Some("Takip ettiğin sanatçıların son dört ayda çıkardıkları"));
+            let list = match list {
+                None => {
+                    states::skeleton_rows(ui, 6);
+                    return;
+                }
+                Some(Err(e)) => {
+                    if states::error(ui, "yenilikler-hata", &e, true) {
+                        self.requested_pages.remove("yenilikler");
+                        self.engine.state.lock().unwrap().new_releases = None;
+                    }
+                    return;
+                }
+                Some(Ok(l)) => l,
+            };
+            if list.is_empty() {
+                states::empty(ui, "yenilikler-bos", Icon::Bell, "Yeni bir şey yok", "Takip ettiğin sanatçılar son dört ayda yayın yapmamış. Sanatçı sayfalarında “Takip et”le listeyi genişletebilirsin.", None);
+                return;
+            }
+            let day = |n: i64| (chrono::Local::now() - chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+            let (week, month) = (day(7), day(31));
+            let groups: [(&str, Vec<&crate::model::NewRelease>); 3] = [
+                ("Bu hafta", list.iter().filter(|r| r.day >= week).collect()),
+                ("Bu ay", list.iter().filter(|r| r.day < week && r.day >= month).collect()),
+                ("Daha önce", list.iter().filter(|r| r.day < month).collect()),
+            ];
+            for (title, items) in groups {
+                if items.is_empty() {
+                    continue;
+                }
+                kit::section(ui, &format!("yenilik-{title}"), title, None);
+                let cards: Vec<Card> = items
+                    .iter()
+                    .map(|r| Card::new(&r.card.name, format!("{} · {} · {}", r.artist_name, r.card.kind, r.card.date), r.card.image.clone()).art(Art::Square).source(Source::Spotify))
+                    .collect();
+                if let Some((i, o)) = self.card_grid(ui, &format!("yenilik-izgara-{title}"), &cards, 160.0)
+                    && (o.open || o.play)
+                {
+                    let card = items[i].card.clone();
+                    self.open_release(&card, o.play);
+                }
+            }
+        });
+    }
+
+    /// Kenar çubuğunda "Yenilikler"in yanında nokta: bugün bakılmadıysa ve son bir haftada yayın varsa.
+    pub(crate) fn new_releases_badge(&self) -> bool {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if self.engine.db.get("yenilikler_goruldu").ok().flatten().as_deref() == Some(today.as_str()) {
+            return false;
+        }
+        let week = (chrono::Local::now() - chrono::Duration::days(7)).format("%Y-%m-%d").to_string();
+        matches!(&self.engine.state.lock().unwrap().new_releases, Some(Ok(l)) if l.iter().any(|r| r.day >= week))
     }
 }

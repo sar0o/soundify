@@ -1,8 +1,13 @@
-//! Şarkı sözü yedeği: LRCLIB (lrclib.net; açık, anahtarsız topluluk veritabanı).
+//! Şarkı sözü yedekleri: Spotify'ın kendi sözleri (Musixmatch) yoksa ya da parça
+//! SoundCloud'daysa sırayla bakılır (yalnız parça çalınınca, adıyla ve sanatçısıyla):
 //!
-//! Spotify'ın kendi sözleri (Musixmatch) yoksa ya da parça SoundCloud'daysa buraya bakılır.
-//! LRCLIB zamanlı sözleri LRC biçiminde verir: "[01:23.45] satır". Bazı kayıtlarda kelime
-//! zamanları da var ("<01:23.80> kelime"): o zaman çalan satır kelime kelime dolar.
+//! 1. LRCLIB (lrclib.net; açık, anahtarsız): zamanlı sözler LRC biçiminde ("[01:23.45] satır");
+//!    bazı kayıtlarda kelime zamanları ("<01:23.80> kelime") da var.
+//! 2. NetEase Cloud Music: büyük katalog, çoğu parçada zamanlı LRC.
+//! 3. Genius: zamansız ama çok geniş (sızıntılar, SoundCloud'a özgü parçalar dahil).
+//!
+//! Zamanlı söz yalnız süre tutuyorsa (±4 sn) zamanlı kullanılır; süresi tutmayan (hızlandırılmış,
+//! kesilmiş yükleme) kayıtlar zamansız gösterilir ki satırlar kaymasın.
 
 use std::time::Duration;
 
@@ -43,12 +48,172 @@ pub async fn lrclib(http: &reqwest::Client, artist: &str, title: &str, album: &s
     }
     let list: Vec<Value> = r.json().await.unwrap_or_default();
     let target = duration_ms as f64 / 1000.0;
-    let best = list
+    let same: Vec<&Value> = list.iter().filter(|v| same_song(&title, v["trackName"].as_str().unwrap_or(""))).collect();
+    let close = |v: &&Value| duration_ms == 0 || (v["duration"].as_f64().unwrap_or(0.0) - target).abs() <= 4.0;
+    let best = same.iter().filter(|v| close(v)).max_by_key(|v| (v["syncedLyrics"].is_string(), -((v["duration"].as_f64().unwrap_or(0.0) - target).abs() * 10.0) as i64));
+    if let Some(l) = best.and_then(|v| from_record(v)) {
+        return Ok(Some(l));
+    }
+    // Süresi tutmayan kayıt (hızlandırılmış, kesilmiş yükleme): sözler zamansız.
+    Ok(same.first().and_then(|v| from_record(v)).map(|mut l| {
+        l.synced = false;
+        l.words.clear();
+        l.lines.iter_mut().for_each(|(t, _)| *t = 0);
+        l
+    }))
+}
+
+/// Bütün kaynaklarda sırayla ara; zamanlı söz zamansıza tercih edilir.
+pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64) -> Result<Option<Lyrics>> {
+    let mut plain: Option<Lyrics> = None;
+    let keep = |l: Lyrics, plain: &mut Option<Lyrics>| -> Option<Lyrics> {
+        if l.synced {
+            Some(l)
+        } else {
+            plain.get_or_insert(l);
+            None
+        }
+    };
+    match lrclib(http, artist, title, album, duration_ms).await {
+        Ok(Some(l)) => {
+            if let Some(l) = keep(l, &mut plain) {
+                return Ok(Some(l));
+            }
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("LRCLIB: {e:#}"),
+    }
+    match netease(http, artist, title, duration_ms).await {
+        Ok(Some(l)) => {
+            if let Some(l) = keep(l, &mut plain) {
+                return Ok(Some(l));
+            }
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("NetEase: {e:#}"),
+    }
+    if plain.is_none() {
+        match genius(http, artist, title).await {
+            Ok(Some(l)) => plain = Some(l),
+            Ok(None) => {}
+            Err(e) => log::debug!("Genius: {e:#}"),
+        }
+    }
+    Ok(plain)
+}
+
+/// Tarayıcı gibi görünen istemci adı (bazı söz siteleri bilinmeyen istemcileri reddediyor).
+const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+/// NetEase Cloud Music: aramada adı tutan, süresi en yakın parçanın LRC'si.
+pub async fn netease(http: &reqwest::Client, artist: &str, title: &str, duration_ms: u64) -> Result<Option<Lyrics>> {
+    let (artist, title) = clean(artist, title);
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let url = reqwest::Url::parse_with_params("https://music.163.com/api/search/get", &[("s", format!("{artist} {title}")), ("type", "1".into()), ("limit", "8".into())])?;
+    let v: Value = http.get(url).header("User-Agent", UA).header("Referer", "https://music.163.com/").timeout(Duration::from_secs(8)).send().await?.json().await?;
+    let songs = v["result"]["songs"].as_array().cloned().unwrap_or_default();
+    let target = duration_ms as f64;
+    let artist_n = norm(&artist);
+    let best = songs
         .iter()
-        .filter(|v| duration_ms == 0 || (v["duration"].as_f64().unwrap_or(0.0) - target).abs() <= 4.0)
-        .filter(|v| same_song(&title, v["trackName"].as_str().unwrap_or("")))
-        .max_by_key(|v| (v["syncedLyrics"].is_string(), -((v["duration"].as_f64().unwrap_or(0.0) - target).abs() * 10.0) as i64));
-    Ok(best.and_then(from_record))
+        .filter(|s| same_song(&title, s["name"].as_str().unwrap_or("")))
+        .filter(|s| artist_n.is_empty() || s["artists"].as_array().is_some_and(|a| a.iter().any(|x| { let n = norm(x["name"].as_str().unwrap_or("")); !n.is_empty() && (n.contains(&artist_n) || artist_n.contains(&n)) })))
+        .min_by_key(|s| (s["duration"].as_f64().unwrap_or(0.0) - target).abs() as i64);
+    let Some(song) = best else { return Ok(None) };
+    let id = song["id"].as_u64().unwrap_or(0);
+    let close = duration_ms == 0 || (song["duration"].as_f64().unwrap_or(0.0) - target).abs() <= 4000.0;
+    let url = format!("https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1");
+    let v: Value = http.get(url).header("User-Agent", UA).header("Referer", "https://music.163.com/").timeout(Duration::from_secs(8)).send().await?.json().await?;
+    let Some(lrc) = v["lrc"]["lyric"].as_str().filter(|s| !s.trim().is_empty()) else { return Ok(None) };
+    let (lines, words) = parse_lrc(lrc);
+    // Satırlar arasında yapımcı/künye satırları ("作词 : X") atılır.
+    let lines: Vec<(u64, String)> = lines.into_iter().filter(|(_, l)| !l.contains(" : ") || !l.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))).collect();
+    if lines.iter().filter(|(_, l)| !l.is_empty()).count() < 3 {
+        return Ok(None);
+    }
+    let synced = close && lines.iter().any(|(t, _)| *t > 0);
+    let lines = if synced { lines } else { lines.into_iter().map(|(_, l)| (0, l)).collect() };
+    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None }))
+}
+
+/// Genius: arama ve şarkı sayfasındaki söz bölümleri (zamansız).
+pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result<Option<Lyrics>> {
+    let (artist, title) = clean(artist, title);
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let url = reqwest::Url::parse_with_params("https://genius.com/api/search/multi", &[("per_page", "5".to_string()), ("q", format!("{artist} {title}"))])?;
+    let v: Value = http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(8)).send().await?.json().await?;
+    let artist_n = norm(&artist);
+    let hits: Vec<Value> = v["response"]["sections"].as_array().cloned().unwrap_or_default().iter().flat_map(|s| s["hits"].as_array().cloned().unwrap_or_default()).filter(|h| h["type"] == "song").collect();
+    let best = hits.iter().map(|h| &h["result"]).find(|r| {
+        let a = norm(r["primary_artist"]["name"].as_str().unwrap_or("")) + &norm(r["artist_names"].as_str().unwrap_or(""));
+        same_song(&title, r["title"].as_str().unwrap_or("")) && (artist_n.is_empty() || a.contains(&artist_n))
+    });
+    let Some(page) = best.and_then(|r| r["url"].as_str()) else { return Ok(None) };
+    let html = http.get(page).header("User-Agent", UA).timeout(Duration::from_secs(10)).send().await?.text().await?;
+    let lines = genius_lines(&html);
+    if lines.iter().filter(|l| !l.is_empty()).count() < 3 {
+        return Ok(None);
+    }
+    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None }))
+}
+
+/// Genius sayfasındaki `data-lyrics-container` bölümlerinin metni: satır sonları korunur,
+/// etiketler ve "katkıda bulunanlar" gibi seçim dışı parçalar atılır.
+fn genius_lines(html: &str) -> Vec<String> {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("data-lyrics-container=\"true\"") {
+        let after = &rest[i..];
+        let Some(open_end) = after.find('>') else { break };
+        let mut body = &after[open_end + 1..];
+        // İç içe <div>'leri sayarak kapsayan bölümün sonuna kadar.
+        let mut depth = 1usize;
+        let mut out = String::new();
+        let mut skip_depth: Option<usize> = None;
+        while depth > 0 && !body.is_empty() {
+            let Some(lt) = body.find('<') else { break };
+            if skip_depth.is_none() {
+                out.push_str(&body[..lt]);
+            }
+            let tag_end = body[lt..].find('>').map(|e| lt + e + 1).unwrap_or(body.len());
+            let tag = &body[lt..tag_end];
+            if tag.starts_with("<div") {
+                depth += 1;
+                if tag.contains("data-exclude-from-selection") && skip_depth.is_none() {
+                    skip_depth = Some(depth);
+                }
+            } else if tag.starts_with("</div") {
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                }
+                depth -= 1;
+            } else if tag.starts_with("<br") && skip_depth.is_none() {
+                out.push('\n');
+            }
+            body = &body[tag_end..];
+        }
+        text.push_str(&out);
+        text.push('\n');
+        rest = body;
+    }
+    let text = text.replace("&amp;", "&").replace("&#x27;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
+    let mut lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
+    while lines.first().is_some_and(|l| l.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines
+}
+
+fn norm(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 fn from_record(v: &Value) -> Option<Lyrics> {
@@ -186,11 +351,31 @@ mod tests {
     }
 
     #[test]
+    fn genius_page_sections_become_lines() {
+        let html = r#"<html><div data-lyrics-container="true" class="x"><div data-exclude-from-selection="true">12 Contributors</div>[Intro]<br/>Hey, it&#x27;s <a href="/a"><span>me</span></a><br/><br/><i>yeah</i></div><p>reklam</p><div data-lyrics-container="true">[Verse 1]<br>Second &amp; last</div></html>"#;
+        assert_eq!(genius_lines(html), vec!["[Intro]", "Hey, it's me", "", "yeah", "[Verse 1]", "Second & last"]);
+    }
+
+    #[test]
     fn soundcloud_titles_are_cleaned() {
         assert_eq!(clean("uploader", "Young Thug - Stunna (prod. Isaac Flame) [Official Video]"), ("Young Thug".into(), "Stunna".into()));
         assert_eq!(clean("Drake, Future", "Life Is Good (feat. Future)"), ("Drake".into(), "Life Is Good".into()));
         assert_eq!(clean("A", "Song - Remastered 2011"), ("A".into(), "Song".into()));
         assert!(same_song("Stunna", "Stunna [Prod. By Isaac Flame]"));
         assert!(!same_song("Stunna", "Lifestyle"));
+    }
+
+    /// Gerçek ağ: `cargo test --lib lyrics_live -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn lyrics_live_sources() {
+        let http = reqwest::Client::new();
+        for (a, t, d) in [("Young Thug", "Stunna", 226_000u64), ("Lil Baby", "Freestyle", 165_000), ("Young Thug", "Digits", 176_000), ("Rich Homie Quan", "Type of Way", 248_000)] {
+            let lr = lrclib(&http, a, t, "", d).await.ok().flatten();
+            let ne = netease(&http, a, t, d).await.map_err(|e| e.to_string());
+            let ge = genius(&http, a, t).await.map_err(|e| e.to_string());
+            let desc = |l: &Option<Lyrics>| l.as_ref().map(|l| format!("{} satır, zamanlı={}", l.lines.len(), l.synced)).unwrap_or("yok".into());
+            println!("{a} — {t}: LRCLIB {} | NetEase {} | Genius {}", desc(&lr), ne.as_ref().map(desc).unwrap_or_else(|e| e.clone()), ge.as_ref().map(desc).unwrap_or_else(|e| e.clone()));
+        }
     }
 }

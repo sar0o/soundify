@@ -33,11 +33,13 @@ pub(crate) struct Card {
     pub source: Option<Source>,
     /// Bu kartın bağlamı şu an çalıyor.
     pub playing: bool,
+    /// Kütüphanede sabitlenmiş (alt satırın başında yeşil iğne).
+    pub pinned: bool,
 }
 
 impl Card {
     pub fn new(title: impl Into<String>, subtitle: impl Into<String>, image: Option<String>) -> Self {
-        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false }
+        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false, pinned: false }
     }
 
     pub fn art(mut self, a: Art) -> Self {
@@ -57,6 +59,11 @@ impl Card {
 
     pub fn playing(mut self, p: bool) -> Self {
         self.playing = p;
+        self
+    }
+
+    pub fn pinned(mut self, p: bool) -> Self {
+        self.pinned = p;
         self
     }
 }
@@ -107,7 +114,12 @@ impl App {
         let align = if c.art == Art::Round { Align2::CENTER_TOP } else { Align2::LEFT_TOP };
         let x = if c.art == Art::Round { rect.center().x } else { img.left() };
         text(ui, pos2(x, img.bottom() + 12.0), align, &c.title, ds::title_bold(), if c.playing { ds::GREEN } else { ds::TEXT }, size);
-        text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size);
+        if c.pinned && c.art != Art::Round {
+            crate::icons::paint_at(ui.painter(), pos2(x + 6.0, img.bottom() + 41.0), 13.0, Icon::MapPin, ds::GREEN);
+            text(ui, pos2(x + 16.0, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size - 16.0);
+        } else {
+            text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size);
+        }
         focus_ring(ui, &resp, rect, ds::R_M);
         let mut play = false;
         if hover > 0.01 || c.playing {

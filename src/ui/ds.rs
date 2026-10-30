@@ -101,8 +101,10 @@ pub fn label() -> FontId {
 }
 pub const LABEL_SPACING: f32 = 2.0;
 /// Süreler: rakamlar aynı genişlikte.
-pub fn mono() -> FontId {
-    FontId::monospace(12.0)
+/// Süreler (oynatıcı, satırlar): arayüzün yazı tipi, küçük; eş genişlikli yazı tipinin
+/// makine havası yok.
+pub fn time() -> FontId {
+    FontId::proportional(12.5)
 }
 
 // ---------- boşluk, yarıçap ----------

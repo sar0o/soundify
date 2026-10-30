@@ -709,6 +709,15 @@ impl Db {
         Ok(())
     }
 
+    /// Önekle başlayan bütün anahtarlar: (anahtar, değer).
+    pub fn kv_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare("SELECT key, value FROM kv WHERE key >= ?1 AND key < ?2")?;
+        let end = format!("{prefix}\u{10ffff}");
+        let rows = st.query_map(params![prefix, end], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     pub fn delete(&self, key: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("DELETE FROM kv WHERE key = ?1", [key])?;
         Ok(())

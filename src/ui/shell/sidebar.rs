@@ -66,14 +66,19 @@ impl App {
         y += lerp(22.0, 28.0);
         for (route, icon, label) in [
             (Route::MadeForYou, Icon::Sparkle, "Senin için"),
+            (Route::NewReleases, Icon::Bell, "Yenilikler"),
             (Route::List(ListId::Recent), Icon::History, "Son çalınanlar"),
             (Route::List(ListId::LikedAll), Icon::HeartFill, "Beğenilen şarkılar"),
             (Route::Albums, Icon::Disc, "Albümler"),
             (Route::Artists, Icon::User, "Sanatçılar"),
         ] {
             let row = Rect::from_min_size(pos2(side.left() + ds::S3, y), vec2(side.width() - 2.0 * ds::S3, nav_h));
+            let badge = route == Route::NewReleases && self.new_releases_badge();
             if self.nav_row(ui, row, icon, label, on(&route)) {
                 go = Some(route);
+            }
+            if badge {
+                ui.painter().circle_filled(pos2(row.right() - ds::S4, row.center().y), 4.5, ds::GREEN);
             }
             y += nav_h + gap;
         }
@@ -159,6 +164,7 @@ impl App {
             (Route::Browse, Icon::Browse, "Göz at"),
             (Route::Radio, Icon::Radio, "Radyo"),
             (Route::MadeForYou, Icon::Sparkle, "Senin için"),
+            (Route::NewReleases, Icon::Bell, "Yenilikler"),
             (Route::List(ListId::Recent), Icon::History, "Son çalınanlar"),
             (Route::List(ListId::LikedAll), Icon::HeartFill, "Beğenilen şarkılar"),
             (Route::Albums, Icon::Disc, "Albümler"),
@@ -304,7 +310,7 @@ impl App {
     fn sidebar_rows(&self) -> Vec<Row> {
         let locals = self.locals();
         let playlists = self.playlists();
-        locals
+        let mut rows: Vec<Row> = locals
             .into_iter()
             .map(|p| Row { id: ListId::Local(p.id), name: p.name, sub: format!("Soundify · {} parça", p.len), image: None, covers: p.covers })
             .chain(playlists.into_iter().filter(|p| !p.made_for_you || p.source == Source::Spotify).map(|p| {
@@ -312,7 +318,14 @@ impl App {
                 let sub = if p.len > 0 { format!("{} · {} parça", p.source.label(), p.len) } else { p.source.label().to_string() };
                 Row { id: ListId::Playlist(p.source, p.id), name: p.name, sub, image: p.image, covers: Vec::new() }
             }))
-            .collect()
+            .collect();
+        // Sabitlenenler en üstte (sabitleme sırasıyla); alt satırları "Sabitlendi ·" ile başlar.
+        let rank = |r: &Row| App::cover_key(&r.id).and_then(|k| self.pinned.iter().position(|p| *p == k)).unwrap_or(usize::MAX);
+        rows.sort_by_key(rank);
+        for r in rows.iter_mut().filter(|r| rank(r) != usize::MAX) {
+            r.sub = format!("Sabitlendi · {}", r.sub);
+        }
+        rows
     }
 
     pub(crate) fn set_rail(&mut self, on: bool) {

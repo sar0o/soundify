@@ -282,6 +282,9 @@ pub struct State {
     /// "Bunu önerme" denen parçalar (`Track::like_key`).
     pub hidden: HashSet<String>,
     pub connect: ConnectState,
+    /// Takip edilen sanatçıların son yayınları (yüklenmediyse None) ve yükleniyor mu.
+    pub new_releases: Option<std::result::Result<Vec<crate::model::NewRelease>, String>>,
+    pub new_releases_loading: bool,
 }
 
 impl State {
@@ -483,6 +486,8 @@ pub enum Cmd {
     FollowArtist(String, bool),
     /// Albümü Spotify kütüphanesine kaydet / çıkar (`key`: albüm sayfası anahtarı).
     SaveAlbum { key: String, uri: String, save: bool },
+    /// "Yenilikler": takip edilen sanatçıların son yayınları (Spotify).
+    LoadNewReleases,
     /// Giriş: Spotify'da tarayıcıda izin sayfası açılır; SoundCloud'da tarayıcıdan kopyalanan
     /// `oauth_token` doğrulanıp kaydedilir.
     Login(Source),
@@ -515,6 +520,7 @@ enum Ev {
     Cluster(Box<crate::connect::Cluster>),
     ConnectVolume(u16),
     ConnectFailed(String),
+    NewReleases(std::result::Result<Vec<crate::model::NewRelease>, String>),
     Playlists(Vec<PlaylistInfo>),
     List(ListId, anyhow::Result<Vec<Track>>),
     Meta(Vec<Track>),
@@ -1202,6 +1208,11 @@ impl Engine {
             Ev::ConnectPlayer(ev) => self.connect_player_event(ev),
             Ev::Cluster(c) => self.cluster(*c),
             Ev::ConnectVolume(v) => self.connect_volume(v),
+            Ev::NewReleases(r) => {
+                let mut st = self.st();
+                st.new_releases_loading = false;
+                st.new_releases = Some(r);
+            }
             Ev::ConnectFailed(e) => {
                 self.pending_transfer = None;
                 self.st().error(e);
@@ -1510,6 +1521,24 @@ impl Engine {
                     self.play_current(0);
                 }
             }
+            Cmd::LoadNewReleases => {
+                if self.st().new_releases_loading {
+                    return;
+                }
+                let Some(sp) = self.spotify.clone() else {
+                    if self.connecting(Source::Spotify) {
+                        self.deferred.push(Cmd::LoadNewReleases);
+                    } else {
+                        self.st().new_releases = Some(Err("Yenilikler için Spotify'a bağlı olmak gerekiyor".into()));
+                    }
+                    return;
+                };
+                self.st().new_releases_loading = true;
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Ev::NewReleases(new_releases(&sp).await.map_err(|e| format!("{e:#}"))));
+                });
+            }
             Cmd::Login(source) => {
                 let busy = {
                     let st = self.st();
@@ -1635,12 +1664,12 @@ impl Engine {
                         Some(sp) => sp.lyrics(&t.id).await.map_err(|e| format!("{e:#}")),
                         None => Ok(None),
                     };
-                    // Spotify'da söz yoksa (ya da parça SoundCloud'daysa) LRCLIB'e bak.
+                    // Spotify'da söz yoksa (ya da parça SoundCloud'daysa) LRCLIB, NetEase, Genius.
                     if !matches!(r, Ok(Some(_))) {
-                        match crate::lyrics::lrclib(&http, &t.artist, &t.title, &t.album, t.duration_ms).await {
+                        match crate::lyrics::find(&http, &t.artist, &t.title, &t.album, t.duration_ms).await {
                             Ok(Some(l)) => r = Ok(Some(l)),
                             Ok(None) => {}
-                            Err(e) => log::debug!("LRCLIB: {e:#}"),
+                            Err(e) => log::debug!("sözler: {e:#}"),
                         }
                     }
                     let _ = tx.send(Ev::Lyrics(t.id, r));
@@ -3678,6 +3707,39 @@ fn blank_image(bytes: &[u8]) -> bool {
     let median = lum[lum.len() / 2];
     let same = lum.iter().filter(|&&v| v.abs_diff(median) <= 6).count();
     same * 100 >= lum.len() * 85
+}
+
+/// Takip edilen sanatçıların son 120 günde çıkan yayınları, en yeni önce (aynı yayın bir kez:
+/// ortak çalışmalar birden çok sanatçıda görünür).
+async fn new_releases(sp: &Spotify) -> anyhow::Result<Vec<crate::model::NewRelease>> {
+    use futures::StreamExt;
+    let artists: Vec<ArtistRef> = sp.followed_artists().await?.into_iter().filter(|a| a.key.starts_with("spotify:artist:")).take(80).collect();
+    let since = (chrono::Local::now() - chrono::Duration::days(120)).format("%Y-%m-%d").to_string();
+    let lists: Vec<Vec<crate::model::NewRelease>> = futures::stream::iter(artists)
+        .map(|a| {
+            let since = since.clone();
+            async move {
+                sp.latest_releases(&a.key, 4)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(_, day)| *day >= since)
+                    .map(|(card, day)| crate::model::NewRelease { card, day, artist_key: a.key.clone(), artist_name: a.name.clone(), artist_image: a.image.clone() })
+                    .collect()
+            }
+        })
+        .buffer_unordered(6)
+        .collect()
+        .await;
+    let mut all: Vec<crate::model::NewRelease> = lists.into_iter().flatten().collect();
+    all.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| a.card.name.cmp(&b.card.name)));
+    // Aynı yayının sürümleri (açık/temiz, ülke baskıları) ve ortak çalışmalar bir kez.
+    let mut seen = HashSet::new();
+    all.retain(|r| {
+        let name: String = r.card.name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        seen.insert(r.card.id.clone()) && seen.insert(format!("{}|{}", r.card.artist.to_lowercase(), name))
+    });
+    Ok(all)
 }
 
 /// Parçaların sanatçı adlarını SoundCloud başlık çözümleyicisine öğret (adı birleşik eski

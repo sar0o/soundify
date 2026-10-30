@@ -460,7 +460,7 @@ impl App {
                 _ => {}
             }
         }
-        egui::Popup::menu(&out.menu).show(|ui| {
+        crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
             if menu::item(ui, Icon::Disc, "Bütün yayınlar").clicked() {
                 self.go(Route::Discography(c.key.clone()));
                 ui.close();

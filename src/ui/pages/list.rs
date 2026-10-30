@@ -28,7 +28,12 @@ impl App {
         };
         let (tracks, loading, error) = self.tracks_of(&shown);
         let pl = match id {
-            ListId::Playlist(_, pid) => self.engine.state.lock().unwrap().playlist_info(pid),
+            ListId::Playlist(_, pid) => self.engine.state.lock().unwrap().playlist_info(pid).map(|mut p| {
+                if let Some(c) = self.custom_covers.get(pid) {
+                    p.image = Some(c.clone());
+                }
+                p
+            }),
             _ => None,
         };
         let local = match id {
@@ -133,7 +138,7 @@ impl App {
                 self.play_list_shuffled(&shown);
             }
             if !matches!(id, ListId::Search) {
-                egui::Popup::menu(&out.menu).show(|ui| self.list_menu_body(ui, id));
+                crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| self.list_menu_body(ui, id));
             }
             if let Some(tr) = out.tools {
                 // Beğenilenler: hangi servis (solda, kayan vurgulu).
@@ -406,7 +411,7 @@ impl App {
         let asc = self.sort.is_none_or(|s| s.1);
         let icon = if self.sort.is_none() { Icon::List } else if asc { Icon::SortUp } else { Icon::SortDown };
         let (_, resp) = button::pill(ui, right_center, Align2::RIGHT_CENTER, "siralama", cur, Some(icon));
-        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+        crate::ui::kit::menu::animated(egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END), &resp, |ui| {
             for (col, label) in OPTIONS {
                 let on = self.sort.map(|s| s.0) == col;
                 if kit::menu::item(ui, if on { Icon::Check } else { Icon::Rows }, label).clicked() {

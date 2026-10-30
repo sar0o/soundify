@@ -307,6 +307,21 @@ impl BytesLoader for CachedHttpLoader {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
+        // Yerel dosya (kullanıcının seçtiği playlist kapağı): diskten okunur, önbelleğe girmez.
+        if let Some(path) = uri.strip_prefix("file://") {
+            let mut entries = self.entries.lock().unwrap();
+            if let Some(Entry::Ready(bytes, mime)) = entries.get(uri) {
+                return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes.clone()), mime: Some((*mime).to_string()) });
+            }
+            return match std::fs::read(path) {
+                Ok(data) => {
+                    let bytes: Arc<[u8]> = data.into();
+                    entries.insert(uri.to_string(), Entry::Ready(bytes.clone(), "image/jpeg"));
+                    Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes), mime: Some("image/jpeg".into()) })
+                }
+                Err(e) => Err(LoadError::Loading(e.to_string())),
+            };
+        }
         if !(uri.starts_with("https://") || uri.starts_with("http://")) {
             return Err(LoadError::NotSupported);
         }

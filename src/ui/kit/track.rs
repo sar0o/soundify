@@ -95,6 +95,17 @@ pub(crate) struct Collapse {
     pub at: f64,
 }
 
+/// Beğenilerden çıkarılan satır bu kadar süre soluk ve "Geri al" düğmesiyle bekler (fikir
+/// değiştirmeye zaman kalsın), sonra kayarak çıkar.
+pub(crate) const UNLIKE_GRACE: f64 = 3.2;
+
+/// Beğeniden çıkarılmayı bekleyen parça.
+pub(crate) struct Unliking {
+    pub key: (Source, String),
+    pub track: Track,
+    pub at: f64,
+}
+
 const FADE_OUT: f64 = 0.24;
 const SLIDE_UP: f64 = 0.26;
 /// Sayfa açılınca satırlar sırayla belirir: satır başına gecikme ve görünme süresi.
@@ -121,9 +132,52 @@ impl App {
         self.removing = Some(Removing { key: (t.source, t.id.clone()), at: f64::NAN, cmd: Some(cmd), top: None });
     }
 
+    /// Beğeniden çıkar; beğeniler listesi açıksa satır hemen gitmez, `UNLIKE_GRACE` boyunca
+    /// "Geri al" ile bekler. Yeniden basılırsa vazgeçilir.
+    pub(crate) fn unlike_with_grace(&mut self, t: &Track, now: f64) {
+        let key = (t.source, t.id.clone());
+        if let Some(i) = self.unliking.iter().position(|u| u.key == key) {
+            self.unliking.remove(i);
+            return;
+        }
+        let in_liked = matches!(self.nav.cur, Route::List(ListId::LikedAll | ListId::Liked(_)));
+        if !in_liked || self.reduce_motion {
+            self.engine.send(Cmd::ToggleLike(t.clone()));
+            return;
+        }
+        self.unliking.push(Unliking { key, track: t.clone(), at: now });
+    }
+
+    /// Oynatıcı ve büyük oynatıcıdaki kalp: beğenilmişse geri alma süreli çıkarma.
+    pub(crate) fn toggle_like_ui(&mut self, t: &Track, liked: bool, now: f64) {
+        if liked || self.unlike_pending(t).is_some() {
+            self.unlike_with_grace(t, now);
+        } else {
+            self.engine.send(Cmd::ToggleLike(t.clone()));
+        }
+    }
+
+    /// Bekleyen beğeniden çıkarma mı (satırda soluk + "Geri al").
+    pub(crate) fn unlike_pending(&self, t: &Track) -> Option<f64> {
+        self.unliking.iter().find(|u| u.key.0 == t.source && u.key.1 == t.id).map(|u| u.at)
+    }
+
     /// Her karenin başında: süresi dolan çıkarmayı gönder, kayma bitince temizle.
     pub(crate) fn tick_removal(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
+        // Geri alma süresi dolan beğeni çıkarmaları kayarak gider (sayfadan çıkıldıysa hemen).
+        let in_liked = matches!(self.nav.cur, Route::List(ListId::LikedAll | ListId::Liked(_)));
+        if !self.unliking.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        while let Some(i) = self.unliking.iter().position(|u| now - u.at >= UNLIKE_GRACE || !in_liked) {
+            let u = self.unliking.remove(i);
+            if in_liked {
+                self.remove_with_fx(&u.track, Cmd::ToggleLike(u.track.clone()));
+            } else {
+                self.engine.send(Cmd::ToggleLike(u.track));
+            }
+        }
         if let Some(r) = &mut self.removing {
             if r.at.is_nan() {
                 r.at = now;
@@ -282,7 +336,8 @@ impl App {
             }
             let rect = slot.translate(vec2(-22.0 * gone, lift + 8.0 * (1.0 - appear)));
             let opacity = ui.opacity();
-            ui.set_opacity(opacity * appear * (1.0 - gone));
+            let pending = self.unlike_pending(t);
+            ui.set_opacity(opacity * appear * (1.0 - gone) * if pending.is_some() { 0.5 } else { 1.0 });
             if gone > 0.0 {
                 ui.painter().rect_filled(rect, 6.0, Color32::from_rgba_unmultiplied(241, 94, 108, 30));
             }
@@ -354,16 +409,29 @@ impl App {
             if let (Some(x), Some(at)) = (cols.added_x, t.added_at) {
                 text(ui, pos2(x, cy), Align2::LEFT_CENTER, &fmt_added(at), ds::small(), ds::TEXT2, 130.0);
             }
-            // Kalp (beğenildiyse hep, değilse üzerine gelince), süre, menü
-            let liked = self.is_liked(t);
-            if liked || over {
+            // Kalp (beğenildiyse hep, değilse üzerine gelince ⊕), süre, menü. Çıkarılmayı
+            // bekleyen satırda ⊕ ve solunda "Geri al" (kalan süre dolan halkayla).
+            let liked = self.is_liked(t) && pending.is_none();
+            if liked || over || pending.is_some() {
                 let h = Rect::from_center_size(pos2(cols.time_x - 46.0, cy), Vec2::splat(20.0));
                 if button::heart(ui, h, (tl.salt.as_str(), n), liked).clicked() {
                     acts.push(Act::Like(t.clone()));
                 }
             }
+            if let Some(at) = pending {
+                let left = (1.0 - (t_now - at) / UNLIKE_GRACE).clamp(0.0, 1.0) as f32;
+                let anchor = pos2(cols.time_x - 70.0, cy);
+                ui.set_opacity(opacity);
+                let (pr, presp) = button::pill(ui, anchor, Align2::RIGHT_CENTER, (tl.salt.as_str(), "geri-al", n), "Geri al", None);
+                // Kalan süre: düğmenin altında incelen çizgi.
+                ui.painter().line_segment([pos2(pr.left() + 10.0, pr.bottom() + 3.0), pos2(pr.left() + 10.0 + (pr.width() - 20.0) * left, pr.bottom() + 3.0)], Stroke::new(2.0, ds::GREEN));
+                if presp.clicked() {
+                    acts.push(Act::Like(t.clone()));
+                }
+                ui.set_opacity(opacity * appear * 0.5);
+            }
             if t.duration_ms > 0 {
-                text(ui, pos2(cols.time_x, cy), Align2::CENTER_CENTER, &fmt_duration(t.duration_ms), ds::mono(), ds::TEXT2, 60.0);
+                text(ui, pos2(cols.time_x, cy), Align2::CENTER_CENTER, &fmt_duration(t.duration_ms), ds::time(), ds::TEXT2, 60.0);
             }
             let mut extras = Vec::new();
             if let Some(pid) = tl.local {
@@ -380,7 +448,7 @@ impl App {
             if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Mix(_))) {
                 extras.push(Extra::Hide);
             }
-            if over {
+            if over || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
                 let m = Rect::from_center_size(pos2(rect.right() - 22.0, cy), Vec2::splat(30.0));
                 if self.track_menu_button(ui, m, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
                     acts.push(Act::Play(n));
@@ -443,7 +511,11 @@ impl App {
                 Act::Artist(k) => self.go(Route::Artist(k)),
                 Act::Album(track) => self.go(Route::Album(format!("parca:{track}"))),
                 // Beğeniler listesinde kalbi kapatmak satırı da kaldırır: önce sönsün.
-                Act::Like(t) if self.is_liked(&t) && matches!(&tl.play, PlayAs::List(ListId::LikedAll | ListId::Liked(_))) => self.remove_with_fx(&t.clone(), Cmd::ToggleLike(t)),
+                // Beğenilerde: çıkarma geri alma süresiyle bekler; bekleyen satıra yeniden basmak vazgeçer.
+                Act::Like(t) if self.is_liked(&t) || self.unlike_pending(&t).is_some() => {
+                    let now = ui.input(|i| i.time);
+                    self.unlike_with_grace(&t, now);
+                }
                 Act::Like(t) => self.engine.send(Cmd::ToggleLike(t)),
                 Act::Move(from, to) => match (&tl.play, tl.local) {
                     (_, Some(pid)) => self.engine.send(Cmd::MoveInLocal { id: pid, from: rows[from], to: rows[to] }),
