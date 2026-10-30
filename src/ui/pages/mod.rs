@@ -240,12 +240,22 @@ impl App {
         let actions_y = cover.bottom() - 26.0;
         let label = crate::ui::data::tr_upper(h.kind);
         let label_h = 16.0;
-        let meta_h = if h.links.is_empty() && h.chips.is_empty() { 0.0 } else { 34.0 };
-        let desc_h = if h.desc.is_empty() { 0.0 } else { 24.0 };
+        let mut meta_h = if h.links.is_empty() && h.chips.is_empty() { 0.0 } else { 34.0 };
+        let mut desc_h = if h.desc.is_empty() { 0.0 } else { 24.0 };
         // Başlığa kalan yer: kartın üst boşluğundan eylem satırına dek, öbür satırlar düşülünce.
         let block_bottom = actions_y - 26.0 - 18.0;
-        let room = (block_bottom - (r.top() + pad) - label_h - 8.0 - meta_h - desc_h - 6.0).max(24.0);
         let sizes: &[f32] = if compact { &[30.0, 26.0, 22.0, 18.0] } else { &[56.0, 48.0, 42.0, 36.0, 30.0, 26.0, 22.0] };
+        // Alçak kartta (dar pencere, büyük ölçek) önce açıklama, sonra bilgi hapları bırakılır:
+        // başlık en küçük boyunda bile sığmalı, satırlar eylem düğmelerine binmemeli.
+        let min_title = sizes.last().copied().unwrap_or(18.0) * 1.3;
+        let free = |meta: f32, desc: f32| block_bottom - (r.top() + pad) - label_h - 8.0 - meta - desc - 12.0;
+        if free(meta_h, desc_h) < min_title {
+            desc_h = 0.0;
+        }
+        if free(meta_h, desc_h) < min_title {
+            meta_h = 0.0;
+        }
+        let room = free(meta_h, desc_h).max(24.0);
         let mut title_g = None;
         for &px in sizes {
             for rows in [1usize, 2] {
@@ -285,7 +295,7 @@ impl App {
         // Galeri metni kendi rengini taşır: girişteki solma için renk ezilir.
         ui.painter().galley_with_override_text_color(pos2(x - 2.0, y), g, fade_in(ds::text()));
         y += gh;
-        if !h.desc.is_empty() {
+        if desc_h > 0.0 {
             y += 6.0;
             kit::text(ui, pos2(x, y), Align2::LEFT_TOP, h.desc, ds::body(), fade_in(ds::text().gamma_multiply(0.78)), tw);
             y += desc_h;

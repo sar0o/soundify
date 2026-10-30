@@ -88,16 +88,7 @@ pub(crate) fn art(url: &str, px: f32) -> String {
 /// Türkçe büyük harf: "i" → "İ", "ı" → "I" (Rust'ın `to_uppercase`'i "playlist'i"yi
 /// "PLAYLIST'I" yapıyordu).
 pub(crate) fn tr_upper(s: &str) -> String {
-    let up: String = s
-        .chars()
-        .flat_map(|c| match c {
-            'i' => vec!['İ'],
-            'ı' => vec!['I'],
-            c => c.to_uppercase().collect(),
-        })
-        .collect();
-    // Marka adları Türkçe değil: "SPOTİFY" değil "SPOTIFY" (ekleri Türkçe kalır: "PLAYLİST'İ").
-    up.replace("SPOTİFY", "SPOTIFY").replace("SOUNDİFY", "SOUNDIFY")
+    crate::i18n::upper(s)
 }
 
 pub(crate) fn fmt_long(ms: u64) -> String {

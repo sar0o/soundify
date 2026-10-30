@@ -135,6 +135,8 @@ pub struct App {
     pub(crate) reduce_motion: bool,
     /// Tema tercihi (koyu / açık / sistemle aynı).
     pub(crate) theme_pref: ThemePref,
+    /// Dil tercihi: dil kodu ya da "sistem" (kv `dil`).
+    pub(crate) lang_pref: String,
     /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
     pub(crate) player_glass: bool,
     /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
@@ -275,6 +277,12 @@ impl App {
         ds::set_reduced(ctx, reduce_motion);
         // Geliştirme: SOUNDIFY_TEMA=acik|koyu|sistem kayıtlı tercihi ezer (ekran görüntüleri).
         let theme_pref = ThemePref::from_kv(std::env::var("SOUNDIFY_TEMA").ok().or_else(|| kv("tema")).as_deref());
+        // Dil: kayıtlı seçim ya da sistemin dili (geliştirme: SOUNDIFY_DIL=en).
+        let lang_pref = std::env::var("SOUNDIFY_DIL").ok().or_else(|| kv("dil")).unwrap_or_else(|| "sistem".into());
+        // Testler Türkçe koşar (düğmeleri Türkçe adlarıyla bulur; makinenin diline bağlı kalmasın).
+        if !cfg!(test) {
+            crate::i18n::set_lang(if lang_pref == "sistem" { crate::i18n::system_lang() } else { &lang_pref });
+        }
         ds::set_theme(theme_pref.resolve(ctx));
         ds::apply(ctx);
         // Windows'ta pencere tutamacı gerekiyor: `new` kurar.
@@ -320,6 +328,7 @@ impl App {
             pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
             theme_pref,
+            lang_pref,
             player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
             mem_checked: 0.0,
@@ -668,6 +677,12 @@ impl App {
     pub(crate) fn set_player_glass(&mut self, on: bool) {
         self.player_glass = on;
         let _ = self.engine.db.set("oynatici_zemin", if on { "cam" } else { "duz" });
+    }
+
+    pub(crate) fn set_lang_pref(&mut self, pref: &str) {
+        self.lang_pref = pref.to_string();
+        let _ = self.engine.db.set("dil", pref);
+        crate::i18n::set_lang(if pref == "sistem" { crate::i18n::system_lang() } else { pref });
     }
 
     pub(crate) fn set_theme_pref(&mut self, ctx: &egui::Context, pref: ThemePref) {

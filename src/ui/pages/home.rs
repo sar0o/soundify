@@ -331,6 +331,8 @@ impl App {
     /// "Kaldığın yerden": çalan ya da en son çalınan bağlam büyük kartta; yanında son
     /// çalınanların küçük karoları (2 × 3).
     fn home_resume(&mut self, ui: &mut egui::Ui, now: &crate::ui::data::Now, recent: &[(PlayContext, Track)]) {
+        // Kart kapağın koyu bulanık zemininde: açık temada da koyu palet (beyaz yazı).
+        let _dark = ds::dark_scope();
         let main = match (&now.track, recent.first()) {
             (Some(t), _) => Some((now.context.clone().unwrap_or_else(|| PlayContext::new(Context::Tracks, t.title.clone())), t.clone())),
             (None, Some((c, t))) => Some((c.clone(), t.clone())),
@@ -431,6 +433,8 @@ impl App {
     /// Günlük karışım kartı: karışımın renginde degrade, üst üste binen sanatçı fotoğrafları,
     /// ad ve sanatçılar. (açıldı, çal) döner.
     fn mix_card(&mut self, ui: &egui::Ui, r: Rect, i: usize, m: &crate::model::Mix, playing: bool) -> (bool, bool) {
+        // Karışım kartı kendi renkli degradesinde: açık temada da koyu palet.
+        let _dark = ds::dark_scope();
         let resp = kit::click(ui, r, ("karisim", i), &m.title);
         let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
         let col = Color32::from_rgb(m.color[0], m.color[1], m.color[2]);

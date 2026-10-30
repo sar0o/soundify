@@ -591,8 +591,23 @@ impl App {
         group(ui, "Arayüz");
         let (reduce, panel, rail, bg) = (self.reduce_motion, self.show_activity, self.rail, self.close_to_background);
         let zoom = ui.ctx().zoom_factor();
+        // Dil: sistemle aynı + bütün diller (yeni dil klasörü eklenince burada kendiliğinden çıkar).
+        let lang = self.lang_pref.clone();
+        let mut options: Vec<(String, String)> = vec![("sistem".into(), "Sistem".into())];
+        options.extend(crate::i18n::langs().into_iter().map(|(c, n)| (c.to_string(), n.to_string())));
+        row(self, ui, w, Pos::First, 76.0, "Dil", "", |app, ui, ctrl| {
+            let mut x = ctrl.right();
+            for (code, name) in options.iter().rev() {
+                let gw = kit::galley(ui, name, ds::body(), ds::text(), 120.0).size().x + 28.0;
+                x -= gw;
+                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("dil", code.as_str()), name, lang == *code).1 {
+                    app.set_lang_pref(code);
+                }
+                x -= ds::S2;
+            }
+        });
         let pref = self.theme_pref;
-        row(self, ui, w, Pos::First, 76.0, "Tema", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, "Tema", "", |app, ui, ctrl| {
             let mut x = ctrl.right();
             for p in crate::ui::ThemePref::ALL.iter().rev() {
                 let gw = kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0;

@@ -1,5 +1,8 @@
 //! Soundify — Spotify (Premium) ve SoundCloud'u tek pencerede çalan hafif, native istemci.
 
+// Çeviri makrosu (`t!`) bütün modüllerde görünsün diye en başta.
+#[macro_use]
+pub mod i18n;
 pub mod attribution;
 pub mod connect;
 pub mod audio;

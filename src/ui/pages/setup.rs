@@ -36,11 +36,16 @@ pub(crate) struct Setup {
     /// Adım değiştiği an (içerik yandan kayarak gelir) ve yönü.
     changed_at: f64,
     forward: bool,
+    /// Panoya en son bakılan an ve görülen içerik (SoundCloud token'ı kendiliğinden tanınır).
+    clip_at: f64,
+    clip_seen: String,
+    /// Spotify girişinin başladığı an (tarayıcıda bekleme süresi gösterilir).
+    login_at: Option<f64>,
 }
 
 impl Setup {
     pub fn new() -> Self {
-        Self { step: Step::Welcome, single: false, token: String::new(), changed_at: f64::NEG_INFINITY, forward: true }
+        Self { step: Step::Welcome, single: false, token: String::new(), changed_at: f64::NEG_INFINITY, forward: true, clip_at: f64::NEG_INFINITY, clip_seen: String::new(), login_at: None }
     }
 
     /// Baştan, `i`. adımdan (geliştirme: SOUNDIFY_KURULUM=<adım>).
@@ -67,20 +72,38 @@ impl App {
         let screen = ui.max_rect();
         let t = ui.input(|i| i.time);
         ui.painter().rect_filled(screen, 0.0, ds::bg());
-        // Arkada adıma göre renk değiştiren yumuşak bir ışık.
+        // Arkada adıma göre renk değiştiren akışkan zemin (GPU); renk yumuşakça geçer.
         let tint = match step {
             Step::Spotify => ds::spotify(),
             Step::SoundCloud => ds::soundcloud(),
             _ => ds::green(),
         };
-        kit::glow(ui, Rect::from_center_size(screen.center() - vec2(0.0, 80.0), vec2(520.0, 320.0)), 260.0, kit::with_alpha(tint, 26), 240.0);
+        let tint = {
+            let id = egui::Id::NULL.with("kurulum-renk");
+            let cur: Color32 = ui.data(|d| d.get_temp(id)).unwrap_or(tint);
+            let next = if cur == tint { tint } else { ds::mix(cur, tint, 0.08) };
+            ui.data_mut(|d| d.insert_temp(id, next));
+            if next != tint {
+                ui.ctx().request_repaint();
+            }
+            next
+        };
+        let dark = ds::mix(ds::bg(), Color32::BLACK, 0.3);
+        let f = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0];
+        let pal = [f(dark), f(ds::mix(tint, dark, 0.55)), f(ds::mix(tint, Color32::from_rgb(40, 60, 160), 0.5)), f(ds::mix(tint, Color32::WHITE, 0.2))];
+        let fluid = !ds::reduced(ui.ctx()) && self.gfx.fluid(ui, screen, 0.0, t as f32 * 1.6, pal);
+        if fluid {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        } else {
+            kit::glow(ui, Rect::from_center_size(screen.center() - vec2(0.0, 80.0), vec2(520.0, 320.0)), 260.0, kit::with_alpha(tint, 26), 240.0);
+        }
         // Pencere çerçevesi yok: üst şerit sürüklenir, Windows'ta kapat/küçült düğmeleri burada.
         let strip = Rect::from_min_size(screen.min, vec2(screen.width(), 44.0));
         self.drag_strip(ui, strip, "kurulum");
         self.window_buttons(ui, screen.right_top(), ds::text2());
 
         let w = CARD_W.min(screen.width() - 48.0);
-        let card_h = 520.0_f32.min(screen.height() - 120.0);
+        let card_h = 580.0_f32.min(screen.height() - 120.0);
         let card = Rect::from_center_size(screen.center() + vec2(0.0, 12.0), vec2(w, card_h));
         // Adım ilerleme noktaları (tek adım açıldıysa gerek yok).
         if !single {
@@ -93,9 +116,13 @@ impl App {
                 ui.painter().rect_filled(Rect::from_min_size(pos2(x, y - 4.0), vec2(len, 8.0)), 4.0, col);
             }
         }
-        kit::shadow(ui, card, ds::R_XL, 28, [0, 10], Color32::from_black_alpha(110));
-        ui.painter().rect_filled(card, ds::R_XL, ds::surface());
-        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::border()), egui::StrokeKind::Inside);
+        // Kart: akışkan zeminin üstünde buzlu cam; GPU yoksa düz yüzey.
+        let glass = fluid && self.gfx.glass(ui, card, ds::R_XL, kit::with_alpha(ds::surface(), 175), 1.0);
+        if !glass {
+            kit::shadow(ui, card, ds::R_XL, 28, [0, 10], ds::shadow(110));
+            ui.painter().rect_filled(card, ds::R_XL, ds::surface());
+        }
+        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(if glass { 30 } else { 14 })), egui::StrokeKind::Inside);
 
         // Adım geçişi: içerik yandan kayıp belirir.
         let k = ((t - changed_at) / 0.28).clamp(0.0, 1.0) as f32;
@@ -145,7 +172,7 @@ impl App {
 
     fn setup_welcome(&mut self, ui: &mut egui::Ui, r: Rect) -> Option<Option<Step>> {
         let icon = Rect::from_center_size(pos2(r.center().x, r.top() + 52.0), vec2(96.0, 96.0));
-        ui.put(icon, egui::Image::new(egui::include_image!("../../../assets/icon-256.png")).corner_radius(22.0));
+        kit::put(ui, "kurulum-ikon", icon, egui::Image::new(egui::include_image!("../../../assets/icon-256.png")).corner_radius(22.0));
         let mut y = icon.bottom() + ds::S6;
         kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, "Soundify'a hoş geldin", ds::h1(), ds::text(), r.width());
         y += 46.0;
@@ -160,6 +187,19 @@ impl App {
             icons::paint_at(ui.painter(), pos2(r.left() + 40.0, y + 10.0), 20.0, ic, ds::green());
             kit::text(ui, pos2(r.left() + 62.0, y + 10.0), Align2::LEFT_CENTER, line, ds::body(), ds::text(), r.width() - 80.0);
             y += 36.0;
+        }
+        // Görünüm: tema ilk adımda seçilir (sonra Ayarlar → Görünüm).
+        y += ds::S2;
+        let pref = self.theme_pref;
+        let widths: Vec<f32> = crate::ui::ThemePref::ALL.iter().map(|p| kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0).collect();
+        let total = widths.iter().sum::<f32>() + ds::S2 * (widths.len() as f32 - 1.0);
+        let mut x = r.center().x - total / 2.0;
+        for (p, w) in crate::ui::ThemePref::ALL.iter().zip(widths) {
+            if button::chip(ui, pos2(x, y), ("kurulum-tema", p.label()), p.label(), pref == *p).1 {
+                let ctx = ui.ctx().clone();
+                self.set_theme_pref(&ctx, *p);
+            }
+            x += w + ds::S2;
         }
         let go = Rect::from_center_size(pos2(r.center().x, r.bottom() - 52.0), vec2(220.0, 48.0));
         let start = button::solid(ui, go, "kurulum-basla", "Başlayalım", ds::green(), Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
@@ -184,7 +224,12 @@ impl App {
             Conn::Ready => done_line(ui, status, &format!("{} olarak bağlandı", user.as_deref().unwrap_or("Spotify hesabın"))),
             Conn::Connecting => {
                 states::arc_spinner(ui, pos2(status.left() + 12.0, status.top() + 14.0), 9.0, ds::spotify());
-                kit::text(ui, pos2(status.left() + 32.0, status.top() + 14.0), Align2::LEFT_CENTER, "Tarayıcıda girişi tamamla…", ds::title_bold(), ds::text(), status.width() - 40.0);
+                // Tarayıcıdaki giriş 4 dakika beklenir: kalan süre.
+                let now = ui.input(|i| i.time);
+                let started = *self.setup.as_mut()?.login_at.get_or_insert(now);
+                let left = (240.0 - (now - started)).max(0.0) as u64;
+                let title = format!("Tarayıcıda girişi tamamla… {}:{:02}", left / 60, left % 60);
+                kit::text(ui, pos2(status.left() + 32.0, status.top() + 14.0), Align2::LEFT_CENTER, &title, ds::title_bold(), ds::text(), status.width() - 40.0);
                 kit::text_wrapped(ui, pos2(status.left() + 32.0, status.top() + 34.0), "Sayfa açılmadıysa varsayılan tarayıcını kontrol et. İzin verince burası kendiliğinden ilerler.", ds::small(), ds::text2(), status.width() - 40.0, 2);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
@@ -192,6 +237,9 @@ impl App {
                 let b = Rect::from_min_size(status.min, vec2(260.0, 48.0));
                 if button::solid(ui, b, "kurulum-spotify", "Spotify ile giriş yap", ds::spotify(), Color32::BLACK, true).clicked() {
                     self.engine.send(Cmd::Login(Source::Spotify));
+                    if let Some(s) = self.setup.as_mut() {
+                        s.login_at = None;
+                    }
                 }
                 if let Conn::Failed(e) = &conn {
                     let msg = format!("Bağlanamadı: {}", e.lines().next().unwrap_or(""));
@@ -218,8 +266,8 @@ impl App {
         y += ds::S4;
         let steps: [(&str, Option<&str>); 3] = [
             ("Tarayıcıda soundcloud.com'u aç ve giriş yap.", Some("soundcloud.com'u aç")),
-            ("F12 → Application (Uygulama) → Cookies → soundcloud.com. Firefox'ta: Depolama → Çerezler.", None),
-            ("oauth_token satırının değerini (2- ile başlar) kopyala, aşağıya yapıştır.", None),
+            ("Komutu kopyala; sitede F12 → Konsol'a yapıştırıp Enter'a bas.", Some("Komutu kopyala")),
+            ("Token panoya kopyalanır; Soundify onu kendisi tanıyıp bağlanır.", None),
         ];
         for (i, (line, action)) in steps.iter().enumerate() {
             let c = pos2(r.left() + 12.0, y + 11.0);
@@ -228,10 +276,17 @@ impl App {
             // Düğme önce: yazı onun soluna sığacak kadar sarılır.
             let mut text_w = r.width() - 34.0;
             if let Some(a) = action {
-                let (pr, resp) = button::pill(ui, pos2(r.right(), y + 11.0), Align2::RIGHT_CENTER, "kurulum-sc-ac", a, Some(Icon::External));
+                let console = i == 1;
+                let (pr, resp) = button::pill(ui, pos2(r.right(), y + 11.0), Align2::RIGHT_CENTER, ("kurulum-sc-ac", i), a, Some(if console { Icon::Copy } else { Icon::External }));
                 text_w = pr.left() - ds::S3 - (r.left() + 34.0);
                 if resp.clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://soundcloud.com/signin"));
+                    if console {
+                        // Çerezdeki oauth_token'ı panoya kopyalar (yalnız kullanıcının kendi tarayıcısında).
+                        ui.ctx().copy_text(SC_SNIPPET.to_string());
+                        self.engine.notify(crate::engine::ToastKind::Success, "Komut panoda · SoundCloud'da F12 → Konsol'a yapıştır");
+                    } else {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://soundcloud.com/signin"));
+                    }
                 }
             }
             let h = kit::text_wrapped(ui, pos2(r.left() + 34.0, y + 2.0), line, ds::body(), ds::text(), text_w, 2);
@@ -245,6 +300,20 @@ impl App {
         ui.painter().rect_filled(field, ds::R_S, ds::bg());
         ui.painter().rect_stroke(field, ds::R_S, egui::Stroke::new(if focused { 1.5 } else { 1.0 }, if focused { ds::text2() } else { ds::border() }), egui::StrokeKind::Inside);
         let busy = matches!(conn, Conn::Connecting);
+        // Panoyu saniyede bir yokla: token biçiminde bir şey kopyalandıysa kutuya koy ve bağlan.
+        let now = ui.input(|i| i.time);
+        let setup = self.setup.as_mut()?;
+        if !busy && setup.token.trim().is_empty() && now - setup.clip_at > 1.0 {
+            setup.clip_at = now;
+            if let Some(clip) = clipboard_text().map(|c| c.trim().to_string()).filter(|c| *c != setup.clip_seen) {
+                setup.clip_seen = clip.clone();
+                if looks_like_sc_token(&clip) {
+                    setup.token = clip.clone();
+                    self.engine.send(Cmd::SoundCloudLogin(clip));
+                }
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
         let setup = self.setup.as_mut()?;
         let edit = egui::TextEdit::singleline(&mut setup.token)
             .id(id)
@@ -253,7 +322,7 @@ impl App {
             .font(ds::body())
             .align(Align2::LEFT_CENTER)
             .hint_text(egui::RichText::new("oauth_token değerini yapıştır").color(ds::text3()));
-        let resp = ui.put(field.shrink2(vec2(12.0, 0.0)), edit);
+        let resp = kit::put(ui, "kurulum-sc-alan", field.shrink2(vec2(12.0, 0.0)), edit);
         kit::label(&resp, egui::Role::PasswordInput, "SoundCloud oauth_token");
         let filled = !setup.token.trim().is_empty();
         let b = Rect::from_min_size(pos2(field.right() + ds::S3, field.top()), vec2(120.0, 46.0));
@@ -322,6 +391,23 @@ impl App {
     }
 }
 
+/// SoundCloud sitesinin konsolunda çalıştırılan komut: oturum çerezindeki token'ı panoya kopyalar.
+const SC_SNIPPET: &str = "copy(decodeURIComponent((document.cookie.match(/(?:^|; )oauth_token=([^;]+)/) || [])[1] || 'oauth_token bulunamadı: önce giriş yap'))";
+
+/// SoundCloud token biçimi: "2-123456-1234567-AbCdEf…".
+fn looks_like_sc_token(s: &str) -> bool {
+    let p: Vec<&str> = s.split('-').collect();
+    p.len() == 4 && p[0] == "2" && p[1].chars().all(|c| c.is_ascii_digit()) && p[2].chars().all(|c| c.is_ascii_digit()) && p[3].len() >= 8 && p[3].chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Panodaki metin (arayüz testlerinde ve okunamazsa None).
+fn clipboard_text() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
 /// Adım başlığı: servis simgesi, başlık, açıklama. Altındaki ilk boş y'yi döner.
 fn step_header(ui: &egui::Ui, r: Rect, icon: Icon, color: Color32, title: &str, body: &str) -> f32 {
     let c = pos2(r.left() + 24.0, r.top() + 24.0);
@@ -359,4 +445,16 @@ fn footer(ui: &egui::Ui, r: Rect, ready: bool, id: &str, back: Step, next: Step,
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_sc_token;
+
+    #[test]
+    fn recognises_soundcloud_tokens() {
+        assert!(looks_like_sc_token("2-123456-1234567-AbCdEfGh12"));
+        assert!(!looks_like_sc_token("hello"));
+        assert!(!looks_like_sc_token("2-12a456-1234567-AbCdEfGh12"));
+    }
 }

@@ -1,72 +1,132 @@
-# Soundify
+<p align="center">
+  <img src="docs/baslik.svg" alt="Soundify" width="100%">
+</p>
 
-Spotify (Premium) ve SoundCloud'u tek pencerede, tek kuyrukta çalan native istemci. Rust + egui (glow), Electron yok.
+<p align="center">
+  <a href="https://github.com/sar0o/soundify-releases/releases/latest"><img alt="Son sürüm" src="https://img.shields.io/github/v/release/sar0o/soundify-releases?style=flat-square&label=s%C3%BCr%C3%BCm&color=1ed760"></a>
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111?style=flat-square&logo=apple">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-111?style=flat-square&logo=windows">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-egui%20%C2%B7%20glow-111?style=flat-square&logo=rust">
+  <img alt="RAM" src="https://img.shields.io/badge/RAM-~100%E2%80%93250%20MB-111?style=flat-square">
+</p>
 
-- **Spotify:** librespot ile doğrudan çalma; kütüphane, arama ve meta veri librespot'un kendi kanalından (spclient). Web API kullanılmıyor (librespot'un client_id'si orada sürekli 429 alıyor).
-- **SoundCloud:** api-v2 + HLS (fMP4/AAC) akışı indirilip symphonia ile çözülüyor. Hayran yüklemelerinde asıl sanatçı başlıktan çıkarılır ("Young Thug - Stunna (prod. X) [Unreleased]" → Young Thug · Stunna) ve kütüphanedeki Spotify sanatçısına bağlanır; yükleyen hesap parça menüsünde ayrıca durur (`src/attribution.rs`).
-- **Spotify Connect:** Soundify hesapta "Soundify" adlı bir Connect cihazı olur. Telefondaki Spotify onu görür, çalmayı ona aktarır, çalanı görür ve yönetir; Soundify'da başlatılan Spotify listeleri de Connect üzerinden çalar (Ayarlar → "Çalanı telefonda göster"). Hesaptaki diğer cihazlar (telefon, hoparlör, TV) çıkış menüsünde: çalma oraya aktarılır, orada çalan oynatıcıda görünür ve buradan yönetilir (`src/connect.rs`, `src/engine/remote.rs`).
-- **Ses çıkışı:** "Sistemle aynı" seçiliyken kulaklık, Bluetooth ya da AirPlay hoparlör bağlanınca ses kendiliğinden ona geçer; seçili aygıt ayrılınca varsayılana düşer, geri gelince ona döner.
-- **Bellek:** motor ~20–45 MB; pencereyle physical footprint ~120 MB (bunun ~65 MB'ı macOS'un retina pencere tamponları).
+<p align="center"><b>Spotify (Premium) ve SoundCloud'u tek pencerede, tek kuyrukta çalan native istemci.</b><br>
+Electron yok, tarayıcı yok: Rust + egui, açılışı anında, belleği küçük.</p>
 
-Kişisel kullanım içindir. İki servisin de resmi olmayan istemci kullanımını yasakladığını unutma; ses indirilip saklanmaz.
+<p align="center">
+  <img src="docs/ekran/ana-sayfa.png" alt="Ana sayfa" width="49%">
+  <img src="docs/ekran/buyuk-oynatici.png" alt="Büyük oynatıcı" width="49%">
+</p>
 
-## Çalıştır
+---
+
+## ✦ Öne çıkanlar
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🎧 İki servis, tek kuyruk
+Spotify ve SoundCloud parçaları aynı listede, aynı kuyrukta; aralarında **geçiş (crossfade)** bile var. Beğeniler, playlist'ler, albümler, sanatçılar, radyolar ve **podcast'ler** tek kütüphanede. SoundCloud'daki hayran yüklemelerinin asıl sanatçısı başlıktan çıkarılır.
+
+</td>
+<td width="50%" valign="top">
+
+### 📱 Spotify Connect
+Soundify hesabında bir Connect cihazı olur: telefondaki Spotify onu görür, çalmayı aktarır, yönetir. Hoparlör ve TV'ler çıkış menüsünde. Bağlantı koparsa kendiliğinden yeniden kurulur, çalma yerelde sürer.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🎤 Apple Music tarzı sözler
+Kelime kelime dolan, yumuşak süpürmeli, uzaktaki satırları hafif bulanık sözler. Spotify'ın hece eşitlemesi, LRCLIB, NetEase (kelime zamanlı) ve Genius. Hızlandırılmış/yavaşlatılmış SoundCloud sürümlerinde zamanlama ölçeklenir; ±0,5 sn kaydırılabilir.
+
+</td>
+<td valign="top">
+
+### 🪟 Mat cam ve zeminler
+Oynatıcı çubuğu gerçek GPU bulanıklığıyla **mat cam**. Büyük oynatıcıda zemin: yumuşak bulanık kapak, pikselli kapak, sanatçı fotoğraflarından yavaşça yakınlaşan slayt, akışkan mermer ya da kutup ışıkları.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 📊 Ayrıntılı istatistikler
+Dönem dönem geçmişe dönülen, Apple tarzı istatistik sayfası. Spotify'dan indirilen eski dinleme geçmişi de içe aktarılır. Parça menüsünde "N kez dinledin".
+
+</td>
+<td valign="top">
+
+### ⚙️ Her şey senin elinde
+Koyu / açık tema, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif ~100 MB · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
+
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/ekran/playlist.png" alt="Playlist" width="49%">
+  <img src="docs/ekran/acik-tema.png" alt="Açık tema" width="49%">
+</p>
+
+## ⬇️ Kurulum
+
+1. [Son sürümü indir](https://github.com/sar0o/soundify-releases/releases/latest):
+   - **Windows:** `Soundify-Kurulum-<sürüm>.exe`. Yönetici izni istemez. İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" der.
+   - **macOS:** `Soundify-macos.zip`. Açıp `Soundify.app`'i Uygulamalar'a sürükle.
+2. İlk açılışta kurulum ekranı hesapları adım adım bağlar:
+   - **Spotify (Premium):** tarayıcıda Spotify'ın kendi izin sayfası açılır. Şifren Soundify'a hiç gelmez.
+   - **SoundCloud:** "Komutu kopyala"ya bas, soundcloud.com'da F12 → Konsol'a yapıştır. Soundify panodaki oturumu tanıyıp kendisi bağlanır.
+
+**Güncellemeler kendiliğinden gelir.** Yeni sürüm çıkınca üst çubukta "Güncelle" belirir. Tek tıkla indirilir, SHA-256 ile doğrulanır, kurulur ve yeniden açılır.
+
+## 🧭 Mimari
+
+```mermaid
+flowchart LR
+  UI["Arayüz (egui · glow)<br/>sayfalar · kit · mat cam"] -- Cmd --> E["Motor (tokio)"]
+  E -- durum --> UI
+  E --> S["librespot<br/>Spotify oturumu + Connect"]
+  E --> SC["SoundCloud api-v2<br/>HLS (AAC)"]
+  E --> L["Sözler<br/>Spotify · LRCLIB · NetEase · Genius"]
+  E --> DB[("SQLite<br/>geçmiş · ayarlar")]
+  S & SC --> A["Ortak ses hattı<br/>crossfade · EQ · çıkış aygıtı"]
+```
+
+<details>
+<summary><b>Geliştirme</b></summary>
 
 ```bash
 cargo run --release
 ```
 
-Mac'te gerçek bir uygulama olarak (`target/release/Soundify.app`, ikonlu):
-
-```bash
-./scripts/bundle-macos.sh
-```
-
-Windows paketi (Mac'ten çapraz derleme; `rustup target add x86_64-pc-windows-gnu`, `brew install mingw-w64 makensis`):
-
-```bash
-./scripts/package-windows.sh
-```
-
-`dist/Soundify.exe` tek başına çalışır (taşınabilir); `dist/Soundify-Kurulum-<sürüm>.exe` kurulum programıdır: yönetici izni istemeden `%LOCALAPPDATA%\Programs\Soundify`'a kurar, Başlat menüsü ve masaüstü kısayolu ekler, "Uygulamalar ve özellikler"den kaldırılır (kaldırırken hesap ve geçmiş verisinin silinip silinmeyeceğini sorar). İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" ister. GitHub Actions da her push'ta Windows'ta exe ve kurulum programını, macOS'ta `.app`'i üretir (Actions → çalıştırma → Artifacts).
-
-### İlk kurulum
-
-Yeni bir bilgisayarda ilk açılışta kurulum ekranı gelir (Ayarlar → Hesaplar → "Kurulumu aç" ile yeniden açılır):
-
-1. **Spotify** (Premium): "Spotify ile giriş yap" tarayıcıda Spotify'ın izin sayfasını açar; refresh token ayar dizinine (macOS: `~/Library/Application Support/soundify/`, Windows: `%APPDATA%\soundify\`) kaydedilir.
-2. **SoundCloud**: resmi giriş olmadığından tarayıcıdaki oturumun `oauth_token` çerezi yapıştırılır (soundcloud.com → F12 → Application → Cookies). Doğrulanınca ayar dizinindeki `soundcloud.json`'a yazılır.
-3. Her ikisi de atlanabilir; Ayarlar → Hesaplar'dan sonra bağlanır, çıkış yapılır.
-
-Günlük: terminalden açılmadıysa ayar dizinindeki `soundify.log` (sorun olursa bu dosya).
-
-## Kullanım
-
-- Çift tık: listeden çal (kuyruk o liste olur) · Sağ tık: sıradaki olarak çal / kuyruğa ekle
-- Boşluk: oynat/duraklat · Üstteki arama iki serviste birden arar, sonuçları harmanlar
-
-## Temalar
-
-Ayar dizinindeki `themes/*.json` — eksik alanlar varsayılandan gelir:
-
-```json
-{ "name": "Mor", "bg": "#120f1a", "panel": "#181322", "surface": "#2a2140", "text": "#efe9ff", "subtext": "#a69bc2", "accent": "#a970ff" }
-```
-
-## Test
-
 ```bash
 cargo test --lib
 ```
 
-```bash
-cargo run --release --bin e2e
-```
+- Mac paketi: `./scripts/bundle-macos.sh` (`target/release/Soundify.app`).
+- Windows paketi: Mac'ten çapraz derleme ile `./scripts/package-windows.sh`. Gerekenler: `rustup target add x86_64-pc-windows-gnu`, `brew install mingw-w64 makensis`.
+- Sürüm yayınlama:
+  1. `Cargo.toml`'da sürümü artır.
+  2. `v<sürüm>` etiketini push et.
+  3. CI bitince `./scripts/release.sh` çalıştır. Kurulum dosyaları herkese açık `sar0o/soundify-releases`'e gider; kurulu uygulamalar oradan güncellenir.
+- CI her push'ta macOS ve Windows'ta derler ve testleri koşar. Windows'ta uygulamayı yazılım OpenGL'iyle açıp sayfaların koyu/açık, iki ölçekte ekran görüntülerini alır (Actions → `windows-screens`).
+- Arayüz testleri (`src/ui/tests.rs`) gerçek uygulamayı başsız açar. Bir test her sayfayı üç pencere boyunda, iki ölçekte, iki temada çizer ve üst üste binen yazı arar.
+- Uçtan uca deneme (`cargo run --release --bin e2e`) gerçek hesaplarla Spotify ↔ SoundCloud geçişini, Connect'i ve aramayı kısık seste dener.
+- Günlük dosyası: terminalden açılmadıysa ayar dizinindeki `soundify.log`.
+  - macOS: `~/Library/Application Support/soundify/`
+  - Windows: `%APPDATA%\soundify\`
 
-`e2e` gerçek hesaplarla Spotify → SoundCloud → Spotify geçişini, seek'i, duraklatmayı, birleşik aramayı ve Spotify Connect'i (cihaz kaydı, Connect'te çalma ve denetimler, yerele dönüş) kısık seste doğrular.
+</details>
 
-## Tasarım
+<details>
+<summary><b>Sınırlar (dürüstçe)</b></summary>
 
-- `design/refs/`: tema referansları (5 örnek tasarım, `lol/`, `logo/`).
-- `design/logo/gen_final.py`: logo ("Akış" S). İkonları yeniden üretmek için `./scripts/make-icons.sh` (gerekli: `cargo install resvg`).
-- `design/lol/`: Hextech (LoL) teması stil rehberi (`STIL.md`) ve ikon seti (`gen_icons.py`, önizleme `ikonlar.png`).
+- **Kayıpsız Spotify yok.** Spotify FLAC'ı yalnız kendi uygulamalarına, kopya korumalı veriyor; bağımsız istemciler o dosyaları hiç görmüyor. En yüksek kalite 320 kbps.
+- **Canvas (döngü videoları) yok.** Spotify bu istemciye Canvas vermiyor.
+- **Kişisel kullanım içindir.** İki servis de resmi olmayan istemcileri yasaklıyor. Ses indirilip saklanmaz.
+
+</details>
