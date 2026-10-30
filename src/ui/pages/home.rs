@@ -164,7 +164,7 @@ impl App {
                     let base = ds::mix(col, Color32::BLACK, 0.18);
                     let r2 = r.expand(1.5 * hv);
                     kit::round_gradient(ui, r2, 21.0, ds::mix(base, Color32::WHITE, 0.08 * hv), ds::mix(base, Color32::BLACK, 0.25), false);
-                    ui.painter().galley(pos2(r.left() + 20.0, r.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                    ui.painter().galley_with_override_text_color(pos2(r.left() + 20.0, r.center().y - g.size().y / 2.0), g, Color32::WHITE);
                     if resp.clicked() {
                         go = Some(c.uri.clone());
                     }
@@ -288,7 +288,7 @@ impl App {
         let first = name.split_whitespace().next().unwrap_or("").to_string();
         let title = if first.is_empty() || first == "Sen" { hello.to_string() } else { format!("{hello}, {first}") };
         let r = kit::space(ui, vec2(w, 92.0));
-        kit::text(ui, r.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::TEXT, w);
+        kit::text(ui, r.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::text(), w);
         // Bugün ve seri (yerel geçmişten; birkaç saniyede bir tazelenir).
         let id = ui.make_persistent_id("bugun-ozet");
         let t = ui.input(|i| i.time);
@@ -317,13 +317,13 @@ impl App {
         let y = r.top() + 70.0;
         for (i, p) in parts.iter().enumerate() {
             let icon = if i == 0 { Icon::Headphones } else { Icon::Fire };
-            let col = if i == 0 { ds::TEXT2 } else { ds::WARN };
+            let col = if i == 0 { ds::text2() } else { ds::warn() };
             icons::paint_at(ui.painter(), pos2(x + 8.0, y), 15.0, icon, col);
-            x += 24.0 + kit::text(ui, pos2(x + 22.0, y), Align2::LEFT_CENTER, p, ds::body(), ds::TEXT2, w);
+            x += 24.0 + kit::text(ui, pos2(x + 22.0, y), Align2::LEFT_CENTER, p, ds::body(), ds::text2(), w);
             x += ds::S4;
         }
         let stats = Rect::from_min_size(pos2(x, y - 13.0), vec2(170.0, 26.0));
-        if button::link(ui, stats.left_center(), Align2::LEFT_CENTER, "ana-istatistik", "İstatistiklerin →", ds::body(), ds::GREEN, 200.0).1 {
+        if button::link(ui, stats.left_center(), Align2::LEFT_CENTER, "ana-istatistik", "İstatistiklerin →", ds::body(), ds::green(), 200.0).1 {
             self.go(Route::Stats);
         }
     }
@@ -346,7 +346,7 @@ impl App {
         // Büyük kart: bulanık kapak zemini, kapak, "Kaldığın yerden", bağlam ve parça.
         let resp = kit::click(ui, card, "kaldigin-yer", "Kaldığın yerden");
         let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(card, ds::R_XL, ds::SURFACE);
+        ui.painter().rect_filled(card, ds::R_XL, ds::surface());
         let art = now.art.clone().filter(|_| now.track.is_some()).or_else(|| track.artwork.clone());
         if self.backdrop(ui, art.as_deref(), card, ds::R_XL, None) {
             ui.painter().rect_filled(card, ds::R_XL, Color32::from_black_alpha((150.0 - 30.0 * hv) as u8));
@@ -354,19 +354,19 @@ impl App {
         ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
         let cover = Rect::from_min_size(card.min + Vec2::splat(ds::S5), Vec2::splat(h - 2.0 * ds::S5));
         kit::shadow(ui, cover, ds::R_M, 24, [0, 10], Color32::from_black_alpha(140));
-        self.image(ui, art.as_deref(), cover, ds::R_M, ds::BOX);
+        self.image(ui, art.as_deref(), cover, ds::R_M, ds::well());
         let x = cover.right() + ds::S5;
         let tw = card.right() - x - ds::S5;
         let playing_here = now.track.is_some() && now.playing;
         let label = if playing_here { "ŞU AN ÇALIYOR" } else { "KALDIĞIN YERDEN" };
-        kit::text_spaced(ui, pos2(x, cover.top() + 10.0), Align2::LEFT_CENTER, label, ds::GREEN);
-        kit::text_wrapped(ui, pos2(x, cover.top() + 26.0), &ctx.name, crate::fonts::bold(24.0), ds::TEXT, tw, 2);
+        kit::text_spaced(ui, pos2(x, cover.top() + 10.0), Align2::LEFT_CENTER, label, ds::green());
+        kit::text_wrapped(ui, pos2(x, cover.top() + 26.0), &ctx.name, crate::fonts::bold(24.0), ds::text(), tw, 2);
         kit::text(ui, pos2(x, cover.bottom() - 46.0), Align2::LEFT_CENTER, &format!("{} · {}", track.title, track.artist), ds::small(), Color32::from_white_alpha(210), tw);
         // İlerleme (çalan/duraklatılmış parça için).
         if now.track.is_some() && now.dur > 0 {
             let bar = Rect::from_min_size(pos2(x, cover.bottom() - 26.0), vec2(tw - 64.0, 4.0));
             ui.painter().rect_filled(bar, 2.0, Color32::from_white_alpha(40));
-            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * now.frac(), 4.0)), 2.0, ds::GREEN);
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * now.frac(), 4.0)), 2.0, ds::green());
         }
         let fab = pos2(card.right() - ds::S5 - 24.0, cover.bottom() - 24.0);
         let play = button::play_fab(ui, fab, 48.0, "kaldigin-oynat", playing_here, if playing_here { "Duraklat" } else { "Devam et" }).clicked();
@@ -395,15 +395,15 @@ impl App {
             let tr = Rect::from_min_size(pos2(gx + (i % cols) as f32 * (tw + ds::S3), r.top() + (i / cols) as f32 * (th + ds::S3)), vec2(tw, th));
             let resp = kit::click(ui, tr, ("son-karo", i), &c.name);
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-            ui.painter().rect_filled(tr, ds::R_M, ds::mix(ds::SURFACE, ds::HOVER, hv));
+            ui.painter().rect_filled(tr, ds::R_M, ds::mix(ds::surface(), ds::hover(), hv));
             let img = Rect::from_min_size(tr.min, Vec2::splat(th));
             let (art, image, _) = self.context_card_art(c, t.artwork.clone());
             match art {
                 Art::Liked => kit::liked_tile(ui, img, ds::R_M),
-                _ => self.image(ui, image.as_deref(), img, ds::R_M, ds::BOX),
+                _ => self.image(ui, image.as_deref(), img, ds::R_M, ds::well()),
             }
             let playing = ctx_is(&now.context, &c.ctx);
-            kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), if playing { ds::GREEN } else { ds::TEXT }, tr.right() - img.right() - 60.0);
+            kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), if playing { ds::green() } else { ds::text() }, tr.right() - img.right() - 60.0);
             if hv > 0.01 || playing {
                 let d = 34.0;
                 if button::play_fab(ui, pos2(tr.right() - 26.0, tr.center().y), d * (0.85 + 0.15 * hv.max(playing as u8 as f32)), ("son-karo-oynat", i), playing && now.playing, "Çal").clicked() {
@@ -437,13 +437,13 @@ impl App {
         let lift = -3.0 * hv;
         let card = r.translate(vec2(0.0, lift));
         kit::shadow(ui, card, ds::R_XL, 24, [0, 10], Color32::from_black_alpha((60.0 + 70.0 * hv) as u8));
-        kit::round_gradient(ui, card, ds::R_XL, ds::mix(col, ds::BG, 0.45), ds::mix(col, ds::BG, 0.86), false);
+        kit::round_gradient(ui, card, ds::R_XL, ds::mix(col, ds::bg(), 0.45), ds::mix(col, ds::bg(), 0.86), false);
         ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, Color32::from_white_alpha(16)), egui::StrokeKind::Inside);
         // Sanatçılar: sağ üstte üst üste binen daireler.
         let d = 58.0;
         for (k, a) in m.artists.iter().take(3).enumerate().rev() {
             let c = pos2(card.right() - 42.0 - k as f32 * 36.0, card.top() + 44.0);
-            ui.painter().circle_filled(c, d / 2.0 + 3.0, ds::mix(col, ds::BG, 0.7));
+            ui.painter().circle_filled(c, d / 2.0 + 3.0, ds::mix(col, ds::bg(), 0.7));
             if a.image.is_some() {
                 self.avatar(ui, a.image.as_deref(), c, d / 2.0);
             } else {
@@ -453,7 +453,7 @@ impl App {
         icons::paint_at(ui.painter(), pos2(card.left() + ds::S5 + 9.0, card.top() + 26.0), 18.0, Icon::Sparkle, Color32::from_white_alpha(220));
         kit::text(ui, pos2(card.left() + ds::S5 + 24.0, card.top() + 26.0), Align2::LEFT_CENTER, &format!("{} parça", m.tracks.len()), ds::small(), Color32::from_white_alpha(200), 80.0);
         let tw = card.width() - 2.0 * ds::S5 - 54.0 * hv.max(playing as u8 as f32);
-        kit::text(ui, pos2(card.left() + ds::S5, card.bottom() - 52.0), Align2::LEFT_CENTER, &m.title, crate::fonts::bold(20.0), if playing { ds::GREEN } else { ds::TEXT }, tw);
+        kit::text(ui, pos2(card.left() + ds::S5, card.bottom() - 52.0), Align2::LEFT_CENTER, &m.title, crate::fonts::bold(20.0), if playing { ds::green() } else { ds::text() }, tw);
         let names = m.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         kit::text(ui, pos2(card.left() + ds::S5, card.bottom() - 28.0), Align2::LEFT_CENTER, &format!("{names} ve dahası"), ds::small(), Color32::from_white_alpha(200), tw);
         kit::focus_ring(ui, &resp, card, ds::R_XL);

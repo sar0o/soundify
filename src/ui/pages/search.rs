@@ -2,7 +2,7 @@
 //! sekmeli sonuçlar (Tümü, Parçalar, Sanatçılar, Albümler, Playlist'ler), kaynak süzgeci,
 //! "En iyi sonuç" kartı. Sonuç listesi ↑↓ ve Enter ile gezilir.
 
-use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Rect, Vec2, pos2, vec2};
 
 use super::scroll;
 use crate::{
@@ -70,7 +70,7 @@ impl App {
         }
         // Kaynak çipleri: yer varsa aynı satırın sağında, yoksa alt satırın solunda.
         let sources = [(None, "İki servis"), (Some(Source::Spotify), "Spotify"), (Some(Source::SoundCloud), "SoundCloud")];
-        let widths: f32 = sources.iter().map(|(_, l)| kit::galley(ui, l, ds::body(), ds::TEXT, 200.0).size().x + 28.0 + ds::S2).sum();
+        let widths: f32 = sources.iter().map(|(_, l)| kit::galley(ui, l, ds::body(), ds::text(), 200.0).size().x + 28.0 + ds::S2).sum();
         let (row, mut sx) = if bar.right() - x > widths + ds::S6 { (bar, bar.right() - widths) } else {
             let r = kit::space(ui, vec2(w, 40.0));
             (r, r.left())
@@ -91,8 +91,8 @@ impl App {
             {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 26.0));
-                icons::paint_at(ui.painter(), pos2(r.left() + 9.0, r.center().y), 15.0, Icon::Info, ds::TEXT2);
-                kit::text(ui, pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, p, ds::small(), ds::TEXT2, w);
+                icons::paint_at(ui.painter(), pos2(r.left() + 9.0, r.center().y), 15.0, Icon::Info, ds::text2());
+                kit::text(ui, pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, p, ds::small(), ds::text2(), w);
             }
             if let Some(e) = err
                 && nothing
@@ -130,7 +130,7 @@ impl App {
                         let right = Rect::from_min_max(pos2(card.right() + ds::S6, area.top()), area.max);
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
                         let r = kit::space(&mut child, vec2(right.width(), 36.0));
-                        kit::text(&child, r.left_center(), Align2::LEFT_CENTER, "Parçalar", ds::h2(), ds::TEXT, right.width());
+                        kit::text(&child, r.left_center(), Align2::LEFT_CENTER, "Parçalar", ds::h2(), ds::text(), right.width());
                         let few: Vec<usize> = shown_tracks.iter().take(4).cloned().collect();
                         let narrow = TrackList { album: false, ..TrackList::new("arama-parcalar", tl.play.clone()) };
                         self.track_rows(&mut child, &narrow, &tracks, &few, None);
@@ -175,7 +175,7 @@ impl App {
             if !self.search_history.is_empty() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 36.0));
-                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Son aramalar", ds::h2(), ds::TEXT, w);
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Son aramalar", ds::h2(), ds::text(), w);
                 let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "gecmis-temizle", "Temizle", None);
                 if resp.clicked() {
                     self.dialog = Some(Dialog::confirm("Arama geçmişi silinsin mi?", "Son aramaların listesi temizlenecek.", "Temizle", Confirmed::ClearSearchHistory));
@@ -186,20 +186,20 @@ impl App {
                 let mut pick = None;
                 let mut remove = None;
                 for (i, h) in self.search_history.iter().enumerate() {
-                    let g = kit::galley(ui, h, ds::body(), ds::TEXT, 220.0);
+                    let g = kit::galley(ui, h, ds::body(), ds::text(), 220.0);
                     let rect = Rect::from_min_size(pos2(x, row.top()), vec2(g.size().x + 58.0, 36.0));
                     if rect.right() > row.right() {
                         break;
                     }
                     let resp = kit::click(ui, rect, ("gecmis", i), h);
-                    ui.painter().rect_filled(rect, 18.0, if resp.hovered() { ds::HOVER } else { ds::ITEM });
-                    icons::paint_at(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 15.0, Icon::History, ds::TEXT2);
-                    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+                    ui.painter().rect_filled(rect, 18.0, if resp.hovered() { ds::hover() } else { ds::item() });
+                    icons::paint_at(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 15.0, Icon::History, ds::text2());
+                    ui.painter().galley_with_override_text_color(pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, ds::text());
                     if resp.clicked() {
                         pick = Some(h.clone());
                     }
                     let x_btn = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(20.0));
-                    if IconButton::new(Icon::Close, "Geçmişten sil").id(("gecmis-sil", i)).fg(ds::TEXT3).glyph(13.0).show(ui, x_btn).clicked() {
+                    if IconButton::new(Icon::Close, "Geçmişten sil").id(("gecmis-sil", i)).fg(ds::text3()).glyph(13.0).show(ui, x_btn).clicked() {
                         remove = Some(i);
                     }
                     x = rect.right() + ds::S2;
@@ -220,29 +220,29 @@ impl App {
 
     /// "En iyi sonuç" kartı: sanatçı ya da parça; tıklayınca açar/çalar.
     fn best_result(&mut self, ui: &egui::Ui, card: Rect, artist: Option<&ArtistRef>, track: Option<&Track>, tracks: &[Track], rows: &[usize]) {
-        kit::text(ui, card.left_top() + vec2(0.0, 18.0), Align2::LEFT_CENTER, "En iyi sonuç", ds::h2(), ds::TEXT, card.width());
+        kit::text(ui, card.left_top() + vec2(0.0, 18.0), Align2::LEFT_CENTER, "En iyi sonuç", ds::h2(), ds::text(), card.width());
         let body = Rect::from_min_max(card.min + vec2(0.0, 44.0), card.max);
         let resp = kit::click(ui, body, "en-iyi", "En iyi sonuç");
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(body, ds::R_M, ds::mix(ds::SURFACE, ds::ITEM, hover));
+        ui.painter().rect_filled(body, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
         let img = Rect::from_min_size(body.min + Vec2::splat(ds::S5), Vec2::splat(96.0));
         let (name, kind, src) = match (artist, track) {
             (Some(a), _) => {
-                self.image(ui, a.image.as_deref(), img, 48.0, ds::BOX);
+                self.image(ui, a.image.as_deref(), img, 48.0, ds::well());
                 (a.name.clone(), "Sanatçı", a.source())
             }
             (None, Some(t)) => {
-                self.image(ui, t.artwork.as_deref(), img, ds::R_S, ds::BOX);
+                self.image(ui, t.artwork.as_deref(), img, ds::R_S, ds::well());
                 (t.title.clone(), "Parça", t.source)
             }
             _ => return,
         };
-        kit::text(ui, pos2(img.left(), img.bottom() + 28.0), Align2::LEFT_CENTER, &name, crate::fonts::bold(28.0), ds::TEXT, body.width() - 40.0);
-        let chip = Rect::from_min_size(pos2(img.left(), img.bottom() + 52.0), vec2(kit::galley(ui, kind, ds::small(), ds::TEXT, 100.0).size().x + 24.0, 26.0));
-        ui.painter().rect_filled(chip, 13.0, Color32::from_rgb(18, 18, 18));
-        kit::text(ui, chip.center(), Align2::CENTER_CENTER, kind, ds::small(), ds::TEXT, 100.0);
+        kit::text(ui, pos2(img.left(), img.bottom() + 28.0), Align2::LEFT_CENTER, &name, crate::fonts::bold(28.0), ds::text(), body.width() - 40.0);
+        let chip = Rect::from_min_size(pos2(img.left(), img.bottom() + 52.0), vec2(kit::galley(ui, kind, ds::small(), ds::text(), 100.0).size().x + 24.0, 26.0));
+        ui.painter().rect_filled(chip, 13.0, ds::sidebar());
+        kit::text(ui, chip.center(), Align2::CENTER_CENTER, kind, ds::small(), ds::text(), 100.0);
         ui.painter().circle_filled(pos2(chip.right() + 12.0, chip.center().y), 4.0, ds::source(src));
-        kit::text(ui, pos2(chip.right() + 22.0, chip.center().y), Align2::LEFT_CENTER, src.label(), ds::small(), ds::TEXT2, 120.0);
+        kit::text(ui, pos2(chip.right() + 22.0, chip.center().y), Align2::LEFT_CENTER, src.label(), ds::small(), ds::text2(), 120.0);
         let mut play = false;
         if hover > 0.01 {
             play = button::play_fab(ui, body.right_bottom() - vec2(44.0, 44.0), 52.0, "en-iyi-oynat", false, "Çal").clicked();

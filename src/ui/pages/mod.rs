@@ -8,6 +8,7 @@ mod home;
 mod library;
 mod list;
 pub(crate) mod now;
+mod podcasts;
 mod queue;
 mod radio;
 pub(crate) mod search;
@@ -16,7 +17,7 @@ mod settings;
 pub(crate) mod setup;
 pub(crate) mod stats;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use super::{
     App, ds,
@@ -77,6 +78,8 @@ pub(crate) struct Hero<'a> {
     pub radio: bool,
     /// Sağda süzgeç/sıralama alanı istenir.
     pub tools: bool,
+    /// Kapak değiştirilebilir (üzerine gelince "Kapağı değiştir" çıkar).
+    pub cover_edit: bool,
 }
 
 impl<'a> Hero<'a> {
@@ -100,6 +103,7 @@ impl<'a> Hero<'a> {
             pill: None,
             radio: false,
             tools: false,
+            cover_edit: false,
         }
     }
 }
@@ -115,6 +119,8 @@ pub(crate) struct HeroOut {
     pub route: Option<super::Route>,
     pub menu: egui::Response,
     pub tools: Option<Rect>,
+    /// Kapağa tıklandı ("Kapağı değiştir").
+    pub cover_edit: bool,
 }
 
 impl App {
@@ -123,20 +129,23 @@ impl App {
         let w = ui.available_width();
         ui.add_space(ds::S2);
         let r = kit::space(ui, vec2(w, 36.0));
-        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, ds::h1(), ds::TEXT, w);
+        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, ds::h1(), ds::text(), w);
         if let Some(s) = sub {
             let r = kit::space(ui, vec2(w, 22.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, s, ds::body(), ds::TEXT2, w);
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, s, ds::body(), ds::text2(), w);
         }
         ui.add_space(ds::S3);
     }
 
     pub(crate) fn hero(&mut self, ui: &mut egui::Ui, h: Hero) -> HeroOut {
+        // Fotoğrafın (sanatçı bandı) üstündeki yazılar açık temada da beyaz kalır.
+        let _dark = h.banner.is_some().then(ds::dark_scope);
+        let light = ds::is_light();
         let w = ui.available_width();
         let compact = w < 700.0;
         let pad = if compact { 18.0 } else { 24.0 };
         let size = if compact { 132.0 } else { 196.0 };
-        let stage_h = if h.banner.is_some() { (w / 3.4).clamp(size + 2.0 * pad, 340.0) } else { size + 2.0 * pad };
+        let stage_h = if h.banner.is_some() { (w / 3.2).clamp(size + 2.0 * pad, 360.0) } else { size + 2.0 * pad };
         let r = kit::space(ui, vec2(w, stage_h));
         let t_now = ui.input(|i| i.time);
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.45) as f32).clamp(0.0, 1.0) };
@@ -144,106 +153,104 @@ impl App {
         if enter < 1.0 {
             ui.ctx().request_repaint();
         }
+        // Zemini koyulaştıran/açan örtü: koyu temada siyah, açıkta zemin rengi.
+        let shade = |a: u8| if light { kit::with_alpha(ds::bg(), a) } else { Color32::from_black_alpha(a) };
 
         // ---- zemin ----
         let found = h.color.or_else(|| h.cover.url().and_then(super::images::cover_color));
-        let neutral = Color32::from_rgb(62, 62, 72);
+        let neutral = if light { Color32::from_rgb(170, 170, 182) } else { Color32::from_rgb(62, 62, 72) };
         let tid = ui.make_persistent_id(("sahne-renk", h.salt));
         let tk = ds::anim(ui.ctx(), tid, found.is_some(), ds::MED * 2.0);
         let base = ds::mix(neutral, found.map(ds::ambient).unwrap_or(neutral), tk);
-        let dark = ds::mix(base, ds::BG, 0.72);
+        let dark = ds::mix(base, ds::bg(), if light { 0.8 } else { 0.72 });
         ui.painter().rect_filled(r, ds::R_XL, dark);
         match (&h.banner, &h.cover) {
             (Some(b), _) => {
-                // Bant sağda; solu sayfa rengine söner (yazılar düz zeminde okunur).
-                let x0 = r.left() + r.width() * if compact { 0.0 } else { 0.38 };
-                let band = Rect::from_min_max(pos2(x0, r.top()), r.max);
-                let rr = ds::R_XL as u8;
-                self.image_at(ui, Some(b), band, ds::R_XL, Color32::TRANSPARENT, vec2(0.6, 0.3));
-                ui.painter().rect_filled(band, CornerRadius { nw: 0, sw: 0, ne: rr, se: rr }, Color32::from_black_alpha(70));
-                // Solu tam renk, sağa doğru açılır: yazılar her zaman düz zeminde.
-                let solid = Rect::from_min_max(band.min, pos2(band.left() + band.width() * 0.32, band.bottom()));
-                ui.painter().rect_filled(solid, 0.0, dark);
-                let fade = Rect::from_min_max(solid.right_top(), pos2(band.left() + band.width() * 0.78, band.bottom()));
-                kit::round_gradient(ui, fade, 0.0, dark, kit::with_alpha(dark, 0), false);
-                kit::round_gradient(ui, band, CornerRadius { nw: 0, sw: 0, ne: rr, se: rr }, Color32::from_black_alpha(0), Color32::from_black_alpha(110), true);
-                if compact {
-                    ui.painter().rect_filled(r, ds::R_XL, Color32::from_black_alpha(110));
-                }
+                // Bant kartın tamamını doldurur (eskiden sağ %62'si; solu düz levhayla kapanıp
+                // fotoğraf ikiye bölünmüş görünüyordu). Yazıların okunması için soldan sağa ve
+                // aşağıdan yukarı yumuşak karartma. Altta bulanık kopyası: görsel geç gelir ya
+                // da düşük çözünürlüklüyse boşluk görünmez.
+                self.backdrop(ui, Some(b), r, ds::R_XL, None);
+                self.image_at(ui, Some(b), r, ds::R_XL, Color32::TRANSPARENT, vec2(0.62, 0.32));
+                // Yazı bölgesi (sol ~yarı) koyu, sağa doğru fotoğraf açılır; bant görselinin kendi
+                // yazısı (albüm kapağı gibi) başlık ve haplarla yarışmasın.
+                let mid = r.left() + r.width() * if compact { 0.7 } else { 0.5 };
+                let end = r.left() + r.width() * if compact { 1.0 } else { 0.9 };
+                let a = Rect::from_min_max(r.min, pos2(mid, r.bottom()));
+                let b = Rect::from_min_max(pos2(mid, r.top()), pos2(end, r.bottom()));
+                kit::round_gradient(ui, a, egui::CornerRadius { nw: ds::R_XL as u8, sw: ds::R_XL as u8, ne: 0, se: 0 }, kit::with_alpha(dark, 240), kit::with_alpha(dark, 190), false);
+                kit::round_gradient(ui, b, 0.0, kit::with_alpha(dark, 190), kit::with_alpha(dark, 0), false);
+                kit::round_gradient(ui, r, ds::R_XL, Color32::from_black_alpha(0), Color32::from_black_alpha(150), true);
             }
-            (None, Cover::Liked) => kit::round_gradient(ui, r, ds::R_XL, Color32::from_rgb(22, 96, 60), Color32::from_rgb(12, 38, 28), false),
+            (None, Cover::Liked) => {
+                let (a, b) = if light { (ds::mix(ds::green(), ds::bg(), 0.62), ds::mix(ds::green(), ds::bg(), 0.86)) } else { (Color32::from_rgb(22, 96, 60), Color32::from_rgb(12, 38, 28)) };
+                kit::round_gradient(ui, r, ds::R_XL, a, b, false);
+            }
             (None, c) => {
                 if self.backdrop(ui, c.url(), r, ds::R_XL, None) {
-                    ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(dark, 150));
+                    ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(dark, if light { 200 } else { 150 }));
                 }
-                kit::round_gradient(ui, r, ds::R_XL, Color32::from_black_alpha(30), Color32::from_black_alpha(130), false);
+                kit::round_gradient(ui, r, ds::R_XL, shade(30), shade(130), false);
             }
         }
-        ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
 
         // ---- kapak ----
         let round = matches!(h.cover, Cover::Round(_));
         let cs = size * (0.95 + 0.05 * enter);
         let cover = Rect::from_center_size(pos2(r.left() + pad + size / 2.0, r.bottom() - pad - size / 2.0), Vec2::splat(cs));
         let radius = if round { cs / 2.0 } else { ds::R_M };
+        let mut cover_edit = false;
         {
+            // Gölge ve parıltı kartın dışına (sütun başlıklarının üstüne) taşmasın.
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("sahne-kapak", h.salt)).max_rect(cover.expand(80.0)));
+            child.set_clip_rect(r.intersect(ui.clip_rect()));
             child.set_opacity(0.3 + 0.7 * enter);
             kit::glow(&child, cover.shrink(cs * 0.08), radius, kit::with_alpha(base, 120), cs * 0.2);
-            kit::shadow(&child, cover, radius, 36, [0, 14], Color32::from_black_alpha(150));
+            kit::shadow(&child, cover, radius, 36, [0, 14], ds::shadow(150));
             match &h.cover {
-                Cover::Image(u) => self.image(&child, *u, cover, radius, ds::BOX),
-                Cover::Round(Some(u)) => self.image(&child, Some(u), cover, radius, ds::BOX),
+                Cover::Image(u) => self.image(&child, *u, cover, radius, ds::well()),
+                Cover::Round(Some(u)) => self.image(&child, Some(u), cover, radius, ds::well()),
                 Cover::Round(None) => initial_tile(&child, cover, h.title),
                 Cover::Mosaic(covers, ic) => self.mosaic(&child, covers, cover, radius, *ic),
                 Cover::Liked => kit::liked_tile(&child, cover, radius),
                 Cover::Icon(ic) => kit::icon_tile(&child, cover, *ic, radius),
             }
+            if h.cover_edit {
+                // Üzerine gelince karartılır, kalem ve "Kapağı değiştir" çıkar.
+                let resp = kit::click(ui, cover, ("sahne-kapak-degistir", h.salt), "Kapağı değiştir");
+                let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                if hv > 0.01 {
+                    let p = ui.painter();
+                    p.rect_filled(cover, radius, Color32::from_black_alpha((140.0 * hv) as u8));
+                    let c = cover.center() - vec2(0.0, 12.0 * (1.0 - 0.3 * hv));
+                    icons::paint_at(p, c, 40.0, Icon::Edit, Color32::from_white_alpha((255.0 * hv) as u8));
+                    kit::text(ui, cover.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Kapağı değiştir", ds::title_bold(), Color32::from_white_alpha((255.0 * hv) as u8), cs - 16.0);
+                }
+                cover_edit = resp.clicked();
+            }
         }
 
-        // ---- metinler ----
+        // ---- metinler: eylem satırının üstüne, alta yaslı tek blok ----
         let x = cover.right() + if compact { 18.0 } else { 28.0 };
-        // Bant görseli varsa yazılar onun görünen kısmına taşmaz (düz zeminde kalır).
-        let right = match (&h.banner, compact) {
-            (Some(_), false) => (r.left() + r.width() * 0.38 + (r.width() * 0.62) * 0.62).min(r.right() - pad),
-            _ => r.right() - pad,
-        };
+        let right = r.right() - pad;
         let tw = (right - x).max(80.0);
         let fade_in = |c: Color32| c.gamma_multiply(0.25 + 0.75 * enter);
         let dy = (1.0 - enter) * 10.0;
-        // Tür hapı (ve servis simgesi, doğrulanmış rozeti).
-        let mut y = r.top() + pad + dy;
-        let label = h.kind.to_uppercase();
-        let lg = kit::galley(ui, &label, ds::label(), ds::TEXT, 220.0);
-        let icon_w = if h.source.is_some() { 18.0 } else { 0.0 };
-        let chip = Rect::from_min_size(pos2(x, y), vec2(lg.size().x + ds::LABEL_SPACING * label.chars().count() as f32 + 22.0 + icon_w, 24.0));
-        ui.painter().rect_filled(chip, 12.0, Color32::from_white_alpha(22));
-        let mut cx = chip.left() + 11.0;
-        if let Some(s) = h.source {
-            let (ic, col) = if s == crate::model::Source::Spotify { (Icon::SpotifyLogo, ds::SPOTIFY) } else { (Icon::SoundCloudLogo, ds::SOUNDCLOUD) };
-            icons::paint_at(ui.painter(), pos2(cx + 6.0, chip.center().y), 14.0, ic, fade_in(col));
-            cx += icon_w;
-        }
-        kit::text_spaced(ui, pos2(cx, chip.center().y), Align2::LEFT_CENTER, &label, fade_in(ds::TEXT));
-        if h.verified {
-            let vx = chip.right() + ds::S2;
-            ui.painter().circle_filled(pos2(vx + 10.0, chip.center().y), 7.0, Color32::WHITE);
-            icons::paint_at(ui.painter(), pos2(vx + 10.0, chip.center().y), 20.0, Icon::Verified, Color32::from_rgb(61, 145, 244));
-            kit::text(ui, pos2(vx + 24.0, chip.center().y), Align2::LEFT_CENTER, "Doğrulanmış", ds::small(), fade_in(ds::TEXT), 140.0);
-        }
-        y = chip.bottom() + 10.0;
-        // Alt satır (eylemler) kapağın altına hizalı; başlık aradaki yere sığdırılır.
-        let actions_y = cover.bottom() - 24.0;
+        let actions_y = cover.bottom() - 26.0;
+        let label = crate::ui::data::tr_upper(h.kind);
+        let label_h = 16.0;
         let meta_h = if h.links.is_empty() && h.chips.is_empty() { 0.0 } else { 34.0 };
         let desc_h = if h.desc.is_empty() { 0.0 } else { 24.0 };
-        let room = (actions_y - 30.0 - meta_h - desc_h - y).max(24.0);
-        let sizes: &[f32] = if compact { &[30.0, 26.0, 22.0, 18.0] } else { &[48.0, 42.0, 36.0, 30.0, 26.0, 22.0] };
+        // Başlığa kalan yer: kartın üst boşluğundan eylem satırına dek, öbür satırlar düşülünce.
+        let block_bottom = actions_y - 26.0 - 18.0;
+        let room = (block_bottom - (r.top() + pad) - label_h - 8.0 - meta_h - desc_h - 6.0).max(24.0);
+        let sizes: &[f32] = if compact { &[30.0, 26.0, 22.0, 18.0] } else { &[56.0, 48.0, 42.0, 36.0, 30.0, 26.0, 22.0] };
         let mut title_g = None;
         for &px in sizes {
             for rows in [1usize, 2] {
-                let g = kit::galley_wrapped(ui, h.title, crate::fonts::bold(px), ds::TEXT, tw, rows);
-                let fits_w = !g.elided;
-                if fits_w && g.size().y <= room {
+                let g = kit::galley_wrapped(ui, h.title, crate::fonts::bold(px), ds::text(), tw, rows);
+                if !g.elided && g.size().y <= room {
                     title_g = Some(g);
                     break;
                 }
@@ -252,19 +259,42 @@ impl App {
                 break;
             }
         }
-        let g = title_g.unwrap_or_else(|| kit::galley_wrapped(ui, h.title, crate::fonts::bold(*sizes.last().unwrap()), ds::TEXT, tw, 1));
+        let g = title_g.unwrap_or_else(|| kit::galley_wrapped(ui, h.title, crate::fonts::bold(*sizes.last().unwrap()), ds::text(), tw, 1));
         let gh = g.size().y;
-        ui.painter().galley(pos2(x, y), g, fade_in(ds::TEXT));
-        y += gh + 4.0;
+        let block_h = label_h + 8.0 + gh + if desc_h > 0.0 { 6.0 + desc_h } else { 0.0 } + if meta_h > 0.0 { 6.0 + meta_h } else { 0.0 };
+        let mut y = (block_bottom - block_h).max(r.top() + pad) + dy;
+        // Tür etiketi: servis simgesi + aralıklı küçük harfler (hap yok), başlığın hemen üstünde.
+        let mut lx = x;
+        if let Some(s) = h.source {
+            let (ic, col) = if s == crate::model::Source::Spotify { (Icon::SpotifyLogo, ds::spotify()) } else { (Icon::SoundCloudLogo, ds::soundcloud()) };
+            icons::paint_at(ui.painter(), pos2(lx + 7.0, y + label_h / 2.0), 15.0, ic, fade_in(col));
+            lx += 22.0;
+        }
+        let lw = kit::text_spaced_font(ui, pos2(lx, y + label_h / 2.0), Align2::LEFT_CENTER, &label, crate::fonts::bold(11.5), 1.4, fade_in(ds::text().gamma_multiply(0.86)));
+        if h.verified {
+            let vx = lx + lw + ds::S3;
+            ui.painter().circle_filled(pos2(vx + 8.0, y + label_h / 2.0), 6.0, Color32::WHITE);
+            icons::paint_at(ui.painter(), pos2(vx + 8.0, y + label_h / 2.0), 18.0, Icon::Verified, Color32::from_rgb(61, 145, 244));
+            kit::text(ui, pos2(vx + 20.0, y + label_h / 2.0), Align2::LEFT_CENTER, "Doğrulanmış sanatçı", ds::small(), fade_in(ds::text()), 180.0);
+        }
+        y += label_h + 8.0;
+        if h.banner.is_some() {
+            // Fotoğraf üstünde okunsun: başlığın altında yumuşak bir gölge kopyası.
+            ui.painter().galley_with_override_text_color(pos2(x - 2.0, y + 2.0), g.clone(), Color32::from_black_alpha((110.0 * enter) as u8));
+        }
+        // Galeri metni kendi rengini taşır: girişteki solma için renk ezilir.
+        ui.painter().galley_with_override_text_color(pos2(x - 2.0, y), g, fade_in(ds::text()));
+        y += gh;
         if !h.desc.is_empty() {
-            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, h.desc, ds::body(), fade_in(Color32::from_white_alpha(200)), tw);
+            y += 6.0;
+            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, h.desc, ds::body(), fade_in(ds::text().gamma_multiply(0.78)), tw);
             y += desc_h;
         }
-        // Bağlantılar ve bilgi hapları tek satırda; eylem satırına yer kalmazsa gösterilmez
-        // (alçak kartta düğmelerin üstüne binmesin).
+        // Bağlantılar ve bilgi hapları tek satırda; sığmayan hap gösterilmez.
         let mut clicked = None;
-        if meta_h > 0.0 && y + 28.0 <= actions_y - 28.0 {
-            let my = y + 14.0;
+        if meta_h > 0.0 {
+            y += 6.0;
+            let my = y + meta_h / 2.0;
             let mut lx = x;
             if let Some(a) = &h.avatar {
                 self.avatar(ui, Some(a), pos2(lx + 12.0, my), 12.0);
@@ -272,9 +302,9 @@ impl App {
             }
             for (i, (name, route)) in h.links.iter().enumerate() {
                 if i > 0 {
-                    lx += kit::text(ui, pos2(lx, my), Align2::LEFT_CENTER, ", ", ds::title_bold(), ds::TEXT, 20.0);
+                    lx += kit::text(ui, pos2(lx, my), Align2::LEFT_CENTER, ", ", ds::title_bold(), ds::text(), 20.0);
                 }
-                let (lw, cl) = button::link(ui, pos2(lx, my), Align2::LEFT_CENTER, ("sahne-bag", h.salt, i), name, ds::title_bold(), ds::TEXT, (right - lx).max(40.0));
+                let (lw, cl) = button::link(ui, pos2(lx, my), Align2::LEFT_CENTER, ("sahne-bag", h.salt, i), name, ds::title_bold(), ds::text(), (right - lx).max(40.0));
                 if cl {
                     clicked = Some(route.clone());
                 }
@@ -284,28 +314,29 @@ impl App {
                 lx += ds::S3;
             }
             for (ic, text) in &h.chips {
-                let g = kit::galley(ui, text, ds::small(), ds::TEXT, 220.0);
+                let g = kit::galley(ui, text, ds::small(), ds::text(), 220.0);
                 let cw = g.size().x + 34.0;
                 if lx + cw > right {
                     break;
                 }
                 let cr = Rect::from_min_size(pos2(lx, my - 13.0), vec2(cw, 26.0));
-                ui.painter().rect_filled(cr, 13.0, Color32::from_white_alpha(16));
-                icons::paint_at(ui.painter(), pos2(cr.left() + 14.0, my), 13.0, *ic, fade_in(Color32::from_white_alpha(200)));
-                ui.painter().galley(pos2(cr.left() + 26.0, my - g.size().y / 2.0), g, fade_in(ds::TEXT));
+                // Fotoğraf üstünde yarı saydam koyu hap; düz zeminde ince örtü.
+                ui.painter().rect_filled(cr, 13.0, if h.banner.is_some() { Color32::from_black_alpha(120) } else { ds::veil(18) });
+                icons::paint_at(ui.painter(), pos2(cr.left() + 14.0, my), 13.0, *ic, fade_in(ds::text().gamma_multiply(0.8)));
+                ui.painter().galley_with_override_text_color(pos2(cr.left() + 26.0, my - g.size().y / 2.0), g, fade_in(ds::text()));
                 lx = cr.right() + ds::S2;
             }
         }
 
-        // ---- eylemler (kartın içinde) ----
+        // ---- eylemler (kartın içinde, kapağın alt çizgisinde) ----
         let cy = actions_y;
-        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None };
+        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit };
         let mut ax = x;
         if h.playable {
             out.play = button::play_fab(ui, pos2(ax + 26.0, cy), 52.0, ("sahne-oynat", h.salt), h.playing, if h.playing { "Duraklat" } else { "Çal" }).clicked();
             ax += 52.0 + ds::S3;
             let sh = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-            out.shuffle = IconButton::new(Icon::Shuffle, "Karıştırarak çal").fg(ds::TEXT).glyph(22.0).id(("sahne-karistir", h.salt)).show(ui, sh).clicked();
+            out.shuffle = IconButton::new(Icon::Shuffle, "Karıştırarak çal").fg(ds::text()).glyph(22.0).id(("sahne-karistir", h.salt)).show(ui, sh).clicked();
             ax += 40.0 + ds::S1;
         }
         if let Some(s) = h.saved {
@@ -320,38 +351,39 @@ impl App {
         }
         if h.radio {
             let rr = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-            out.radio = IconButton::new(Icon::Radio, "Radyo").tip("Benzer parçalarla istasyon başlat").fg(ds::TEXT).glyph(22.0).id(("sahne-radyo", h.salt)).show(ui, rr).clicked();
+            out.radio = IconButton::new(Icon::Radio, "Radyo").tip("Benzer parçalarla istasyon başlat").fg(ds::text()).glyph(22.0).id(("sahne-radyo", h.salt)).show(ui, rr).clicked();
             ax += 40.0 + ds::S1;
         }
+        // Boş listede "⋯" tek başına: eylem satırının ilk yerinde, diğer düğmelerle aynı çizgide.
         let m = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-        out.menu = IconButton::new(Icon::Dots, "Diğer seçenekler").fg(ds::TEXT).glyph(24.0).id(("sahne-menu", h.salt)).show(ui, m);
+        out.menu = IconButton::new(Icon::Dots, "Diğer seçenekler").fg(ds::text()).glyph(24.0).id(("sahne-menu", h.salt)).show(ui, m);
         ax += 48.0;
         if h.tools {
             out.tools = if compact || right - ax < 420.0 {
-                ui.add_space(ds::S2);
+                ui.add_space(ds::S3);
                 Some(kit::space(ui, vec2(w, 44.0)))
             } else {
                 Some(Rect::from_min_max(pos2(ax + ds::S3, cy - 20.0), pos2(right, cy + 20.0)))
             };
         }
-        ui.add_space(ds::S3);
+        ui.add_space(ds::S4);
         out
     }
 
     /// Liste içi süzgeç kutusu (sağa yaslı). Metin `self.filter`'da.
     pub(crate) fn filter_box(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, width: f32) {
         let rect = Align2::RIGHT_CENTER.anchor_size(right_center, vec2(width, 36.0));
-        ui.painter().rect_filled(rect, ds::R_S, ds::ITEM);
-        icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, Icon::Search, ds::TEXT2);
+        ui.painter().rect_filled(rect, ds::R_S, ds::item());
+        icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, Icon::Search, ds::text2());
         let edit = egui::TextEdit::singleline(&mut self.filter)
             .frame(egui::Frame::NONE)
             .font(ds::body())
             .align(egui::Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("Listede ara").color(ds::TEXT2));
-        let r = ui.put(Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
+            .hint_text(egui::RichText::new("Listede ara").color(ds::text2()));
+        let r = kit::put(ui, "liste-suzgec", Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
         kit::label(&r, egui::Role::TextInput, "Listede ara");
         if r.has_focus() {
-            ui.painter().rect_stroke(rect, ds::R_S, egui::Stroke::new(1.0, ds::TEXT3), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.filter.clear();
                 r.surrender_focus();
@@ -363,9 +395,9 @@ impl App {
 /// Fotoğraf yokken: adın baş harfi, koyu dairede.
 pub(crate) fn initial_tile(ui: &egui::Ui, rect: Rect, name: &str) {
     let r = rect.width() / 2.0;
-    ui.painter().circle_filled(rect.center(), r, ds::BOX);
+    ui.painter().circle_filled(rect.center(), r, ds::well());
     let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-    kit::text(ui, rect.center(), Align2::CENTER_CENTER, &ch, crate::fonts::bold(r * 0.9), ds::TEXT2, r * 2.0);
+    kit::text(ui, rect.center(), Align2::CENTER_CENTER, &ch, crate::fonts::bold(r * 0.9), ds::text2(), r * 2.0);
 }
 
 /// Geliştirme: `SOUNDIFY_SCROLL=<nokta>` sayfayı o konuma kaydırır (ekran görüntüsünde
@@ -384,7 +416,7 @@ pub(crate) fn scroll<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl Fn
         .auto_shrink(false)
         .show(ui, |ui| {
             let r = add(ui);
-            ui.add_space(ds::S8);
+            ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
             r
         })
         .inner

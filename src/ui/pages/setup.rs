@@ -66,18 +66,18 @@ impl App {
         let (step, single, changed_at, forward) = (setup.step, setup.single, setup.changed_at, setup.forward);
         let screen = ui.max_rect();
         let t = ui.input(|i| i.time);
-        ui.painter().rect_filled(screen, 0.0, ds::BG);
+        ui.painter().rect_filled(screen, 0.0, ds::bg());
         // Arkada adıma göre renk değiştiren yumuşak bir ışık.
         let tint = match step {
-            Step::Spotify => ds::SPOTIFY,
-            Step::SoundCloud => ds::SOUNDCLOUD,
-            _ => ds::GREEN,
+            Step::Spotify => ds::spotify(),
+            Step::SoundCloud => ds::soundcloud(),
+            _ => ds::green(),
         };
         kit::glow(ui, Rect::from_center_size(screen.center() - vec2(0.0, 80.0), vec2(520.0, 320.0)), 260.0, kit::with_alpha(tint, 26), 240.0);
         // Pencere çerçevesi yok: üst şerit sürüklenir, Windows'ta kapat/küçült düğmeleri burada.
         let strip = Rect::from_min_size(screen.min, vec2(screen.width(), 44.0));
         self.drag_strip(ui, strip, "kurulum");
-        self.window_buttons(ui, screen.right_top(), ds::TEXT2);
+        self.window_buttons(ui, screen.right_top(), ds::text2());
 
         let w = CARD_W.min(screen.width() - 48.0);
         let card_h = 520.0_f32.min(screen.height() - 120.0);
@@ -89,13 +89,13 @@ impl App {
             let total = STEPS.len() as f32 * 26.0 - 8.0;
             for (k, _) in STEPS.iter().enumerate() {
                 let x = screen.center().x - total / 2.0 + k as f32 * 26.0;
-                let (len, col) = if k == i { (18.0, ds::GREEN) } else if k < i { (8.0, kit::with_alpha(ds::GREEN, 150)) } else { (8.0, ds::BORDER) };
+                let (len, col) = if k == i { (18.0, ds::green()) } else if k < i { (8.0, kit::with_alpha(ds::green(), 150)) } else { (8.0, ds::border()) };
                 ui.painter().rect_filled(Rect::from_min_size(pos2(x, y - 4.0), vec2(len, 8.0)), 4.0, col);
             }
         }
         kit::shadow(ui, card, ds::R_XL, 28, [0, 10], Color32::from_black_alpha(110));
-        ui.painter().rect_filled(card, ds::R_XL, ds::SURFACE);
-        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::BORDER), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(card, ds::R_XL, ds::surface());
+        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::border()), egui::StrokeKind::Inside);
 
         // Adım geçişi: içerik yandan kayıp belirir.
         let k = ((t - changed_at) / 0.28).clamp(0.0, 1.0) as f32;
@@ -147,9 +147,9 @@ impl App {
         let icon = Rect::from_center_size(pos2(r.center().x, r.top() + 52.0), vec2(96.0, 96.0));
         ui.put(icon, egui::Image::new(egui::include_image!("../../../assets/icon-256.png")).corner_radius(22.0));
         let mut y = icon.bottom() + ds::S6;
-        kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, "Soundify'a hoş geldin", ds::h1(), ds::TEXT, r.width());
+        kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, "Soundify'a hoş geldin", ds::h1(), ds::text(), r.width());
         y += 46.0;
-        kit::text_wrapped_centered(ui, pos2(r.center().x, y), "Spotify ve SoundCloud tek pencerede, tek kuyrukta. Birkaç adımda hesaplarını bağlayalım.", ds::body(), ds::TEXT2, r.width() - 40.0, 2);
+        kit::text_wrapped_centered(ui, pos2(r.center().x, y), "Spotify ve SoundCloud tek pencerede, tek kuyrukta. Birkaç adımda hesaplarını bağlayalım.", ds::body(), ds::text2(), r.width() - 40.0, 2);
         y += 64.0;
         let points = [
             (Icon::Stack, "İki servisin beğenileri ve listeleri tek kütüphanede"),
@@ -157,13 +157,13 @@ impl App {
             (Icon::Sparkle, "Sana özel karışımlar, kayan sözler, ayrıntılı istatistikler"),
         ];
         for (ic, line) in points {
-            icons::paint_at(ui.painter(), pos2(r.left() + 40.0, y + 10.0), 20.0, ic, ds::GREEN);
-            kit::text(ui, pos2(r.left() + 62.0, y + 10.0), Align2::LEFT_CENTER, line, ds::body(), ds::TEXT, r.width() - 80.0);
+            icons::paint_at(ui.painter(), pos2(r.left() + 40.0, y + 10.0), 20.0, ic, ds::green());
+            kit::text(ui, pos2(r.left() + 62.0, y + 10.0), Align2::LEFT_CENTER, line, ds::body(), ds::text(), r.width() - 80.0);
             y += 36.0;
         }
         let go = Rect::from_center_size(pos2(r.center().x, r.bottom() - 52.0), vec2(220.0, 48.0));
-        let start = button::solid(ui, go, "kurulum-basla", "Başlayalım", ds::GREEN, Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
-        let (_, skip) = button::link(ui, pos2(r.center().x, r.bottom() - 8.0), Align2::CENTER_BOTTOM, "kurulum-atla", "Şimdilik atla", ds::small(), ds::TEXT3, 200.0);
+        let start = button::solid(ui, go, "kurulum-basla", "Başlayalım", ds::green(), Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+        let (_, skip) = button::link(ui, pos2(r.center().x, r.bottom() - 8.0), Align2::CENTER_BOTTOM, "kurulum-atla", "Şimdilik atla", ds::small(), ds::text3(), 200.0);
         if start {
             Some(Some(Step::Spotify))
         } else if skip {
@@ -178,26 +178,26 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             (st.spotify.clone(), st.profile.clone().map(|p| p.0).or_else(|| st.spotify_user.clone()))
         };
-        let y = step_header(ui, r, Icon::SpotifyLogo, ds::SPOTIFY, "Spotify'a giriş yap", "Spotify Premium hesabı gerekir. Tarayıcıda Spotify'ın kendi giriş sayfası açılır; izin verince bu pencereye dönebilirsin. Şifren Soundify'a hiç gelmez.");
+        let y = step_header(ui, r, Icon::SpotifyLogo, ds::spotify(), "Spotify'a giriş yap", "Spotify Premium hesabı gerekir. Tarayıcıda Spotify'ın kendi giriş sayfası açılır; izin verince bu pencereye dönebilirsin. Şifren Soundify'a hiç gelmez.");
         let status = Rect::from_min_size(pos2(r.left(), y + ds::S6), vec2(r.width(), 120.0));
         match &conn {
             Conn::Ready => done_line(ui, status, &format!("{} olarak bağlandı", user.as_deref().unwrap_or("Spotify hesabın"))),
             Conn::Connecting => {
-                states::arc_spinner(ui, pos2(status.left() + 12.0, status.top() + 14.0), 9.0, ds::SPOTIFY);
-                kit::text(ui, pos2(status.left() + 32.0, status.top() + 14.0), Align2::LEFT_CENTER, "Tarayıcıda girişi tamamla…", ds::title_bold(), ds::TEXT, status.width() - 40.0);
-                kit::text_wrapped(ui, pos2(status.left() + 32.0, status.top() + 34.0), "Sayfa açılmadıysa varsayılan tarayıcını kontrol et. İzin verince burası kendiliğinden ilerler.", ds::small(), ds::TEXT2, status.width() - 40.0, 2);
+                states::arc_spinner(ui, pos2(status.left() + 12.0, status.top() + 14.0), 9.0, ds::spotify());
+                kit::text(ui, pos2(status.left() + 32.0, status.top() + 14.0), Align2::LEFT_CENTER, "Tarayıcıda girişi tamamla…", ds::title_bold(), ds::text(), status.width() - 40.0);
+                kit::text_wrapped(ui, pos2(status.left() + 32.0, status.top() + 34.0), "Sayfa açılmadıysa varsayılan tarayıcını kontrol et. İzin verince burası kendiliğinden ilerler.", ds::small(), ds::text2(), status.width() - 40.0, 2);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
             Conn::LoggedOut | Conn::Failed(_) => {
                 let b = Rect::from_min_size(status.min, vec2(260.0, 48.0));
-                if button::solid(ui, b, "kurulum-spotify", "Spotify ile giriş yap", ds::SPOTIFY, Color32::BLACK, true).clicked() {
+                if button::solid(ui, b, "kurulum-spotify", "Spotify ile giriş yap", ds::spotify(), Color32::BLACK, true).clicked() {
                     self.engine.send(Cmd::Login(Source::Spotify));
                 }
                 if let Conn::Failed(e) = &conn {
                     let msg = format!("Bağlanamadı: {}", e.lines().next().unwrap_or(""));
-                    kit::text_wrapped(ui, pos2(status.left(), b.bottom() + ds::S3), &msg, ds::small(), ds::DANGER, status.width(), 2);
+                    kit::text_wrapped(ui, pos2(status.left(), b.bottom() + ds::S3), &msg, ds::small(), ds::danger(), status.width(), 2);
                 } else {
-                    kit::text_wrapped(ui, pos2(status.left(), b.bottom() + ds::S4), "Premium hesabın yoksa bu adımı atlayıp yalnız SoundCloud'la da kullanabilirsin.", ds::small(), ds::TEXT3, status.width(), 2);
+                    kit::text_wrapped(ui, pos2(status.left(), b.bottom() + ds::S4), "Premium hesabın yoksa bu adımı atlayıp yalnız SoundCloud'la da kullanabilirsin.", ds::small(), ds::text3(), status.width(), 2);
                 }
             }
         }
@@ -210,7 +210,7 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             (st.soundcloud.clone(), st.sc_user.clone().map(|u| u.0))
         };
-        let mut y = step_header(ui, r, Icon::SoundCloudLogo, ds::SOUNDCLOUD, "SoundCloud'u bağla", "SoundCloud uygulamalara giriş vermediği için tarayıcındaki oturumu kullanırız. Bir kez yapman yeter.");
+        let mut y = step_header(ui, r, Icon::SoundCloudLogo, ds::soundcloud(), "SoundCloud'u bağla", "SoundCloud uygulamalara giriş vermediği için tarayıcındaki oturumu kullanırız. Bir kez yapman yeter.");
         if let Conn::Ready = conn {
             done_line(ui, Rect::from_min_size(pos2(r.left(), y + ds::S6), vec2(r.width(), 40.0)), &format!("{} olarak bağlandı", user.as_deref().unwrap_or("SoundCloud hesabın")));
             return footer(ui, r, true, "kurulum-sc", Step::Spotify, Step::Done, self.setup.as_ref().is_some_and(|s| s.single));
@@ -223,8 +223,8 @@ impl App {
         ];
         for (i, (line, action)) in steps.iter().enumerate() {
             let c = pos2(r.left() + 12.0, y + 11.0);
-            ui.painter().circle_filled(c, 11.0, ds::ITEM);
-            kit::text(ui, c, Align2::CENTER_CENTER, &(i + 1).to_string(), ds::small(), ds::TEXT, 20.0);
+            ui.painter().circle_filled(c, 11.0, ds::item());
+            kit::text(ui, c, Align2::CENTER_CENTER, &(i + 1).to_string(), ds::small(), ds::text(), 20.0);
             // Düğme önce: yazı onun soluna sığacak kadar sarılır.
             let mut text_w = r.width() - 34.0;
             if let Some(a) = action {
@@ -234,7 +234,7 @@ impl App {
                     ui.ctx().open_url(egui::OpenUrl::new_tab("https://soundcloud.com/signin"));
                 }
             }
-            let h = kit::text_wrapped(ui, pos2(r.left() + 34.0, y + 2.0), line, ds::body(), ds::TEXT, text_w, 2);
+            let h = kit::text_wrapped(ui, pos2(r.left() + 34.0, y + 2.0), line, ds::body(), ds::text(), text_w, 2);
             y += h.max(22.0) + ds::S3;
         }
         // Token kutusu (gizli yazı) + Bağla.
@@ -242,8 +242,8 @@ impl App {
         let field = Rect::from_min_size(pos2(r.left(), y), vec2(r.width() - 132.0, 46.0));
         let id = ui.make_persistent_id("kurulum-sc-token");
         let focused = ui.memory(|m| m.has_focus(id));
-        ui.painter().rect_filled(field, ds::R_S, ds::BG);
-        ui.painter().rect_stroke(field, ds::R_S, egui::Stroke::new(if focused { 1.5 } else { 1.0 }, if focused { ds::TEXT2 } else { ds::BORDER }), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(field, ds::R_S, ds::bg());
+        ui.painter().rect_stroke(field, ds::R_S, egui::Stroke::new(if focused { 1.5 } else { 1.0 }, if focused { ds::text2() } else { ds::border() }), egui::StrokeKind::Inside);
         let busy = matches!(conn, Conn::Connecting);
         let setup = self.setup.as_mut()?;
         let edit = egui::TextEdit::singleline(&mut setup.token)
@@ -252,12 +252,12 @@ impl App {
             .frame(egui::Frame::NONE)
             .font(ds::body())
             .align(Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("oauth_token değerini yapıştır").color(ds::TEXT3));
+            .hint_text(egui::RichText::new("oauth_token değerini yapıştır").color(ds::text3()));
         let resp = ui.put(field.shrink2(vec2(12.0, 0.0)), edit);
         kit::label(&resp, egui::Role::PasswordInput, "SoundCloud oauth_token");
         let filled = !setup.token.trim().is_empty();
         let b = Rect::from_min_size(pos2(field.right() + ds::S3, field.top()), vec2(120.0, 46.0));
-        let submit = button::solid(ui, b, "kurulum-sc-bagla", if busy { "Bakılıyor…" } else { "Bağla" }, ds::SOUNDCLOUD, Color32::BLACK, filled && !busy).clicked()
+        let submit = button::solid(ui, b, "kurulum-sc-bagla", if busy { "Bakılıyor…" } else { "Bağla" }, ds::soundcloud(), Color32::BLACK, filled && !busy).clicked()
             || (filled && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
         if submit {
             self.engine.send(Cmd::SoundCloudLogin(setup.token.clone()));
@@ -265,15 +265,15 @@ impl App {
         y = field.bottom() + ds::S3;
         match &conn {
             Conn::Connecting => {
-                states::arc_spinner(ui, pos2(r.left() + 8.0, y + 9.0), 7.0, ds::SOUNDCLOUD);
-                kit::text(ui, pos2(r.left() + 24.0, y + 9.0), Align2::LEFT_CENTER, "SoundCloud'a soruluyor…", ds::small(), ds::TEXT2, r.width());
+                states::arc_spinner(ui, pos2(r.left() + 8.0, y + 9.0), 7.0, ds::soundcloud());
+                kit::text(ui, pos2(r.left() + 24.0, y + 9.0), Align2::LEFT_CENTER, "SoundCloud'a soruluyor…", ds::small(), ds::text2(), r.width());
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
             Conn::Failed(e) => {
-                kit::text_wrapped(ui, pos2(r.left(), y), e.lines().next().unwrap_or(""), ds::small(), ds::DANGER, r.width(), 3);
+                kit::text_wrapped(ui, pos2(r.left(), y), e.lines().next().unwrap_or(""), ds::small(), ds::danger(), r.width(), 3);
             }
             _ => {
-                kit::text(ui, pos2(r.left(), y + 9.0), Align2::LEFT_CENTER, "Token yalnız bu bilgisayarda, Soundify'ın ayar klasöründe saklanır.", ds::small(), ds::TEXT3, r.width());
+                kit::text(ui, pos2(r.left(), y + 9.0), Align2::LEFT_CENTER, "Token yalnız bu bilgisayarda, Soundify'ın ayar klasöründe saklanır.", ds::small(), ds::text3(), r.width());
             }
         }
         footer(ui, r, false, "kurulum-sc", Step::Spotify, Step::Done, self.setup.as_ref().is_some_and(|s| s.single))
@@ -285,20 +285,20 @@ impl App {
             (st.spotify.clone(), st.soundcloud.clone(), st.connect.ready)
         };
         let c = pos2(r.center().x, r.top() + 44.0);
-        ui.painter().circle_filled(c, 34.0, kit::with_alpha(ds::GREEN, 40));
-        icons::paint_at(ui.painter(), c, 34.0, Icon::Check, ds::GREEN);
+        ui.painter().circle_filled(c, 34.0, kit::with_alpha(ds::green(), 40));
+        icons::paint_at(ui.painter(), c, 34.0, Icon::Check, ds::green());
         let mut y = c.y + 52.0;
-        kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, "Hazırsın", ds::h1(), ds::TEXT, r.width());
+        kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, "Hazırsın", ds::h1(), ds::text(), r.width());
         y += 48.0;
         let state = |x: &Conn| match x {
-            Conn::Ready => ("bağlı", ds::GREEN),
-            Conn::Connecting => ("bağlanıyor…", ds::WARN),
-            _ => ("bağlı değil · Ayarlar'dan bağlanabilirsin", ds::TEXT3),
+            Conn::Ready => ("bağlı", ds::green()),
+            Conn::Connecting => ("bağlanıyor…", ds::warn()),
+            _ => ("bağlı değil · Ayarlar'dan bağlanabilirsin", ds::text3()),
         };
         for (name, conn) in [("Spotify", &sp), ("SoundCloud", &sc)] {
             let (s, col) = state(conn);
             ui.painter().circle_filled(pos2(r.left() + 46.0, y + 10.0), 4.5, col);
-            kit::text(ui, pos2(r.left() + 60.0, y + 10.0), Align2::LEFT_CENTER, &format!("{name} · {s}"), ds::body(), ds::TEXT, r.width() - 70.0);
+            kit::text(ui, pos2(r.left() + 60.0, y + 10.0), Align2::LEFT_CENTER, &format!("{name} · {s}"), ds::body(), ds::text(), r.width() - 70.0);
             y += 30.0;
         }
         y += ds::S3;
@@ -310,12 +310,12 @@ impl App {
             tips.insert(0, (Icon::Phone, "Telefondaki Spotify'da cihaz listesinde “Soundify”yı göreceksin."));
         }
         for (ic, line) in tips {
-            icons::paint_at(ui.painter(), pos2(r.left() + 46.0, y + 10.0), 17.0, ic, ds::TEXT2);
-            let h = kit::text_wrapped(ui, pos2(r.left() + 66.0, y), line, ds::small(), ds::TEXT2, r.width() - 80.0, 2);
+            icons::paint_at(ui.painter(), pos2(r.left() + 46.0, y + 10.0), 17.0, ic, ds::text2());
+            let h = kit::text_wrapped(ui, pos2(r.left() + 66.0, y), line, ds::small(), ds::text2(), r.width() - 80.0, 2);
             y += h.max(20.0) + ds::S3;
         }
         let go = Rect::from_center_size(pos2(r.center().x, r.bottom() - 30.0), vec2(220.0, 48.0));
-        if button::solid(ui, go, "kurulum-bitir", "Soundify'ı aç", ds::GREEN, Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+        if button::solid(ui, go, "kurulum-bitir", "Soundify'ı aç", ds::green(), Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
             return Some(None);
         }
         None
@@ -327,16 +327,16 @@ fn step_header(ui: &egui::Ui, r: Rect, icon: Icon, color: Color32, title: &str, 
     let c = pos2(r.left() + 24.0, r.top() + 24.0);
     ui.painter().circle_filled(c, 24.0, kit::with_alpha(color, 36));
     icons::paint_at(ui.painter(), c, 26.0, icon, color);
-    kit::text(ui, pos2(r.left() + 64.0, c.y), Align2::LEFT_CENTER, title, ds::h2(), ds::TEXT, r.width() - 64.0);
-    let h = kit::text_wrapped(ui, pos2(r.left(), r.top() + 64.0), body, ds::body(), ds::TEXT2, r.width(), 4);
+    kit::text(ui, pos2(r.left() + 64.0, c.y), Align2::LEFT_CENTER, title, ds::h2(), ds::text(), r.width() - 64.0);
+    let h = kit::text_wrapped(ui, pos2(r.left(), r.top() + 64.0), body, ds::body(), ds::text2(), r.width(), 4);
     r.top() + 64.0 + h
 }
 
 fn done_line(ui: &egui::Ui, r: Rect, text: &str) {
     let c = pos2(r.left() + 14.0, r.top() + 14.0);
-    ui.painter().circle_filled(c, 14.0, kit::with_alpha(ds::GREEN, 40));
-    icons::paint_at(ui.painter(), c, 16.0, Icon::Check, ds::GREEN);
-    kit::text(ui, pos2(r.left() + 38.0, c.y), Align2::LEFT_CENTER, text, ds::title_bold(), ds::TEXT, r.width() - 40.0);
+    ui.painter().circle_filled(c, 14.0, kit::with_alpha(ds::green(), 40));
+    icons::paint_at(ui.painter(), c, 16.0, Icon::Check, ds::green());
+    kit::text(ui, pos2(r.left() + 38.0, c.y), Align2::LEFT_CENTER, text, ds::title_bold(), ds::text(), r.width() - 40.0);
 }
 
 /// Alt düğmeler: Geri (solda), Atla / Devam (sağda). Tek adım açıldıysa: Kapat / Tamam.
@@ -344,16 +344,16 @@ fn footer(ui: &egui::Ui, r: Rect, ready: bool, id: &str, back: Step, next: Step,
     let y = r.bottom() - 22.0;
     let right = Rect::from_min_size(pos2(r.right() - 140.0, y - 22.0), vec2(140.0, 44.0));
     let (label, bg, fg) = match (ready, single) {
-        (true, true) => ("Tamam", ds::GREEN, Color32::BLACK),
-        (true, false) => ("Devam", ds::GREEN, Color32::BLACK),
-        (false, true) => ("Kapat", ds::ITEM, ds::TEXT),
-        (false, false) => ("Şimdilik atla", ds::ITEM, ds::TEXT),
+        (true, true) => ("Tamam", ds::green(), Color32::BLACK),
+        (true, false) => ("Devam", ds::green(), Color32::BLACK),
+        (false, true) => ("Kapat", ds::item(), ds::text()),
+        (false, false) => ("Şimdilik atla", ds::item(), ds::text()),
     };
     if button::solid(ui, right, (id, "ileri"), label, bg, fg, true).clicked() {
         return Some(if single { None } else { Some(next) });
     }
     if !single {
-        let (_, b) = button::link(ui, pos2(r.left(), y), Align2::LEFT_CENTER, (id, "geri"), "← Geri", ds::body(), ds::TEXT2, 120.0);
+        let (_, b) = button::link(ui, pos2(r.left(), y), Align2::LEFT_CENTER, (id, "geri"), "← Geri", ds::body(), ds::text2(), 120.0);
         if b {
             return Some(Some(back));
         }

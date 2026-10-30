@@ -145,7 +145,7 @@ impl App {
         if p.top.len() > 5 {
             let r = kit::space(&mut left, vec2(left_w, 36.0));
             let label = if more { "Daha az göster" } else { "Daha fazla göster" };
-            if button::link(&left, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, ("populer-daha", c.key.as_str()), label, ds::title_bold(), ds::TEXT2, 200.0).1 {
+            if button::link(&left, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, ("populer-daha", c.key.as_str()), label, ds::title_bold(), ds::text2(), 200.0).1 {
                 ui.data_mut(|d| d.insert_temp(more_id, !more));
             }
         }
@@ -154,7 +154,7 @@ impl App {
         let below = p.latest_release.clone().filter(|_| w < 900.0);
         if let Some(a) = below {
             let title = pos2(origin.x, origin.y + used + ds::S6 + 16.0);
-            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::TEXT, w);
+            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::text(), w);
             let card = Rect::from_min_size(pos2(origin.x, title.y + 16.0 + ds::S3), vec2(w.min(520.0), 120.0));
             if self.release_tile(ui, card, &a) {
                 self.open_release(&a, false);
@@ -164,7 +164,7 @@ impl App {
         if let Some(a) = side {
             let x = origin.x + left_w + ds::S8;
             let title = pos2(x, origin.y + ds::S6 + 16.0);
-            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::TEXT, SIDE_W);
+            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::text(), SIDE_W);
             let card = Rect::from_min_size(pos2(x, title.y + 16.0 + ds::S3), vec2(SIDE_W, 132.0));
             if self.release_tile(ui, card, &a) {
                 self.open_release(&a, false);
@@ -178,23 +178,23 @@ impl App {
     fn release_tile(&mut self, ui: &egui::Ui, rect: Rect, a: &AlbumCard) -> bool {
         let resp = kit::click(ui, rect, ("son-yayin", a.id.as_str()), &a.name);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_M, ds::mix(ds::SURFACE, ds::ITEM, hover));
+        ui.painter().rect_filled(rect, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
         let cover = Rect::from_min_size(rect.min + Vec2::splat(ds::S3), Vec2::splat(rect.height() - 2.0 * ds::S3));
-        self.image(ui, a.image.as_deref(), cover, ds::R_S, ds::BOX);
+        self.image(ui, a.image.as_deref(), cover, ds::R_S, ds::well());
         let x = cover.right() + ds::S4;
         let tw = rect.right() - x - ds::S3;
         let mut y = cover.top() + 6.0;
         if !a.date.is_empty() {
-            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &a.date, ds::small(), ds::TEXT2, tw);
+            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &a.date, ds::small(), ds::text2(), tw);
             y += 22.0;
         }
-        let h = kit::text_wrapped(ui, pos2(x, y), &a.name, ds::title_bold(), ds::TEXT, tw, 2);
+        let h = kit::text_wrapped(ui, pos2(x, y), &a.name, ds::title_bold(), ds::text(), tw, 2);
         y += h + 6.0;
         let mut sub = a.kind.to_string();
         if let Some(n) = a.tracks {
             sub.push_str(&format!(" · {n} parça"));
         }
-        kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &sub, ds::small(), ds::TEXT2, tw);
+        kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &sub, ds::small(), ds::text2(), tw);
         kit::focus_ring(ui, &resp, rect, ds::R_M);
         resp.clicked()
     }
@@ -334,14 +334,14 @@ impl App {
                     }
                     if (tab == ScTab::Albums && p.albums.len() >= 24) || (tab == ScTab::Playlists && p.singles.len() >= 24) {
                         let r = kit::space(ui, vec2(w, 40.0));
-                        if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "sc-tum-yayin", "Bütün albüm ve playlist'ler", ds::title_bold(), ds::TEXT2, 300.0).1 {
+                        if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "sc-tum-yayin", "Bütün albüm ve playlist'ler", ds::title_bold(), ds::text2(), 300.0).1 {
                             self.go(Route::Discography(c.key.clone()));
                         }
                     }
                 }
                 ScTab::About => self.artist_about(ui, c, &p, w),
             }
-            ui.add_space(ds::S8);
+            ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
         });
     }
 
@@ -556,11 +556,11 @@ impl App {
         let stat = |ui: &egui::Ui, big: String, small: &str, y: &mut f32, icon: Option<Icon>| {
             let mut x = tx;
             if let Some(ic) = icon {
-                icons::paint_at(ui.painter(), pos2(x + 11.0, *y + 16.0), 20.0, ic, ds::TEXT2);
+                icons::paint_at(ui.painter(), pos2(x + 11.0, *y + 16.0), 20.0, ic, ds::text2());
                 x += 30.0;
             }
-            let bw = kit::text(ui, pos2(x, *y), Align2::LEFT_TOP, &big, bold(26.0), ds::TEXT, tw);
-            kit::text(ui, pos2(x + bw + 10.0, *y + 30.0), Align2::LEFT_BOTTOM, small, ds::body(), ds::TEXT2, tw - bw - 10.0);
+            let bw = kit::text(ui, pos2(x, *y), Align2::LEFT_TOP, &big, bold(26.0), ds::text(), tw);
+            kit::text(ui, pos2(x + bw + 10.0, *y + 30.0), Align2::LEFT_BOTTOM, small, ds::body(), ds::text2(), tw - bw - 10.0);
             *y += 40.0;
         };
         if let Some(m) = p.monthly {
@@ -574,7 +574,7 @@ impl App {
         }
         if p.verified {
             icons::paint_at(ui.painter(), pos2(tx + 10.0, y + 11.0), 20.0, Icon::Verified, VERIFIED);
-            kit::text(ui, pos2(tx + 28.0, y + 11.0), Align2::LEFT_CENTER, &format!("Doğrulanmış {} sanatçısı", p.source.label()), ds::body(), ds::TEXT, tw - 28.0);
+            kit::text(ui, pos2(tx + 28.0, y + 11.0), Align2::LEFT_CENTER, &format!("Doğrulanmış {} sanatçısı", p.source.label()), ds::body(), ds::text(), tw - 28.0);
             y += 32.0;
         }
         // Biyografi: kapalıyken 5 satır, "Devamını oku" ile tamamı.
@@ -583,13 +583,13 @@ impl App {
             y += ds::S2;
             let open_id = ui.make_persistent_id(("bio-acik", c.key.as_str()));
             let open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-            let full = kit::galley_wrapped(ui, bio, ds::body(), ds::TEXT2, tw, usize::MAX);
+            let full = kit::galley_wrapped(ui, bio, ds::body(), ds::text2(), tw, usize::MAX);
             let rows = if open { usize::MAX } else { 5 };
-            let h = kit::text_wrapped(ui, pos2(tx, y), bio, ds::body(), ds::TEXT2, tw, rows);
+            let h = kit::text_wrapped(ui, pos2(tx, y), bio, ds::body(), ds::text2(), tw, rows);
             y += h + ds::S2;
             if full.rows.len() > 5 {
                 let label = if open { "Daha az" } else { "Devamını oku" };
-                let (_, clicked) = button::link(ui, pos2(tx, y), Align2::LEFT_TOP, ("bio-daha", c.key.as_str()), label, ds::title_bold(), ds::TEXT, 200.0);
+                let (_, clicked) = button::link(ui, pos2(tx, y), Align2::LEFT_TOP, ("bio-daha", c.key.as_str()), label, ds::title_bold(), ds::text(), 200.0);
                 if clicked {
                     ui.data_mut(|d| d.insert_temp(open_id, !open));
                 }
@@ -601,7 +601,7 @@ impl App {
             y += ds::S2;
             let mut lx = tx;
             for (i, (name, url)) in p.links.iter().enumerate() {
-                let est = kit::galley(ui, name, ds::title_bold(), ds::TEXT, 260.0).size().x + 54.0;
+                let est = kit::galley(ui, name, ds::title_bold(), ds::text(), 260.0).size().x + 54.0;
                 if lx + est > tx + tw && lx > tx {
                     lx = tx;
                     y += 42.0;
@@ -618,28 +618,28 @@ impl App {
         // Portre
         if img > 0.0 {
             let ir = Rect::from_min_size(pos2(x0 + pad, top + pad), Vec2::splat(img));
-            self.image(ui, c.portrait.as_deref(), ir, ds::R_M, ds::BOX);
+            self.image(ui, c.portrait.as_deref(), ir, ds::R_M, ds::well());
             bottom = bottom.max(ir.bottom() + pad);
         }
         // Şehirler
         if cities {
             let cx = x0 + card_w - pad - right_w;
             let mut cy = top + pad;
-            kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, "Dinleyicilerin olduğu yerler", ds::title_bold(), ds::TEXT, right_w);
+            kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, "Dinleyicilerin olduğu yerler", ds::title_bold(), ds::text(), right_w);
             cy += 34.0;
             let max = p.top_cities.iter().map(|c| c.2).max().unwrap_or(1).max(1) as f32;
             for (i, (city, country, n)) in p.top_cities.iter().enumerate() {
-                kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, &format!("{}. {city}{}", i + 1, if country.is_empty() { String::new() } else { format!(", {country}") }), ds::body(), ds::TEXT, right_w - 90.0);
-                kit::text(ui, pos2(cx + right_w, cy), Align2::RIGHT_TOP, &compact(*n), ds::small(), ds::TEXT2, 90.0);
+                kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, &format!("{}. {city}{}", i + 1, if country.is_empty() { String::new() } else { format!(", {country}") }), ds::body(), ds::text(), right_w - 90.0);
+                kit::text(ui, pos2(cx + right_w, cy), Align2::RIGHT_TOP, &compact(*n), ds::small(), ds::text2(), 90.0);
                 let bar = Rect::from_min_size(pos2(cx, cy + 24.0), vec2(right_w, 4.0));
-                ui.painter().rect_filled(bar, 2.0, ds::TRACK);
-                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(right_w * (*n as f32 / max), 4.0)), 2.0, ds::GREEN);
+                ui.painter().rect_filled(bar, 2.0, ds::track());
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(right_w * (*n as f32 / max), 4.0)), 2.0, ds::green());
                 cy += 42.0;
             }
             bottom = bottom.max(cy + pad - 10.0);
         }
         let card = Rect::from_min_max(pos2(x0, top), pos2(x0 + card_w, bottom));
-        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::R_L, ds::SURFACE));
+        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::R_L, ds::surface()));
         kit::space(ui, vec2(w, card.height()));
     }
 
@@ -685,11 +685,11 @@ impl App {
             let w = ui.available_width();
             ui.add_space(ds::S2);
             let r = kit::space(ui, vec2(w, 40.0));
-            if !name.is_empty() && button::link(ui, r.left_center(), Align2::LEFT_CENTER, ("disko-ad", key), &name, ds::h1(), ds::TEXT, w * 0.6).1 {
+            if !name.is_empty() && button::link(ui, r.left_center(), Align2::LEFT_CENTER, ("disko-ad", key), &name, ds::h1(), ds::text(), w * 0.6).1 {
                 self.go(Route::Artist(key.to_string()));
             }
             let sub = if disc.items.is_empty() { String::new() } else { format!("{} yayın", disc.items.len()) };
-            kit::text(ui, r.right_center(), Align2::RIGHT_CENTER, &sub, ds::body(), ds::TEXT2, 200.0);
+            kit::text(ui, r.right_center(), Align2::RIGHT_CENTER, &sub, ds::body(), ds::text2(), 200.0);
             ui.add_space(ds::S2);
             let row = kit::space(ui, vec2(w, 36.0));
             let labels: Vec<String> = if sc {

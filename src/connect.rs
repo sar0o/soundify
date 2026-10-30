@@ -235,12 +235,12 @@ pub struct Streams {
 }
 
 /// Connect cihazını kur ve hesaba kaydet. Dönen gelecek Spirc'in olay döngüsüdür (çalışma
-/// zamanında koşturulmalı). `token`: ana Spotify oturumunun erişim token'ı (yenileme token'ı
-/// iki kez harcanmasın diye yeniden alınmaz).
+/// zamanında koşturulmalı). `creds`: ana oturumun saklanabilir kimliği (yenileme token'ı iki kez
+/// harcanmaz, bir saat sonra eskimez; cihaz koptuğunda yeniden kurulabilir).
 #[allow(clippy::too_many_arguments)]
 pub async fn start(
     mixer: &rodio::mixer::Mixer,
-    token: &str,
+    creds: Credentials,
     device_id: String,
     quality: u8,
     normalize: bool,
@@ -287,7 +287,7 @@ pub async fn start(
     let level = (volume.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
     let vol = Arc::new(Volume { level: AtomicU16::new(level), on_change: on_volume });
     let config = ConnectConfig { name: NAME.into(), device_type: DeviceType::Computer, initial_volume: level, ..ConnectConfig::default() };
-    let (spirc, task) = Spirc::new(config, session.clone(), Credentials::with_access_token(token), player.clone(), vol.clone())
+    let (spirc, task) = Spirc::new(config, session.clone(), creds, player.clone(), vol.clone())
         .await
         .context("Spotify Connect cihazı kaydedilemedi")?;
     let device = Device { spirc, session, lane: Lane { player, bus }, id: device_id, volume: vol };

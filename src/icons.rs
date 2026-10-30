@@ -5,7 +5,7 @@
 //! Phosphor glifleri 1024 birimlik kare içinde ortalı (yükseliş 960, iniş 64): galeri satırının
 //! ortası glifin ortası. Bu yüzden `paint` glifi verilen dikdörtgenin tam ortasına koyar.
 
-use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Rect};
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Rect, vec2};
 
 pub const FAMILY: &str = "phosphor";
 pub const FAMILY_FILL: &str = "phosphor-fill";
@@ -122,6 +122,21 @@ pub enum Icon {
     Countdown,
     Camera,
     PictureInPicture,
+    Minus,
+    Gear,
+    Broadcast,
+    Sun,
+    Cpu,
+    GameController,
+    Download,
+    FolderOpen,
+    ChartBar,
+    Palette,
+    Translate,
+    Microphone,
+    FilmStrip,
+    Export,
+    Rocket,
 }
 
 impl Icon {
@@ -239,6 +254,21 @@ impl Icon {
             Countdown => (0xED2C, false),
             Camera => (0xE10E, false),
             PictureInPicture => (0xE64C, false),
+            Minus => (0xE32A, false),
+            Gear => (0xE272, false),
+            Broadcast => (0xE0F2, false),
+            Sun => (0xE472, false),
+            Cpu => (0xE610, false),
+            GameController => (0xE26E, false),
+            Download => (0xE20C, false),
+            FolderOpen => (0xE256, false),
+            ChartBar => (0xE150, false),
+            Palette => (0xE6C8, false),
+            Translate => (0xE4A2, false),
+            Microphone => (0xE326, false),
+            FilmStrip => (0xE792, false),
+            Export => (0xEAF0, false),
+            Rocket => (0xE3FE, false),
         };
         (char::from_u32(cp).unwrap_or(' '), fill)
     }
@@ -249,7 +279,18 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, col: Color32) {
     let (ch, fill) = icon.glyph();
     let size = rect.width().min(rect.height());
     let family = FontFamily::Name(if fill { FAMILY_FILL } else { FAMILY }.into());
-    p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::new(size, family), col);
+    p.text(rect.center() + vec2(optical_dx(icon) * size, 0.0), Align2::CENTER_CENTER, ch, FontId::new(size, family), col);
+}
+
+/// Gözle ortalama düzeltmesi (glif boyunun oranı). Oynat üçgeninin mürekkebi Phosphor'da
+/// x 256..960 / 1024'te: kutusunun ortası glifin ortasından %9,4 sağda. Üçgen, genişliğinin
+/// ~%42'si ortaya gelince gözle ortalanmış görünür (ağırlık merkezi %33, kutu ortası %50); bunun
+/// için ~%3,9 sola. Çağıranlar ayrıca kaydırmaz.
+fn optical_dx(icon: Icon) -> f32 {
+    match icon {
+        Icon::Play => -0.039,
+        _ => 0.0,
+    }
 }
 
 /// Ortası etrafında `angle` (radyan) döndürülmüş simge (yenile düğmesinin dönmesi gibi).

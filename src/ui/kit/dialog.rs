@@ -16,8 +16,8 @@ const DESC_MAX: usize = 300;
 
 /// Giriş kutusu zemini: diyalogdan koyu, ince kenarlı; odaktayken kenar belirginleşir.
 fn field(ui: &egui::Ui, rect: Rect, focused: bool) {
-    ui.painter().rect_filled(rect, ds::R_S, ds::BG);
-    let stroke = if focused { egui::Stroke::new(1.5, ds::TEXT2) } else { egui::Stroke::new(1.0, ds::BORDER) };
+    ui.painter().rect_filled(rect, ds::R_S, ds::bg());
+    let stroke = if focused { egui::Stroke::new(1.5, ds::text2()) } else { egui::Stroke::new(1.0, ds::border()) };
     ui.painter().rect_stroke(rect, ds::R_S, stroke, egui::StrokeKind::Inside);
 }
 
@@ -79,7 +79,7 @@ impl App {
         // Kartın kendisi tıklamayı yutar (perde kapatmasın).
         fg.interact(card, ui.make_persistent_id("diyalog-kart"), Sense::click());
         shadow(&fg, card, ds::R_L, 40, [0, 16], Color32::from_black_alpha(160));
-        fg.painter().rect_filled(card, ds::R_L, ds::POPUP);
+        fg.painter().rect_filled(card, ds::R_L, ds::popup());
         let inner = card.shrink(ds::S6);
         let mut close = scrim.clicked() || ui.input(|i| i.key_pressed(Key::Escape));
         let mut done = false;
@@ -88,7 +88,7 @@ impl App {
             Dialog::Playlist { id, name, description, add, opened, start, open_after } => {
                 let editing = id.is_some();
                 let title = if editing { "Playlist'i düzenle" } else { "Yeni playlist" };
-                text(&fg, inner.left_top(), Align2::LEFT_TOP, title, ds::h2(), ds::TEXT, inner.width() - 40.0);
+                text(&fg, inner.left_top(), Align2::LEFT_TOP, title, ds::h2(), ds::text(), inner.width() - 40.0);
                 if button::IconButton::new(Icon::Close, "Kapat").show(&fg, Rect::from_center_size(pos2(inner.right() - 10.0, inner.top() + 12.0), Vec2::splat(28.0))).clicked() {
                     close = true;
                 }
@@ -115,14 +115,14 @@ impl App {
                 } else {
                     format!("{} parça eklenecek", picked.len())
                 };
-                text_wrapped(&fg, pos2(cover.left(), cover.bottom() + ds::S3), &sub, ds::small(), ds::TEXT2, cover.width(), 3);
+                text_wrapped(&fg, pos2(cover.left(), cover.bottom() + ds::S3), &sub, ds::small(), ds::text2(), cover.width(), 3);
 
                 let x = cover.right() + ds::S6;
                 let fw = inner.right() - x;
                 // Ad
                 let mut y = cover.top();
-                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Ad", ds::small(), ds::TEXT2, 100.0);
-                text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{NAME_MAX}", name.chars().count()), ds::tiny(), ds::TEXT3, 80.0);
+                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Ad", ds::small(), ds::text2(), 100.0);
+                text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{NAME_MAX}", name.chars().count()), ds::tiny(), ds::text3(), 80.0);
                 let name_rect = Rect::from_min_size(pos2(x, y + 20.0), vec2(fw, 42.0));
                 let name_id = ui.make_persistent_id("playlist-adi");
                 let edit = egui::TextEdit::singleline(name)
@@ -131,7 +131,7 @@ impl App {
                     .font(ds::title())
                     .char_limit(NAME_MAX)
                     .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(egui::RichText::new("Playlist adı").color(ds::TEXT3));
+                    .hint_text(egui::RichText::new("Playlist adı").color(ds::text3()));
                 let focused = fg.memory(|m| m.has_focus(name_id));
                 field(&fg, name_rect, focused);
                 let r = fg.put(name_rect.shrink2(vec2(12.0, 0.0)), edit);
@@ -146,12 +146,12 @@ impl App {
                 y = name_rect.bottom() + 6.0;
                 let clash = !editing && self.locals().iter().any(|p| p.name.trim().eq_ignore_ascii_case(name.trim()));
                 if clash {
-                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Bu adla bir playlist zaten var", ds::tiny(), ds::WARN, fw);
+                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Bu adla bir playlist zaten var", ds::tiny(), ds::warn(), fw);
                 }
                 y += 20.0;
                 // Açıklama
-                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Açıklama (isteğe bağlı)", ds::small(), ds::TEXT2, fw - 80.0);
-                text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{DESC_MAX}", description.chars().count()), ds::tiny(), ds::TEXT3, 80.0);
+                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Açıklama (isteğe bağlı)", ds::small(), ds::text2(), fw - 80.0);
+                text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{DESC_MAX}", description.chars().count()), ds::tiny(), ds::text3(), 80.0);
                 let desc_rect = Rect::from_min_size(pos2(x, y + 20.0), vec2(fw, 76.0));
                 let desc_id = ui.make_persistent_id("playlist-aciklama");
                 field(&fg, desc_rect, fg.memory(|m| m.has_focus(desc_id)));
@@ -161,13 +161,13 @@ impl App {
                     .font(ds::body())
                     .char_limit(DESC_MAX)
                     .desired_rows(3)
-                    .hint_text(egui::RichText::new("Bu liste ne için? Ruh hali, an, tür…").color(ds::TEXT3));
+                    .hint_text(egui::RichText::new("Bu liste ne için? Ruh hali, an, tür…").color(ds::text3()));
                 let dr = fg.put(desc_rect.shrink2(vec2(12.0, 10.0)), de);
                 super::label(&dr, egui::Role::TextInput, "Açıklama");
                 y = desc_rect.bottom() + ds::S4;
                 // Başlangıç seçimi (yalnız yeni ve boş açılmış diyalogda).
                 if !choices.is_empty() {
-                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Başlangıç", ds::small(), ds::TEXT2, fw);
+                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Başlangıç", ds::small(), ds::text2(), fw);
                     let mut cx = x;
                     for (i, (label, tracks)) in choices.iter().enumerate() {
                         let shown = if i == 0 { label.to_string() } else { format!("{label} {}", tracks.len()) };
@@ -191,13 +191,13 @@ impl App {
                     if button::toggle(&fg, row, "Oluşturunca aç", *open_after) {
                         *open_after = !*open_after;
                     }
-                    text(&fg, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, "Oluşturunca aç", ds::body(), ds::TEXT2, 160.0);
+                    text(&fg, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, "Oluşturunca aç", ds::body(), ds::text2(), 160.0);
                 }
-                if button::solid(&fg, cancel, "diyalog-vazgec", "Vazgeç", ds::POPUP, ds::TEXT, true).clicked() {
+                if button::solid(&fg, cancel, "diyalog-vazgec", "Vazgeç", ds::popup(), ds::text(), true).clicked() {
                     close = true;
                 }
                 let label = if editing { "Kaydet" } else { "Oluştur" };
-                let submit = button::solid(&fg, save, "diyalog-kaydet", label, ds::GREEN, Color32::BLACK, valid).clicked()
+                let submit = button::solid(&fg, save, "diyalog-kaydet", label, ds::green(), Color32::BLACK, valid).clicked()
                     || (valid && r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                 if submit {
                     let (n, desc) = (name.trim().to_string(), description.trim().to_string());
@@ -213,16 +213,16 @@ impl App {
                 }
             }
             Dialog::Confirm { title, body, confirm, action } => {
-                icons::paint_at(fg.painter(), inner.left_top() + vec2(14.0, 14.0), 26.0, Icon::Warning, ds::DANGER);
-                text(&fg, inner.left_top() + vec2(40.0, 2.0), Align2::LEFT_TOP, title, ds::h3(), ds::TEXT, inner.width() - 40.0);
-                text_wrapped(&fg, inner.left_top() + vec2(0.0, 44.0), body, ds::body(), ds::TEXT2, inner.width(), 3);
-                let g = galley(&fg, confirm, ds::title_bold(), ds::TEXT, 240.0);
+                icons::paint_at(fg.painter(), inner.left_top() + vec2(14.0, 14.0), 26.0, Icon::Warning, ds::danger());
+                text(&fg, inner.left_top() + vec2(40.0, 2.0), Align2::LEFT_TOP, title, ds::h3(), ds::text(), inner.width() - 40.0);
+                text_wrapped(&fg, inner.left_top() + vec2(0.0, 44.0), body, ds::body(), ds::text2(), inner.width(), 3);
+                let g = galley(&fg, confirm, ds::title_bold(), ds::text(), 240.0);
                 let ok = Rect::from_min_size(pos2(inner.right() - g.size().x - 40.0, inner.bottom() - 40.0), vec2(g.size().x + 40.0, 40.0));
                 let cancel = Rect::from_min_size(pos2(ok.left() - 104.0, ok.top()), vec2(96.0, 40.0));
-                if button::solid(&fg, cancel, "onay-vazgec", "Vazgeç", ds::POPUP, ds::TEXT, true).clicked() {
+                if button::solid(&fg, cancel, "onay-vazgec", "Vazgeç", ds::popup(), ds::text(), true).clicked() {
                     close = true;
                 }
-                let go = button::solid(&fg, ok, "onay-tamam", confirm, ds::DANGER, Color32::BLACK, true);
+                let go = button::solid(&fg, ok, "onay-tamam", confirm, ds::danger(), Color32::BLACK, true);
                 if go.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.confirmed(action);
                     done = true;

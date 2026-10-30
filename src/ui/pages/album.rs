@@ -143,7 +143,7 @@ impl App {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 28.0));
                 let note = if loading { "Albümün tamamı yükleniyor; şimdilik kütüphanendeki parçalar." } else { "Kütüphanendeki parçalar gösteriliyor." };
-                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::TEXT2, w);
+                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::text2(), w);
             }
             let tl = TrackList { cover: false, album: false, source_dot: false, ..TrackList::new(format!("album-{key}"), PlayAs::Tracks(ctx.clone())) };
             self.track_header(ui, &tl, false);
@@ -154,12 +154,12 @@ impl App {
                 let w = ui.available_width();
                 if !p.date.is_empty() {
                     let r = kit::space(ui, vec2(w, 22.0));
-                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &p.date, ds::small(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &p.date, ds::small(), ds::text2(), w);
                 }
                 let lines: Vec<String> = if p.copyright.is_empty() && !p.label.is_empty() { vec![format!("℗ {}", p.label)] } else { p.copyright.clone() };
                 for line in lines {
                     let r = kit::space(ui, vec2(w, 20.0));
-                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &line, ds::tiny(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &line, ds::tiny(), ds::text2(), w);
                 }
             }
             // Sanatçının diğer yayınları (sanatçı sayfası önbellekteyse; değilse bir kez iste).

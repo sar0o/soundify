@@ -122,6 +122,11 @@ pub enum ListId {
     LikedAll,
     Playlist(Source, String),
     Search,
+    /// Playlist'e parça bulma araması (sorguyla): arama sayfasının sonuçlarını ezmez.
+    Find(String),
+    /// Podcast'in bölümleri (`spotify:show:…`) ve "Bölümlerin" (daha sonra dinle).
+    Show(String),
+    Episodes,
     /// Soundify'ın kendi (karışık) playlist'i; veritabanı kimliği.
     Local(i64),
     /// Yerel geçmişten: son çalınanlar ve en çok dinlenenler.
@@ -367,6 +372,31 @@ pub struct Lyrics {
     pub provider: String,
     /// Spotify'ın bu parçanın söz ekranı için seçtiği zemin rengi.
     pub color: Option<[u8; 3]>,
+    /// Zamanlama başka bir kayıttan uyarlandı (süresi farklı yükleme, hızlandırılmış/yavaşlatılmış
+    /// sürüm): kabaca doğru, kullanıcı kaydırabilir.
+    pub approx: bool,
+}
+
+/// Podcast (Spotify "show").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Show {
+    /// `spotify:show:…`
+    pub uri: String,
+    pub name: String,
+    pub publisher: String,
+    pub image: Option<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Podcast sayfası: şov ve bölümleri (en yeni önce). Bölümler çalınabilsin diye parça olarak:
+/// kimlik `spotify:episode:…`, `artist` şovun adı, `album` yayın tarihi metni.
+#[derive(Debug, Clone, Default)]
+pub struct ShowPage {
+    pub show: Show,
+    pub episodes: Vec<Track>,
+    /// Bölüm açıklamaları (kimlikle).
+    pub notes: std::collections::HashMap<String, String>,
 }
 
 /// Künyede bir rol grubu: (grup adı, kişiler: ad, rol, sanatçı anahtarı).

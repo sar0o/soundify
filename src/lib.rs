@@ -12,11 +12,13 @@ pub mod icons;
 pub mod lyrics;
 pub mod model;
 pub mod pathfinder;
+pub mod photos;
 pub mod queue;
 pub mod recommend;
 pub mod soundcloud;
 pub mod spotify;
 pub mod ui;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -66,7 +68,21 @@ pub fn memory_footprint() -> Option<u64> {
         let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
         Some(pages * 4096)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2},
+            Threading::GetCurrentProcess,
+        };
+        // Görev Yöneticisi'nin "Bellek" sütunu: özel çalışma kümesi (Windows 10 1709+). Eski
+        // sistemlerde alan sıfır gelir; o zaman bütün çalışma kümesi.
+        let mut c: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        // SAFETY: `c` doğru boyutta; EX2 yapısı PROCESS_MEMORY_COUNTERS ile başlar.
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
+        (ok != 0).then(|| if c.PrivateWorkingSetSize > 0 { c.PrivateWorkingSetSize } else { c.WorkingSetSize } as u64)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         None
     }

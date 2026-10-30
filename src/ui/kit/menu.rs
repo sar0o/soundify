@@ -40,6 +40,13 @@ pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
     row(ui, icon, text, false)
 }
 
+/// Menü içi bölüm başlığı: küçük, harf aralıklı, satırların yazı çizgisinde.
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+    super::text_spaced_font(ui, pos2(rect.left() + 12.0, rect.center().y + 2.0), egui::Align2::LEFT_CENTER, &crate::ui::data::tr_upper(text), crate::fonts::bold(10.5), 1.2, ds::text3());
+}
+
 /// Alt menü satırı: öbür satırlarla aynı hizada simge ve yazı, sağda ok; üzerine gelince ya
 /// da tıklayınca alt menü yanında açılır. (Kapanış canlandırmasının etkileşimsiz kopyasında
 /// yalnız satır çizilir.)
@@ -52,18 +59,18 @@ pub(crate) fn submenu<R>(ui: &mut egui::Ui, icon: Icon, text: &str, add: impl Fn
 }
 
 fn row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
-    let natural = galley(ui, text, ds::body(), ds::TEXT, f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
+    let natural = galley(ui, text, ds::body(), ds::text(), f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
     let w = if ui.is_sizing_pass() { natural.clamp(220.0, ds::MENU_MAX_W) } else { ui.available_width().max(220.0) };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
     label(&resp, egui::Role::Button, text);
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(rect, 6.0, ds::HOVER);
+        ui.painter().rect_filled(rect, 6.0, ds::hover());
     }
-    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::TEXT2);
-    let g = galley(ui, text, ds::body(), ds::TEXT, w - if chevron { 72.0 } else { 48.0 });
-    ui.painter().galley(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::text2());
+    let g = galley(ui, text, ds::body(), ds::text(), w - if chevron { 72.0 } else { 48.0 });
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::text());
     if chevron {
-        icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::TEXT2);
+        icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::text2());
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -85,6 +92,11 @@ const CLOSE_S: f64 = 0.12;
 /// kopyasıyla oynatılır.
 pub(crate) fn popup_menu<R>(resp: &Response, align: egui::RectAlign, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     animated(egui::Popup::menu(resp).align(align).gap(ds::S2), resp, add)
+}
+
+/// Menü çerçevesi o anki paletten (büyük oynatıcıda açılan menü koyu, açık temada beyaz).
+fn menu_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::menu(ui.style()).fill(ds::popup()).stroke(egui::Stroke::new(1.0, ds::border()))
 }
 
 /// Herhangi bir egui `Popup`'ı (sağ tık menüsü dahil) aynı canlandırmayla göster.
@@ -109,7 +121,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
         }
         ui.set_opacity(e);
         ui.add_space((1.0 - e) * 8.0);
-        egui::Frame::menu(ui.style()).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
+        menu_frame(ui).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
     });
     let out = match shown {
         Some(r) => {
@@ -135,7 +147,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
                             ui.set_opacity(1.0 - k);
                             ui.set_width(rect.width());
                             ui.add_space(k * 6.0);
-                            egui::Frame::menu(ui.style()).show(ui, |ui| add(ui));
+                            menu_frame(ui).show(ui, |ui| add(ui));
                         });
                     ctx.request_repaint();
                 } else {
@@ -162,7 +174,27 @@ pub(crate) fn row_menu_active(ui: &egui::Ui, id: impl egui::AsIdSalt) -> bool {
 pub(crate) fn sep(ui: &mut egui::Ui) {
     let w = if ui.is_sizing_pass() { 0.0 } else { ui.available_width() };
     let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
-    ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::DIVIDER));
+    ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::divider()));
+}
+
+/// Listeyi CSV olarak kaydet (dosya penceresiyle): başlık, sanatçı, albüm, süre, servis, adres.
+/// Başka uygulamalara (Excel, TuneMyMusic, Soundiiz) taşımak için.
+fn export_csv(name: &str, tracks: &[Track], engine: &crate::engine::Handle) {
+    if cfg!(test) {
+        return;
+    }
+    let file = format!("{}.csv", name.replace(['/', '\\', ':'], "-"));
+    let Some(path) = rfd::FileDialog::new().set_title("Listeyi dışa aktar").set_file_name(&file).add_filter("CSV", &["csv"]).save_file() else { return };
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut out = String::from("Başlık,Sanatçı,Albüm,Süre (sn),Servis,Adres\n");
+    for t in tracks.iter().filter(|t| t.is_loaded()) {
+        let url = share_url(t).unwrap_or_else(|| t.id.clone());
+        out.push_str(&format!("{},{},{},{},{},{}\n", q(&t.title), q(&t.artist), q(&t.album), t.duration_ms / 1000, t.source.label(), q(&url)));
+    }
+    match std::fs::write(&path, out) {
+        Ok(()) => engine.notify(ToastKind::Success, format!("{} parça dışa aktarıldı", tracks.len())),
+        Err(e) => engine.notify(ToastKind::Error, format!("Dışa aktarılamadı: {e}")),
+    }
 }
 
 /// Spotify parçasının paylaşılabilir adresi.
@@ -175,6 +207,23 @@ impl App {
     pub(crate) fn track_menu_body(&mut self, ui: &mut egui::Ui, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let mut pick = None;
         ui.set_min_width(240.0);
+        // Üstte: kaç kez dinlediğin (menü açılınca bir kez sorulur).
+        let count_id = egui::Id::NULL.with(("dinleme-sayisi", t.source, t.id.as_str()));
+        let count: u64 = match ui.data(|d| d.get_temp(count_id)) {
+            Some(n) => n,
+            None => {
+                let n = self.engine.db.play_count(t).unwrap_or(0);
+                ui.data_mut(|d| d.insert_temp(count_id, n));
+                n
+            }
+        };
+        if count > 0 && t.is_loaded() {
+            let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
+            let (r, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+            let text = if count == 1 { "Bir kez dinledin".to_string() } else { format!("{count} kez dinledin") };
+            icons::paint_at(ui.painter(), pos2(r.left() + 18.0, r.center().y), 14.0, Icon::Headphones, ds::text3());
+            super::text(ui, pos2(r.left() + 38.0, r.center().y), egui::Align2::LEFT_CENTER, &text, ds::small(), ds::text3(), w - 48.0);
+        }
         if item(ui, Icon::Play, "Şimdi çal").clicked() {
             pick = Some(Pick::PlayNow);
             ui.close();
@@ -294,6 +343,15 @@ impl App {
             self.go(Route::Artist(id.to_string()));
             ui.close();
         }
+        if t.is_loaded() && !t.artist.is_empty() {
+            let key = t.artist_key();
+            let name = t.artist.split(", ").next().unwrap_or(&t.artist).to_string();
+            let hidden = self.engine.state.lock().unwrap().hidden_artists.contains_key(&key);
+            if item(ui, Icon::EyeSlash, &if hidden { format!("{name} yeniden çalınsın") } else { format!("{name} çalınmasın") }).clicked() {
+                self.engine.send(Cmd::HideArtist(key, name, !hidden));
+                ui.close();
+            }
+        }
         if item(ui, Icon::Radio, "Benzer parçaları çal").clicked() {
             self.engine.send(Cmd::StartRadio(t.clone()));
             ui.close();
@@ -320,8 +378,8 @@ impl App {
     pub(crate) fn track_menu_button(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let resp = IconButton::new(Icon::Dots, "Diğer seçenekler").id(("satir-menu", id)).glyph(20.0).show(ui, rect);
         if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
-            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size()), rect.height() / 2.0, ds::HOVER.gamma_multiply(0.8));
-            icons::paint_at(ui.painter(), rect.center(), 20.0, Icon::Dots, ds::TEXT);
+            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size()), rect.height() / 2.0, ds::hover().gamma_multiply(0.8));
+            icons::paint_at(ui.painter(), rect.center(), 20.0, Icon::Dots, ds::text());
         }
         let mut pick = None;
         crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| pick = self.track_menu_body(ui, t, extras));
@@ -378,6 +436,10 @@ impl App {
             if !matches!(id, ListId::Local(_)) && item(ui, Icon::Copy, "Soundify playlist'i olarak kopyala…").clicked() {
                 let name = self.list_name(id);
                 self.dialog = Some(Dialog::new_playlist(format!("{name} (kopya)"), tracks.iter().filter(|t| t.is_loaded()).cloned().collect()));
+                ui.close();
+            }
+            if item(ui, Icon::Export, "Dışa aktar (CSV)…").clicked() {
+                export_csv(&self.list_name(id), &tracks, &self.engine);
                 ui.close();
             }
             if item(ui, Icon::Notes, "Parça listesini kopyala").clicked() {

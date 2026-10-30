@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     audio::{self, Bus},
-    model::{AlbumCard, AlbumPage, ArtistPage, ArtistRef, BrowseCategory, Friend, PlaylistInfo, Shelf, Source, Track},
+    model::{AlbumCard, AlbumPage, ArtistPage, ArtistRef, BrowseCategory, Friend, PlaylistInfo, Shelf, Show, ShowPage, Source, Track},
     pathfinder,
 };
 
@@ -120,9 +120,6 @@ pub struct Spotify {
     pub lanes: Vec<Lane>,
     /// Pathfinder (GraphQL) istekleri için.
     http: reqwest::Client,
-    /// Oturumun erişim token'ı (Connect cihazı aynı girişle kaydolur; yenileme token'ı iki kez
-    /// harcanmasın diye yeniden alınmaz).
-    pub(crate) token: String,
 }
 
 impl Spotify {
@@ -153,11 +150,21 @@ impl Spotify {
             lanes.push(Lane { player, bus });
         }
         let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
-        Ok((Self { session, lanes, http, token }, events))
+        Ok((Self { session, lanes, http }, events))
     }
 
     pub fn is_invalid(&self) -> bool {
         self.session.is_invalid()
+    }
+
+    /// Oturumun saklanabilir kimliği (Spotify'ın girişte verdiği): Connect cihazı aynı hesapla
+    /// bununla kaydolur; erişim token'ı gibi bir saatte eskimez.
+    pub fn stored_credentials(&self) -> Credentials {
+        Credentials {
+            username: Some(self.session.username()),
+            auth_type: librespot::protocol::authentication::AuthenticationType::AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS,
+            auth_data: self.session.auth_data(),
+        }
     }
 
     /// Beğenilen parçalar, en yeni en üstte: (URI, eklenme ms). Meta veri ayrı çekilir.
@@ -359,6 +366,88 @@ impl Spotify {
         Ok(out)
     }
 
+    /// Takip edilen podcast'ler (kütüphanenin "show" kümesi), en son eklenen önce.
+    pub async fn followed_shows(&self) -> Result<Vec<Show>> {
+        let mut items = self.collection_items("show").await?;
+        items.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        Ok(stream::iter(items).map(|(uri, _)| async move { self.show_meta(&uri).await.ok().map(|(s, _)| s) }).buffered(8).filter_map(|s| async { s }).collect().await)
+    }
+
+    /// Şovun bilgisi ve bölüm adresleri.
+    async fn show_meta(&self, uri: &str) -> Result<(Show, Vec<String>)> {
+        let s = librespot::metadata::Show::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
+        let show = Show { uri: uri.to_string(), name: s.name.clone(), publisher: s.publisher.clone(), image: img(&s.covers, ImageSize::DEFAULT), description: s.description.clone() };
+        let eps = s.episodes.iter().filter_map(|e| e.to_uri().ok()).collect();
+        Ok((show, eps))
+    }
+
+    /// Bölümler parça olarak (çalınabilsin): sırayla, en fazla `limit` tanesi.
+    pub async fn episodes(&self, uris: &[String], limit: usize) -> Vec<(Track, String)> {
+        stream::iter(uris.iter().take(limit).cloned())
+            .map(|uri| async move {
+                let e = librespot::metadata::Episode::get(&self.session, &SpotifyUri::from_uri(&uri).ok()?).await.ok()?;
+                let mut t = Track::stub(Source::Spotify, uri);
+                t.title = e.name.clone();
+                t.artist = e.show_name.clone();
+                t.duration_ms = e.duration.max(0) as u64;
+                t.artwork = img(&e.covers, ImageSize::DEFAULT);
+                let d = e.publish_time;
+                t.album = format!("{}.{}.{}", d.day(), d.month() as u8, d.year());
+                t.added_at = Some(d.as_timestamp_ms());
+                Some((t, e.description.clone()))
+            })
+            .buffered(8)
+            .filter_map(|x| async { x })
+            .collect()
+            .await
+    }
+
+    /// Podcast sayfası: şov + en yeni bölümler.
+    pub async fn show_page(&self, uri: &str) -> Result<ShowPage> {
+        let (show, eps) = self.show_meta(uri).await?;
+        let list = self.episodes(&eps, 60).await;
+        let mut page = ShowPage { show, ..Default::default() };
+        for (t, note) in list {
+            page.notes.insert(t.id.clone(), note);
+            page.episodes.push(t);
+        }
+        page.episodes.sort_by_key(|t| std::cmp::Reverse(t.added_at.unwrap_or(0)));
+        Ok(page)
+    }
+
+    /// "Bölümlerin" (daha sonra dinle) listesi, en son eklenen önce.
+    pub async fn saved_episodes(&self) -> Result<Vec<Track>> {
+        let mut items = self.collection_items("listenlater").await?;
+        items.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        let uris: Vec<String> = items.into_iter().map(|(u, _)| u).filter(|u| u.starts_with("spotify:episode:")).collect();
+        Ok(self.episodes(&uris, 100).await.into_iter().map(|(t, _)| t).collect())
+    }
+
+    /// Podcast ara (masaüstü uygulamasının sorgusu).
+    pub async fn search_podcasts(&self, q: &str) -> Result<Vec<Show>> {
+        let v = self.pf(&pathfinder::SEARCH_PODCASTS, json!({"searchTerm": q, "offset": 0, "limit": 20, "numberOfTopResults": 5, "includeAudiobooks": false})).await?;
+        let items = v["data"]["searchV2"]["podcasts"]["items"].as_array().cloned().unwrap_or_default();
+        Ok(items
+            .iter()
+            .filter_map(|i| {
+                let d = if i["data"].is_object() { &i["data"] } else { i };
+                Some(Show {
+                    uri: d["uri"].as_str()?.to_string(),
+                    name: d["name"].as_str()?.to_string(),
+                    publisher: d["publisher"]["name"].as_str().unwrap_or("").to_string(),
+                    image: pf_image(&d["coverArt"]["sources"], 300),
+                    description: String::new(),
+                })
+            })
+            .filter(|s| s.uri.starts_with("spotify:show:"))
+            .collect())
+    }
+
+    /// Podcast'i takip et / bırak.
+    pub async fn set_show_follow(&self, uri: &str, follow: bool) -> Result<()> {
+        self.collection_set("show", uri, follow).await
+    }
+
     /// Kütüphanede kayıtlı albümler, en son kaydedilen önce.
     pub async fn saved_albums(&self) -> Result<Vec<AlbumCard>> {
         let mut items: Vec<(String, i64)> = self.collection_items("collection").await?.into_iter().filter(|(u, _)| u.starts_with("spotify:album:")).collect();
@@ -511,22 +600,46 @@ impl Spotify {
         };
         let v: Value = serde_json::from_slice(&bytes)?;
         let l = &v["lyrics"];
-        let lines: Vec<(u64, String)> = l["lines"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|x| Some((x["startTimeMs"].as_str()?.parse().unwrap_or(0), x["words"].as_str()?.trim().to_string()))).collect())
-            .unwrap_or_default();
+        let raw = l["lines"].as_array().cloned().unwrap_or_default();
+        let lines: Vec<(u64, String)> = raw.iter().filter_map(|x| Some((x["startTimeMs"].as_str()?.parse().unwrap_or(0), x["words"].as_str()?.trim().to_string()))).collect();
         if lines.is_empty() {
             return Ok(None);
         }
+        // Hece eşitlemeli sözler: satır başına (hecenin başladığı an, satırdaki karakter konumu).
+        let sync = l["syncType"].as_str().unwrap_or("");
+        let words: Vec<Vec<(u64, u16)>> = if sync == "SYLLABLE_SYNCED" {
+            raw.iter()
+                .map(|x| {
+                    let mut at = 0u16;
+                    x["syllables"]
+                        .as_array()
+                        .map(|s| {
+                            s.iter()
+                                .map(|y| {
+                                    let w = (y["startTimeMs"].as_str().and_then(|v| v.parse().ok()).unwrap_or(0), at);
+                                    at += y["numChars"].as_str().and_then(|v| v.parse().ok()).unwrap_or(0);
+                                    w
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Renk ARGB işaretli tamsayı (-2475494 = 0xFFDA3A1A).
         let color = v["colors"]["background"].as_i64().map(|c| {
             let c = c as u32;
             [(c >> 16) as u8, (c >> 8) as u8, c as u8]
         });
         Ok(Some(crate::model::Lyrics {
-            synced: l["syncType"].as_str() == Some("LINE_SYNCED"),
+            // "UNSYNCED" dışındaki her şey zamanlı (satır ya da hece); hece eşitlemeli sözler eskiden
+            // zamansız sayılıyordu.
+            synced: !sync.is_empty() && sync != "UNSYNCED",
             lines,
-            words: Vec::new(),
+            words,
+            approx: false,
             provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string(),
             color,
         }))

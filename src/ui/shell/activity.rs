@@ -40,15 +40,15 @@ impl App {
         // Panel zemini tıklamayı yutar (alttaki kart açılmasın).
         ui.interact(panel, ui.make_persistent_id("etkinlik-zemin"), Sense::click());
         kit::shadow(ui, panel, ds::R_XL, 36, [0, 12], Color32::from_black_alpha(150));
-        ui.painter().rect_filled(panel, ds::R_XL, ds::PANEL);
-        kit::text(ui, panel.min + vec2(ds::S6, 34.0), Align2::LEFT_CENTER, "Etkinlik", ds::h2(), ds::TEXT, panel.width());
+        ui.painter().rect_filled(panel, ds::R_XL, ds::panel());
+        kit::text(ui, panel.min + vec2(ds::S6, 34.0), Align2::LEFT_CENTER, "Etkinlik", ds::h2(), ds::text(), panel.width());
         let close = Rect::from_center_size(pos2(panel.right() - 30.0, panel.top() + 34.0), Vec2::splat(30.0));
-        if IconButton::new(Icon::Close, "Paneli kapat").fg(ds::TEXT2).glyph(18.0).show(ui, close).clicked() {
+        if IconButton::new(Icon::Close, "Paneli kapat").fg(ds::text2()).glyph(18.0).show(ui, close).clicked() {
             if drawer { self.drawer_open = false } else { self.set_activity(false) }
         }
         let refresh = Rect::from_center_size(pos2(close.left() - 22.0, close.center().y), Vec2::splat(30.0));
         let angle = self.refresh_angle(ui, refresh);
-        if IconButton::new(Icon::Refresh, "Arkadaş etkinliğini yenile").fg(ds::TEXT2).glyph(17.0).rotate(angle).show(ui, refresh).clicked() {
+        if IconButton::new(Icon::Refresh, "Arkadaş etkinliğini yenile").fg(ds::text2()).glyph(17.0).rotate(angle).show(ui, refresh).clicked() {
             self.engine.send(Cmd::LoadFriends);
             self.engine.send(Cmd::LoadList(ListId::Recent));
             self.refresh_spin = Some((ui.input(|i| i.time), None));
@@ -85,8 +85,8 @@ impl App {
                 kit::label(&resp, egui::Role::Button, "Şimdi çalıyor sayfasını aç");
                 self.entry_bg(ui, r, &resp);
                 let c = pos2(r.left() + 46.0, r.center().y);
-                ui.painter().circle_stroke(c, 31.0, Stroke::new(2.5, kit::with_alpha(ds::GREEN, 45)));
-                ring(ui, c, 31.0, now.frac(), ds::GREEN, 2.5);
+                ui.painter().circle_stroke(c, 31.0, Stroke::new(2.5, kit::with_alpha(ds::green(), 45)));
+                ring(ui, c, 31.0, now.frac(), ds::green(), 2.5);
                 self.avatar(ui, now.art.as_deref().or(t.artwork.as_deref()), c, 26.0);
                 let ctx = now.context.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| t.source.label().to_string());
                 self.entry_text(ui, r, t, Icon::Playlist, &ctx, if now.playing { Tail::Eq } else { Tail::None });
@@ -109,8 +109,8 @@ impl App {
                     self.avatar(ui, f.image.as_deref().or(f.cover.as_deref()), c, 28.0);
                     let live = now_ms - f.at < 10 * 60 * 1000;
                     if live {
-                        ui.painter().circle_filled(c + vec2(20.0, 20.0), 7.0, ds::PANEL);
-                        ui.painter().circle_filled(c + vec2(20.0, 20.0), 4.5, ds::GREEN);
+                        ui.painter().circle_filled(c + vec2(20.0, 20.0), 7.0, ds::panel());
+                        ui.painter().circle_filled(c + vec2(20.0, 20.0), 4.5, ds::green());
                     }
                     let t = Track { title: f.track.clone(), artist: f.artist.clone(), ..Track::stub(crate::model::Source::Spotify, f.track_id.clone()) };
                     let ctx = if f.context.is_empty() { f.name.clone() } else { format!("{} · {}", f.name, f.context) };
@@ -187,7 +187,7 @@ impl App {
 
     fn entry_bg(&self, ui: &egui::Ui, r: Rect, resp: &egui::Response) {
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.context_menu_opened(), ds::FAST);
-        ui.painter().rect_filled(r.shrink2(vec2(0.0, 4.0)), ds::R_L, ds::mix(ds::ITEM, ds::HOVER, hover));
+        ui.painter().rect_filled(r.shrink2(vec2(0.0, 4.0)), ds::R_L, ds::mix(ds::item(), ds::hover(), hover));
         kit::focus_ring(ui, resp, r.shrink2(vec2(0.0, 4.0)), ds::R_L);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -201,19 +201,19 @@ impl App {
         // Sağdaki zaman ("3 gün önce") ölçülür: başlık ona hiç değmeden kısalır.
         let tail_w = match &tail {
             Tail::Eq => 30.0,
-            Tail::Text(s) if !s.is_empty() => kit::galley(ui, s, ds::tiny(), ds::TEXT2, 120.0).size().x + 14.0,
+            Tail::Text(s) if !s.is_empty() => kit::galley(ui, s, ds::tiny(), ds::text2(), 120.0).size().x + 14.0,
             _ => 8.0,
         };
         let tw = r.right() - tx - tail_w - 10.0;
         let title = if t.is_loaded() || !t.title.is_empty() { t.title.as_str() } else { "…" };
-        kit::text(ui, pos2(tx, r.center().y - 21.0), Align2::LEFT_TOP, title, ds::title_bold(), ds::TEXT, tw);
-        kit::text(ui, pos2(tx, r.center().y - 1.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::TEXT2, tw);
-        icons::paint_at(ui.painter(), pos2(tx + 7.0, r.center().y + 25.0), 13.0, icon, ds::TEXT2);
-        kit::text(ui, pos2(tx + 18.0, r.center().y + 25.0), Align2::LEFT_CENTER, ctx, ds::tiny(), ds::TEXT2, tw - 18.0);
+        kit::text(ui, pos2(tx, r.center().y - 21.0), Align2::LEFT_TOP, title, ds::title_bold(), ds::text(), tw);
+        kit::text(ui, pos2(tx, r.center().y - 1.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::text2(), tw);
+        icons::paint_at(ui.painter(), pos2(tx + 7.0, r.center().y + 25.0), 13.0, icon, ds::text2());
+        kit::text(ui, pos2(tx + 18.0, r.center().y + 25.0), Align2::LEFT_CENTER, ctx, ds::tiny(), ds::text2(), tw - 18.0);
         match tail {
             Tail::Eq => equalizer(ui, Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(14.0)), true),
             Tail::Text(s) => {
-                kit::text(ui, pos2(r.right() - 14.0, r.center().y - 19.0), Align2::RIGHT_TOP, &s, ds::tiny(), ds::TEXT2, 120.0);
+                kit::text(ui, pos2(r.right() - 14.0, r.center().y - 19.0), Align2::RIGHT_TOP, &s, ds::tiny(), ds::text2(), 120.0);
             }
             Tail::None => {}
         }
@@ -229,12 +229,12 @@ enum Tail {
 fn heading(ui: &mut egui::Ui, w: f32, s: &str) {
     ui.add_space(ds::S2);
     let r = kit::space(ui, vec2(w, 30.0));
-    kit::text(ui, r.left_center() + vec2(ds::S2, 0.0), Align2::LEFT_CENTER, s, ds::h3(), ds::TEXT, w);
+    kit::text(ui, r.left_center() + vec2(ds::S2, 0.0), Align2::LEFT_CENTER, s, ds::h3(), ds::text(), w);
 }
 
 fn note(ui: &mut egui::Ui, w: f32, s: &str) {
     let r = kit::space(ui, vec2(w, 44.0));
-    kit::text_wrapped(ui, r.min + vec2(ds::S2, 4.0), s, ds::small(), ds::TEXT2, w - 16.0, 2);
+    kit::text_wrapped(ui, r.min + vec2(ds::S2, 4.0), s, ds::small(), ds::text2(), w - 16.0, 2);
 }
 
 /// Kısmi halka (gerçek çalma ilerlemesi): saat 12'den başlar.

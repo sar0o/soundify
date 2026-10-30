@@ -71,7 +71,7 @@ impl App {
             if !manual.is_empty() {
                 ui.add_space(ds::S4);
                 let r = kit::space(ui, vec2(w, 34.0));
-                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Sırada", ds::h3(), ds::TEXT, w - 120.0);
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Sırada", ds::h3(), ds::text(), w - 120.0);
                 let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kuyruk-temizle", "Temizle", None);
                 if resp.on_hover_text("Elle eklediğin parçaları kuyruktan çıkar").clicked() {
                     self.engine.send(Cmd::QueueClear);
@@ -85,7 +85,7 @@ impl App {
             heading(ui, w, &format!("Sonraki: {}", ctx_name.unwrap_or_else(|| "kuyruk".into())));
             if upcoming.is_empty() {
                 let r = kit::space(ui, vec2(w, 40.0));
-                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "Bu listenin sonuna gelindi. Otomatik oynatma açıksa benzer parçalarla devam eder.", ds::small(), ds::TEXT2, w);
+                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "Bu listenin sonuna gelindi. Otomatik oynatma açıksa benzer parçalarla devam eder.", ds::small(), ds::text2(), w);
             } else {
                 let items: Vec<QueueItem> = upcoming.iter().map(|(p, _)| QueueItem::Context(*p)).collect();
                 let tracks: Vec<Track> = upcoming.into_iter().map(|(_, t)| t).collect();
@@ -99,5 +99,5 @@ impl App {
 
 fn heading(ui: &mut egui::Ui, w: f32, s: &str) {
     let r = kit::space(ui, vec2(w, 34.0));
-    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, s, ds::h3(), ds::TEXT2, w);
+    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, s, ds::h3(), ds::text2(), w);
 }

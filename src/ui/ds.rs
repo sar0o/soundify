@@ -10,56 +10,204 @@ use crate::{fonts::bold, model::Source};
 
 // ---------- renkler ----------
 
-/// Pencere zemini (ana alan).
-pub const BG: Color32 = Color32::from_rgb(11, 11, 12);
-/// Kenar çubuğu: ana alandan bir ton açık.
-pub const SIDEBAR: Color32 = Color32::from_rgb(18, 18, 18);
-/// Kart zemini (büyük kartlar, kısayollar).
-pub const SURFACE: Color32 = Color32::from_rgb(22, 22, 22);
-/// Etkinlik paneli zemini.
-pub const PANEL: Color32 = Color32::from_rgb(20, 20, 20);
-/// Panel içi öğe (etkinlik kartı, giriş kutusu, ayar satırı).
-pub const ITEM: Color32 = Color32::from_rgb(28, 28, 28);
-/// Üzerine gelince.
-pub const HOVER: Color32 = Color32::from_rgb(36, 36, 36);
-/// Seçili gezinme satırı.
-pub const ACTIVE: Color32 = Color32::from_rgb(31, 31, 31);
-/// İkon kutusu ve görsel yokken yer tutucu.
-pub const BOX: Color32 = Color32::from_rgb(38, 38, 38);
-/// Üst çubuktaki koyu daire düğmeler.
-pub const CIRCLE: Color32 = Color32::from_rgb(26, 26, 26);
-/// Menü ve diyalog zemini.
-pub const POPUP: Color32 = Color32::from_rgb(30, 30, 30);
+/// Tema: koyu (varsayılan) ya da açık. "Sistem" seçimi arayüzde çözülür, buraya ikisinden
+/// biri gelir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
 
-pub const TEXT: Color32 = Color32::WHITE;
-/// İkincil metin (sanatçı, açıklama).
-pub const TEXT2: Color32 = Color32::from_rgb(160, 160, 160);
-/// Sönük metin ve pasif ikonlar.
-pub const TEXT3: Color32 = Color32::from_rgb(110, 110, 110);
-/// Harf aralıklı bölüm etiketleri ("KÜTÜPHANE").
-pub const LABEL: Color32 = Color32::from_rgb(139, 139, 139);
-/// Pasif ikonlar (oynatıcı, satırlar).
-pub const ICON: Color32 = Color32::from_rgb(200, 200, 200);
+/// Bir temanın renkleri. Bileşenler ve sayfalar renkleri buradaki erişimcilerden alır
+/// (`ds::text()` gibi); sayı yazmaz.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub theme: Theme,
+    /// Pencere zemini (ana alan).
+    pub bg: Color32,
+    /// Kenar çubuğu: ana alandan bir ton farklı.
+    pub sidebar: Color32,
+    /// Kart zemini (büyük kartlar, kısayollar).
+    pub surface: Color32,
+    /// Etkinlik paneli zemini.
+    pub panel: Color32,
+    /// Panel içi öğe (etkinlik kartı, giriş kutusu, ayar satırı).
+    pub item: Color32,
+    /// Üzerine gelince.
+    pub hover: Color32,
+    /// Seçili gezinme satırı.
+    pub active: Color32,
+    /// İkon kutusu ve görsel yokken yer tutucu.
+    pub well: Color32,
+    /// Üst çubuktaki daire düğmeler.
+    pub circle: Color32,
+    /// Menü ve diyalog zemini.
+    pub popup: Color32,
+    pub text: Color32,
+    /// İkincil metin (sanatçı, açıklama).
+    pub text2: Color32,
+    /// Sönük metin ve pasif ikonlar.
+    pub text3: Color32,
+    /// Harf aralıklı bölüm etiketleri ("KÜTÜPHANE").
+    pub label: Color32,
+    /// Pasif ikonlar (oynatıcı, satırlar).
+    pub icon: Color32,
+    pub border: Color32,
+    pub divider: Color32,
+    /// İlerleme çizgisinin dolmamış kısmı, kaydırıcı rayı.
+    pub track: Color32,
+    /// Çalma yeşili: ilerleme, aktif durumlar, oynat düğmesi.
+    pub green: Color32,
+    pub danger: Color32,
+    pub warn: Color32,
+    /// Klavye odağı halkası.
+    pub focus: Color32,
+    pub soundcloud: Color32,
+}
 
-pub const BORDER: Color32 = Color32::from_rgb(40, 40, 40);
-pub const DIVIDER: Color32 = Color32::from_rgb(34, 34, 34);
-/// İlerleme çizgisinin dolmamış kısmı, kaydırıcı rayı.
-pub const TRACK: Color32 = Color32::from_rgb(52, 52, 52);
+pub const DARK: Palette = Palette {
+    theme: Theme::Dark,
+    bg: Color32::from_rgb(11, 11, 12),
+    sidebar: Color32::from_rgb(18, 18, 18),
+    surface: Color32::from_rgb(22, 22, 22),
+    panel: Color32::from_rgb(20, 20, 20),
+    item: Color32::from_rgb(28, 28, 28),
+    hover: Color32::from_rgb(36, 36, 36),
+    active: Color32::from_rgb(31, 31, 31),
+    well: Color32::from_rgb(38, 38, 38),
+    circle: Color32::from_rgb(26, 26, 26),
+    popup: Color32::from_rgb(30, 30, 30),
+    text: Color32::WHITE,
+    text2: Color32::from_rgb(160, 160, 160),
+    text3: Color32::from_rgb(110, 110, 110),
+    label: Color32::from_rgb(139, 139, 139),
+    icon: Color32::from_rgb(200, 200, 200),
+    border: Color32::from_rgb(40, 40, 40),
+    divider: Color32::from_rgb(34, 34, 34),
+    track: Color32::from_rgb(52, 52, 52),
+    green: Color32::from_rgb(30, 215, 96),
+    danger: Color32::from_rgb(241, 94, 108),
+    warn: Color32::from_rgb(240, 180, 60),
+    focus: Color32::from_rgb(200, 240, 215),
+    soundcloud: Color32::from_rgb(255, 122, 26),
+};
 
-/// Çalma yeşili: ilerleme, aktif durumlar, oynat düğmesi.
-pub const GREEN: Color32 = Color32::from_rgb(30, 215, 96);
-pub const DANGER: Color32 = Color32::from_rgb(241, 94, 108);
-pub const WARN: Color32 = Color32::from_rgb(240, 180, 60);
-/// Klavye odağı halkası.
-pub const FOCUS: Color32 = Color32::from_rgb(200, 240, 215);
+/// Açık tema: kırık beyaz zemin, beyaz kartlar, nötr griler. Yeşil ve turuncu beyaz üstünde
+/// okunsun diye biraz koyulaştırıldı.
+pub const LIGHT: Palette = Palette {
+    theme: Theme::Light,
+    bg: Color32::from_rgb(245, 245, 247),
+    sidebar: Color32::from_rgb(237, 237, 240),
+    surface: Color32::from_rgb(255, 255, 255),
+    panel: Color32::from_rgb(240, 240, 243),
+    item: Color32::from_rgb(233, 233, 237),
+    hover: Color32::from_rgb(224, 224, 229),
+    active: Color32::from_rgb(228, 228, 233),
+    well: Color32::from_rgb(222, 222, 227),
+    circle: Color32::from_rgb(232, 232, 236),
+    popup: Color32::from_rgb(255, 255, 255),
+    text: Color32::from_rgb(17, 17, 19),
+    text2: Color32::from_rgb(88, 88, 95),
+    text3: Color32::from_rgb(138, 138, 145),
+    label: Color32::from_rgb(98, 98, 105),
+    icon: Color32::from_rgb(58, 58, 64),
+    border: Color32::from_rgb(218, 218, 223),
+    divider: Color32::from_rgb(226, 226, 231),
+    track: Color32::from_rgb(206, 206, 212),
+    green: Color32::from_rgb(20, 168, 78),
+    danger: Color32::from_rgb(214, 56, 72),
+    warn: Color32::from_rgb(196, 128, 16),
+    focus: Color32::from_rgb(18, 120, 60),
+    soundcloud: Color32::from_rgb(240, 100, 0),
+};
 
-pub const SPOTIFY: Color32 = GREEN;
-pub const SOUNDCLOUD: Color32 = Color32::from_rgb(255, 122, 26);
+thread_local! {
+    /// Bu thread'in (arayüz) o anki paleti. Testler ayrı thread'lerde koştuğu için birbirini
+    /// etkilemez.
+    static PALETTE: std::cell::Cell<Palette> = const { std::cell::Cell::new(DARK) };
+}
+
+/// O anki palet.
+pub fn palette() -> Palette {
+    PALETTE.with(|p| p.get())
+}
+
+pub fn set_theme(t: Theme) {
+    PALETTE.with(|p| p.set(if t == Theme::Light { LIGHT } else { DARK }));
+}
+
+pub fn is_light() -> bool {
+    palette().theme == Theme::Light
+}
+
+/// Bu kapsam boyunca koyu palet: görselin (kapak, sanatçı fotoğrafı) üstüne çizilen yazılar
+/// açık temada da beyaz kalsın (büyük oynatıcı, sanatçı bandı). Bırakılınca eski palet döner.
+pub struct DarkScope(Palette);
+
+pub fn dark_scope() -> DarkScope {
+    let old = palette();
+    PALETTE.with(|p| p.set(DARK));
+    DarkScope(old)
+}
+
+impl Drop for DarkScope {
+    fn drop(&mut self) {
+        let old = self.0;
+        PALETTE.with(|p| p.set(old));
+    }
+}
+
+pub fn bg() -> Color32 { palette().bg }
+pub fn sidebar() -> Color32 { palette().sidebar }
+pub fn surface() -> Color32 { palette().surface }
+pub fn panel() -> Color32 { palette().panel }
+pub fn item() -> Color32 { palette().item }
+pub fn hover() -> Color32 { palette().hover }
+pub fn active() -> Color32 { palette().active }
+pub fn well() -> Color32 { palette().well }
+pub fn circle() -> Color32 { palette().circle }
+pub fn popup() -> Color32 { palette().popup }
+pub fn text() -> Color32 { palette().text }
+pub fn text2() -> Color32 { palette().text2 }
+pub fn text3() -> Color32 { palette().text3 }
+pub fn label_color() -> Color32 { palette().label }
+pub fn icon_color() -> Color32 { palette().icon }
+pub fn border() -> Color32 { palette().border }
+pub fn divider() -> Color32 { palette().divider }
+pub fn track() -> Color32 { palette().track }
+pub fn green() -> Color32 { palette().green }
+pub fn danger() -> Color32 { palette().danger }
+pub fn warn() -> Color32 { palette().warn }
+pub fn focus() -> Color32 { palette().focus }
+pub fn spotify() -> Color32 { palette().green }
+pub fn soundcloud() -> Color32 { palette().soundcloud }
+
+/// Zeminin üstüne ince örtü (üzerine gelme, ayraç, yarı saydam yüzey): koyu temada beyaz,
+/// açık temada siyah; `a` 0..255 opaklık (açıkta biraz kısılır, siyah daha baskın görünür).
+pub fn veil(a: u8) -> Color32 {
+    if is_light() { Color32::from_black_alpha((a as f32 * 0.7) as u8) } else { Color32::from_white_alpha(a) }
+}
+
+/// Üzerine gelince yüzeyi belirginleştir: koyu temada beyaza, açıkta siyaha doğru `k` kadar.
+pub fn lift(c: Color32, k: f32) -> Color32 {
+    mix(c, if is_light() { Color32::BLACK } else { Color32::WHITE }, k * if is_light() { 0.6 } else { 1.0 })
+}
+
+/// Yeşil (ya da başka canlı) dolgunun üstündeki ikon/yazı.
+pub fn on_accent() -> Color32 {
+    Color32::BLACK
+}
+
+/// Gölgelerin rengi (açık temada daha hafif).
+pub fn shadow(a: u8) -> Color32 {
+    Color32::from_black_alpha(if is_light() { (a as f32 * 0.35) as u8 } else { a })
+}
 
 pub fn source(s: Source) -> Color32 {
     match s {
-        Source::Spotify => SPOTIFY,
-        Source::SoundCloud => SOUNDCLOUD,
+        Source::Spotify => spotify(),
+        Source::SoundCloud => soundcloud(),
     }
 }
 
@@ -149,6 +297,16 @@ pub const MENU_MAX_W: f32 = 320.0;
 pub const FAST: f32 = 0.12;
 pub const MED: f32 = 0.2;
 
+/// Sayfa sonunda bırakılacak alt pay (mat cam oynatıcının altında kalan kısım). Kabuk her
+/// karede yazar; kaydırılan sayfalar sonlarına ekler.
+pub fn bottom_inset(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::NULL.with("alt-pay")).unwrap_or(0.0))
+}
+
+pub fn set_bottom_inset(ctx: &egui::Context, v: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("alt-pay"), v));
+}
+
 /// "Hareketi azalt" açık mı (ayar ya da sistem). Arayüz her karede bağlama yazar.
 pub fn reduced(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::NULL.with("hareketi-azalt")).unwrap_or(false))
@@ -182,38 +340,44 @@ pub fn ambient(c: Color32) -> Color32 {
 
 /// egui'nin kendi bileşenleri (metin kutusu, menü, ipucu, kaydırma çubuğu) aynı görünsün.
 pub fn apply(ctx: &egui::Context) {
-    let mut v = Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = POPUP;
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.extreme_bg_color = ITEM;
-    v.faint_bg_color = SURFACE;
-    v.override_text_color = Some(TEXT);
-    v.hyperlink_color = GREEN;
-    v.selection.bg_fill = GREEN.gamma_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0, GREEN);
-    v.text_cursor.stroke = Stroke::new(1.5, TEXT);
+    let p = palette();
+    let mut v = if p.theme == Theme::Light { Visuals::light() } else { Visuals::dark() };
+    v.panel_fill = p.bg;
+    v.window_fill = p.popup;
+    v.window_stroke = Stroke::new(1.0, p.border);
+    v.extreme_bg_color = p.item;
+    v.faint_bg_color = p.surface;
+    v.override_text_color = Some(p.text);
+    v.hyperlink_color = p.green;
+    v.selection.bg_fill = p.green.gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0, p.green);
+    v.text_cursor.stroke = Stroke::new(1.5, p.text);
     v.window_corner_radius = CornerRadius::same(R_M as u8);
     v.menu_corner_radius = CornerRadius::same(R_S as u8);
-    v.popup_shadow = egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(140) };
+    v.popup_shadow = egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: shadow(140) };
     v.window_shadow = v.popup_shadow;
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = CornerRadius::same(6);
     }
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT2);
-    v.widgets.inactive.bg_fill = ITEM;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.divider);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text2);
+    v.widgets.inactive.bg_fill = p.item;
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.hovered.bg_fill = HOVER;
-    v.widgets.hovered.weak_bg_fill = HOVER;
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    v.widgets.hovered.bg_fill = p.hover;
+    v.widgets.hovered.weak_bg_fill = p.hover;
     v.widgets.hovered.bg_stroke = Stroke::NONE;
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.active.bg_fill = ACTIVE;
-    v.widgets.active.weak_bg_fill = ACTIVE;
-    v.widgets.open.weak_bg_fill = HOVER;
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text);
+    v.widgets.active.bg_fill = p.active;
+    v.widgets.active.weak_bg_fill = p.active;
+    v.widgets.open.weak_bg_fill = p.hover;
     v.slider_trailing_fill = true;
-    ctx.set_visuals(v);
+    // İki temanın stiline de: `set_visuals` yalnız o anki temayı boyar; Windows açık temadayken
+    // egui ilk karede kendi açık görseline geçiyor, menüler ve ipuçları beyaz çıkıyordu. Hangi
+    // temanın görüneceğini egui değil bizim seçimimiz belirler.
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
+    ctx.options_mut(|o| o.theme_preference = if p.theme == Theme::Light { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
     ctx.all_styles_mut(|s| {
         s.spacing.menu_margin = egui::Margin::same(6);
         s.spacing.menu_width = MENU_MAX_W;
@@ -250,9 +414,14 @@ mod tests {
             let (x, y) = (lum(a), lum(b));
             (x.max(y) + 0.05) / (x.min(y) + 0.05)
         };
-        for bg in [BG, SIDEBAR, SURFACE, ITEM] {
-            assert!(ratio(TEXT2, bg) >= 4.5, "TEXT2 {bg:?} üzerinde {}", ratio(TEXT2, bg));
-            assert!(ratio(LABEL, bg) >= 4.5, "LABEL {bg:?} üzerinde {}", ratio(LABEL, bg));
+        for p in [DARK, LIGHT] {
+            for bg in [p.bg, p.sidebar, p.surface, p.item] {
+                assert!(ratio(p.text, bg) >= 7.0, "{:?} metin {bg:?} üzerinde {}", p.theme, ratio(p.text, bg));
+                assert!(ratio(p.text2, bg) >= 4.5, "{:?} text2 {bg:?} üzerinde {}", p.theme, ratio(p.text2, bg));
+                assert!(ratio(p.label, bg) >= 4.5, "{:?} etiket {bg:?} üzerinde {}", p.theme, ratio(p.label, bg));
+            }
+            // Yeşil: ikon ve dolgu olarak zeminden seçilebilmeli (büyük öğeler için 3:1).
+            assert!(ratio(p.green, p.bg) >= 2.2, "{:?} yeşil {}", p.theme, ratio(p.green, p.bg));
         }
     }
 }

@@ -41,6 +41,8 @@ impl App {
     }
 
     pub(crate) fn mini_player(&mut self, ui: &mut egui::Ui) {
+        // Mini oynatıcı kapağın koyu zemininde: açık temada da beyaz yazı.
+        let _dark = ds::dark_scope();
         let r = ui.max_rect();
         let now = self.now();
         let t_now = ui.input(|i| i.time);
@@ -49,7 +51,7 @@ impl App {
         if drag.drag_started() {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        ui.painter().rect_filled(r, 0.0, ds::BG);
+        ui.painter().rect_filled(r, 0.0, ds::bg());
         if self.backdrop(ui, now.art.as_deref(), r, 0.0, (now.playing && !ds::reduced(ui.ctx())).then_some(t_now)) {
             ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(150));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
@@ -58,7 +60,7 @@ impl App {
         let size = (r.height() - 2.0 * pad - 6.0).min(104.0);
         let cover = Rect::from_min_size(r.min + vec2(pad, (r.height() - size) / 2.0 - 3.0), Vec2::splat(size));
         kit::shadow(ui, cover, ds::R_M, 18, [0, 6], Color32::from_black_alpha(140));
-        self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::BOX);
+        self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::well());
         let cr = kit::click(ui, cover, "mini-kapak", "Büyük pencereye dön");
         if cr.on_hover_text("Çift tıkla: büyük pencere").double_clicked() {
             let ctx = ui.ctx().clone();
@@ -70,23 +72,23 @@ impl App {
         match &now.track {
             Some(t) => {
                 let title = if t.is_loaded() { t.title.as_str() } else { "…" };
-                kit::marquee(ui, egui::Id::NULL.with("mini-baslik"), pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, title, ds::title_bold(), ds::TEXT, tw, Some(self.fx.changed_at).filter(|a| a.is_finite()));
+                kit::marquee(ui, egui::Id::NULL.with("mini-baslik"), pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, title, ds::title_bold(), ds::text(), tw, Some(self.fx.changed_at.max(0.0)));
                 kit::text(ui, pos2(x, cover.top() + 26.0), Align2::LEFT_TOP, &t.artist, ds::small(), Color32::from_white_alpha(200), tw);
             }
             None => {
-                kit::text(ui, pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, "Bir şey çalmıyor", ds::title_bold(), ds::TEXT2, tw);
+                kit::text(ui, pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, "Bir şey çalmıyor", ds::title_bold(), ds::text2(), tw);
             }
         }
         // Denetimler.
         let cy = cover.bottom() - 22.0;
         let has = now.track.is_some();
-        if IconButton::new(Icon::Prev, "Önceki").fg(ds::TEXT).glyph(20.0).enabled(has).id("mini-onceki").show(ui, Rect::from_center_size(pos2(x + 16.0, cy), Vec2::splat(32.0))).clicked() {
+        if IconButton::new(Icon::Prev, "Önceki").fg(ds::text()).glyph(20.0).enabled(has).id("mini-onceki").show(ui, Rect::from_center_size(pos2(x + 16.0, cy), Vec2::splat(32.0))).clicked() {
             self.engine.send(Cmd::Prev);
         }
         if self.play_button(ui, pos2(x + 60.0, cy), 38.0, "mini", &now, has) {
             self.engine.send(Cmd::TogglePlay);
         }
-        if IconButton::new(Icon::Next, "Sonraki").fg(ds::TEXT).glyph(20.0).enabled(has).id("mini-sonraki").show(ui, Rect::from_center_size(pos2(x + 104.0, cy), Vec2::splat(32.0))).clicked() {
+        if IconButton::new(Icon::Next, "Sonraki").fg(ds::text()).glyph(20.0).enabled(has).id("mini-sonraki").show(ui, Rect::from_center_size(pos2(x + 104.0, cy), Vec2::splat(32.0))).clicked() {
             self.engine.send(Cmd::Next);
         }
         if let Some(t) = now.track.clone()
@@ -97,7 +99,7 @@ impl App {
         }
         // Sağ üst: büyük pencereye dön.
         let back = Rect::from_center_size(pos2(r.right() - 22.0, r.top() + 22.0), Vec2::splat(30.0));
-        if IconButton::new(Icon::Expand, "Büyük pencereye dön").tip("Büyük pencere (⌥⌘M)").fg(ds::TEXT).glyph(17.0).show(ui, back).clicked() {
+        if IconButton::new(Icon::Expand, "Büyük pencereye dön").tip("Büyük pencere (⌥⌘M)").fg(ds::text()).glyph(17.0).show(ui, back).clicked() {
             let ctx = ui.ctx().clone();
             self.toggle_mini(&ctx);
             return;

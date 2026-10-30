@@ -107,10 +107,10 @@ impl App {
             let row = kit::space(ui, vec2(w, 84.0));
             let cw = (w - ds::S4) / 2.0;
             let status = |c: &Conn| match c {
-                Conn::Ready => ("bağlı", ds::GREEN),
-                Conn::Connecting => ("bağlanıyor…", ds::WARN),
-                Conn::Failed(_) => ("bağlanamadı", ds::DANGER),
-                Conn::LoggedOut => ("giriş yapılmadı", ds::TEXT3),
+                Conn::Ready => ("bağlı", ds::green()),
+                Conn::Connecting => ("bağlanıyor…", ds::warn()),
+                Conn::Failed(_) => ("bağlanamadı", ds::danger()),
+                Conn::LoggedOut => ("giriş yapılmadı", ds::text3()),
             };
             let sc_line = match (&sc_user, me.as_ref().and_then(|m| m.sc_counts)) {
                 (Some((u, _)), Some((f, _, l))) => format!("{u} · {} takipçi · {} beğeni", compact(f), compact(l)),
@@ -122,8 +122,8 @@ impl App {
                 None => name.clone(),
             };
             for (k, (svc, line, conn, icon, col, url)) in [
-                ("Spotify", sp_line, &sp, Icon::SpotifyLogo, ds::SPOTIFY, None::<String>),
-                ("SoundCloud", sc_line, &sc, Icon::SoundCloudLogo, ds::SOUNDCLOUD, me.as_ref().and_then(|m| m.sc_url.clone())),
+                ("Spotify", sp_line, &sp, Icon::SpotifyLogo, ds::spotify(), None::<String>),
+                ("SoundCloud", sc_line, &sc, Icon::SoundCloudLogo, ds::soundcloud(), me.as_ref().and_then(|m| m.sc_url.clone())),
             ]
             .into_iter()
             .enumerate()
@@ -131,14 +131,14 @@ impl App {
                 let r = Rect::from_min_size(row.min + vec2(k as f32 * (cw + ds::S4), 0.0), vec2(cw, 84.0));
                 let resp = kit::click(ui, r, ("hesap", svc), svc);
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-                ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::SURFACE, ds::ITEM, hv));
+                ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::surface(), ds::item(), hv));
                 ui.painter().circle_filled(pos2(r.left() + 40.0, r.center().y), 22.0, kit::with_alpha(col, 30));
                 icons::paint_at(ui.painter(), pos2(r.left() + 40.0, r.center().y), 24.0, icon, col);
                 let (st, dot) = status(conn);
-                kit::text(ui, pos2(r.left() + 76.0, r.center().y - 2.0), Align2::LEFT_BOTTOM, svc, ds::title_bold(), ds::TEXT, cw - 150.0);
-                kit::text(ui, pos2(r.left() + 76.0, r.center().y + 2.0), Align2::LEFT_TOP, &line, ds::small(), ds::TEXT2, cw - 150.0);
+                kit::text(ui, pos2(r.left() + 76.0, r.center().y - 2.0), Align2::LEFT_BOTTOM, svc, ds::title_bold(), ds::text(), cw - 150.0);
+                kit::text(ui, pos2(r.left() + 76.0, r.center().y + 2.0), Align2::LEFT_TOP, &line, ds::small(), ds::text2(), cw - 150.0);
                 ui.painter().circle_filled(pos2(r.right() - 74.0, r.center().y), 4.0, dot);
-                kit::text(ui, pos2(r.right() - 66.0, r.center().y), Align2::LEFT_CENTER, st, ds::tiny(), ds::TEXT2, 64.0);
+                kit::text(ui, pos2(r.right() - 66.0, r.center().y), Align2::LEFT_CENTER, st, ds::tiny(), ds::text2(), 64.0);
                 if resp.clicked() {
                     match url {
                         Some(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
@@ -169,20 +169,20 @@ impl App {
                     let r = Rect::from_min_size(row.min + vec2(k as f32 * (tw + ds::S3), 0.0), vec2(tw, 120.0));
                     let resp = kit::click(ui, r, ("ay-karo", k), &big);
                     let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-                    ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::SURFACE, ds::ITEM, hv));
+                    ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::surface(), ds::item(), hv));
                     match image {
                         Some(u) => {
                             let c = Rect::from_min_size(r.min + Vec2::splat(ds::S4), Vec2::splat(48.0));
                             if round {
                                 self.avatar(ui, Some(&u), c.center(), 24.0);
                             } else {
-                                self.image(ui, Some(&u), c, ds::R_S, ds::BOX);
+                                self.image(ui, Some(&u), c, ds::R_S, ds::well());
                             }
                         }
-                        None => icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.top() + 32.0), 22.0, icon, ds::GREEN),
+                        None => icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.top() + 32.0), 22.0, icon, ds::green()),
                     }
-                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 40.0), Align2::LEFT_CENTER, &big, crate::fonts::bold(19.0), ds::TEXT, tw - 2.0 * ds::S4);
-                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 18.0), Align2::LEFT_CENTER, &small, ds::small(), ds::TEXT2, tw - 2.0 * ds::S4);
+                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 40.0), Align2::LEFT_CENTER, &big, crate::fonts::bold(19.0), ds::text(), tw - 2.0 * ds::S4);
+                    kit::text(ui, pos2(r.left() + ds::S4, r.bottom() - 18.0), Align2::LEFT_CENTER, &small, ds::small(), ds::text2(), tw - 2.0 * ds::S4);
                     if resp.clicked() {
                         self.go(Route::Stats);
                     }
@@ -208,7 +208,7 @@ impl App {
                 }
                 None => {
                     let r = kit::space(ui, vec2(w, 40.0));
-                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Spotify'a bağlanınca görünür.", ds::body(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Spotify'a bağlanınca görünür.", ds::body(), ds::text2(), w);
                 }
                 Some((artists, tracks)) => {
                     if !artists.is_empty() {
@@ -231,7 +231,7 @@ impl App {
                         self.track_rows(ui, &tl, tracks, &rows, None);
                         if tracks.len() > 5 {
                             let r = kit::space(ui, vec2(w, 36.0));
-                            if button::link(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "profil-parca-daha", if more { "Daha az göster" } else { "Daha fazla göster" }, ds::title_bold(), ds::TEXT2, 200.0).1 {
+                            if button::link(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "profil-parca-daha", if more { "Daha az göster" } else { "Daha fazla göster" }, ds::title_bold(), ds::text2(), 200.0).1 {
                                 ui.data_mut(|d| d.insert_temp(more_id, !more));
                             }
                         }

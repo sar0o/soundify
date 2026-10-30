@@ -29,7 +29,7 @@ impl App {
             let w = ui.available_width();
             ui.add_space(ds::S2);
             let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Playlist'lerin", ds::h1(), ds::TEXT, w - 200.0);
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Playlist'lerin", ds::h1(), ds::text(), w - 200.0);
             let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kutuphane-yeni", "Yeni playlist", Some(Icon::Plus));
             if resp.clicked() {
                 self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
@@ -188,7 +188,7 @@ impl App {
                 x = r.right() + ds::S2;
             }
             let sub = if tab == 0 { "Spotify kütüphanende kayıtlı albümler, en son kaydedilen önce" } else { "Beğendiğin parçaların albümleri, en çok parçası olan önce" };
-            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, sub, ds::small(), ds::TEXT2, row.right() - x - ds::S3);
+            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, sub, ds::small(), ds::text2(), row.right() - x - ds::S3);
             ui.add_space(ds::S4);
             if tab == 0 {
                 match &saved {

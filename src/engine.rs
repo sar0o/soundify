@@ -101,6 +101,8 @@ pub enum ToastAction {
     Requeue(Track),
     /// Listeyi aç.
     Open(ListId),
+    /// Gizlenen sanatçıyı yeniden çal (anahtar, ad).
+    UnhideArtist(String, String),
 }
 
 /// Öneri isteğinin amacı: sonuç nereye gidecek.
@@ -126,6 +128,8 @@ pub struct Toast {
     pub action: Option<(&'static str, ToastAction)>,
     /// Yerine yenisi yazıldığı an (kısa bir "nabız" animasyonu için).
     pub bumped: Option<Instant>,
+    /// Üzerinde durulmaya başlandığı an: bu sürede yaşı ilerlemez (süre durur, sıfırlanmaz).
+    pub held: Option<Instant>,
 }
 
 /// Bildirimin çıkış animasyonu süresi.
@@ -139,25 +143,50 @@ impl Toast {
         Duration::from_millis(if self.kind == ToastKind::Error || self.action.is_some() { 6000 } else { 3500 })
     }
 
+    /// Görünür kaldığı süre (üzerinde durulan süre sayılmaz).
+    pub fn age(&self) -> Duration {
+        self.held.unwrap_or_else(Instant::now).saturating_duration_since(self.at)
+    }
+
     /// Henüz çıkışa geçmedi.
     pub fn alive(&self) -> bool {
-        self.at.elapsed() < self.ttl()
+        self.age() < self.ttl()
     }
 
     /// Hemen çıkış animasyonuna geçir.
     pub fn dismiss(&mut self) {
+        self.held = None;
         if self.alive() {
             self.at = Instant::now().checked_sub(self.ttl()).unwrap_or(self.at);
         }
     }
 
-    /// Üzerinde durulurken süre işlemez (giriş animasyonu bittiyse oradan devam eder).
-    pub fn hold(&mut self) {
-        if self.alive() {
-            let enter = Duration::from_millis(300);
-            self.at = Instant::now().checked_sub(self.at.elapsed().min(enter)).unwrap_or(self.at);
+    /// Üzerinde durulurken süre durur; bırakılınca kaldığı yerden işler (baştan başlamaz).
+    pub fn set_held(&mut self, on: bool) {
+        match (on, self.held) {
+            (true, None) if self.alive() => self.held = Some(Instant::now()),
+            (false, Some(h)) => {
+                self.at += h.elapsed();
+                self.held = None;
+            }
+            _ => {}
         }
     }
+}
+
+/// Otomatik güncellemenin durumu (bkz. `crate::update`).
+#[derive(Debug, Clone, Default)]
+pub struct UpdateState {
+    pub checking: bool,
+    /// Bulunan yeni sürüm.
+    pub available: Option<crate::update::Release>,
+    /// İndirme ilerlemesi (0..1); kurulum başlayınca 1.
+    pub progress: Option<f32>,
+    pub error: Option<String>,
+    /// Kurulum başladı: arayüz uygulamayı kapatmalı (kurulum yerine yazacak ve yeniden açacak).
+    pub restart: bool,
+    /// Son denetim (elle denetimde "güncel" bildirimi için).
+    pub checked: bool,
 }
 
 /// Uyku zamanlayıcısı: belli bir süre sonra ya da çalan parça bitince dur.
@@ -246,6 +275,16 @@ pub struct State {
     toast_seq: u64,
     /// Servisten çekilen sanatçı/albüm sayfaları (oturum boyunca önbellek).
     pub artist_pages: HashMap<String, ArtistPage>,
+    /// Sanatçı adına göre başka kaynaklardan fotoğraflar (büyük oynatıcı zemini).
+    pub artist_photos: HashMap<String, Vec<String>>,
+    /// Güncelleme durumu.
+    pub update: UpdateState,
+    /// Çalınmasın istenen sanatçılar (anahtar → ad; kv `gizli_sanatcilar`).
+    pub hidden_artists: std::collections::BTreeMap<String, String>,
+    /// Podcast'ler: takip edilenler, arama (sorgu, sonuçlar) ve açılan şov sayfaları.
+    pub podcasts: Option<std::result::Result<Vec<crate::model::Show>, String>>,
+    pub podcast_search: (String, Vec<crate::model::Show>),
+    pub show_pages: HashMap<String, crate::model::ShowPage>,
     pub album_pages: HashMap<String, AlbumPage>,
     /// Çalan parçanın sözleri ve (SoundCloud) yorumları: (parça kimliği, sonuç). Yalnız son
     /// istenen parçanınki tutulur.
@@ -336,16 +375,17 @@ impl State {
             t.action = action;
             t.bumped = Some(now);
             // Giriş animasyonu bittiyse baştan oynamasın: yalnız süre yenilenir.
-            t.at = now.checked_sub(t.at.elapsed().min(Duration::from_millis(300))).unwrap_or(now);
+            t.held = None;
+            t.at = now.checked_sub(t.age().min(Duration::from_millis(300))).unwrap_or(now);
             return;
         }
         self.toast_seq += 1;
-        self.toasts.push(Toast { id: self.toast_seq, kind, text, at: now, key, action, bumped: None });
+        self.toasts.push(Toast { id: self.toast_seq, kind, text, at: now, key, action, bumped: None, held: None });
         let alive: Vec<usize> = (0..self.toasts.len()).filter(|&i| self.toasts[i].alive()).collect();
         for &i in alive.iter().take(alive.len().saturating_sub(TOAST_MAX)) {
             self.toasts[i].dismiss();
         }
-        self.toasts.retain(|t| t.at.elapsed() < t.ttl() + TOAST_EXIT);
+        self.toasts.retain(|t| t.age() < t.ttl() + TOAST_EXIT);
     }
 
     fn error(&mut self, text: impl Into<String>) {
@@ -359,6 +399,9 @@ impl State {
             ListId::Liked(Source::Spotify) => "Spotify beğenileri".into(),
             ListId::Liked(Source::SoundCloud) => "SoundCloud beğenileri".into(),
             ListId::Search => format!("“{}” araması", self.search.query),
+            ListId::Find(q) => format!("“{q}” araması"),
+            ListId::Show(uri) => self.show_pages.get(uri).map(|p| p.show.name.clone()).unwrap_or_else(|| "Podcast".into()),
+            ListId::Episodes => "Bölümlerin".into(),
             ListId::Playlist(_, pid) => self.playlist_info(pid).map(|p| p.name).unwrap_or_else(|| "Playlist".into()),
             ListId::Local(pid) => self.local_playlists.iter().find(|p| p.id == *pid).map(|p| p.name.clone()).unwrap_or_else(|| "Playlist".into()),
             ListId::Recent => "Son çalınanlar".into(),
@@ -398,6 +441,23 @@ pub fn chart_name(kind: &str, genre: &str) -> String {
 pub enum Cmd {
     LoadList(ListId),
     Search(String),
+    /// Güncelleme denetle (`true`: kullanıcı istedi, sonuç bildirilir) ve bulunanı indirip kur.
+    CheckUpdate(bool),
+    InstallUpdate,
+    /// Bellek bekçisi: sayfa önbelleklerini boşalt (çalanla ilgili olanlar kalır).
+    TrimCaches,
+    /// Sanatçıyı gizle (bir daha çalınmaz, kuyrukta atlanır) ya da geri al: (anahtar, ad, gizle).
+    HideArtist(String, String, bool),
+    /// Takip edilen podcast'ler; podcast araması; podcast'i takip et / bırak.
+    LoadPodcasts,
+    SearchPodcasts(String),
+    FollowShow(String, bool),
+    /// Çalan parçanın sözlerini başka bir kaynaktan iste (şu ankinin sağlayıcısı atlanır).
+    LyricsElsewhere(Track),
+    /// Sanatçının adına göre ek fotoğraflar (TheAudioDB, Deezer).
+    LoadArtistPhotos(String),
+    /// Yalnız parça araması (iki servis), `ListId::Find(sorgu)` listesine.
+    FindTracks(String),
     NeedMeta(Vec<String>),
     /// Listeyi o parçadan çal; liste henüz yüklenmediyse yüklenince çalar.
     PlayFrom(ListId, usize),
@@ -520,6 +580,20 @@ enum Ev {
     Cluster(Box<crate::connect::Cluster>),
     ConnectVolume(u16),
     ConnectFailed(String),
+    ArtistPhotos(String, Vec<String>),
+    UpdateChecked(bool, std::result::Result<Option<crate::update::Release>, String>),
+    UpdateProgress(f32),
+    UpdateDownloaded(std::result::Result<std::path::PathBuf, String>),
+    Podcasts(std::result::Result<Vec<crate::model::Show>, String>),
+    PodcastSearch(String, Vec<crate::model::Show>),
+    ShowPage(String, Box<crate::model::ShowPage>),
+    /// Arka plan işinden kullanıcıya bildirim.
+    Notice(ToastKind, String),
+    /// Connect cihazının olay döngüsü ya da oturumu bitti (kuşak numarasıyla: kasıtlı kapanış
+    /// sonrası gelen bildirim yeni cihazı düşürmesin).
+    ConnectLost(u64, String),
+    /// Uzak cihaza komut gitmedi: o cihaz artık yoksa yansıtma bırakılır.
+    RemoteFailed(String, String),
     NewReleases(std::result::Result<Vec<crate::model::NewRelease>, String>),
     Playlists(Vec<PlaylistInfo>),
     List(ListId, anyhow::Result<Vec<Track>>),
@@ -802,6 +876,20 @@ struct Engine {
     left_here_at: Option<Instant>,
     /// Uzak cihaza son komut: iyimser durumu gecikmeli eski cluster iletisi ezmesin.
     remote_cmd_at: Option<Instant>,
+    /// Connect cihazı kuşağı, yeniden kurma zamanı ve art arda deneme sayısı.
+    connect_gen: u64,
+    connect_retry: Option<(Instant, u32)>,
+    /// Son cluster iletisi: "burada" çalma durunca etkin cihaz yeniden değerlendirilir.
+    last_cluster: Option<crate::connect::Cluster>,
+    /// Oturum sağlığı en son ne zaman denetlendi.
+    health_at: Instant,
+    /// "Başka kaynak dene" ile atlanan söz sağlayıcıları (parça kimliğiyle).
+    lyrics_skip: (String, Vec<String>),
+    /// Son güncelleme denetimi ve motorun başladığı an (ilk denetim biraz sonra).
+    update_checked_at: Option<Instant>,
+    started_at: Instant,
+    /// Ağa çıkılır mı (arayüz testlerinde hayır).
+    online: bool,
 }
 
 /// Motoru tokio çalışma zamanında başlatır. `mixer` ana thread'de açılan ses akışından gelir.
@@ -843,6 +931,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
     }
     st.local_playlists = db.playlists().unwrap_or_default();
     st.hidden = db.get("gizli_oneriler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    st.hidden_artists = db.get("gizli_sanatcilar").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     // Bugünün karışımları hazırsa hemen göster (ana sayfa beklemesin).
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if let Some((day, mixes)) = db.get("karisimlar").ok().flatten().and_then(|j| serde_json::from_str::<(String, Vec<crate::model::Mix>)>(&j).ok())
@@ -891,6 +980,14 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         connect_run: Vec::new(),
         connect_track: None,
         left_here_at: None,
+        connect_gen: 0,
+        connect_retry: None,
+        last_cluster: None,
+        health_at: Instant::now(),
+        lyrics_skip: (String::new(), Vec::new()),
+        update_checked_at: None,
+        started_at: Instant::now(),
+        online: opts.online,
         remote_cmd_at: None,
         profile: None,
         rec_seq: 0,
@@ -1149,7 +1246,9 @@ impl Engine {
                 let liked_list = matches!(id, ListId::Liked(_));
                 // SoundCloud parçaları tam meta veriyle geliyor: karışık listeler için önbelleğe yaz.
                 if let Ok(tracks) = &res {
-                    let sc: Vec<Track> = tracks.iter().filter(|t| t.source == Source::SoundCloud).cloned().collect();
+                    // Podcast bölümleri de: Spotify meta sorgusu bölüm çözmüyor, kuyruktan geri
+                    // yüklenince adları buradan gelir.
+                    let sc: Vec<Track> = tracks.iter().filter(|t| t.source == Source::SoundCloud || t.id.starts_with("spotify:episode:")).cloned().collect();
                     if let Err(e) = self.db.upsert_tracks(&sc) {
                         log::warn!("önbellek yazılamadı: {e:#}");
                     }
@@ -1215,7 +1314,69 @@ impl Engine {
             }
             Ev::ConnectFailed(e) => {
                 self.pending_transfer = None;
+                self.apply_connect_gain();
                 self.st().error(e);
+            }
+            Ev::ConnectLost(generation, why) => {
+                if generation == self.connect_gen && self.connect.is_some() {
+                    self.connect_lost(&why);
+                }
+            }
+            Ev::RemoteFailed(device, e) => self.remote_failed(&device, e),
+            Ev::Notice(kind, text) => self.st().notify(kind, text),
+            Ev::UpdateChecked(manual, r) => {
+                let mut st = self.st();
+                st.update.checking = false;
+                st.update.checked = true;
+                match r {
+                    Ok(Some(rel)) => {
+                        if st.update.available.as_ref().is_none_or(|a| a.version != rel.version) {
+                            st.notify_keyed(ToastKind::Info, "guncelleme", format!("Soundify {} hazır · Üst çubuktaki “Güncelle”ye bas", rel.version));
+                        }
+                        st.update.available = Some(rel);
+                    }
+                    Ok(None) if manual => st.notify(ToastKind::Success, format!("Soundify güncel ({})", env!("CARGO_PKG_VERSION"))),
+                    Ok(None) => {}
+                    Err(e) if manual => st.error(format!("Güncelleme denetlenemedi: {e}")),
+                    Err(e) => log::info!("güncelleme denetlenemedi: {e}"),
+                }
+            }
+            Ev::UpdateProgress(p) => self.st().update.progress = Some(p),
+            Ev::UpdateDownloaded(r) => {
+                let r = r.and_then(|path| crate::update::install(&path).map_err(|e| format!("{e:#}")));
+                let mut st = self.st();
+                match r {
+                    Ok(()) => {
+                        st.update.progress = Some(1.0);
+                        st.update.restart = true;
+                    }
+                    Err(e) => {
+                        st.update.progress = None;
+                        st.update.error = Some(e.clone());
+                        st.error(format!("Güncelleme kurulamadı: {e}"));
+                    }
+                }
+            }
+            Ev::Podcasts(r) => self.st().podcasts = Some(r),
+            Ev::PodcastSearch(q, r) => {
+                let mut st = self.st();
+                if st.podcast_search.0 == q {
+                    st.podcast_search.1 = r;
+                }
+            }
+            Ev::ShowPage(uri, page) => {
+                let mut st = self.st();
+                if st.show_pages.len() > 24 {
+                    st.show_pages.clear();
+                }
+                st.show_pages.insert(uri, *page);
+            }
+            Ev::ArtistPhotos(name, photos) => {
+                let mut st = self.st();
+                if st.artist_photos.len() > 64 {
+                    st.artist_photos.clear();
+                }
+                st.artist_photos.insert(name, photos);
             }
             Ev::Audio { deck, seq, id, data } => self.sc_audio_ready(deck, seq, id, data),
             Ev::NowArt(id, art) => {
@@ -1471,7 +1632,9 @@ impl Engine {
             let st = self.st();
             st.lists
                 .iter()
-                .filter(|(id, l)| l.error.is_some() && matches!(id, ListId::Playlist(s, _) | ListId::Liked(s) if *s == source))
+                .filter(|(id, l)| {
+                    l.error.is_some() && (matches!(id, ListId::Playlist(s, _) | ListId::Liked(s) if *s == source) || (source == Source::Spotify && matches!(id, ListId::Show(_) | ListId::Episodes)))
+                })
                 .map(|(id, _)| id.clone())
                 .collect()
         };
@@ -1488,6 +1651,139 @@ impl Engine {
         match cmd {
             Cmd::LoadList(id) => self.load_list(id),
             Cmd::Search(q) => self.search(q),
+            Cmd::FindTracks(q) => self.find_tracks(q),
+            Cmd::CheckUpdate(manual) => {
+                if self.st().update.checking {
+                    return;
+                }
+                self.update_checked_at = Some(Instant::now());
+                self.st().update.checking = true;
+                let (http, tx) = (self.http.clone(), self.tx.clone());
+                tokio::spawn(async move {
+                    let r = crate::update::check(&http).await.map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(Ev::UpdateChecked(manual, r));
+                });
+            }
+            Cmd::InstallUpdate => {
+                let Some(rel) = self.st().update.available.clone() else { return };
+                if self.st().update.progress.is_some() {
+                    return;
+                }
+                {
+                    let mut st = self.st();
+                    st.update.progress = Some(0.0);
+                    st.update.error = None;
+                }
+                let (http, tx) = (self.http.clone(), self.tx.clone());
+                tokio::spawn(async move {
+                    let ptx = tx.clone();
+                    let r = crate::update::download(&http, &rel, move |p| drop(ptx.send(Ev::UpdateProgress(p)))).await.map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(Ev::UpdateDownloaded(r));
+                });
+            }
+            Cmd::TrimCaches => {
+                let keep = self.st().now_track().map(|t| t.artist_key());
+                let mut st = self.st();
+                st.artist_pages.retain(|k, _| Some(k) == keep.as_ref());
+                st.album_pages.clear();
+                st.discographies.clear();
+                st.browse_pages.clear();
+                st.show_pages.clear();
+                st.artist_photos.clear();
+                st.lists.retain(|k, _| !matches!(k, ListId::Find(_) | ListId::Search));
+                drop(st);
+                self.prefetch = None;
+                self.lyrics_cache.truncate(2);
+                crate::ui::mem::release();
+            }
+            Cmd::HideArtist(key, name, hide) => {
+                let json = {
+                    let mut st = self.st();
+                    if hide {
+                        st.hidden_artists.insert(key.clone(), name.clone());
+                        st.notify_action(ToastKind::Info, format!("{name} artık çalınmayacak"), "Geri al", ToastAction::UnhideArtist(key.clone(), name));
+                    } else {
+                        st.hidden_artists.remove(&key);
+                        st.notify(ToastKind::Success, format!("{name} yeniden çalınabilir"));
+                    }
+                    serde_json::to_string(&st.hidden_artists).unwrap_or_default()
+                };
+                let _ = self.db.set("gizli_sanatcilar", &json);
+                // Çalan parça o sanatçınınsa hemen geç.
+                if hide && self.st().now_track().is_some_and(|t| t.artist_key() == key) {
+                    self.next(false);
+                }
+            }
+            Cmd::LoadPodcasts => {
+                let Some(sp) = self.spotify.clone() else {
+                    if self.connecting(Source::Spotify) {
+                        self.deferred.push(Cmd::LoadPodcasts);
+                    }
+                    return;
+                };
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Ev::Podcasts(sp.followed_shows().await.map_err(|e| format!("{e:#}"))));
+                });
+            }
+            Cmd::SearchPodcasts(q) => {
+                let Some(sp) = self.spotify.clone() else { return };
+                self.st().podcast_search = (q.clone(), Vec::new());
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    match sp.search_podcasts(&q).await {
+                        Ok(r) => drop(tx.send(Ev::PodcastSearch(q, r))),
+                        Err(e) => log::warn!("podcast araması: {e:#}"),
+                    }
+                });
+            }
+            Cmd::FollowShow(uri, on) => {
+                let Some(sp) = self.spotify.clone() else { return };
+                // İyimser: liste hemen değişir; servis reddederse yeniden yüklenir.
+                {
+                    let mut st = self.st();
+                    let show = st.show_pages.get(&uri).map(|p| p.show.clone()).or_else(|| st.podcast_search.1.iter().find(|s| s.uri == uri).cloned());
+                    if let Some(Ok(list)) = st.podcasts.as_mut() {
+                        list.retain(|s| s.uri != uri);
+                        if on && let Some(s) = show {
+                            list.insert(0, s);
+                        }
+                    }
+                    st.notify(ToastKind::Success, if on { "Podcast takip ediliyor" } else { "Podcast takipten çıkarıldı" });
+                }
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = sp.set_show_follow(&uri, on).await {
+                        let _ = tx.send(Ev::Notice(ToastKind::Error, format!("Podcast takibi değişmedi: {e:#}")));
+                        let _ = tx.send(Ev::Cmd(Cmd::LoadPodcasts));
+                    }
+                });
+            }
+            Cmd::LyricsElsewhere(t) => {
+                let current = self.st().lyrics.as_ref().filter(|(id, _)| *id == t.id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).map(|l| l.provider);
+                if self.lyrics_skip.0 != t.id {
+                    self.lyrics_skip = (t.id.clone(), Vec::new());
+                }
+                if let Some(p) = current {
+                    // Spotify'ın kendi sözleri ("Musixmatch" gibi) atlanınca yedeklere bakılır.
+                    self.lyrics_skip.1.push(p);
+                }
+                let skip = self.lyrics_skip.1.clone();
+                let (tx, http) = (self.tx.clone(), self.http.clone());
+                tokio::spawn(async move {
+                    match crate::lyrics::find_except(&http, &t.artist, &t.title, &t.album, t.duration_ms, &skip).await {
+                        Ok(Some(l)) => drop(tx.send(Ev::Lyrics(t.id, Ok(Some(l))))),
+                        _ => drop(tx.send(Ev::Notice(ToastKind::Info, "Başka bir kaynakta söz bulunamadı".into()))),
+                    }
+                });
+            }
+            Cmd::LoadArtistPhotos(name) => {
+                let (http, tx) = (self.http.clone(), self.tx.clone());
+                tokio::spawn(async move {
+                    let photos = crate::photos::artist_photos(&http, &name).await;
+                    let _ = tx.send(Ev::ArtistPhotos(name, photos));
+                });
+            }
             Cmd::NeedMeta(uris) => self.fetch_meta(uris),
             Cmd::PlayFrom(list, idx) => {
                 let (tracks, loading) = {
@@ -2845,7 +3141,28 @@ impl Engine {
                     let _ = tx.send(Ev::List(id2, r));
                 });
             }
-            ListId::Search | ListId::Radio | ListId::Mix(_) => self.st().lists.entry(id).or_default().loading = false,
+            ListId::Show(uri) => {
+                let Some(sp) = self.spotify.clone() else { return self.list_not_ready(id) };
+                let (id2, uri) = (id.clone(), uri.clone());
+                tokio::spawn(async move {
+                    match sp.show_page(&uri).await {
+                        Ok(page) => {
+                            let eps = page.episodes.clone();
+                            let _ = tx.send(Ev::ShowPage(uri, Box::new(page)));
+                            let _ = tx.send(Ev::List(id2, Ok(eps)));
+                        }
+                        Err(e) => drop(tx.send(Ev::List(id2, Err(e)))),
+                    }
+                });
+            }
+            ListId::Episodes => {
+                let Some(sp) = self.spotify.clone() else { return self.list_not_ready(id) };
+                let id2 = id.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Ev::List(id2, sp.saved_episodes().await));
+                });
+            }
+            ListId::Search | ListId::Find(_) | ListId::Radio | ListId::Mix(_) => self.st().lists.entry(id).or_default().loading = false,
             // Yerel kaynaklar: veritabanından anında; meta verisi olmayan Spotify satırları
             // görünür olunca NeedMeta ile dolar.
             ListId::Local(_) | ListId::Recent | ListId::Top => {
@@ -2925,6 +3242,43 @@ impl Engine {
         });
     }
 
+    /// Playlist'e eklenecek parçayı ara (arama sayfasının durumuna dokunmadan).
+    fn find_tracks(&mut self, q: String) {
+        let q = q.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let id = ListId::Find(q.clone());
+        {
+            let mut st = self.st();
+            st.lists.retain(|k, _| !matches!(k, ListId::Find(_)));
+            st.lists.entry(id.clone()).or_default().loading = true;
+        }
+        let (sp, sc, tx) = (self.spotify.clone(), self.soundcloud.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let sp_fut = async {
+                match sp {
+                    Some(sp) => match sp.search_all(&q).await {
+                        Ok((tracks, ..)) => tracks,
+                        Err(_) => {
+                            let uris = sp.search(&q).await.unwrap_or_default();
+                            sp.tracks_meta(uris.into_iter().take(12).collect()).await
+                        }
+                    },
+                    None => Vec::new(),
+                }
+            };
+            let sc_fut = async {
+                match sc {
+                    Some(sc) => sc.search_all(&q).await.0,
+                    None => Vec::new(),
+                }
+            };
+            let (a, b) = tokio::join!(sp_fut, sc_fut);
+            let _ = tx.send(Ev::List(id, Ok(interleave(a, b))));
+        });
+    }
+
     fn fetch_meta(&mut self, uris: Vec<String>) {
         self.fetch_meta_with(uris, false);
     }
@@ -2935,7 +3289,7 @@ impl Engine {
         let Some(sp) = self.spotify.clone() else { return };
         let todo: Vec<String> = uris
             .into_iter()
-            .filter(|u| (refresh || !self.meta.contains_key(u)) && !self.meta_inflight.contains(u))
+            .filter(|u| u.starts_with("spotify:track:") && (refresh || !self.meta.contains_key(u)) && !self.meta_inflight.contains(u))
             .take(60)
             .collect();
         if todo.is_empty() {
@@ -3283,7 +3637,18 @@ impl Engine {
             self.stop_for_sleep();
             return;
         }
-        let advanced = self.st().queue.advance(auto).is_some();
+        let mut advanced = self.st().queue.advance(auto).is_some();
+        // Gizlenen sanatçıların parçaları atlanır (bütün kuyruk onlarsa sıra biter).
+        for _ in 0..500 {
+            let skip = {
+                let st = self.st();
+                advanced && st.queue.current().is_some_and(|t| st.hidden_artists.contains_key(&t.artist_key()))
+            };
+            if !skip {
+                break;
+            }
+            advanced = self.st().queue.advance(auto).is_some();
+        }
         self.after_queue_change();
         if advanced {
             self.play_current_with(0, 0, if auto { 0 } else { MANUAL_FADE_OUT_MS });
@@ -3576,9 +3941,23 @@ impl Engine {
         // Geçici işlerden boşalan belleği periyodik olarak sisteme geri ver.
         if self.relieved_at.elapsed() > Duration::from_secs(20) {
             self.relieved_at = Instant::now();
+            // mimalloc'un boşalan sayfaları da (önceden yalnız sistem malloc'u bırakılıyordu).
+            unsafe { libmimalloc_sys::mi_collect(false) };
             let freed = crate::release_free_memory();
             if freed > 1 << 20 {
                 log::debug!("sisteme geri verilen bellek: {} MB", freed >> 20);
+            }
+        }
+        if self.health_at.elapsed() > Duration::from_secs(5) {
+            self.health_at = Instant::now();
+            self.health_tick();
+            // Güncelleme: açılıştan 20 sn sonra, sonra 6 saatte bir (ayardan kapatılabilir).
+            let due = match self.update_checked_at {
+                None => self.started_at.elapsed() > Duration::from_secs(20),
+                Some(t) => t.elapsed() > Duration::from_secs(6 * 3600),
+            };
+            if due && self.online && self.db.get("guncelleme_denetle").ok().flatten().as_deref() != Some("0") {
+                self.command(Cmd::CheckUpdate(false));
             }
         }
         if self.settings_dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) {
@@ -3657,7 +4036,7 @@ impl Engine {
         let expired = {
             let mut st = self.st();
             let before = st.toasts.len();
-            st.toasts.retain(|t| t.at.elapsed() < t.ttl() + TOAST_EXIT);
+            st.toasts.retain(|t| t.age() < t.ttl() + TOAST_EXIT);
             st.toasts.len() != before
         };
         if expired {

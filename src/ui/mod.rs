@@ -7,6 +7,8 @@
 mod actions;
 mod chrome;
 mod data;
+mod gfx;
+pub(crate) mod mem;
 pub(crate) mod ds;
 pub(crate) mod images;
 pub(crate) mod kit;
@@ -29,10 +31,6 @@ use crate::{
     model::{ListId, Source, Track},
 };
 
-/// Bellekte (GPU dokusu olarak) tutulacak en fazla kapak; fazlası ve `IMAGE_TTL` boyunca
-/// görülmeyenler bırakılır (disk önbelleğinden hemen geri gelir). RAM sabit kalsın diye.
-const MAX_IMAGES: usize = 120;
-const IMAGE_TTL: f64 = 20.0;
 /// Yazmayı bırakınca aramanın başlaması için beklenen süre (sn).
 const SEARCH_DEBOUNCE: f64 = 0.3;
 
@@ -135,6 +133,16 @@ pub struct App {
     pub(crate) pinned: Vec<String>,
     pub(crate) cover_jobs: CoverJobs,
     pub(crate) reduce_motion: bool,
+    /// Tema tercihi (koyu / açık / sistemle aynı).
+    pub(crate) theme_pref: ThemePref,
+    /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
+    pub(crate) player_glass: bool,
+    /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
+    pub(crate) mem: mem::MemProfile,
+    mem_checked: f64,
+    /// Ses ayarı eski büyük hap mı (kv `ses_stili`).
+    pub(crate) volume_pill: bool,
+    pub(crate) gfx: gfx::Gfx,
     /// Başka sayfadan "çal" ile açılan albüm/sanatçı: verisi gelince çalınır.
     pub(crate) autoplay: Option<String>,
     // ---- istek takibi ----
@@ -163,6 +171,9 @@ pub struct App {
     shot_mode: bool,
     /// Ayarlar açılınca kaydırılacak bölüm ("kisayollar").
     pub(crate) settings_anchor: Option<&'static str>,
+    /// Ayarlarda seçili kategori ve arama.
+    pub(crate) settings_cat: &'static str,
+    pub(crate) settings_query: String,
     /// Çık seçildi: pencere kapatma isteği arka plana alınmaz.
     pub(crate) quitting: bool,
     /// Diyalogda "Oluşturunca aç" seçildi: liste oluşunca sayfasına gidilir.
@@ -176,6 +187,9 @@ pub struct App {
     pub(crate) find: String,
     pub(crate) find_edit_at: Option<f64>,
     pub(crate) find_sent: String,
+    /// Podcast araması: yazılan ve son yazma anı.
+    pub(crate) podcast_query: String,
+    pub(crate) podcast_edit_at: Option<f64>,
     /// Ekolayzer ve ses işleme ayarları (kalıcı; çıkış musluğuna uygulanır).
     pub(crate) sound: crate::dsp::Settings,
     /// İlk kurulum ekranı (pencerenin tamamı) açıksa durumu.
@@ -251,6 +265,7 @@ impl App {
             Ok("artists") => Route::Artists,
             Ok("browse") => Route::Browse,
             Ok("radio") => Route::Radio,
+            Ok("podcast") => Route::Podcasts,
             Ok("queue") => Route::Queue,
             Ok("search") => Route::Search,
             _ => Route::Home,
@@ -258,6 +273,10 @@ impl App {
         };
         let reduce_motion = kv("hareketi_azalt").map(|v| v == "1").unwrap_or_else(system_reduce_motion);
         ds::set_reduced(ctx, reduce_motion);
+        // Geliştirme: SOUNDIFY_TEMA=acik|koyu|sistem kayıtlı tercihi ezer (ekran görüntüleri).
+        let theme_pref = ThemePref::from_kv(std::env::var("SOUNDIFY_TEMA").ok().or_else(|| kv("tema")).as_deref());
+        ds::set_theme(theme_pref.resolve(ctx));
+        ds::apply(ctx);
         // Windows'ta pencere tutamacı gerekiyor: `new` kurar.
         let media = if cfg!(windows) { None } else { audio.as_ref().and_then(|_| media::MediaKeys::new(engine.clone(), None)) };
         let mut app = Self {
@@ -300,6 +319,12 @@ impl App {
             cover_jobs: Default::default(),
             pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
+            theme_pref,
+            player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
+            mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
+            mem_checked: 0.0,
+            volume_pill: kv("ses_stili").as_deref() == Some("hap"),
+            gfx: gfx::Gfx::default(),
             autoplay: None,
             requested_meta: HashSet::new(),
             requested_art: HashSet::new(),
@@ -315,6 +340,8 @@ impl App {
             demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
             shot_mode: std::env::var_os("SOUNDIFY_SHOT").is_some(),
             settings_anchor: None,
+            settings_cat: "hesaplar",
+            settings_query: String::new(),
             quitting: false,
             open_created: false,
             now_tab: match std::env::var("SOUNDIFY_ROUTE").as_deref() {
@@ -326,12 +353,17 @@ impl App {
             find: String::new(),
             find_edit_at: None,
             find_sent: String::new(),
+            podcast_query: String::new(),
+            podcast_edit_at: None,
             sound: kv("ses_isleme").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             // Yeni kurulum (giriş yapılmamış) ya da SOUNDIFY_KURULUM=1 (geliştirme): kurulum ekranı.
             setup: {
                 let st = engine.state.lock().unwrap();
-                let forced = std::env::var("SOUNDIFY_KURULUM").ok().map(|v| v.parse::<usize>().unwrap_or(0));
-                (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some()).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
+                // SOUNDIFY_KURULUM=yok: hiç gösterme (CI ekran görüntüleri, hesapsız).
+                let env = std::env::var("SOUNDIFY_KURULUM").ok();
+                let skip = env.as_deref() == Some("yok");
+                let forced = env.filter(|_| !skip).map(|v| v.parse::<usize>().unwrap_or(0));
+                (!skip && (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some())).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
             },
             close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
             #[cfg(target_os = "macos")]
@@ -597,6 +629,64 @@ impl App {
         self.switch_output(target, (!first).then_some(toast));
     }
 
+    /// Mat cam şu an etkin mi: ayar açık, GPU efekti çalışıyor.
+    pub(crate) fn glass_on(&self) -> bool {
+        self.player_glass && self.mem.effects() && !self.gfx.glass_failed()
+    }
+
+    pub(crate) fn set_mem_profile(&mut self, ctx: &egui::Context, p: mem::MemProfile) {
+        self.mem = p;
+        let _ = self.engine.db.set("bellek_profili", p.key());
+        // Daha sıkı profile geçilince fazlası hemen bırakılsın.
+        self.trim_memory(ctx);
+    }
+
+    /// Görselleri ve sayfa önbelleklerini boşalt, belleği sisteme geri ver (bekçi ve gizlenme).
+    pub(crate) fn trim_memory(&mut self, ctx: &egui::Context) {
+        self.images.clear();
+        ctx.forget_all_images();
+        self.engine.send(Cmd::TrimCaches);
+        mem::release();
+    }
+
+    /// Beş saniyede bir: ayak izi profilin hedefini aşarsa boşalt. Pencere küçültülünce de
+    /// (görünmeyen kapaklar bellekte durmasın).
+    fn memory_watch(&mut self, ctx: &egui::Context) {
+        let t = ctx.input(|i| i.time);
+        if t - self.mem_checked < 5.0 {
+            return;
+        }
+        self.mem_checked = t;
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let over = crate::memory_footprint().is_some_and(|b| b > self.mem.budget_mb() << 20);
+        if minimized && !self.images.is_empty() || over {
+            log::debug!("bellek: {} (küçültüldü {minimized}), önbellekler boşaltılıyor", crate::memory_footprint().map_or("?".into(), |b| format!("{} MB", b >> 20)));
+            self.trim_memory(ctx);
+        }
+    }
+
+    pub(crate) fn set_player_glass(&mut self, on: bool) {
+        self.player_glass = on;
+        let _ = self.engine.db.set("oynatici_zemin", if on { "cam" } else { "duz" });
+    }
+
+    pub(crate) fn set_theme_pref(&mut self, ctx: &egui::Context, pref: ThemePref) {
+        self.theme_pref = pref;
+        let _ = self.engine.db.set("tema", pref.key());
+        self.follow_theme(ctx);
+    }
+
+    /// Seçilen (ya da sistemin) temasına geç; değişmediyse bir şey yapmaz (her karede çağrılır:
+    /// "sistemle aynı" seçiliyken işletim sistemi teması değişince arayüz de değişir).
+    fn follow_theme(&mut self, ctx: &egui::Context) {
+        let want = self.theme_pref.resolve(ctx);
+        if ds::palette().theme != want {
+            ds::set_theme(want);
+            ds::apply(ctx);
+            ctx.request_repaint();
+        }
+    }
+
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
         self.reduce_motion = on;
         ds::set_reduced(ctx, on);
@@ -741,6 +831,53 @@ impl App {
     }
 }
 
+/// Tema tercihi (kv `tema`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThemePref {
+    Dark,
+    Light,
+    System,
+}
+
+impl ThemePref {
+    pub(crate) const ALL: [ThemePref; 3] = [ThemePref::Dark, ThemePref::Light, ThemePref::System];
+
+    fn from_kv(v: Option<&str>) -> Self {
+        match v {
+            Some("acik") => Self::Light,
+            Some("sistem") => Self::System,
+            _ => Self::Dark,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "koyu",
+            Self::Light => "acik",
+            Self::System => "sistem",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Koyu",
+            Self::Light => "Açık",
+            Self::System => "Sistem",
+        }
+    }
+
+    fn resolve(self, ctx: &egui::Context) -> ds::Theme {
+        match self {
+            Self::Dark => ds::Theme::Dark,
+            Self::Light => ds::Theme::Light,
+            Self::System => match ctx.system_theme() {
+                Some(egui::Theme::Light) => ds::Theme::Light,
+                _ => ds::Theme::Dark,
+            },
+        }
+    }
+}
+
 /// macOS'ta "Hareketi azalt" erişilebilirlik ayarı açık mı (ilk açılışta varsayılan).
 fn system_reduce_motion() -> bool {
     if !cfg!(target_os = "macos") {
@@ -766,6 +903,13 @@ impl eframe::App for App {
         }
         if self.dialog.is_none() {
             kit::dialog::reset_anim(&ctx);
+        }
+        self.follow_theme(&ctx);
+        self.memory_watch(&ctx);
+        // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
+        if !self.quitting && self.engine.state.lock().unwrap().update.restart {
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.screenshot_hook(&ctx);
         // Geliştirme: yazı tipi atlasının boyu (bellek ölçümü için), birkaç saniyede bir.
@@ -823,7 +967,7 @@ impl eframe::App for App {
         }
         // egui yazı tipi atlasının genişliğini en büyük doku kenarına (GPU'da 16384) kuruyor:
         // %1'i dolu atlas CPU'da ve GPU'da 16'şar MB tutuyordu. Kapaklar zaten en fazla 2048 px.
-        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(2048));
+        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(self.mem.texture_side()));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

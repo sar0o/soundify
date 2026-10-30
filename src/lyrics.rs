@@ -20,6 +20,7 @@ const API: &str = "https://lrclib.net/api";
 
 /// LRCLIB'de ara: önce tam eşleşme (ad + sanatçı + süre), yoksa aramada süresi en yakın kayıt.
 pub async fn lrclib(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64) -> Result<Option<Lyrics>> {
+    let title_raw = title;
     let (artist, title) = clean(artist, title);
     if title.is_empty() {
         return Ok(None);
@@ -48,13 +49,46 @@ pub async fn lrclib(http: &reqwest::Client, artist: &str, title: &str, album: &s
     }
     let list: Vec<Value> = r.json().await.unwrap_or_default();
     let target = duration_ms as f64 / 1000.0;
-    let same: Vec<&Value> = list.iter().filter(|v| same_song(&title, v["trackName"].as_str().unwrap_or(""))).collect();
+    // Ad ve (verildiyse) sanatçı tutmalı: alakasız bir parçanın sözü gösterilmesin.
+    let artist_n = norm(&artist);
+    let same: Vec<&Value> = list
+        .iter()
+        .filter(|v| same_song(&title, v["trackName"].as_str().unwrap_or("")))
+        .filter(|v| {
+            let a = norm(v["artistName"].as_str().unwrap_or(""));
+            artist_n.is_empty() || (!a.is_empty() && (a.contains(&artist_n) || artist_n.contains(&a)))
+        })
+        .collect();
     let close = |v: &&Value| duration_ms == 0 || (v["duration"].as_f64().unwrap_or(0.0) - target).abs() <= 4.0;
     let best = same.iter().filter(|v| close(v)).max_by_key(|v| (v["syncedLyrics"].is_string(), -((v["duration"].as_f64().unwrap_or(0.0) - target).abs() * 10.0) as i64));
     if let Some(l) = best.and_then(|v| from_record(v)) {
         return Ok(Some(l));
     }
-    // Süresi tutmayan kayıt (hızlandırılmış, kesilmiş yükleme): sözler zamansız.
+    // Süresi tutmayan zamanlı kayıt: hızlandırılmış/yavaşlatılmış sürümse zaman damgaları süre
+    // oranıyla ölçeklenir; birkaç saniye kesik/uzun yüklemeyse olduğu gibi (kullanıcı kaydırır).
+    let tempo = tempo_hint(title_raw);
+    let synced_near = same
+        .iter()
+        .filter(|v| v["syncedLyrics"].is_string())
+        .filter_map(|v| {
+            let d = v["duration"].as_f64().unwrap_or(0.0);
+            (d > 0.0 && duration_ms > 0).then(|| (v, target / d))
+        })
+        .find(|(_, ratio)| match tempo {
+            Some(Tempo::Up) => (0.62..0.97).contains(ratio),
+            Some(Tempo::Down) => (1.03..1.6).contains(ratio),
+            None => ((ratio - 1.0) * target).abs() <= 20.0,
+        });
+    if let Some((v, ratio)) = synced_near
+        && let Some(mut l) = from_record(v)
+    {
+        if tempo.is_some() {
+            l.lines.iter_mut().for_each(|(t, _)| *t = (*t as f64 * ratio) as u64);
+            l.words.iter_mut().flatten().for_each(|(t, _)| *t = (*t as f64 * ratio) as u64);
+        }
+        l.approx = true;
+        return Ok(Some(l));
+    }
     Ok(same.first().and_then(|v| from_record(v)).map(|mut l| {
         l.synced = false;
         l.words.clear();
@@ -63,8 +97,32 @@ pub async fn lrclib(http: &reqwest::Client, artist: &str, title: &str, album: &s
     }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tempo {
+    Up,
+    Down,
+}
+
+/// Başlıktan hız değişikliği ipucu ("sped up", "nightcore", "slowed").
+fn tempo_hint(title: &str) -> Option<Tempo> {
+    let t = title.to_lowercase();
+    if t.contains("sped") || t.contains("speed up") || t.contains("nightcore") {
+        Some(Tempo::Up)
+    } else if t.contains("slowed") {
+        Some(Tempo::Down)
+    } else {
+        None
+    }
+}
+
 /// Bütün kaynaklarda sırayla ara; zamanlı söz zamansıza tercih edilir.
 pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64) -> Result<Option<Lyrics>> {
+    find_except(http, artist, title, album, duration_ms, &[]).await
+}
+
+/// `find` gibi, ama adı `skip`'te olan sağlayıcılara bakmadan ("Başka kaynak dene").
+pub async fn find_except(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64, skip: &[String]) -> Result<Option<Lyrics>> {
+    let skipped = |p: &str| skip.iter().any(|s| s == p);
     let mut plain: Option<Lyrics> = None;
     let keep = |l: Lyrics, plain: &mut Option<Lyrics>| -> Option<Lyrics> {
         if l.synced {
@@ -74,7 +132,7 @@ pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str
             None
         }
     };
-    match lrclib(http, artist, title, album, duration_ms).await {
+    match if skipped("LRCLIB") { Ok(None) } else { lrclib(http, artist, title, album, duration_ms).await } {
         Ok(Some(l)) => {
             if let Some(l) = keep(l, &mut plain) {
                 return Ok(Some(l));
@@ -83,7 +141,7 @@ pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str
         Ok(None) => {}
         Err(e) => log::debug!("LRCLIB: {e:#}"),
     }
-    match netease(http, artist, title, duration_ms).await {
+    match if skipped("NetEase") { Ok(None) } else { netease(http, artist, title, duration_ms).await } {
         Ok(Some(l)) => {
             if let Some(l) = keep(l, &mut plain) {
                 return Ok(Some(l));
@@ -92,7 +150,7 @@ pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str
         Ok(None) => {}
         Err(e) => log::debug!("NetEase: {e:#}"),
     }
-    if plain.is_none() {
+    if plain.is_none() && !skipped("Genius") {
         match genius(http, artist, title).await {
             Ok(Some(l)) => plain = Some(l),
             Ok(None) => {}
@@ -107,6 +165,7 @@ const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/53
 
 /// NetEase Cloud Music: aramada adı tutan, süresi en yakın parçanın LRC'si.
 pub async fn netease(http: &reqwest::Client, artist: &str, title: &str, duration_ms: u64) -> Result<Option<Lyrics>> {
+    let tempo = tempo_hint(title);
     let (artist, title) = clean(artist, title);
     if title.is_empty() {
         return Ok(None);
@@ -124,18 +183,35 @@ pub async fn netease(http: &reqwest::Client, artist: &str, title: &str, duration
     let Some(song) = best else { return Ok(None) };
     let id = song["id"].as_u64().unwrap_or(0);
     let close = duration_ms == 0 || (song["duration"].as_f64().unwrap_or(0.0) - target).abs() <= 4000.0;
-    let url = format!("https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1");
+    // yv=1: kelime eşitlemeli "yrc" (varsa satır LRC'sinden önce kullanılır).
+    let url = format!("https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1&yv=1");
     let v: Value = http.get(url).header("User-Agent", UA).header("Referer", "https://music.163.com/").timeout(Duration::from_secs(8)).send().await?.json().await?;
+    let yrc = v["yrc"]["lyric"].as_str().map(parse_yrc).filter(|(l, _)| l.iter().filter(|(_, s)| !s.is_empty()).count() >= 3);
     let Some(lrc) = v["lrc"]["lyric"].as_str().filter(|s| !s.trim().is_empty()) else { return Ok(None) };
-    let (lines, words) = parse_lrc(lrc);
+    let (lines, words) = yrc.unwrap_or_else(|| parse_lrc(lrc));
     // Satırlar arasında yapımcı/künye satırları ("作词 : X") atılır.
     let lines: Vec<(u64, String)> = lines.into_iter().filter(|(_, l)| !l.contains(" : ") || !l.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))).collect();
     if lines.iter().filter(|(_, l)| !l.is_empty()).count() < 3 {
         return Ok(None);
     }
-    let synced = close && lines.iter().any(|(t, _)| *t > 0);
+    // Süre tutmuyorsa: hız değişmiş sürümde oranla ölçeklenir, birkaç saniyelik farkta yaklaşık
+    // kullanılır (kullanıcı kaydırabilir), daha büyük farkta zamansız.
+    let rec = song["duration"].as_f64().unwrap_or(0.0);
+    let ratio = if rec > 0.0 { target / rec } else { 1.0 };
+    let scale = match tempo {
+        Some(Tempo::Up) if (0.62..0.97).contains(&ratio) => Some(ratio),
+        Some(Tempo::Down) if (1.03..1.6).contains(&ratio) => Some(ratio),
+        _ => None,
+    };
+    let near = duration_ms > 0 && (target - rec).abs() <= 20_000.0;
+    let synced = (close || scale.is_some() || near) && lines.iter().any(|(t, _)| *t > 0);
+    let (mut lines, mut words) = (lines, words);
+    if let Some(k) = scale.filter(|_| synced) {
+        lines.iter_mut().for_each(|(t, _)| *t = (*t as f64 * k) as u64);
+        words.iter_mut().flatten().for_each(|(t, _)| *t = (*t as f64 * k) as u64);
+    }
     let lines = if synced { lines } else { lines.into_iter().map(|(_, l)| (0, l)).collect() };
-    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None }))
+    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None, approx: synced && !close }))
 }
 
 /// Genius: arama ve şarkı sayfasındaki söz bölümleri (zamansız).
@@ -158,7 +234,7 @@ pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result
     if lines.iter().filter(|l| !l.is_empty()).count() < 3 {
         return Ok(None);
     }
-    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None }))
+    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false }))
 }
 
 /// Genius sayfasındaki `data-lyrics-container` bölümlerinin metni: satır sonları korunur,
@@ -223,12 +299,12 @@ fn from_record(v: &Value) -> Option<Lyrics> {
     if let Some(s) = v["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
         let (lines, words) = parse_lrc(s);
         if !lines.is_empty() {
-            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None });
+            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None, approx: false });
         }
     }
     let plain = v["plainLyrics"].as_str().filter(|s| !s.trim().is_empty())?;
     let lines = plain.lines().map(|l| (0, l.trim().to_string())).collect();
-    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None })
+    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None, approx: false })
 }
 
 /// Bir satırın kelime zamanları: (kelimenin başladığı an, satırdaki karakter konumu).
@@ -293,6 +369,37 @@ pub fn parse_lrc(text: &str) -> (Vec<(u64, String)>, Vec<Words>) {
     (out.into_iter().map(|(t, l, _)| (t, l)).collect(), words)
 }
 
+/// NetEase'in kelime eşitlemeli biçimi: `[başlangıç,süre](kelime_başı,süre,0)Kelime(…)…`.
+/// JSON künye satırları (`{"t":…}`) atılır. Dönüş `parse_lrc` ile aynı biçimde.
+pub fn parse_yrc(text: &str) -> (Vec<(u64, String)>, Vec<Words>) {
+    let mut lines = Vec::new();
+    let mut words = Vec::new();
+    for raw in text.lines() {
+        let raw = raw.trim();
+        let Some(r) = raw.strip_prefix('[') else { continue };
+        let Some(end) = r.find(']') else { continue };
+        let Some(start) = r[..end].split(',').next().and_then(|v| v.trim().parse::<u64>().ok()) else { continue };
+        let mut s = &r[end + 1..];
+        let mut line = String::new();
+        let mut w = Vec::new();
+        while let Some(r) = s.strip_prefix('(') {
+            let Some(close) = r.find(')') else { break };
+            let at = r[..close].split(',').next().and_then(|v| v.trim().parse::<u64>().ok());
+            let rest = &r[close + 1..];
+            let next = rest.find('(').unwrap_or(rest.len());
+            if let Some(at) = at {
+                w.push((at, line.chars().count() as u16));
+            }
+            line.push_str(&rest[..next]);
+            s = &rest[next..];
+        }
+        let trimmed = line.trim_end().to_string();
+        lines.push((start, trimmed));
+        words.push(w);
+    }
+    (lines, words)
+}
+
 /// SoundCloud başlıklarını sadeleştir: "Sanatçı - Parça (prod. X) [Official Video]" → sanatçı
 /// "Sanatçı", parça "Parça". Spotify adlarında "(feat. …)" ve " - Remastered" ekleri atılır.
 pub fn clean(artist: &str, title: &str) -> (String, String) {
@@ -333,6 +440,14 @@ fn same_song(want: &str, got: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn yrc_words_carry_char_offsets() {
+        let (lines, words) = parse_yrc("{\"t\":0,\"c\":[{\"tx\":\"作词\"}]}\n[1200,2000](1200,400,0)Hold (1600,500,0)on (2100,600,0)tight\n");
+        assert_eq!(lines, vec![(1200, "Hold on tight".to_string())]);
+        assert_eq!(words[0], vec![(1200, 0), (1600, 5), (2100, 8)]);
+    }
+
     use super::*;
 
     #[test]

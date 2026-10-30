@@ -72,7 +72,6 @@ pub(crate) fn columns(card: Rect) -> (Rect, Rect, Rect) {
     let c = Rect::from_min_max(pos2(l.right(), card.top()), pos2(r.left(), card.bottom()));
     (l, c, r)
 }
-const CARD: Color32 = Color32::from_rgb(22, 22, 24);
 /// Parça geçişi (sn).
 const SWAP: f64 = 0.32;
 
@@ -83,13 +82,28 @@ impl App {
         let card = Rect::from_min_max(pos2(bar.left() + ds::S3, bar.top() + ds::S1), pos2(bar.right() - ds::S3, bar.bottom() - ds::S3));
         let tint = self.player_tint(ui, now.art.as_deref());
 
-        // ---- kart ----
-        kit::shadow(ui, card, ds::R_XL, 28, [0, 4], Color32::from_black_alpha(120));
-        ui.painter().rect_filled(card, ds::R_XL, CARD);
+        // ---- kart: mat cam (arkasındaki içerik bulanık görünür) ya da düz ----
+        let card_bg = ds::mix(ds::surface(), ds::bg(), 0.2);
+        // Camda gölge yok: gölge içi dolu bulanık bir kutu, camın arkasını karartıp bulanık
+        // içeriği gizliyordu. Cam kendi ince kenarı ve üst ışığıyla ayrılır.
+        let glass = self.glass_on() && self.gfx.glass(ui, card, ds::R_XL, if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 110) } else { Color32::from_rgba_unmultiplied(22, 22, 26, 80) }, 0.8);
+        if !glass {
+            kit::shadow(ui, card, ds::R_XL, 28, [0, 4], ds::shadow(120));
+        }
+        let base = if glass { Color32::TRANSPARENT } else { card_bg };
+        if !glass {
+            ui.painter().rect_filled(card, ds::R_XL, card_bg);
+        }
         let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
         let r = ds::R_XL as u8;
-        kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, ds::mix(CARD, tint, 0.30), CARD, false);
-        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, Color32::from_white_alpha(12)), egui::StrokeKind::Inside);
+        let glow_from = kit::with_alpha(tint, if glass { 70 } else { 77 });
+        kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, glow_from, kit::with_alpha(base, 0), false);
+        // Camın üst kenarında ince ışık (malzeme hissi), çevresinde ince çizgi.
+        if glass {
+            let top = Rect::from_min_max(card.min, pos2(card.right(), card.top() + card.height() * 0.5));
+            kit::round_gradient(ui, top, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, ds::veil(14), ds::veil(0), true);
+        }
+        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(if glass { 22 } else { 12 })), egui::StrokeKind::Inside);
 
         // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı
         // genişlikte ki denetimler gerçekten ortada dursun. Yer azalınca önce sağ, sonra sol
@@ -138,10 +152,10 @@ impl App {
         let bg = ui.interact(info, ui.make_persistent_id("oynatici-sol"), Sense::hover());
         let Some(t) = now.track.clone() else {
             let cover = Rect::from_center_size(pos2(card.left() + ds::S4 + 31.0, cy), Vec2::splat(62.0));
-            ui.painter().rect_filled(cover, ds::R_M, ds::BOX);
-            icons::paint_at(ui.painter(), cover.center(), 24.0, Icon::Note, ds::TEXT3);
-            kit::text(ui, pos2(cover.right() + ds::S4, cy - 1.0), Align2::LEFT_BOTTOM, "Bir şey çalmıyor", ds::title(), ds::TEXT2, 260.0);
-            kit::text(ui, pos2(cover.right() + ds::S4, cy + 3.0), Align2::LEFT_TOP, "Bir parçaya çift tıkla ya da bir listeyi çal", ds::small(), ds::TEXT3, 300.0);
+            ui.painter().rect_filled(cover, ds::R_M, ds::well());
+            icons::paint_at(ui.painter(), cover.center(), 24.0, Icon::Note, ds::text3());
+            kit::text(ui, pos2(cover.right() + ds::S4, cy - 1.0), Align2::LEFT_BOTTOM, "Bir şey çalmıyor", ds::title(), ds::text2(), 260.0);
+            kit::text(ui, pos2(cover.right() + ds::S4, cy + 3.0), Align2::LEFT_TOP, "Bir parçaya çift tıkla ya da bir listeyi çal", ds::small(), ds::text3(), 300.0);
             return;
         };
         let k = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.fx.changed_at) / SWAP) as f32).clamp(0.0, 1.0) };
@@ -162,14 +176,14 @@ impl App {
         if let Some((_, old_art)) = self.fx.prev.clone().filter(|_| k < 1.0) {
             // Eski kapak küçülerek söner, yenisi üstüne belirir.
             let old = Rect::from_center_size(cover.center(), cover.size() * (1.0 - 0.12 * ease));
-            self.image(ui, old_art.as_deref(), old, ds::R_M, ds::BOX);
+            self.image(ui, old_art.as_deref(), old, ds::R_M, ds::well());
             ui.painter().rect_filled(old, ds::R_M, Color32::from_black_alpha((160.0 * ease) as u8));
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("oynatici-kapak-gecis").max_rect(cover));
             child.set_opacity(ease);
             let grow = Rect::from_center_size(cover.center(), cover.size() * (0.9 + 0.1 * ease));
-            self.image(&child, now.art.as_deref(), grow, ds::R_M, ds::BOX);
+            self.image(&child, now.art.as_deref(), grow, ds::R_M, ds::well());
         } else {
-            self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::BOX);
+            self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::well());
         }
         if hover > 0.01 {
             ui.painter().rect_filled(cover, ds::R_M, Color32::from_black_alpha((110.0 * hover) as u8));
@@ -188,29 +202,30 @@ impl App {
         let tw = (left_end - tx - actions_w - ds::S2).clamp(60.0, 300.0);
         let dy = (1.0 - ease) * 10.0;
         if let Some((old, _)) = self.fx.prev.clone().filter(|_| k < 1.0) {
-            let a = Color32::from_white_alpha(((1.0 - ease) * 255.0) as u8);
+            let a = ds::text().gamma_multiply(1.0 - ease);
             let y = -ease * 10.0;
             kit::text(ui, pos2(tx, cy - 9.0 + y), Align2::LEFT_BOTTOM, &old.title, ds::title_bold(), a, tw);
-            kit::text(ui, pos2(tx, cy - 7.0 + y), Align2::LEFT_TOP, &old.artist, ds::small(), ds::TEXT2.gamma_multiply(1.0 - ease), tw);
+            kit::text(ui, pos2(tx, cy - 7.0 + y), Align2::LEFT_TOP, &old.artist, ds::small(), ds::text2().gamma_multiply(1.0 - ease), tw);
         }
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("oynatici-yazilar").max_rect(info));
         child.set_opacity(if self.fx.prev.is_some() { ease } else { 1.0 });
         let ui2 = &mut child;
         let title = if t.is_loaded() { t.title.clone() } else { "…".into() };
-        let auto = Some(self.fx.changed_at).filter(|a| a.is_finite());
-        let tr = kit::marquee(ui2, ui2.make_persistent_id("oynatici-baslik-kayan"), pos2(tx, cy - 9.0 + dy), Align2::LEFT_BOTTOM, &title, ds::title_bold(), ds::TEXT, tw, auto);
+        // Uzun başlık sürekli döner (ilk parçada da: başlangıç anı yoksa açılıştan itibaren).
+        let auto = Some(self.fx.changed_at.max(0.0));
+        let tr = kit::marquee(ui2, ui2.make_persistent_id("oynatici-baslik-kayan"), pos2(tx, cy - 9.0 + dy), Align2::LEFT_BOTTOM, &title, ds::title_bold(), ds::text(), tw, auto);
         // Başlık: çalınan bağlama (liste, albüm) götürür.
         let target = now.context.as_ref().and_then(|c| context_route(&c.ctx));
         if let Some(r) = target.clone() {
             let b = kit::click(ui2, tr, "oynatici-baslik", &format!("{title} — çaldığı yere git"));
             if b.hovered() {
-                ui2.painter().line_segment([tr.left_bottom() - vec2(0.0, 1.0), pos2(tr.right().min(tx + tw), tr.bottom() - 1.0)], Stroke::new(1.0, ds::TEXT));
+                ui2.painter().line_segment([tr.left_bottom() - vec2(0.0, 1.0), pos2(tr.right().min(tx + tw), tr.bottom() - 1.0)], Stroke::new(1.0, ds::text()));
             }
             if b.on_hover_text("Çaldığı yere git").clicked() {
                 self.go(r);
             }
         }
-        let (_, open_artist) = button::artist_links(ui2, pos2(tx, cy - 7.0 + dy), Align2::LEFT_TOP, "oynatici", &t, ds::small(), ds::TEXT2, tw);
+        let (artist_w, open_artist) = button::artist_links(ui2, pos2(tx, cy - 7.0 + dy), Align2::LEFT_TOP, "oynatici", &t, ds::small(), ds::text2(), tw);
         if let Some(key) = open_artist {
             self.go(Route::Artist(key));
         }
@@ -219,28 +234,32 @@ impl App {
         match remote {
             Some((false, name, kind)) => {
                 // Başka cihazda çalıyor: yeşil cihaz simgesi ve adı (Spotify'daki yeşil şerit gibi).
-                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, kind.icon(), ds::GREEN);
-                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &name, ds::tiny(), ds::GREEN, tw - 14.0);
+                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, kind.icon(), ds::green());
+                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &name, ds::tiny(), ds::green(), tw - 14.0);
                 let r = Rect::from_min_size(pos2(tx - 2.0, cy + 11.0 + dy), vec2(w + 16.0, 16.0));
                 ui2.interact(r, egui::Id::NULL.with("oynatici-uzak-ipucu"), egui::Sense::hover()).on_hover_text(format!("{name} cihazında çalıyor · denetimler oraya gider"));
             }
             Some((true, _, _)) => {
                 // Connect'te çalıyor: telefondaki Spotify da görür (yeşil telefon) + bağlam adı.
                 let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Spotify Connect".into());
-                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, Icon::Phone, ds::GREEN);
-                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::TEXT3, tw - 14.0);
+                icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, Icon::Phone, ds::green());
+                let w = kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::text3(), tw - 14.0);
                 let r = Rect::from_min_size(pos2(tx - 2.0, cy + 11.0 + dy), vec2(w + 16.0, 16.0));
                 ui2.interact(r, egui::Id::NULL.with("oynatici-connect-ipucu"), egui::Sense::hover()).on_hover_text("Spotify Connect üzerinden çalıyor: telefondaki Spotify görür ve yönetir");
             }
             None => {
                 let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t.source.label().to_string());
                 ui2.painter().circle_filled(pos2(tx + 3.5, cy + 19.0 + dy), 3.0, ds::source(t.source));
-                kit::text(ui2, pos2(tx + 12.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::TEXT3, tw - 12.0);
+                kit::text(ui2, pos2(tx + 12.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::text3(), tw - 12.0);
             }
         }
 
-        // Kalp ve playlist'e ekle: yazı uzunluğundan bağımsız, sabit yerde.
-        let hx = tx + tw + ds::S4;
+        // Kalp ve playlist'e ekle: yazının hemen sağında (Spotify gibi). Eskiden sütunun sağ
+        // kenarına sabitti; kısa başlıkta yazıdan çok uzakta kalıyordu. Parça değişince yeni
+        // yerine kayarak gider.
+        let text_w = tr.width().max(artist_w).min(tw);
+        let target = tx + text_w + ds::S4 + 8.0;
+        let hx = ui.ctx().animate_value_with_time(egui::Id::NULL.with("oynatici-kalp-x"), target, if ds::reduced(ui.ctx()) { 0.0 } else { 0.25 });
         let heart = Rect::from_center_size(pos2(hx, cy), Vec2::splat(22.0));
         if button::heart(ui, heart, "oynatici", now.liked).clicked() {
             self.toggle_like_ui(&t, now.liked, t_now);
@@ -327,7 +346,7 @@ impl App {
         // Kapağın çevresinde üç kez yayılan halka.
         if age < 4.2 && !ds::reduced(ui.ctx()) {
             let pulse = ((age * 1.4) % 1.0) as f32;
-            painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::R_M + 4.0, Stroke::new(2.0, ds::GREEN.gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
+            painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::R_M + 4.0, Stroke::new(2.0, ds::green().gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         } else if k < 1.0 {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
@@ -335,13 +354,13 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((SHOW - 0.5 - age).max(0.05)));
         }
         let text = "Kapağa tıkla: büyük oynatıcı ve sözler";
-        let g = kit::galley(ui, text, ds::small(), ds::TEXT, 320.0);
+        let g = kit::galley(ui, text, ds::small(), ds::text(), 320.0);
         let bubble = Rect::from_min_size(pos2(cover.left() - 4.0, cover.top() - 14.0 - 36.0 + (1.0 - ease) * 8.0), vec2(g.size().x + 52.0, 36.0));
         painter.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha((140.0 * ease) as u8) }.as_shape(bubble, CornerRadius::same(12)));
-        painter.rect_filled(bubble, 12.0, ds::GREEN.gamma_multiply(ease));
+        painter.rect_filled(bubble, 12.0, ds::green().gamma_multiply(ease));
         let tip = [pos2(cover.left() + 26.0, bubble.bottom()), pos2(cover.left() + 36.0, bubble.bottom()), pos2(cover.left() + 31.0, bubble.bottom() + 6.0)];
-        painter.add(egui::Shape::convex_polygon(tip.to_vec(), ds::GREEN.gamma_multiply(ease), Stroke::NONE));
-        painter.galley(pos2(bubble.left() + 14.0, bubble.center().y - g.size().y / 2.0), g, Color32::BLACK.gamma_multiply(ease));
+        painter.add(egui::Shape::convex_polygon(tip.to_vec(), ds::green().gamma_multiply(ease), Stroke::NONE));
+        painter.galley_with_override_text_color(pos2(bubble.left() + 14.0, bubble.center().y - g.size().y / 2.0), g, Color32::BLACK.gamma_multiply(ease));
         let x = Rect::from_center_size(pos2(bubble.right() - 18.0, bubble.center().y), Vec2::splat(20.0));
         icons::paint_at(&painter, x.center(), 14.0, Icon::Close, Color32::BLACK.gamma_multiply(ease));
         let close = ui.interact(x.expand(4.0), egui::Id::NULL.with("kapak-ipucu-kapat"), Sense::click());
@@ -369,11 +388,11 @@ impl App {
         };
         let prev = Rect::from_center_size(pos2(c - 50.0 + nudge(self.fx.nudge[0], -1.0), cy), Vec2::splat(34.0));
         let next = Rect::from_center_size(pos2(c + 50.0 + nudge(self.fx.nudge[1], 1.0), cy), Vec2::splat(34.0));
-        if IconButton::new(Icon::Prev, "Önceki").tip("Önceki (⌃⌘←)").fg(ds::ICON).glyph(20.0).enabled(has).show(ui, prev).clicked() {
+        if IconButton::new(Icon::Prev, "Önceki").tip("Önceki (⌃⌘←)").fg(ds::icon_color()).glyph(20.0).enabled(has).show(ui, prev).clicked() {
             self.fx.nudge[0] = t_now;
             self.engine.send(Cmd::Prev);
         }
-        if IconButton::new(Icon::Next, "Sonraki").tip("Sonraki (⌃⌘→)").fg(ds::ICON).glyph(20.0).enabled(has).show(ui, next).clicked() {
+        if IconButton::new(Icon::Next, "Sonraki").tip("Sonraki (⌃⌘→)").fg(ds::icon_color()).glyph(20.0).enabled(has).show(ui, next).clicked() {
             self.fx.nudge[1] = t_now;
             self.engine.send(Cmd::Next);
         }
@@ -384,7 +403,7 @@ impl App {
         // Basınca beyaz halka yayılıp söner.
         let pk = ((t_now - self.fx.pulse) / 0.45) as f32;
         if (0.0..1.0).contains(&pk) && !ds::reduced(ui.ctx()) {
-            ui.painter().circle_stroke(pos2(c, cy), 20.0 + 12.0 * pk, Stroke::new(2.0 * (1.0 - pk), Color32::from_white_alpha((120.0 * (1.0 - pk)) as u8)));
+            ui.painter().circle_stroke(pos2(c, cy), 20.0 + 12.0 * pk, Stroke::new(2.0 * (1.0 - pk), ds::text().gamma_multiply(0.47 * (1.0 - pk))));
             ui.ctx().request_repaint();
         }
         if show_modes {
@@ -417,11 +436,11 @@ impl App {
                 ("-:--".into(), "-:--".into())
             };
             // Süreler arayüzün yazı tipiyle (Inter), küçük ve sakin; çubuğa yaslı.
-            kit::text(ui, pos2(bar.left() - ds::S3, sy), Align2::RIGHT_CENTER, &a, ds::time(), ds::TEXT2, TIME_W);
-            let g = kit::galley(ui, &b, ds::time(), ds::TEXT2, TIME_W);
+            kit::text(ui, pos2(bar.left() - ds::S3, sy), Align2::RIGHT_CENTER, &a, ds::time(), ds::text2(), TIME_W);
+            let g = kit::galley(ui, &b, ds::time(), ds::text2(), TIME_W);
             let br = Align2::LEFT_CENTER.anchor_size(pos2(bar.right() + ds::S3, sy), g.size());
             let resp = kit::click(ui, br.expand(4.0), "kalan-sure", "Kalan süreyi göster");
-            ui.painter().galley(br.min, g, if resp.hovered() { ds::TEXT } else { ds::TEXT2 });
+            ui.painter().galley_with_override_text_color(br.min, g, if resp.hovered() { ds::text() } else { ds::text2() });
             if resp.on_hover_text(if self.fx.remaining { "Toplam süreyi göster" } else { "Kalan süreyi göster" }).clicked() {
                 self.fx.remaining = !self.fx.remaining;
                 let _ = self.engine.db.set("kalan_sure", if self.fx.remaining { "1" } else { "0" });
@@ -441,19 +460,19 @@ impl App {
         let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
         let scale = 1.0 + 0.05 * hover - 0.08 * press;
         let r = d / 2.0 * scale;
-        let fill = if enabled { Color32::WHITE } else { Color32::from_gray(90) };
+        let fill = if enabled { ds::text() } else { ds::text3() };
         ui.painter().circle_filled(center, r, fill);
         // Simge geçişi: biri küçülüp sönerken öbürü büyüyerek gelir.
         let t = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, ds::MED);
         let g = d * 0.44 * scale;
         if t < 1.0 {
-            icons::paint_at(ui.painter(), center + vec2(d * 0.035, 0.0), g * (1.0 - 0.4 * t), Icon::Play, Color32::BLACK.gamma_multiply(1.0 - t));
+            icons::paint_at(ui.painter(), center, g * (1.0 - 0.4 * t), Icon::Play, ds::bg().gamma_multiply(1.0 - t));
         }
         if t > 0.0 {
-            icons::paint_at(ui.painter(), center, g * (0.6 + 0.4 * t), Icon::Pause, Color32::BLACK.gamma_multiply(t));
+            icons::paint_at(ui.painter(), center, g * (0.6 + 0.4 * t), Icon::Pause, ds::bg().gamma_multiply(t));
         }
         if now.buffering {
-            states::arc_spinner(ui, center, d / 2.0 + 5.0, ds::TEXT2);
+            states::arc_spinner(ui, center, d / 2.0 + 5.0, ds::text2());
         }
         kit::focus_ring(ui, &resp, rect, d / 2.0);
         let tip = if now.playing { "Duraklat (Boşluk)" } else { "Çal (Boşluk)" };
@@ -487,11 +506,14 @@ impl App {
             items.push(Side::Mini);
         }
         // Ses kaydırıcısı yer varsa (simge + kaydırıcı + en az iki düğme sığıyorsa).
-        let slider_w = 96.0;
+        // Ses: ince çubuk ya da (ayarlardan) eski büyük hap.
+        let pill = self.volume_pill;
+        let slider_w = if pill { 104.0 } else { 96.0 };
         let with_slider = x - slider_w - step - 3.0 * step >= min_x;
         if with_slider {
-            let s = Rect::from_min_max(pos2(x - slider_w, cy - 10.0), pos2(x, cy + 10.0));
-            if let Some(v) = slider::volume(ui, s, now.volume, now.muted) {
+            let s = Rect::from_min_max(pos2(x - slider_w, cy - if pill { 12.0 } else { 10.0 }), pos2(x, cy + if pill { 12.0 } else { 10.0 }));
+            let v = if pill { slider::volume_pill(ui, s, now.volume, now.muted) } else { slider::volume(ui, s, now.volume, now.muted) };
+            if let Some(v) = v {
                 self.engine.send(Cmd::SetVolume(v));
             }
             x = s.left() - ds::S2;
@@ -545,13 +567,13 @@ impl App {
                 Some(r) => format!("{} dk", r.as_secs().div_ceil(60)),
                 None => "parça sonu".into(),
             };
-            let g = kit::galley(ui, &label, ds::tiny(), ds::TEXT2, 120.0);
+            let g = kit::galley(ui, &label, ds::tiny(), ds::text2(), 120.0);
             let r = Align2::RIGHT_CENTER.anchor_size(pos2(x - ds::S1, cy), vec2(g.size().x + 30.0, 24.0));
             if r.left() >= min_x {
                 let resp = kit::click(ui, r, "uyku-rozet", "Uyku zamanlayıcısı");
-                ui.painter().rect_filled(r, 12.0, if resp.hovered() { ds::HOVER } else { ds::ITEM });
-                icons::paint_at(ui.painter(), pos2(r.left() + 13.0, cy), 13.0, Icon::Moon, ds::GREEN);
-                ui.painter().galley(pos2(r.left() + 24.0, cy - g.size().y / 2.0), g, ds::TEXT2);
+                ui.painter().rect_filled(r, 12.0, if resp.hovered() { ds::hover() } else { ds::item() });
+                icons::paint_at(ui.painter(), pos2(r.left() + 13.0, cy), 13.0, Icon::Moon, ds::green());
+                ui.painter().galley_with_override_text_color(pos2(r.left() + 24.0, cy - g.size().y / 2.0), g, ds::text2());
                 if resp.on_hover_text("Uyku zamanlayıcısı · tıklayınca kapanır").clicked() {
                     self.engine.send(Cmd::SetSleep(None));
                 }
@@ -588,7 +610,12 @@ impl App {
             static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             let open = std::env::var("SOUNDIFY_AYGIT_MENU").ok().and_then(|s| s.parse::<f64>().ok()).is_some_and(|at| ui.input(|i| i.time) >= at)
                 && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed);
-            let popup = egui::Popup::menu(&resp).open_memory(open.then_some(egui::SetOpenCommand::Bool(true))).align(egui::RectAlign::TOP_END).gap(ds::S3);
+            // `Popup::menu` tıklamada açıp kapatır; yalnız geliştirme kancası bunu ezer (eskiden
+            // `open_memory(None)` her durumda ezdiği için düğme hiç açılmıyordu).
+            let mut popup = egui::Popup::menu(&resp).align(egui::RectAlign::TOP_END).gap(ds::S3);
+            if open {
+                popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
+            }
             menu::animated(popup, &resp, |ui| self.device_menu(ui));
             return;
         }
@@ -675,7 +702,7 @@ impl App {
         menu_heading(ui, "Spotify Connect", Some("Telefondaki Spotify'da “Soundify” olarak görünür"));
         if connect.devices.is_empty() {
             let (r, _) = ui.allocate_exact_size(vec2(300.0, 40.0), egui::Sense::hover());
-            kit::text(ui, r.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, "Telefonunda Spotify'ı aç; cihazlar burada görünür", ds::small(), ds::TEXT2, 280.0);
+            kit::text(ui, r.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, "Telefonunda Spotify'ı aç; cihazlar burada görünür", ds::small(), ds::text2(), 280.0);
             return;
         }
         for d in &connect.devices {
@@ -701,9 +728,9 @@ fn menu_heading(ui: &mut egui::Ui, title: &str, sub: Option<&str>) {
     let h = if sub.is_some() { 46.0 } else { 32.0 };
     let (r, _) = ui.allocate_exact_size(vec2(300.0, h), egui::Sense::hover());
     let y = if sub.is_some() { r.top() + 16.0 } else { r.center().y };
-    kit::text(ui, pos2(r.left() + 10.0, y), Align2::LEFT_CENTER, title, ds::title_bold(), ds::TEXT, 280.0);
+    kit::text(ui, pos2(r.left() + 10.0, y), Align2::LEFT_CENTER, title, ds::title_bold(), ds::text(), 280.0);
     if let Some(s) = sub {
-        kit::text(ui, pos2(r.left() + 10.0, y + 18.0), Align2::LEFT_CENTER, s, ds::tiny(), ds::TEXT3, 280.0);
+        kit::text(ui, pos2(r.left() + 10.0, y + 18.0), Align2::LEFT_CENTER, s, ds::tiny(), ds::text3(), 280.0);
     }
 }
 
@@ -713,22 +740,22 @@ fn device_row(ui: &mut egui::Ui, icon: Icon, label: &str, sub: Option<&str>, sel
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(300.0), h), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
-        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::HOVER);
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover());
     }
-    let col = if sel { ds::GREEN } else { ds::TEXT };
-    icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 18.0, icon, if sel { ds::GREEN } else { ds::TEXT2 });
+    let col = if sel { ds::green() } else { ds::text() };
+    icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 18.0, icon, if sel { ds::green() } else { ds::text2() });
     let x = r.left() + 42.0;
     match sub {
         Some(s) => {
             kit::text(ui, pos2(x, r.center().y - 9.0), Align2::LEFT_CENTER, label, ds::body(), col, r.width() - 80.0);
-            kit::text(ui, pos2(x, r.center().y + 10.0), Align2::LEFT_CENTER, s, ds::small(), ds::TEXT2, r.width() - 80.0);
+            kit::text(ui, pos2(x, r.center().y + 10.0), Align2::LEFT_CENTER, s, ds::small(), ds::text2(), r.width() - 80.0);
         }
         None => {
             kit::text(ui, pos2(x, r.center().y), Align2::LEFT_CENTER, label, ds::body(), col, r.width() - 80.0);
         }
     }
     if sel {
-        icons::paint_at(ui.painter(), pos2(r.right() - 22.0, r.center().y), 16.0, Icon::Check, ds::GREEN);
+        icons::paint_at(ui.painter(), pos2(r.right() - 22.0, r.center().y), 16.0, Icon::Check, ds::green());
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, label));
     resp.clicked()

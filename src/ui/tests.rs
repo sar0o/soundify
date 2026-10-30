@@ -196,6 +196,8 @@ fn repeated_toggles_reuse_one_toast() {
         click(&mut h, "Gizli oturum");
         h.run_steps(2);
     }
+    // Motor ayrı thread'de: yavaş makinede (CI'daki Windows) komutlar karelerden sonra işlenir.
+    until(&mut h, "gizli oturum açık bildirimi", |a| a.engine.state.lock().unwrap().private_session);
     let alive: Vec<String> = h.state().engine.state.lock().unwrap().toasts.iter().filter(|t| t.alive()).map(|t| t.text.clone()).collect();
     assert_eq!(alive.len(), 1, "tek bildirim kalmalı: {alive:?}");
     assert!(alive[0].starts_with("Gizli oturum açık"), "son durum yazmalı: {alive:?}");
@@ -322,10 +324,10 @@ fn every_button_survives_a_click() {
 fn menus_keep_a_compact_width() {
     let mut h = app();
     until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
-    click(&mut h, "Profil menüsü");
+    click(&mut h, "Ayarlar ve istatistikler");
     h.run_steps(3);
     let w = h.get_by_label("Ayarlar").rect().width();
-    assert!(w <= super::ds::MENU_MAX_W, "profil menüsü çok geniş: {w}");
+    assert!(w <= super::ds::MENU_MAX_W, "ayarlar menüsü çok geniş: {w}");
     h.key_press(Key::Escape);
     h.run_steps(2);
 

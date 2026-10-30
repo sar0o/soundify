@@ -85,6 +85,21 @@ pub(crate) fn art(url: &str, px: f32) -> String {
     url.to_string()
 }
 
+/// Türkçe büyük harf: "i" → "İ", "ı" → "I" (Rust'ın `to_uppercase`'i "playlist'i"yi
+/// "PLAYLIST'I" yapıyordu).
+pub(crate) fn tr_upper(s: &str) -> String {
+    let up: String = s
+        .chars()
+        .flat_map(|c| match c {
+            'i' => vec!['İ'],
+            'ı' => vec!['I'],
+            c => c.to_uppercase().collect(),
+        })
+        .collect();
+    // Marka adları Türkçe değil: "SPOTİFY" değil "SPOTIFY" (ekleri Türkçe kalır: "PLAYLİST'İ").
+    up.replace("SPOTİFY", "SPOTIFY").replace("SOUNDİFY", "SOUNDIFY")
+}
+
 pub(crate) fn fmt_long(ms: u64) -> String {
     let m = ms / 60_000;
     if m >= 60 { format!("{} sa {} dk", m / 60, m % 60) } else { format!("{m} dk") }
@@ -206,6 +221,10 @@ impl App {
     /// klasörüne yazılır (arka planda; büyük fotoğraf arayüzü bekletmesin).
     pub(crate) fn pick_cover(&mut self, id: &ListId) {
         let Some(key) = Self::cover_key(id) else { return };
+        // Arayüz testleri dosya penceresi açamaz (macOS'ta ana thread ister).
+        if cfg!(test) {
+            return;
+        }
         let Some(path) = rfd::FileDialog::new().set_title("Playlist kapağı seç").add_filter("Görsel", &["jpg", "jpeg", "png"]).pick_file() else { return };
         let jobs = self.cover_jobs.clone();
         let ctx_dir = crate::config_dir().join("kapaklar");

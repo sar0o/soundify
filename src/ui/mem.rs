@@ -1,0 +1,117 @@
+//! Bellek profilleri: kullanıcının RAM'e ne kadar yer vereceği (kv `bellek_profili`).
+//!
+//! - **Hafif** (oyun oynarken arkada): az kapak bellekte, küçük çözülür, önden yükleme yok;
+//!   mat cam, canlı zemin ve akışkan zemin kapalı. Hedef ~100 MB.
+//! - **Dengeli** (varsayılan): ~250 MB.
+//! - **Tam**: bütün efektler, bol kapak önbelleği; ~400 MB'a kadar.
+//!
+//! Hedef aşılırsa bekçi görselleri ve sayfa önbelleklerini boşaltıp belleği sisteme geri verir.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemProfile {
+    Light,
+    Balanced,
+    Full,
+}
+
+impl MemProfile {
+    pub(crate) const ALL: [MemProfile; 3] = [MemProfile::Light, MemProfile::Balanced, MemProfile::Full];
+
+    pub(crate) fn from_kv(v: Option<&str>) -> Self {
+        match v {
+            Some("hafif") => Self::Light,
+            Some("tam") => Self::Full,
+            _ => Self::Balanced,
+        }
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Light => "hafif",
+            Self::Balanced => "dengeli",
+            Self::Full => "tam",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Light => "Hafif",
+            Self::Balanced => "Dengeli",
+            Self::Full => "Tam",
+        }
+    }
+
+    /// Hedef bellek (MB): bekçi bunun üstünde önbellekleri boşaltır.
+    pub(crate) fn budget_mb(self) -> u64 {
+        match self {
+            Self::Light => 100,
+            Self::Balanced => 250,
+            Self::Full => 400,
+        }
+    }
+
+    /// Bellekte (GPU dokusu olarak) tutulacak en fazla görsel.
+    pub(crate) fn max_images(self) -> usize {
+        match self {
+            Self::Light => 36,
+            Self::Balanced => 120,
+            Self::Full => 260,
+        }
+    }
+
+    /// Görülmeyen görselin bellekte kalma süresi (sn).
+    pub(crate) fn image_ttl(self) -> f64 {
+        match self {
+            Self::Light => 6.0,
+            Self::Balanced => 20.0,
+            Self::Full => 90.0,
+        }
+    }
+
+    /// Görsellerin en uzun kenarı (fiziksel piksel) en fazla.
+    pub(crate) fn decode_cap(self) -> f32 {
+        match self {
+            Self::Light => 384.0,
+            Self::Balanced => 1024.0,
+            Self::Full => 2048.0,
+        }
+    }
+
+    /// Ekranın dışında kalan (kayınca görünecek) kapaklar önceden çözülsün mü.
+    pub(crate) fn prefetch(self) -> bool {
+        self != Self::Light
+    }
+
+    /// Mat cam, canlı ve akışkan zemin gibi GPU/sürekli çizim isteyen efektler.
+    pub(crate) fn effects(self) -> bool {
+        self != Self::Light
+    }
+
+    /// egui'nin tek bir dokuya izin verdiği en uzun kenar (yazı atlası dahil).
+    pub(crate) fn texture_side(self) -> usize {
+        if self == Self::Light { 1024 } else { 2048 }
+    }
+}
+
+/// mimalloc'un boşalan sayfalarını işletim sistemine geri ver (macOS'ta ayrıca sistem malloc'u).
+pub(crate) fn release() {
+    // SAFETY: mimalloc'un kendi toplayıcısı; her thread'den çağrılabilir.
+    unsafe { libmimalloc_sys::mi_collect(true) };
+    crate::release_free_memory();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_scale_up() {
+        let [l, b, f] = MemProfile::ALL;
+        assert!(l.budget_mb() < b.budget_mb() && b.budget_mb() < f.budget_mb());
+        assert!(l.max_images() < b.max_images() && b.max_images() < f.max_images());
+        assert!(!l.effects() && b.effects());
+        for p in MemProfile::ALL {
+            assert_eq!(MemProfile::from_kv(Some(p.key())), p);
+        }
+    }
+}
