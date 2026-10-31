@@ -59,12 +59,14 @@ fn cubic_out(t: f32) -> f32 {
 impl App {
     pub(crate) fn now_playing_page(&mut self, ui: &mut egui::Ui) {
         // Büyük oynatıcı her zaman kapağın koyu, bulanık zemininde: açık temada da beyaz yazı.
-        let _dark = ds::dark_scope();
         let now = self.now();
+        // Çalan yoksa kapak zemini de yok: boş durum sayfanın kendi temasında (açık temada
+        // beyaz yazı okunmuyordu).
         let Some(t) = now.track.clone() else {
             states::empty(ui, "simdi-bos", Icon::Headphones, t!("simdi.bos_baslik"), t!("simdi.bos_aciklama"), None);
             return;
         };
+        let _dark = ds::dark_scope();
         if self.requested_pages.insert(format!("soz:{}", t.id)) {
             self.engine.send(Cmd::LoadLyrics(t.clone()));
         }
