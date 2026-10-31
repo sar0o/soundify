@@ -63,38 +63,38 @@ impl MenuBar {
         let about = AboutMetadata {
             name: Some("Soundify".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            copyright: Some("Spotify ve SoundCloud, tek pencerede.".into()),
+            copyright: Some(t!("macos.telif").into()),
             ..Default::default()
         };
         let app = Submenu::with_items(
             "Soundify",
             true,
             &[
-                &PredefinedMenuItem::about(Some("Soundify Hakkında"), Some(about)),
+                &PredefinedMenuItem::about(Some(t!("macos.hakkinda")), Some(about)),
                 &sep(),
-                &item("ayarlar", "Ayarlar…", "cmd+comma"),
-                &item("profil", "Profilim", "cmd+shift+p"),
+                &item("ayarlar", t!("macos.ayarlar"), "cmd+comma"),
+                &item("profil", t!("macos.profilim"), "cmd+shift+p"),
                 &sep(),
-                &PredefinedMenuItem::services(Some("Servisler")),
+                &PredefinedMenuItem::services(Some(t!("macos.servisler"))),
                 &sep(),
-                &PredefinedMenuItem::hide(Some("Soundify'ı Gizle")),
-                &PredefinedMenuItem::hide_others(Some("Diğerlerini Gizle")),
-                &PredefinedMenuItem::show_all(Some("Tümünü Göster")),
+                &PredefinedMenuItem::hide(Some(t!("macos.gizle"))),
+                &PredefinedMenuItem::hide_others(Some(t!("macos.digerlerini_gizle"))),
+                &PredefinedMenuItem::show_all(Some(t!("macos.tumunu_goster"))),
                 &sep(),
                 // Çıkış kendi yolumuzdan: çalma kaydı ve kuyruk diske yazılsın.
-                &item("cik", "Soundify'dan Çık", "cmd+q"),
+                &item("cik", t!("macos.cik"), "cmd+q"),
             ],
         )
         .ok()?;
 
         let file = Submenu::with_items(
-            "Dosya",
+            t!("macos.dosya"),
             true,
             &[
-                &item("yeni-playlist", "Yeni Playlist…", "cmd+n"),
-                &item("kuyruktan-playlist", "Kuyruğu Playlist Olarak Kaydet…", "cmd+shift+s"),
+                &item("yeni-playlist", t!("macos.yeni_playlist"), "cmd+n"),
+                &item("kuyruktan-playlist", t!("macos.kuyrugu_kaydet"), "cmd+shift+s"),
                 &sep(),
-                &item("pencereyi-kapat", "Pencereyi Kapat", "cmd+w"),
+                &item("pencereyi-kapat", t!("macos.pencereyi_kapat"), "cmd+w"),
             ],
         )
         .ok()?;
@@ -102,79 +102,79 @@ impl MenuBar {
         // Düzen: sistemin hazır öğeleri ⌘C/⌘V'yi yutuyor ve egui'nin metin kutularına iletmiyor
         // (denendi). Kendi öğelerimiz olayı doğrudan egui'ye verir.
         let edit = Submenu::with_items(
-            "Düzen",
+            t!("macos.duzen"),
             true,
             &[
-                &item("geri-al", "Geri Al", "cmd+z"),
-                &item("yinele", "Yinele", "cmd+shift+z"),
+                &item("geri-al", t!("macos.geri_al"), "cmd+z"),
+                &item("yinele", t!("macos.yinele"), "cmd+shift+z"),
                 &sep(),
-                &item("kes", "Kes", "cmd+x"),
-                &item("kopyala", "Kopyala", "cmd+c"),
-                &item("yapistir", "Yapıştır", "cmd+v"),
-                &item("tumunu-sec", "Tümünü Seç", "cmd+a"),
+                &item("kes", t!("macos.kes"), "cmd+x"),
+                &item("kopyala", t!("macos.kopyala"), "cmd+c"),
+                &item("yapistir", t!("macos.yapistir"), "cmd+v"),
+                &item("tumunu-sec", t!("macos.tumunu_sec"), "cmd+a"),
                 &sep(),
-                &item("ara", "Ara", "cmd+k"),
+                &item("ara", t!("macos.ara"), "cmd+k"),
             ],
         )
         .ok()?;
 
-        let sidebar = check("kenar", "Kenar Çubuğu", "cmd+alt+s");
-        let activity = check("etkinlik", "Etkinlik Paneli", "cmd+alt+a");
+        let sidebar = check("kenar", t!("macos.kenar_cubugu"), "cmd+alt+s");
+        let activity = check("etkinlik", t!("macos.etkinlik_paneli"), "cmd+alt+a");
         let view = Submenu::with_items(
-            "Görünüm",
+            t!("macos.gorunum"),
             true,
             &[
                 &sidebar,
                 &activity,
                 &sep(),
-                &item("git-ana", "Ana Sayfa", "cmd+1"),
-                &item("git-goz-at", "Göz At", "cmd+2"),
-                &item("git-kutuphane", "Kütüphane", "cmd+3"),
-                &item("git-kuyruk", "Kuyruk", "cmd+alt+q"),
-                &item("git-simdi", "Büyük Oynatıcı", "cmd+alt+n"),
-                &item("git-sozler", "Sözler", "cmd+alt+l"),
-                &item("git-istatistik", "İstatistikler", "cmd+shift+i"),
+                &item("git-ana", t!("macos.ana_sayfa"), "cmd+1"),
+                &item("git-goz-at", t!("macos.goz_at"), "cmd+2"),
+                &item("git-kutuphane", t!("macos.kutuphane"), "cmd+3"),
+                &item("git-kuyruk", t!("macos.kuyruk"), "cmd+alt+q"),
+                &item("git-simdi", t!("macos.buyuk_oynatici"), "cmd+alt+n"),
+                &item("git-sozler", t!("macos.sozler"), "cmd+alt+l"),
+                &item("git-istatistik", t!("macos.istatistikler"), "cmd+shift+i"),
                 &sep(),
-                &item("geri", "Geri", "cmd+bracketleft"),
-                &item("ileri", "İleri", "cmd+bracketright"),
+                &item("geri", t!("macos.geri"), "cmd+bracketleft"),
+                &item("ileri", t!("macos.ileri"), "cmd+bracketright"),
                 &sep(),
-                &item("buyut", "Yakınlaştır", "cmd+equal"),
-                &item("kucult", "Uzaklaştır", "cmd+minus"),
-                &item("gercek-boyut", "Gerçek Boyut", "cmd+0"),
+                &item("buyut", t!("macos.yakinlastir"), "cmd+equal"),
+                &item("kucult", t!("macos.uzaklastir"), "cmd+minus"),
+                &item("gercek-boyut", t!("macos.gercek_boyut"), "cmd+0"),
                 &sep(),
-                &PredefinedMenuItem::fullscreen(Some("Tam Ekran")),
+                &PredefinedMenuItem::fullscreen(Some(t!("macos.tam_ekran"))),
             ],
         )
         .ok()?;
 
-        let shuffle = check("karistir", "Karıştır", "cmd+s");
-        let repeat = check("tekrar", "Tekrarla", "cmd+r");
-        let private = check("gizli", "Gizli Oturum", "");
-        let like = item("begen", "Beğen", "cmd+l");
-        let sleep: Vec<(Option<Sleep>, CheckMenuItem)> = SLEEP_CHOICES.iter().enumerate().map(|(i, (s, label))| (*s, check(&format!("uyku-{i}"), label, ""))).collect();
-        let sleep_menu = Submenu::with_id("uyku", "Uyku Zamanlayıcısı", true);
+        let shuffle = check("karistir", t!("macos.karistir"), "cmd+s");
+        let repeat = check("tekrar", t!("macos.tekrarla"), "cmd+r");
+        let private = check("gizli", t!("macos.gizli_oturum"), "");
+        let like = item("begen", t!("macos.begen"), "cmd+l");
+        let sleep: Vec<(Option<Sleep>, CheckMenuItem)> = SLEEP_CHOICES.iter().enumerate().map(|(i, (s, label))| (s, check(&format!("uyku-{i}"), label, ""))).collect();
+        let sleep_menu = Submenu::with_id("uyku", t!("macos.uyku"), true);
         for (_, it) in &sleep {
             sleep_menu.append(it).ok()?;
         }
         // Boşluk tuşu menüye bağlanmaz: metin kutularında boşluk yazılabilsin.
         let playback = Submenu::with_items(
-            "Çalma",
+            t!("macos.calma"),
             true,
             &[
-                &item("oynat", "Oynat / Duraklat", ""),
-                &item("sonraki", "Sonraki", "cmd+ctrl+right"),
-                &item("onceki", "Önceki", "cmd+ctrl+left"),
+                &item("oynat", t!("macos.oynat_duraklat"), ""),
+                &item("sonraki", t!("macos.sonraki"), "cmd+ctrl+right"),
+                &item("onceki", t!("macos.onceki"), "cmd+ctrl+left"),
                 &sep(),
                 &shuffle,
                 &repeat,
                 &like,
-                &item("benzer", "Benzer Parçaları Çal", "cmd+alt+r"),
+                &item("benzer", t!("macos.benzer"), "cmd+alt+r"),
                 &sep(),
-                &item("ses-ac", "Sesi Aç", "cmd+up"),
-                &item("ses-kis", "Sesi Kıs", "cmd+down"),
-                &item("sessiz", "Sessiz", "cmd+alt+down"),
+                &item("ses-ac", t!("macos.sesi_ac"), "cmd+up"),
+                &item("ses-kis", t!("macos.sesi_kis"), "cmd+down"),
+                &item("sessiz", t!("macos.sessiz"), "cmd+alt+down"),
                 &sep(),
-                &item("ekolayzer", "Ekolayzer…", "cmd+alt+e"),
+                &item("ekolayzer", t!("macos.ekolayzer"), "cmd+alt+e"),
                 &sleep_menu,
                 &private,
             ],
@@ -182,18 +182,18 @@ impl MenuBar {
         .ok()?;
 
         let window = Submenu::with_items(
-            "Pencere",
+            t!("macos.pencere"),
             true,
             &[
-                &PredefinedMenuItem::minimize(Some("Küçült")),
-                &PredefinedMenuItem::maximize(Some("Yakınlaştır")),
-                &item("mini", "Mini Oynatıcı", "cmd+alt+m"),
+                &PredefinedMenuItem::minimize(Some(t!("macos.kucult"))),
+                &PredefinedMenuItem::maximize(Some(t!("macos.pencere_yakinlastir"))),
+                &item("mini", t!("macos.mini"), "cmd+alt+m"),
                 &sep(),
-                &PredefinedMenuItem::bring_all_to_front(Some("Tümünü Öne Getir")),
+                &PredefinedMenuItem::bring_all_to_front(Some(t!("macos.one_getir"))),
             ],
         )
         .ok()?;
-        let help = Submenu::with_items("Yardım", true, &[&item("kisayollar", "Klavye Kısayolları", "cmd+slash")]).ok()?;
+        let help = Submenu::with_items(t!("macos.yardim"), true, &[&item("kisayollar", t!("macos.kisayollar"), "cmd+slash")]).ok()?;
 
         menu.append_items(&[&app, &file, &edit, &view, &playback, &window, &help]).ok()?;
         menu.init_for_nsapp();
@@ -227,12 +227,12 @@ impl MenuBar {
         }
         self.shuffle.set_checked(s.shuffle);
         self.repeat.set_checked(s.repeat != Repeat::Off);
-        self.repeat.set_text(if s.repeat == Repeat::One { "Tekrarla (tek parça)" } else { "Tekrarla" });
+        self.repeat.set_text(if s.repeat == Repeat::One { t!("macos.tekrarla_tek") } else { t!("macos.tekrarla") });
         self.private.set_checked(s.private);
         self.sidebar.set_checked(!s.rail);
         self.activity.set_checked(s.activity);
         self.like.set_enabled(s.liked.is_some());
-        self.like.set_text(if s.liked == Some(true) { "Beğenilerden Çıkar" } else { "Beğen" });
+        self.like.set_text(if s.liked == Some(true) { t!("macos.begeni_cikar") } else { t!("macos.begen") });
         for (choice, it) in &self.sleep {
             let on = match (choice, &s.sleep) {
                 (None, None) => true,

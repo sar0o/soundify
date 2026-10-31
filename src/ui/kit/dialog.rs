@@ -87,14 +87,14 @@ impl App {
         match &mut d {
             Dialog::Playlist { id, name, description, add, opened, start, open_after } => {
                 let editing = id.is_some();
-                let title = if editing { "Playlist'i düzenle" } else { "Yeni playlist" };
+                let title = if editing { t!("diyalog.duzenle_baslik") } else { t!("ortak.yeni_playlist") };
                 text(&fg, inner.left_top(), Align2::LEFT_TOP, title, ds::h2(), ds::text(), inner.width() - 40.0);
-                if button::IconButton::new(Icon::Close, "Kapat").show(&fg, Rect::from_center_size(pos2(inner.right() - 10.0, inner.top() + 12.0), Vec2::splat(28.0))).clicked() {
+                if button::IconButton::new(Icon::Close, t!("ortak.kapat")).show(&fg, Rect::from_center_size(pos2(inner.right() - 10.0, inner.top() + 12.0), Vec2::splat(28.0))).clicked() {
                     close = true;
                 }
                 // Başlangıç parçaları: dışarıdan gelenler, yoksa seçilen kaynak (kuyruk, son çalınanlar).
                 let choices: Vec<(&str, Vec<Track>)> = if add.is_empty() && !editing {
-                    vec![("Boş", Vec::new()), ("Kuyruktakiler", self.queue_tracks()), ("Son çalınanlar", self.tracks_of(&ListId::Recent).0.iter().filter(|t| t.is_loaded()).take(50).cloned().collect())]
+                    vec![(t!("diyalog.bos"), Vec::new()), (t!("diyalog.kuyruktakiler"), self.queue_tracks()), (t!("kenar.son_calinanlar"), self.tracks_of(&ListId::Recent).0.iter().filter(|t| t.is_loaded()).take(50).cloned().collect())]
                 } else {
                     Vec::new()
                 };
@@ -111,9 +111,9 @@ impl App {
                 shadow(&fg, cover, ds::R_M, 24, [0, 8], Color32::from_black_alpha(120));
                 self.mosaic(&fg, &covers, cover, ds::R_M, Icon::Playlist);
                 let sub = if picked.is_empty() {
-                    if editing { "Kapak listedeki ilk parçalardan oluşur.".to_string() } else { "Spotify ve SoundCloud parçaları aynı listede durabilir.".to_string() }
+                    if editing { t!("diyalog.kapak_alt").to_string() } else { t!("diyalog.karisik_alt").to_string() }
                 } else {
-                    format!("{} parça eklenecek", picked.len())
+                    if picked.len() == 1 { t!("diyalog.eklenecek_tek", n = 1) } else { t!("diyalog.eklenecek", n = picked.len()) }
                 };
                 text_wrapped(&fg, pos2(cover.left(), cover.bottom() + ds::S3), &sub, ds::small(), ds::text2(), cover.width(), 3);
 
@@ -121,7 +121,7 @@ impl App {
                 let fw = inner.right() - x;
                 // Ad
                 let mut y = cover.top();
-                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Ad", ds::small(), ds::text2(), 100.0);
+                text(&fg, pos2(x, y), Align2::LEFT_TOP, t!("diyalog.ad"), ds::small(), ds::text2(), 100.0);
                 text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{NAME_MAX}", name.chars().count()), ds::tiny(), ds::text3(), 80.0);
                 let name_rect = Rect::from_min_size(pos2(x, y + 20.0), vec2(fw, 42.0));
                 let name_id = ui.make_persistent_id("playlist-adi");
@@ -131,11 +131,11 @@ impl App {
                     .font(ds::title())
                     .char_limit(NAME_MAX)
                     .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(egui::RichText::new("Playlist adı").color(ds::text3()));
+                    .hint_text(egui::RichText::new(t!("diyalog.playlist_adi")).color(ds::text3()));
                 let focused = fg.memory(|m| m.has_focus(name_id));
                 field(&fg, name_rect, focused);
                 let r = fg.put(name_rect.shrink2(vec2(12.0, 0.0)), edit);
-                super::label(&r, egui::Role::TextInput, "Playlist adı");
+                super::label(&r, egui::Role::TextInput, t!("diyalog.playlist_adi"));
                 // Açılışta ada odaklan (odak gelene dek dener; ilk karede pencere hazır olmayabilir).
                 if !*opened {
                     r.request_focus();
@@ -146,11 +146,11 @@ impl App {
                 y = name_rect.bottom() + 6.0;
                 let clash = !editing && self.locals().iter().any(|p| p.name.trim().eq_ignore_ascii_case(name.trim()));
                 if clash {
-                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Bu adla bir playlist zaten var", ds::tiny(), ds::warn(), fw);
+                    text(&fg, pos2(x, y), Align2::LEFT_TOP, t!("diyalog.ad_var"), ds::tiny(), ds::warn(), fw);
                 }
                 y += 20.0;
                 // Açıklama
-                text(&fg, pos2(x, y), Align2::LEFT_TOP, "Açıklama (isteğe bağlı)", ds::small(), ds::text2(), fw - 80.0);
+                text(&fg, pos2(x, y), Align2::LEFT_TOP, t!("diyalog.aciklama_baslik"), ds::small(), ds::text2(), fw - 80.0);
                 text(&fg, pos2(inner.right(), y), Align2::RIGHT_TOP, &format!("{}/{DESC_MAX}", description.chars().count()), ds::tiny(), ds::text3(), 80.0);
                 let desc_rect = Rect::from_min_size(pos2(x, y + 20.0), vec2(fw, 76.0));
                 let desc_id = ui.make_persistent_id("playlist-aciklama");
@@ -161,13 +161,13 @@ impl App {
                     .font(ds::body())
                     .char_limit(DESC_MAX)
                     .desired_rows(3)
-                    .hint_text(egui::RichText::new("Bu liste ne için? Ruh hali, an, tür…").color(ds::text3()));
+                    .hint_text(egui::RichText::new(t!("diyalog.aciklama_ipucu")).color(ds::text3()));
                 let dr = fg.put(desc_rect.shrink2(vec2(12.0, 10.0)), de);
-                super::label(&dr, egui::Role::TextInput, "Açıklama");
+                super::label(&dr, egui::Role::TextInput, t!("diyalog.aciklama"));
                 y = desc_rect.bottom() + ds::S4;
                 // Başlangıç seçimi (yalnız yeni ve boş açılmış diyalogda).
                 if !choices.is_empty() {
-                    text(&fg, pos2(x, y), Align2::LEFT_TOP, "Başlangıç", ds::small(), ds::text2(), fw);
+                    text(&fg, pos2(x, y), Align2::LEFT_TOP, t!("diyalog.baslangic"), ds::small(), ds::text2(), fw);
                     let mut cx = x;
                     for (i, (label, tracks)) in choices.iter().enumerate() {
                         let shown = if i == 0 { label.to_string() } else { format!("{label} {}", tracks.len()) };
@@ -188,15 +188,15 @@ impl App {
                 let cancel = Rect::from_min_size(pos2(save.left() - 104.0, save.top()), vec2(96.0, 40.0));
                 if !editing {
                     let row = Rect::from_min_max(pos2(inner.left(), save.top()), pos2(inner.left() + 220.0, save.bottom()));
-                    if button::toggle(&fg, row, "Oluşturunca aç", *open_after) {
+                    if button::toggle(&fg, row, t!("diyalog.olusturunca_ac"), *open_after) {
                         *open_after = !*open_after;
                     }
-                    text(&fg, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, "Oluşturunca aç", ds::body(), ds::text2(), 160.0);
+                    text(&fg, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, t!("diyalog.olusturunca_ac"), ds::body(), ds::text2(), 160.0);
                 }
-                if button::solid(&fg, cancel, "diyalog-vazgec", "Vazgeç", ds::popup(), ds::text(), true).clicked() {
+                if button::solid(&fg, cancel, "diyalog-vazgec", t!("diyalog.vazgec"), ds::popup(), ds::text(), true).clicked() {
                     close = true;
                 }
-                let label = if editing { "Kaydet" } else { "Oluştur" };
+                let label = if editing { t!("diyalog.kaydet") } else { t!("diyalog.olustur") };
                 let submit = button::solid(&fg, save, "diyalog-kaydet", label, ds::green(), Color32::BLACK, valid).clicked()
                     || (valid && r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                 if submit {
@@ -219,7 +219,7 @@ impl App {
                 let g = galley(&fg, confirm, ds::title_bold(), ds::text(), 240.0);
                 let ok = Rect::from_min_size(pos2(inner.right() - g.size().x - 40.0, inner.bottom() - 40.0), vec2(g.size().x + 40.0, 40.0));
                 let cancel = Rect::from_min_size(pos2(ok.left() - 104.0, ok.top()), vec2(96.0, 40.0));
-                if button::solid(&fg, cancel, "onay-vazgec", "Vazgeç", ds::popup(), ds::text(), true).clicked() {
+                if button::solid(&fg, cancel, "onay-vazgec", t!("diyalog.vazgec"), ds::popup(), ds::text(), true).clicked() {
                     close = true;
                 }
                 let go = button::solid(&fg, ok, "onay-tamam", confirm, ds::danger(), Color32::BLACK, true);
@@ -247,7 +247,7 @@ impl App {
                 let _ = std::fs::remove_dir_all(crate::ui::images::cache_dir());
                 let _ = std::fs::create_dir_all(crate::ui::images::cache_dir());
                 self.forget_images = true;
-                self.engine.notify(ToastKind::Success, "Kapak önbelleği temizlendi");
+                self.engine.notify(ToastKind::Success, t!("diyalog.onbellek_temizlendi"));
             }
             Confirmed::ClearHistory => self.engine.send(Cmd::ClearHistory),
             Confirmed::ClearSearchHistory => {

@@ -41,14 +41,14 @@ impl App {
         ui.interact(panel, ui.make_persistent_id("etkinlik-zemin"), Sense::click());
         kit::shadow(ui, panel, ds::R_XL, 36, [0, 12], Color32::from_black_alpha(150));
         ui.painter().rect_filled(panel, ds::R_XL, ds::panel());
-        kit::text(ui, panel.min + vec2(ds::S6, 34.0), Align2::LEFT_CENTER, "Etkinlik", ds::h2(), ds::text(), panel.width());
+        kit::text(ui, panel.min + vec2(ds::S6, 34.0), Align2::LEFT_CENTER, t!("etkinlik.baslik"), ds::h2(), ds::text(), panel.width());
         let close = Rect::from_center_size(pos2(panel.right() - 30.0, panel.top() + 34.0), Vec2::splat(30.0));
-        if IconButton::new(Icon::Close, "Paneli kapat").fg(ds::text2()).glyph(18.0).show(ui, close).clicked() {
+        if IconButton::new(Icon::Close, t!("etkinlik.kapat")).fg(ds::text2()).glyph(18.0).show(ui, close).clicked() {
             if drawer { self.drawer_open = false } else { self.set_activity(false) }
         }
         let refresh = Rect::from_center_size(pos2(close.left() - 22.0, close.center().y), Vec2::splat(30.0));
         let angle = self.refresh_angle(ui, refresh);
-        if IconButton::new(Icon::Refresh, "Arkadaş etkinliğini yenile").fg(ds::text2()).glyph(17.0).rotate(angle).show(ui, refresh).clicked() {
+        if IconButton::new(Icon::Refresh, t!("etkinlik.yenile")).fg(ds::text2()).glyph(17.0).rotate(angle).show(ui, refresh).clicked() {
             self.engine.send(Cmd::LoadFriends);
             self.engine.send(Cmd::LoadList(ListId::Recent));
             self.refresh_spin = Some((ui.input(|i| i.time), None));
@@ -78,11 +78,11 @@ impl App {
         kit::vscroll(ui, inner, "etkinlik", |ui| {
             let w = inner.width() - 4.0;
             if let Some(t) = &now.track {
-                heading(ui, w, "Şimdi çalıyor");
+                heading(ui, w, t!("etkinlik.simdi_caliyor"));
                 let (r, resp) = kit::alloc(ui, vec2(w, ROW));
                 let r = r.translate(vec2(28.0 * stagger(n_card), 0.0));
                 n_card += 1;
-                kit::label(&resp, egui::Role::Button, "Şimdi çalıyor sayfasını aç");
+                kit::label(&resp, egui::Role::Button, t!("oynatici.simdi_ac"));
                 self.entry_bg(ui, r, &resp);
                 let c = pos2(r.left() + 46.0, r.center().y);
                 ui.painter().circle_stroke(c, 31.0, Stroke::new(2.5, kit::with_alpha(ds::green(), 45)));
@@ -90,20 +90,20 @@ impl App {
                 self.avatar(ui, now.art.as_deref().or(t.artwork.as_deref()), c, 26.0);
                 let ctx = now.context.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| t.source.label().to_string());
                 self.entry_text(ui, r, t, Icon::Playlist, &ctx, if now.playing { Tail::Eq } else { Tail::None });
-                if resp.on_hover_text("Şimdi çalıyor").clicked() {
+                if resp.on_hover_text(t!("etkinlik.simdi_caliyor")).clicked() {
                     open_now = true;
                 }
             }
             if sp_ready || !friends.is_empty() {
-                heading(ui, w, "Arkadaşlar");
+                heading(ui, w, t!("etkinlik.arkadaslar"));
                 if friends.is_empty() {
-                    note(ui, w, "Arkadaşların Spotify'da bir şey dinlediğinde burada görünür.");
+                    note(ui, w, t!("etkinlik.arkadas_bos"));
                 }
                 for (i, f) in friends.iter().take(10).enumerate() {
                     let (r, resp) = kit::alloc(ui, vec2(w, ROW));
                     let r = r.translate(vec2(28.0 * stagger(n_card), 0.0));
                     n_card += 1;
-                    kit::label(&resp, egui::Role::Button, &format!("{} dinliyor: {}", f.name, f.track));
+                    kit::label(&resp, egui::Role::Button, &t!("etkinlik.dinliyor", ad = f.name, parca = f.track));
                     self.entry_bg(ui, r, &resp);
                     let c = pos2(r.left() + 46.0, r.center().y);
                     self.avatar(ui, f.image.as_deref().or(f.cover.as_deref()), c, 28.0);
@@ -114,15 +114,15 @@ impl App {
                     }
                     let t = Track { title: f.track.clone(), artist: f.artist.clone(), ..Track::stub(crate::model::Source::Spotify, f.track_id.clone()) };
                     let ctx = if f.context.is_empty() { f.name.clone() } else { format!("{} · {}", f.name, f.context) };
-                    self.entry_text(ui, r, &t, Icon::User, &ctx, if live { Tail::Text("şimdi".into()) } else { Tail::Text(fmt_ago(f.at)) });
-                    if resp.on_hover_text("Bu parçayı çal").clicked() {
+                    self.entry_text(ui, r, &t, Icon::User, &ctx, if live { Tail::Text(t!("bicim.simdi").into()) } else { Tail::Text(fmt_ago(f.at)) });
+                    if resp.on_hover_text(t!("etkinlik.bunu_cal")).clicked() {
                         play_friend = Some(i);
                     }
                 }
             }
-            heading(ui, w, "Geçmiş");
+            heading(ui, w, t!("etkinlik.gecmis"));
             if recent.is_empty() {
-                note(ui, w, "Dinlediğin parçalar burada birikir.");
+                note(ui, w, t!("etkinlik.gecmis_bos"));
             }
             for (i, t) in recent.iter().take(20).enumerate() {
                 let (r, resp) = kit::alloc(ui, vec2(w, ROW));

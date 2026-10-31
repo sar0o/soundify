@@ -67,7 +67,7 @@ pub(crate) struct TrackList {
 
 impl TrackList {
     pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {
-        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: "Albüm" }
+        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: t!("satir.album") }
     }
 }
 
@@ -216,7 +216,7 @@ impl App {
                 ui.painter().galley_with_override_text_color(rect.min, g, ds::text2());
                 return;
             };
-            let resp = super::click(ui, rect.expand(6.0), (tl.salt.as_str(), "sirala", name), &format!("{name} kolonuna göre sırala"));
+            let resp = super::click(ui, rect.expand(6.0), (tl.salt.as_str(), "sirala", name), &t!("satir.sirala", ad = name));
             let on = self.sort.map(|(c, _)| c) == Some(k);
             let c = if on || resp.hovered() { ds::text() } else { ds::text2() };
             ui.painter().galley_with_override_text_color(rect.min, g, c);
@@ -234,16 +234,16 @@ impl App {
             }
         };
         col(r.left() + 24.0, Align2::CENTER_CENTER, "#", None);
-        col(cols.title_x, Align2::LEFT_CENTER, "Başlık", Some(SortCol::Title));
+        col(cols.title_x, Align2::LEFT_CENTER, t!("satir.baslik"), Some(SortCol::Title));
         if let Some(x) = cols.album_x {
             col(x, Align2::LEFT_CENTER, tl.album_head, Some(SortCol::Album));
         }
         if let Some(x) = cols.added_x {
-            col(x, Align2::LEFT_CENTER, "Eklenme", Some(SortCol::Added));
+            col(x, Align2::LEFT_CENTER, t!("satir.eklenme"), Some(SortCol::Added));
         }
         let clock = pos2(cols.time_x, r.center().y);
         if sortable {
-            let resp = super::click(ui, Rect::from_center_size(clock, Vec2::splat(24.0)), (tl.salt.as_str(), "sirala-sure"), "Süreye göre sırala");
+            let resp = super::click(ui, Rect::from_center_size(clock, Vec2::splat(24.0)), (tl.salt.as_str(), "sirala-sure"), t!("satir.sure_sirala"));
             let on = self.sort.map(|(c, _)| c) == Some(SortCol::Duration);
             icons::paint_at(ui.painter(), clock, 16.0, Icon::Clock, if on || resp.hovered() { ds::text() } else { ds::text2() });
             if resp.clicked() {
@@ -343,7 +343,7 @@ impl App {
             if gone > 0.0 {
                 ui.painter().rect_filled(rect, 6.0, super::with_alpha(ds::danger(), 30));
             }
-            label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { "Parça yükleniyor" });
+            label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { t!("satir.yukleniyor") });
             let this = current.as_ref().is_some_and(|(s, id)| *s == t.source && *id == t.id);
             let over = resp.contains_pointer() || resp.context_menu_opened();
             let is_sel = selected == Some(n);
@@ -362,7 +362,7 @@ impl App {
             // # sütunu: numara · çalıyorsa ekolayzır · üzerine gelince oynat/duraklat
             let num = Rect::from_center_size(pos2(rect.left() + 24.0, cy), Vec2::splat(30.0));
             if over {
-                let name = if this && now.playing { "Duraklat" } else { "Çal" };
+                let name = if this && now.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
                 let ic = if this && now.playing { Icon::Pause } else { Icon::Play };
                 if IconButton::new(ic, name).id((tl.salt.as_str(), "cal", n)).fg(ds::text()).glyph(16.0).show(ui, num).clicked() {
                     acts.push(if this { Act::Toggle } else { Act::Play(n) });
@@ -424,7 +424,7 @@ impl App {
                 let left = (1.0 - (t_now - at) / UNLIKE_GRACE).clamp(0.0, 1.0) as f32;
                 let anchor = pos2(cols.time_x - 70.0, cy);
                 ui.set_opacity(opacity);
-                let (pr, presp) = button::pill(ui, anchor, Align2::RIGHT_CENTER, (tl.salt.as_str(), "geri-al", n), "Geri al", None);
+                let (pr, presp) = button::pill(ui, anchor, Align2::RIGHT_CENTER, (tl.salt.as_str(), "geri-al", n), t!("ortak.geri_al"), None);
                 // Kalan süre: düğmenin altında incelen çizgi.
                 ui.painter().line_segment([pos2(pr.left() + 10.0, pr.bottom() + 3.0), pos2(pr.left() + 10.0 + (pr.width() - 20.0) * left, pr.bottom() + 3.0)], Stroke::new(2.0, ds::green()));
                 if presp.clicked() {

@@ -66,7 +66,7 @@ pub(crate) fn error(ui: &mut egui::Ui, id: &str, msg: &str, retry: bool) -> bool
     let mut tw = row.width() - 56.0;
     let mut clicked = false;
     if retry {
-        let (pr, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), "Tekrar dene", Some(Icon::Refresh));
+        let (pr, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), t!("ortak.tekrar_dene"), Some(Icon::Refresh));
         tw = pr.left() - ds::S3 - (row.left() + 42.0);
         clicked = resp.clicked();
     }

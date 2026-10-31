@@ -126,7 +126,7 @@ impl App {
             let d = (size * 0.26).clamp(40.0, 52.0);
             let k = if c.playing { 1.0 } else { hover };
             let center = img.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - (1.0 - k) * 8.0);
-            let name = if c.playing { "Duraklat" } else { "Çal" };
+            let name = if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
             play = button::play_fab(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
@@ -209,7 +209,7 @@ impl App {
         if hover > 0.01 || c.playing {
             let d = 52.0;
             let center = cover.right_bottom() - vec2(d / 2.0 + 16.0, d / 2.0 + 16.0);
-            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { "Duraklat" } else { "Çal" }).clicked();
+            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") }).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
     }

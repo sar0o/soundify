@@ -511,14 +511,14 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
         let y = rect.top() + (rect.height() - 56.0).max(40.0) / 2.0;
         if offset > 1.0 {
             let b = Rect::from_center_size(pos2(rect.left() + 22.0, y), Vec2::splat(38.0));
-            if button::IconButton::new(crate::icons::Icon::Back, "Sola kaydır").id(("serit-sol", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
+            if button::IconButton::new(crate::icons::Icon::Back, t!("ortak.sola_kaydir")).id(("serit-sol", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
                 let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
                 ui.data_mut(|d| d.insert_temp(target_id, (from - step).max(0.0)));
             }
         }
         if offset < max - 1.0 {
             let b = Rect::from_center_size(pos2(rect.right() - 22.0, y), Vec2::splat(38.0));
-            if button::IconButton::new(crate::icons::Icon::Forward, "Sağa kaydır").id(("serit-sag", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
+            if button::IconButton::new(crate::icons::Icon::Forward, t!("ortak.saga_kaydir")).id(("serit-sag", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
                 let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
                 ui.data_mut(|d| d.insert_temp(target_id, (from + step).min(max)));
             }

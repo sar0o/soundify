@@ -5,16 +5,44 @@ use eframe::egui::{self, Key, PointerButton, ViewportCommand};
 use super::{App, Route, kit};
 use crate::engine::{Cmd, Sleep};
 
-/// Uyku zamanlayıcısı seçenekleri (menüde ve Ayarlar'da aynı).
-pub(crate) const SLEEP_CHOICES: [(Option<Sleep>, &str); 7] = [
-    (None, "Kapalı"),
-    (Some(Sleep::Minutes(15)), "15 dakika"),
-    (Some(Sleep::Minutes(30)), "30 dakika"),
-    (Some(Sleep::Minutes(45)), "45 dakika"),
-    (Some(Sleep::Minutes(60)), "1 saat"),
-    (Some(Sleep::Minutes(90)), "1,5 saat"),
-    (Some(Sleep::EndOfTrack), "Parça bitince"),
-];
+/// Uyku zamanlayıcısı seçenekleri (menüde ve Ayarlar'da aynı). Dizi gibi kullanılır
+/// (`SLEEP_CHOICES.iter()`, `for (seçim, ad) in SLEEP_CHOICES`); adlar her çağrıda seçili dilde.
+pub(crate) const SLEEP_CHOICES: SleepChoices = SleepChoices;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SleepChoices;
+
+impl SleepChoices {
+    pub(crate) fn list(self) -> [(Option<Sleep>, &'static str); 7] {
+        [
+            (None, t!("uygulama.uyku_kapali")),
+            (Some(Sleep::Minutes(15)), t!("uygulama.uyku_15")),
+            (Some(Sleep::Minutes(30)), t!("uygulama.uyku_30")),
+            (Some(Sleep::Minutes(45)), t!("uygulama.uyku_45")),
+            (Some(Sleep::Minutes(60)), t!("uygulama.uyku_60")),
+            (Some(Sleep::Minutes(90)), t!("uygulama.uyku_90")),
+            (Some(Sleep::EndOfTrack), t!("uygulama.uyku_parca_sonu")),
+        ]
+    }
+
+    pub(crate) fn iter(self) -> std::array::IntoIter<(Option<Sleep>, &'static str), 7> {
+        self.list().into_iter()
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn get(self, i: usize) -> Option<(Option<Sleep>, &'static str)> {
+        self.list().get(i).copied()
+    }
+}
+
+impl IntoIterator for SleepChoices {
+    type Item = (Option<Sleep>, &'static str);
+    type IntoIter = std::array::IntoIter<Self::Item, 7>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 
 /// Arayüz ölçeği sınırları ve adımı (⌘+ / ⌘−).
 const ZOOM_MIN: f32 = 0.8;
@@ -124,10 +152,10 @@ impl App {
             Action::SaveQueue => {
                 let tracks = self.queue_tracks();
                 if tracks.is_empty() {
-                    self.engine.notify(crate::engine::ToastKind::Info, "Kuyruk boş");
+                    self.engine.notify(crate::engine::ToastKind::Info, t!("uygulama.kuyruk_bos"));
                 } else {
                     let name = match &now.context {
-                        Some(c) => format!("{} (kuyruk)", c.name),
+                        Some(c) => t!("uygulama.kuyruk_adi", ad = c.name),
                         None => self.new_local_name(),
                     };
                     self.dialog = Some(kit::dialog::Dialog::new_playlist(name, tracks));
