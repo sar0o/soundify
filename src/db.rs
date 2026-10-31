@@ -73,11 +73,16 @@ fn src_str(s: Source) -> &'static str {
     match s {
         Source::Spotify => "spotify",
         Source::SoundCloud => "soundcloud",
+        Source::Local => "yerel",
     }
 }
 
 fn src_parse(s: &str) -> Source {
-    if s == "soundcloud" { Source::SoundCloud } else { Source::Spotify }
+    match s {
+        "soundcloud" => Source::SoundCloud,
+        "yerel" => Source::Local,
+        _ => Source::Spotify,
+    }
 }
 
 /// Birleşik dinleme görünümü (istatistikler): Soundify'ın kendi kaydı ve içe aktarılan Spotify

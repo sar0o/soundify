@@ -70,6 +70,7 @@ impl App {
             ListId::Recent => (t!("liste.gecmis"), t!("liste.gecmis_alt").into(), None),
             ListId::Top => (t!("liste.istatistik"), t!("liste.top_alt").into(), None),
             ListId::Radio => (t!("sayfalar.radyo"), t!("liste.radyo_alt").into(), None),
+            ListId::LocalFiles => (t!("yerel.tur"), t!("yerel.alt").into(), None),
             ListId::Station => (
                 t!("sayfalar.radyo"),
                 self.engine.state.lock().unwrap().station.as_ref().map(|(_, s)| t!("radyo.ve_benzerleri", ad = format!("{} · {}", s.title, s.artist))).unwrap_or_default(),
@@ -124,6 +125,7 @@ impl App {
                 ListId::Recent => Cover::Icon(Icon::History),
                 ListId::Top => Cover::Icon(Icon::Stats),
                 ListId::Radio => Cover::Icon(Icon::Radio),
+                ListId::LocalFiles => Cover::Icon(Icon::Folder),
                 ListId::Chart(..) => Cover::Icon(Icon::Fire),
                 ListId::Episodes => Cover::Icon(Icon::Microphone),
                 _ => Cover::Image(cover_url.as_deref()),
@@ -186,6 +188,7 @@ impl App {
                         None => 0,
                         Some(Source::Spotify) => 1,
                         Some(Source::SoundCloud) => 2,
+                        Some(Source::Local) => 0,
                     };
                     if let Some(i) = button::segmented(ui, pos2(tr.left(), tr.center().y), "begeni-kaynak", &items, cur) {
                         self.liked_source = match i {
@@ -229,6 +232,12 @@ impl App {
                         // Boş durum, arama kutusu ve sonuçlar tek ortalı sütunda.
                         states::empty(ui, "liste-bos", icon, t, t!("liste.bos_playlist_ara"), None);
                         self.playlist_finder(ui, *pid, &tracks, true);
+                    } else if matches!(id, ListId::LocalFiles) {
+                        // Klasör yok: kayıpsız dinleme için ayarlara (klasör ekle).
+                        if states::empty(ui, "yerel-bos", Icon::Folder, t!("yerel.bos"), t!("yerel.bos_ipucu"), Some(t!("yerel.klasor_ekle"))) {
+                            self.settings_cat = "kalite";
+                            self.go(crate::ui::Route::Settings);
+                        }
                     } else if states::empty(ui, "liste-bos", icon, t, hint, action) {
                         self.search_focus = true;
                         self.go(crate::ui::Route::Search);

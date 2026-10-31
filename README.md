@@ -41,13 +41,13 @@ Soundify hesabında bir Connect cihazı olur: telefondaki Spotify onu görür, �
 <td valign="top">
 
 ### 🎤 Apple Music tarzı sözler
-Kelime kelime dolan, yumuşak süpürmeli, uzaktaki satırları hafif bulanık sözler. Spotify'ın hece eşitlemesi, LRCLIB, NetEase (kelime zamanlı) ve Genius. Hızlandırılmış/yavaşlatılmış SoundCloud sürümlerinde zamanlama ölçeklenir; ±0,5 sn kaydırılabilir.
+Söylenen her kelime aydınlanıp hafifçe yükselir, uzaktaki satırlar bulanıklaşır; **coşku modunda** vuruşlarla ışık, kıvılcım ve parlayan sözler. Spotify'ın hece eşitlemesi, LRCLIB, NetEase (kelime zamanlı) ve Genius. SoundCloud başlıklarındaki süslü harfler, yazım farkları ve başa yazılmış sanatçı adları eşleşmeyi bozmaz; hızlandırılmış sürümlerde zamanlama ölçeklenir.
 
 </td>
 <td valign="top">
 
 ### 🪟 Mat cam ve zeminler
-Oynatıcı çubuğu gerçek GPU bulanıklığıyla **mat cam**. Büyük oynatıcıda zemin: yumuşak bulanık kapak, pikselli kapak, sanatçı fotoğraflarından yavaşça yakınlaşan slayt, akışkan mermer ya da kutup ışıkları.
+Oynatıcı çubuğu gerçek GPU bulanıklığıyla **mat cam**: kenarda mercek kırılması ve üstten ışık (ya da klasik düz görünüm). Büyük oynatıcıda zemin: bulanık ya da pikselli kapak, sanatçı fotoğraflarından slayt, akışkan mermer, kutup ışıkları, renk ağı, dalgalar, yıldızlar.
 
 </td>
 </tr>
@@ -61,7 +61,21 @@ Dönem dönem geçmişe dönülen, Apple tarzı istatistik sayfası. Spotify'dan
 <td valign="top">
 
 ### ⚙️ Her şey senin elinde
-Koyu / açık tema, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif ~100 MB · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
+Koyu / açık tema, Türkçe / English, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif ~100 MB · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 💿 Kayıpsız yerel dosyalar
+Müzik klasörünü ekle: FLAC, ALAC, WAV ve AIFF dosyaları dokunulmadan çalar (oynatıcıda altın "KAYIPSIZ · FLAC · 24 bit · 96 kHz"). Etiketler ve gömülü kapaklar okunur; sözler de gelir.
+
+</td>
+<td valign="top">
+
+### 🪄 Mini oynatıcı ve sürprizler
+Pencere büyüdükçe denetimleri artan mini oynatıcı; **Hextech** (League of Legends) görünümü. Bazı sanatçılara özel dokunuşlar ve gizli bir oyun (↑↑↓↓←→←→BA).
 
 </td>
 </tr>
@@ -125,7 +139,7 @@ cargo test --lib
 <details>
 <summary><b>Sınırlar (dürüstçe)</b></summary>
 
-- **Kayıpsız Spotify yok.** Spotify FLAC'ı yalnız kendi uygulamalarına, kopya korumalı veriyor; bağımsız istemciler o dosyaları hiç görmüyor. En yüksek kalite 320 kbps.
+- **Kayıpsız Spotify yok.** Spotify FLAC'ı yalnız kendi uygulamalarına, kopya korumalı veriyor; bağımsız istemciler o dosyaları hiç görmüyor. En yüksek kalite 320 kbps. Kayıpsız dinleme yerel dosyalarla.
 - **Canvas (döngü videoları) yok.** Spotify bu istemciye Canvas vermiyor.
 - **Kişisel kullanım içindir.** İki servis de resmi olmayan istemcileri yasaklıyor. Ses indirilip saklanmaz.
 

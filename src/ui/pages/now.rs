@@ -343,7 +343,11 @@ impl App {
         let mut y = if wide { col.top() + ((col.height() - total) / 2.0).max(0.0) } else { col.top() };
         if let Some(c) = &now.context {
             // Bağlam satırı: yarı kalın, harf aralıklı büyük harf; adı dile göre büyük harfle.
-            let from = if t.source == Source::Spotify { t!("simdi.caliyor_spotify") } else { t!("simdi.caliyor_soundcloud") };
+            let from = match t.source {
+                Source::Spotify => t!("simdi.caliyor_spotify"),
+                Source::SoundCloud => t!("simdi.caliyor_soundcloud"),
+                Source::Local => t!("yerel.caliyor"),
+            };
             let label = format!("{from}  ·  {}", crate::i18n::upper_content(&c.name));
             let font = crate::fonts::bold(11.0);
             let size = kit::spaced_size(ui, &label, font.clone(), 1.5).min(vec2(col.width(), 20.0));
@@ -376,7 +380,7 @@ impl App {
         // aralıkla dizilir (SoundCloud'da bağlantı yok: boşluk kalmasın).
         let share = match t.source {
             Source::Spotify => t.id.strip_prefix("spotify:track:").map(|id| format!("https://open.spotify.com/track/{id}")),
-            Source::SoundCloud => None,
+            Source::SoundCloud | Source::Local => None,
         };
         let n = if share.is_some() { 5.0 } else { 4.0 };
         let step = 50.0;

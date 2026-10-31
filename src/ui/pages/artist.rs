@@ -664,6 +664,7 @@ impl App {
                 }
                 self.go(Route::List(id));
             }
+            Source::Local => {}
         }
     }
 

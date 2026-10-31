@@ -73,14 +73,19 @@ impl App {
             self.set_rail(true);
         }
         y += lerp(22.0, 28.0);
-        for (route, icon, label) in [
+        let mut library = vec![
             (Route::MadeForYou, Icon::Sparkle, t!("kenar.senin_icin")),
             (Route::NewReleases, Icon::Bell, t!("kenar.yenilikler")),
             (Route::List(ListId::Recent), Icon::History, t!("kenar.son_calinanlar")),
             (Route::List(ListId::LikedAll), Icon::HeartFill, t!("kenar.begenilenler")),
             (Route::Albums, Icon::Disc, t!("kenar.albumler")),
             (Route::Artists, Icon::User, t!("kenar.sanatcilar")),
-        ] {
+        ];
+        // Yerel klasör eklendiyse "Yerel dosyalar" (kayıpsız) da kütüphanede.
+        if self.has_local_files() {
+            library.push((Route::List(ListId::LocalFiles), Icon::Folder, t!("yerel.baslik")));
+        }
+        for (route, icon, label) in library {
             let row = Rect::from_min_max(pos2(row_l, y), pos2(row_r, y + nav_h));
             let badge = route == Route::NewReleases && self.new_releases_badge();
             if self.nav_row(ui, row, icon, label, on(&route)) {
@@ -181,7 +186,10 @@ impl App {
             (Route::List(ListId::LikedAll), Icon::HeartFill, t!("kenar.begenilenler")),
             (Route::Albums, Icon::Disc, t!("kenar.albumler")),
             (Route::Artists, Icon::User, t!("kenar.sanatcilar")),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.has_local_files().then(|| (Route::List(ListId::LocalFiles), Icon::Folder, t!("yerel.baslik"))))
+        {
             let r = Rect::from_center_size(pos2(cx, y + 22.0), Vec2::splat(44.0));
             let sel = cur == route;
             if sel {
@@ -339,6 +347,11 @@ impl App {
             r.sub = t!("kenar.sabitlendi", alt = r.sub);
         }
         rows
+    }
+
+    /// Yerel müzik klasörü eklenmiş (parçalar taranmış ya da taranıyor).
+    fn has_local_files(&self) -> bool {
+        self.engine.state.lock().unwrap().lists.get(&ListId::LocalFiles).is_some_and(|l| !l.tracks.is_empty() || l.loading)
     }
 
     pub(crate) fn set_rail(&mut self, on: bool) {

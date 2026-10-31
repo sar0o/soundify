@@ -85,6 +85,7 @@ pub(crate) fn ring(p: &Painter, center: Pos2, r: f32, progress: f32, t: f32, pla
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 /// Altın halkalı daire düğme (koyu teal iç). `primary`: teal halka ve iç parıltı (çal).
 pub(crate) fn round_button(ui: &egui::Ui, center: Pos2, d: f32, id: &str, icon: Icon, name: &str, primary: bool, enabled: bool) -> bool {
     let rect = Rect::from_center_size(center, Vec2::splat(d));

@@ -638,7 +638,7 @@ fn similarity(a: &str, b: &str) -> f32 {
         let hit_b = tb.iter().filter(|w| ta.iter().any(|v| word_like(w, v))).count();
         (hit_a + hit_b) as f32 / (ta.len() + tb.len()) as f32
     };
-    score(a, b).max(score(&core(a), &core(b)))
+    score(a, b).max(score(core(a), core(b)))
 }
 
 /// Adın parantezsiz/tiresiz çekirdeği: "War Ready (Rich Gang Tour)" → "War Ready".

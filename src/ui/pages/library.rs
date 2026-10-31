@@ -69,7 +69,7 @@ impl App {
             if f == 0 || f == 1 {
                 for p in &locals {
                     let id = ListId::Local(p.id);
-                    cards.push(Card::new(&p.name, format!("Soundify · {}", super::n_tracks(p.len as usize)), None).art(Art::Icon(Icon::Playlist)).covers(p.covers.clone()).playing(playing(&id)));
+                    cards.push(Card::new(&p.name, format!("Soundify · {}", super::n_tracks(p.len)), None).art(Art::Icon(Icon::Playlist)).covers(p.covers.clone()).playing(playing(&id)));
                     ids.push(id);
                 }
             }

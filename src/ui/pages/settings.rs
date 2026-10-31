@@ -8,7 +8,7 @@ use super::scroll;
 use crate::{
     engine::{Cmd, Conn},
     icons::{self, Icon},
-    model::Source,
+    model::{ListId, Source},
     ui::{
         App, ds, images,
         actions::SLEEP_CHOICES,
@@ -41,7 +41,7 @@ fn pos_of(i: usize, n: usize) -> Pos {
 const W_MAX: f32 = 820.0;
 
 /// Kapak önbelleği sınırları (MB).
-const CACHE_LIMITS: [u64; 4] = [100, 250, 500, 1000];
+const CACHE_LIMITS: [u64; 5] = [50, 100, 250, 500, 1000];
 /// Arayüz ölçeği seçenekleri.
 const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
@@ -480,6 +480,7 @@ impl App {
                 (Conn::LoggedOut, Source::Spotify) => Some((t!("ayarlar.giris_yap"), Icon::SpotifyLogo)),
                 (Conn::LoggedOut | Conn::Failed(_), Source::SoundCloud) => Some((t!("ayarlar.bagla"), Icon::SoundCloudLogo)),
                 (Conn::Failed(_), Source::Spotify) => Some((t!("ayarlar.yeniden_baglan"), Icon::Refresh)),
+                (_, Source::Local) => None,
             };
             let img = user.and_then(|(_, i)| i);
             row(self, ui, w, pos_of(i, 3), 76.0, service, &desc, |app, ui, ctrl| {
@@ -629,9 +630,55 @@ impl App {
                 app.engine.send(Cmd::SetNormalize(!normalize));
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kayipsiz"), t!("ayarlar.kayipsiz_aciklama"), |_, ui, ctrl| {
-            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("ayarlar.kullanilamiyor"), ds::body(), ds::text3(), 160.0);
+        // Kayıpsız: servisler vermiyor (ölçüldü); yerel FLAC/ALAC/WAV klasörleri bozulmadan çalar.
+        let folders: Vec<String> = self.engine.db.get("yerel_klasorler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let (n_local, scanning) = {
+            let st = self.engine.state.lock().unwrap();
+            (st.lists.get(&ListId::LocalFiles).map_or(0, |l| l.tracks.len()), st.local_scanning)
+        };
+        let desc = if folders.is_empty() {
+            t!("yerel.klasor_yok_aciklama").to_string()
+        } else if scanning {
+            t!("yerel.taraniyor").to_string()
+        } else {
+            t!("yerel.klasorler_aciklama", n = folders.len(), m = n_local)
+        };
+        let save = |app: &mut App, list: &[String]| {
+            let _ = app.engine.db.set("yerel_klasorler", &serde_json::to_string(list).unwrap_or_default());
+            app.engine.send(Cmd::ScanLocal);
+        };
+        let folders2 = folders.clone();
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kayipsiz"), &desc, |app, ui, ctrl| {
+            let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "yerel-ekle", t!("yerel.klasor_ekle"), Some(Icon::Folder));
+            if resp.clicked()
+                && !cfg!(test)
+                && let Some(dir) = rfd::FileDialog::new().set_title(t!("yerel.klasor_ekle")).pick_folder()
+            {
+                let mut list = folders2.clone();
+                let d = dir.to_string_lossy().into_owned();
+                if !list.contains(&d) {
+                    list.push(d);
+                }
+                save(app, &list);
+            }
+            if !folders2.is_empty() {
+                let (_, r2) = button::pill(ui, pos2(pr.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "yerel-tara", t!("yerel.yeniden_tara"), Some(Icon::Refresh));
+                if r2.clicked() {
+                    app.engine.send(Cmd::ScanLocal);
+                }
+            }
         });
+        for (i, f) in folders.iter().enumerate() {
+            let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
+            let all = folders.clone();
+            row(self, ui, w, Pos::Middle, 64.0, &name, f, |app, ui, ctrl| {
+                let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("yerel-kaldir", i), t!("yerel.kaldir"), Some(Icon::Trash));
+                if resp.clicked() {
+                    let list: Vec<String> = all.iter().filter(|x| *x != &all[i]).cloned().collect();
+                    save(app, &list);
+                }
+            });
+        }
         row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.soundcloud_kalite"), t!("ayarlar.soundcloud_kalite_aciklama"), |_, ui, ctrl| {
             kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("ayarlar.otomatik_en_yuksek"), ds::body(), ds::text2(), 200.0);
         });
@@ -827,7 +874,14 @@ impl App {
                 ui.data_mut(|d| d.remove::<(f64, u64)>(id));
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.onbellek_siniri"), "", |app, ui, ctrl| {
+        let fmt_mb = |mb: f64| if mb >= 1000.0 { format!("{:.1} GB", mb / 1000.0) } else { format!("{mb:.0} MB") };
+        let usage = t!("ayarlar.onbellek_kullanim", kullanilan = fmt_mb(mb), sinir = fmt_mb(limit as f64));
+        let fill = (mb / limit.max(1) as f64).clamp(0.0, 1.0) as f32;
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.onbellek_siniri"), &usage, |app, ui, ctrl| {
+            // Doluluk çubuğu (seçeneklerin altında ince).
+            let bar = Rect::from_min_max(pos2(ctrl.right() - 260.0, ctrl.center().y + 22.0), pos2(ctrl.right(), ctrl.center().y + 25.0));
+            ui.painter().rect_filled(bar, 2.0, ds::veil(20));
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * fill, bar.height())), 2.0, if fill > 0.9 { ds::warn() } else { ds::green() });
             let mut x = ctrl.right();
             for l in CACHE_LIMITS.iter().rev() {
                 let label = if *l >= 1000 { format!("{} GB", l / 1000) } else { format!("{l} MB") };
@@ -837,7 +891,12 @@ impl App {
                 if clicked {
                     let _ = app.engine.db.set("onbellek_siniri", &l.to_string());
                     let bytes = l * 1_048_576;
-                    std::thread::spawn(move || images::prune_cache(bytes));
+                    // Hemen uygula; boyut yeniden ölçülsün.
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        images::prune_cache(bytes);
+                        ctx.request_repaint();
+                    });
                     ui.data_mut(|d| d.remove::<(f64, u64)>(id));
                 }
                 x -= ds::S2;

@@ -245,9 +245,21 @@ impl App {
                 ui2.interact(r, egui::Id::NULL.with("oynatici-connect-ipucu"), egui::Sense::hover()).on_hover_text(t!("oynatici.connect_ipucu"));
             }
             None => {
-                let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t.source.label().to_string());
-                ui2.painter().circle_filled(pos2(tx + 3.5, cy + 19.0 + dy), 3.0, ds::source(t.source));
-                kit::text(ui2, pos2(tx + 12.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::text3(), tw - 12.0);
+                // Yerel kayıpsız dosya: bağlam yerine altın "KAYIPSIZ · FLAC · 24 bit · 96 kHz".
+                let lossless = (t.source == Source::Local).then(|| self.engine.state.lock().unwrap().local_quality.get(&t.id).cloned()).flatten();
+                match lossless {
+                    Some(q) => {
+                        let col = ds::source(Source::Local);
+                        let label = if q.lossless { format!("{} · {}", crate::i18n::upper(t!("yerel.kayipsiz")), q.label()) } else { q.label() };
+                        icons::paint_at(ui2.painter(), pos2(tx + 5.0, cy + 19.0 + dy), 12.0, Icon::Waveform, col);
+                        kit::text(ui2, pos2(tx + 14.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &label, ds::tiny(), col, tw - 14.0);
+                    }
+                    None => {
+                        let from = now.context.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t.source.label().to_string());
+                        ui2.painter().circle_filled(pos2(tx + 3.5, cy + 19.0 + dy), 3.0, ds::source(t.source));
+                        kit::text(ui2, pos2(tx + 12.0, cy + 19.0 + dy), Align2::LEFT_CENTER, &from, ds::tiny(), ds::text3(), tw - 12.0);
+                    }
+                }
             }
         }
 

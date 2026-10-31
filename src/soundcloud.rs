@@ -544,9 +544,8 @@ impl SoundCloud {
             .collect())
     }
 
-    /// Parçanın tüm sesini indirir: HLS (fMP4/AAC) init + parçalar, birleşik tek tampon.
-    /// Bir parça ~3–4 MB; tamamını bellekte tutmak seek'i bedava yapıyor.
-    pub async fn fetch_audio(&self, track_id: &str) -> Result<Vec<u8>> {
+    /// Parçanın HLS (fMP4/AAC) adresleri: önce başlangıç (init) parçası, sonra ses parçaları.
+    async fn segments(&self, track_id: &str) -> Result<Vec<String>> {
         let t = self.get(&format!("{API}/tracks/{track_id}")).await?;
         let tcs = t["media"]["transcodings"].as_array().cloned().unwrap_or_default();
         // Go+ hesaplarda 256 kbps AAC ("hq") gelir; yoksa 160, en kötü 96 kbps.
@@ -570,19 +569,43 @@ impl SoundCloud {
                 urls.push(line.to_string());
             }
         }
-        let parts: Vec<Result<Vec<u8>>> = stream::iter(urls)
-            .map(|u| {
-                let h = self.http.clone();
-                async move { Ok(h.get(u).send().await?.error_for_status()?.bytes().await?.to_vec()) }
-            })
-            .buffered(6)
-            .collect()
-            .await;
-        let mut data = Vec::new();
-        for p in parts {
-            data.extend(p?);
+        if urls.is_empty() {
+            bail!(t!("soundcloud.aac_yok"));
         }
-        Ok(data)
+        Ok(urls)
+    }
+
+    /// Parçanın tüm sesini indirir: HLS init + parçalar, birleşik tek tampon (sıradakinin
+    /// önceden indirilmesi). Bir parça ~3–4 MB; tamamını bellekte tutmak seek'i bedava yapıyor.
+    pub async fn fetch_audio(&self, track_id: &str) -> Result<Vec<u8>> {
+        let dl = crate::scstream::Download::new();
+        self.stream_audio(track_id, dl.clone()).await?;
+        Ok(dl.snapshot())
+    }
+
+    /// Sesi `dl` tamponuna sırayla indir: ilk ses parçası gelir gelmez çalmaya başlanabilir
+    /// (bkz. `scstream`). Altı parça birden iner, sıra korunur. Dinleyen kalmazsa durur.
+    pub async fn stream_audio(&self, track_id: &str, dl: std::sync::Arc<crate::scstream::Download>) -> Result<()> {
+        let result = async {
+            let urls = self.segments(track_id).await?;
+            let mut parts = stream::iter(urls.into_iter().enumerate())
+                .map(|(i, u)| {
+                    let h = self.http.clone();
+                    async move { Ok::<_, anyhow::Error>((i, h.get(u).send().await?.error_for_status()?.bytes().await?)) }
+                })
+                .buffered(6);
+            while let Some(p) = parts.next().await {
+                if dl.is_cancelled() {
+                    bail!("iptal");
+                }
+                let (i, bytes) = p?;
+                dl.push(&bytes, i > 0);
+            }
+            Ok(())
+        }
+        .await;
+        dl.finish();
+        result
     }
 }
 

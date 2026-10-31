@@ -7,6 +7,8 @@ pub enum Source {
     #[default]
     Spotify,
     SoundCloud,
+    /// Kullanıcının bilgisayarındaki dosyalar (kimlik: dosya yolu).
+    Local,
 }
 
 impl Source {
@@ -14,6 +16,7 @@ impl Source {
         match self {
             Source::Spotify => "Spotify",
             Source::SoundCloud => "SoundCloud",
+            Source::Local => "Yerel",
         }
     }
 }
@@ -136,6 +139,8 @@ pub enum ListId {
     Radio,
     /// Radyo sayfasında açılan (henüz çalmayan) istasyon; adı ve tohumu `State::station`.
     Station,
+    /// Yerel klasörlerdeki müzik dosyaları.
+    LocalFiles,
     /// SoundCloud listeleri: (tür: "trending" | "top", tür kimliği "soundcloud:genres:…").
     Chart(String, String),
     /// SoundCloud sanatçısının bütün yüklemeleri ve repostları (sanatçı anahtarı `sc-user:…`).

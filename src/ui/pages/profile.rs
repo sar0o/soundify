@@ -25,7 +25,9 @@ use crate::{
 
 /// En çok dinlenenlerin zaman aralıkları (Spotify'ın adları, görünen ad; ad seçili dilde
 /// çizilirken alınır).
-pub(crate) const RANGES: [(&str, fn() -> &'static str); 3] = [("SHORT_TERM", || t!("profil.son_4_hafta")), ("MEDIUM_TERM", || t!("profil.son_6_ay")), ("LONG_TERM", || t!("profil.butun_zamanlar"))];
+/// Görünen adı seçili dilde veren işlev.
+type Label = fn() -> &'static str;
+pub(crate) const RANGES: [(&str, Label); 3] = [("SHORT_TERM", || t!("profil.son_4_hafta")), ("MEDIUM_TERM", || t!("profil.son_6_ay")), ("LONG_TERM", || t!("profil.butun_zamanlar"))];
 
 /// Son 30 günün özeti: (zaman, toplamlar, en çok dinlenen sanatçı, parça, seri).
 type Month = (f64, (u32, u64, u32, u32), Vec<crate::db::StatRow>, Vec<crate::db::StatRow>, u32);

@@ -159,6 +159,9 @@ pub struct App {
     /// silinip yeniden yüklenmesin).
     mem_floor: u64,
     mem_trimmed: bool,
+    /// Kapak önbelleğinin sınıra göre son budandığı an (dakikada bir; yeni kapaklar diske
+    /// yazıldıkça sınır aşılmasın).
+    cache_pruned: f64,
     /// Sayfanın zemin yıkaması için kabukta ayrılan çizim yeri: (katman, şekil sırası, alan).
     pub(crate) wash_slot: Option<(egui::LayerId, egui::layers::ShapeIdx, egui::Rect)>,
     /// Tema geçişi: başladığı an ve eski zemin rengi.
@@ -288,6 +291,7 @@ impl App {
             Ok("artists") => Route::Artists,
             Ok("browse") => Route::Browse,
             Ok("radio") => Route::Radio,
+            Ok("yerel") => Route::List(ListId::LocalFiles),
             Ok("podcast") => Route::Podcasts,
             Ok("queue") => Route::Queue,
             Ok("search") => Route::Search,
@@ -361,6 +365,7 @@ impl App {
             mem_checked: 0.0,
             mem_floor: 0,
             mem_trimmed: false,
+            cache_pruned: 0.0,
             theme_fade: None,
             wash_slot: None,
             volume_pill: kv("ses_stili").as_deref() == Some("hap"),
@@ -698,6 +703,11 @@ impl App {
             return;
         }
         self.mem_checked = t;
+        if t - self.cache_pruned > 60.0 {
+            self.cache_pruned = t;
+            let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
+            self._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
+        }
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if minimized {
             if !self.images.is_empty() {
@@ -820,10 +830,13 @@ impl App {
         // SOUNDIFY_DEMO_PLAY=spotify: Spotify beğenileri, Connect cihazı kaydolunca (Connect yolu).
         let spotify = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "spotify");
         let sc = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "sc");
+        let local = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "yerel");
         let list = if spotify {
             ListId::Liked(Source::Spotify)
         } else if sc {
             ListId::Liked(Source::SoundCloud)
+        } else if local {
+            ListId::LocalFiles
         } else {
             ListId::LikedAll
         };

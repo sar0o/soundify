@@ -41,7 +41,11 @@ jobs:
           cp target/release/Soundify.exe dist/
           MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
           [ -x "$MAKENSIS" ] || MAKENSIS="$(command -v makensis)"
-          "$MAKENSIS" -V2 -DVERSION="$VERSION" -DEXE=../target/release/Soundify.exe -DOUT="../dist/Soundify-Kurulum-$VERSION.exe" installer/soundify.nsi
+          # Yerel (Windows) makensis göreli yolları betiğin klasörüne göre çözmüyor: mutlak Windows yolları.
+          EXE_W=$(cygpath -w "$PWD/dist/Soundify.exe")
+          OUT_W=$(cygpath -w "$PWD/dist/Soundify-Kurulum-$VERSION.exe")
+          "$MAKENSIS" -V2 -DVERSION="$VERSION" -DEXE="$EXE_W" -DOUT="$OUT_W" installer/soundify.nsi
+          ls -la dist
       - name: Soundify.app paketle (macOS)
         if: runner.os == 'macOS'
         run: |

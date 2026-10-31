@@ -257,13 +257,17 @@ impl Engine {
     pub(super) fn apply_connect_gain(&self) {
         if let Some(c) = &self.connect {
             // Başka cihaza aktarılmak üzere yüklenen çalma burada duyulmasın.
-            let g = if self.st().muted || self.pending_transfer.is_some() { 0.0 } else { self.volume * self.sleep_gain };
+            let g = if self.st().muted || self.pending_transfer.is_some() { 0.0 } else { crate::audio::perceptual(self.volume) * self.sleep_gain };
             c.lane.bus.set_gain(g);
         }
     }
 
     /// Telefon Soundify'ın sesini değiştirdi.
     pub(super) fn connect_volume(&mut self, v: u16) {
+        // Buradan az önce değiştirildi: gelen değer çoğunlukla kendi gönderdiğimizin gecikmiş yankısı.
+        if self.local_volume_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+            return;
+        }
         self.volume = v as f32 / u16::MAX as f32;
         {
             let mut st = self.st();
@@ -710,6 +714,8 @@ impl Engine {
             Cmd::SetMute(true) if !r.here => return self.remote_control(&Cmd::SetVolume(0.0)),
             Cmd::SetMute(false) if !r.here => return self.remote_control(&Cmd::SetVolume(0.5)),
             Cmd::SetVolume(v) if !r.here => {
+                // Sürüklerken gelen küme iletisi (eski ses) iyimser değeri geri sarmasın.
+                self.remote_cmd_at = Some(Instant::now());
                 let (v, id) = (v.clamp(0.0, 1.0), r.device_id.clone());
                 if let Some(r) = self.st().connect.remote.as_mut() {
                     r.volume = v;

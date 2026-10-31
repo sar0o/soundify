@@ -286,8 +286,8 @@ impl Iterator for Tap {
                 self.state.process(&self.dsp, &mut self.buf);
                 // Güç ölçümü: dilimin RMS'i ve ~150 Hz altının RMS'i (vuruşu bas daha iyi taşır).
                 let (mut sum, mut low_sum) = (0.0f32, 0.0f32);
-                for frame in self.buf.chunks_exact(2) {
-                    let m = (frame[0] + frame[1]) * 0.5;
+                for [l, r] in self.buf.as_chunks::<2>().0 {
+                    let m = (l + r) * 0.5;
                     sum += m * m;
                     self.low += 0.02 * (m - self.low);
                     low_sum += self.low * self.low;
@@ -409,6 +409,14 @@ pub fn open_stream(device: Option<&str>) -> Result<rodio::OutputStream, String> 
     Ok(stream)
 }
 
+/// Ses çubuğu konumu (0..1) → kazanç. Kulak sesi logaritmik duyar: doğrusal kazançta çubuğun
+/// alt yarısı zaten yüksek, üst yarısı neredeyse fark etmiyordu. Kare eğri her adımı eşit duyurur
+/// (yarıda ≈ −12 dB, %70'te ≈ −6 dB).
+pub fn perceptual(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    v * v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,3 +486,4 @@ mod tests {
         assert_eq!(src.next(), Some(0.0), "flush sonrası eski ses çalmamalı");
     }
 }
+

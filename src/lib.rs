@@ -12,12 +12,14 @@ pub mod engine;
 pub mod fonts;
 pub mod history;
 pub mod icons;
+pub mod local;
 pub mod lyrics;
 pub mod model;
 pub mod pathfinder;
 pub mod photos;
 pub mod queue;
 pub mod recommend;
+pub mod scstream;
 pub mod soundcloud;
 pub mod spotify;
 pub mod ui;
@@ -83,7 +85,7 @@ pub fn memory_footprint() -> Option<u64> {
         c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
         // SAFETY: `c` doğru boyutta; EX2 yapısı PROCESS_MEMORY_COUNTERS ile başlar.
         let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
-        (ok != 0).then(|| if c.PrivateWorkingSetSize > 0 { c.PrivateWorkingSetSize } else { c.WorkingSetSize } as u64)
+        (ok != 0).then_some(if c.PrivateWorkingSetSize > 0 { c.PrivateWorkingSetSize } else { c.WorkingSetSize } as u64)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {

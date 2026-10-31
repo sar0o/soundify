@@ -208,6 +208,8 @@ pub fn source(s: Source) -> Color32 {
     match s {
         Source::Spotify => spotify(),
         Source::SoundCloud => soundcloud(),
+        // Yerel dosyalar: altın (kayıpsız).
+        Source::Local => Color32::from_rgb(214, 172, 84),
     }
 }
 
@@ -390,6 +392,23 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
+static SMOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Akıcı animasyon (ekranın tazeleme hızında) açık mı; "Hafif" bellek profilinde kapalı.
+pub(crate) fn set_smooth(on: bool) {
+    SMOOTH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Animasyon sürüyor: sonraki kareyi iste. Ekranın tazeleme hızında (60/120 Hz); "Hafif"
+/// profilde pil ve işlemci için saniyede 30 kare.
+pub(crate) fn tick(ctx: &egui::Context) {
+    if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,19 +446,3 @@ mod tests {
     }
 }
 
-static SMOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Akıcı animasyon (ekranın tazeleme hızında) açık mı; "Hafif" bellek profilinde kapalı.
-pub(crate) fn set_smooth(on: bool) {
-    SMOOTH.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Animasyon sürüyor: sonraki kareyi iste. Ekranın tazeleme hızında (60/120 Hz); "Hafif"
-/// profilde pil ve işlemci için saniyede 30 kare.
-pub(crate) fn tick(ctx: &egui::Context) {
-    if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) {
-        ctx.request_repaint();
-    } else {
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
-    }
-}
