@@ -7,6 +7,11 @@
 mod actions;
 mod chrome;
 mod data;
+mod easter;
+mod gfx;
+mod hype;
+pub(crate) mod lol;
+pub(crate) mod mem;
 pub(crate) mod ds;
 pub(crate) mod images;
 pub(crate) mod kit;
@@ -29,10 +34,6 @@ use crate::{
     model::{ListId, Source, Track},
 };
 
-/// Bellekte (GPU dokusu olarak) tutulacak en fazla kapak; fazlası ve `IMAGE_TTL` boyunca
-/// görülmeyenler bırakılır (disk önbelleğinden hemen geri gelir). RAM sabit kalsın diye.
-const MAX_IMAGES: usize = 120;
-const IMAGE_TTL: f64 = 20.0;
 /// Yazmayı bırakınca aramanın başlaması için beklenen süre (sn).
 const SEARCH_DEBOUNCE: f64 = 0.3;
 
@@ -135,6 +136,41 @@ pub struct App {
     pub(crate) pinned: Vec<String>,
     pub(crate) cover_jobs: CoverJobs,
     pub(crate) reduce_motion: bool,
+    /// Tema tercihi (koyu / açık / sistemle aynı).
+    pub(crate) theme_pref: ThemePref,
+    /// Dil tercihi: dil kodu ya da "sistem" (kv `dil`).
+    pub(crate) lang_pref: String,
+    /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
+    pub(crate) player_glass: bool,
+    /// Coşku modu (kv `cosku`), vuruş izleyicisi ve büyük oynatıcıdaki kapağın yeri (kıvılcımlar
+    /// oradan saçılır); sanatçı sürprizleri (kv `sanatci_surpriz`).
+    pub(crate) hype_on: bool,
+    pub(crate) hype: hype::Hype,
+    /// Gizli oyun (Konami kodu).
+    pub(crate) konami: easter::Konami,
+    pub(crate) game: Option<easter::Game>,
+    pub(crate) np_cover: egui::Rect,
+    pub(crate) surprises: bool,
+    /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
+    pub(crate) mem: mem::MemProfile,
+    mem_checked: f64,
+    /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
+    /// boşaltılmaz (profilin hedefi ulaşılamayacak kadar düşükse her beş saniyede görseller
+    /// silinip yeniden yüklenmesin).
+    mem_floor: u64,
+    mem_trimmed: bool,
+    /// Kapak önbelleğinin sınıra göre son budandığı an (dakikada bir; yeni kapaklar diske
+    /// yazıldıkça sınır aşılmasın).
+    cache_pruned: f64,
+    /// Sayfanın zemin yıkaması için kabukta ayrılan çizim yeri: (katman, şekil sırası, alan).
+    pub(crate) wash_slot: Option<(egui::LayerId, egui::layers::ShapeIdx, egui::Rect)>,
+    /// Tema geçişi: başladığı an ve eski zemin rengi.
+    theme_fade: Option<(f64, egui::Color32)>,
+    /// `SOUNDIFY_GIZLE` bir kez uygulandı.
+    hidden_once: bool,
+    /// Ses ayarı eski büyük hap mı (kv `ses_stili`).
+    pub(crate) volume_pill: bool,
+    pub(crate) gfx: gfx::Gfx,
     /// Başka sayfadan "çal" ile açılan albüm/sanatçı: verisi gelince çalınır.
     pub(crate) autoplay: Option<String>,
     // ---- istek takibi ----
@@ -163,6 +199,9 @@ pub struct App {
     shot_mode: bool,
     /// Ayarlar açılınca kaydırılacak bölüm ("kisayollar").
     pub(crate) settings_anchor: Option<&'static str>,
+    /// Ayarlarda seçili kategori ve arama.
+    pub(crate) settings_cat: &'static str,
+    pub(crate) settings_query: String,
     /// Çık seçildi: pencere kapatma isteği arka plana alınmaz.
     pub(crate) quitting: bool,
     /// Diyalogda "Oluşturunca aç" seçildi: liste oluşunca sayfasına gidilir.
@@ -176,6 +215,9 @@ pub struct App {
     pub(crate) find: String,
     pub(crate) find_edit_at: Option<f64>,
     pub(crate) find_sent: String,
+    /// Podcast araması: yazılan ve son yazma anı.
+    pub(crate) podcast_query: String,
+    pub(crate) podcast_edit_at: Option<f64>,
     /// Ekolayzer ve ses işleme ayarları (kalıcı; çıkış musluğuna uygulanır).
     pub(crate) sound: crate::dsp::Settings,
     /// İlk kurulum ekranı (pencerenin tamamı) açıksa durumu.
@@ -251,6 +293,8 @@ impl App {
             Ok("artists") => Route::Artists,
             Ok("browse") => Route::Browse,
             Ok("radio") => Route::Radio,
+            Ok("yerel") => Route::List(ListId::LocalFiles),
+            Ok("podcast") => Route::Podcasts,
             Ok("queue") => Route::Queue,
             Ok("search") => Route::Search,
             _ => Route::Home,
@@ -258,6 +302,16 @@ impl App {
         };
         let reduce_motion = kv("hareketi_azalt").map(|v| v == "1").unwrap_or_else(system_reduce_motion);
         ds::set_reduced(ctx, reduce_motion);
+        // Geliştirme: SOUNDIFY_TEMA=acik|koyu|sistem kayıtlı tercihi ezer (ekran görüntüleri).
+        let theme_pref = ThemePref::from_kv(std::env::var("SOUNDIFY_TEMA").ok().or_else(|| kv("tema")).as_deref());
+        // Dil: kayıtlı seçim ya da sistemin dili (geliştirme: SOUNDIFY_DIL=en).
+        let lang_pref = std::env::var("SOUNDIFY_DIL").ok().or_else(|| kv("dil")).unwrap_or_else(|| "sistem".into());
+        // Testler Türkçe koşar (düğmeleri Türkçe adlarıyla bulur; makinenin diline bağlı kalmasın).
+        if !cfg!(test) {
+            crate::i18n::set_lang(if lang_pref == "sistem" { crate::i18n::system_lang() } else { &lang_pref });
+        }
+        ds::set_theme(theme_pref.resolve(ctx));
+        ds::apply(ctx);
         // Windows'ta pencere tutamacı gerekiyor: `new` kurar.
         let media = if cfg!(windows) { None } else { audio.as_ref().and_then(|_| media::MediaKeys::new(engine.clone(), None)) };
         let mut app = Self {
@@ -300,6 +354,25 @@ impl App {
             cover_jobs: Default::default(),
             pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
+            theme_pref,
+            lang_pref,
+            player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
+            mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
+            hype_on: kv("cosku").as_deref() == Some("1"),
+            hype: hype::Hype::default(),
+            konami: easter::Konami::default(),
+            game: None,
+            np_cover: egui::Rect::NOTHING,
+            surprises: kv("sanatci_surpriz").as_deref() != Some("0"),
+            mem_checked: 0.0,
+            mem_floor: 0,
+            mem_trimmed: false,
+            cache_pruned: 0.0,
+            theme_fade: None,
+            hidden_once: false,
+            wash_slot: None,
+            volume_pill: kv("ses_stili").as_deref() == Some("hap"),
+            gfx: gfx::Gfx::default(),
             autoplay: None,
             requested_meta: HashSet::new(),
             requested_art: HashSet::new(),
@@ -315,6 +388,8 @@ impl App {
             demo_play: std::env::var_os("SOUNDIFY_DEMO_PLAY").is_some(),
             shot_mode: std::env::var_os("SOUNDIFY_SHOT").is_some(),
             settings_anchor: None,
+            settings_cat: "hesaplar",
+            settings_query: String::new(),
             quitting: false,
             open_created: false,
             now_tab: match std::env::var("SOUNDIFY_ROUTE").as_deref() {
@@ -326,12 +401,17 @@ impl App {
             find: String::new(),
             find_edit_at: None,
             find_sent: String::new(),
+            podcast_query: String::new(),
+            podcast_edit_at: None,
             sound: kv("ses_isleme").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             // Yeni kurulum (giriş yapılmamış) ya da SOUNDIFY_KURULUM=1 (geliştirme): kurulum ekranı.
             setup: {
                 let st = engine.state.lock().unwrap();
-                let forced = std::env::var("SOUNDIFY_KURULUM").ok().map(|v| v.parse::<usize>().unwrap_or(0));
-                (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some()).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
+                // SOUNDIFY_KURULUM=yok: hiç gösterme (CI ekran görüntüleri, hesapsız).
+                let env = std::env::var("SOUNDIFY_KURULUM").ok();
+                let skip = env.as_deref() == Some("yok");
+                let forced = env.filter(|_| !skip).map(|v| v.parse::<usize>().unwrap_or(0));
+                (!skip && (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some())).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
             },
             close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
             #[cfg(target_os = "macos")]
@@ -350,6 +430,7 @@ impl App {
         // Arayüz ölçeği (⌘+ / ⌘−); egui'nin kendi kısayolu kapalı, menüden ve buradan yönetilir.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Geliştirme: SOUNDIFY_OLCEK=1.25 ölçeği zorlar (yerleşim denetimi).
+        ds::set_smooth(app.mem.effects());
         if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }
@@ -483,7 +564,7 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             // Yerel listeler her açılışta tazelenir (geçmiş ve karışık listeler sık değişir).
             let local = matches!(id, ListId::Local(_) | ListId::Recent | ListId::Top);
-            !matches!(id, ListId::Search | ListId::Radio) && (local || st.lists.get(id).is_none_or(|l| l.tracks.is_empty() && !l.loading))
+            !matches!(id, ListId::Search | ListId::Radio | ListId::Station) && (local || st.lists.get(id).is_none_or(|l| l.tracks.is_empty() && !l.loading))
         };
         if needs {
             self.engine.send(Cmd::LoadList(id.clone()));
@@ -514,7 +595,7 @@ impl App {
     /// Yeni playlist için boş bir ad ("Playlist'im N"; var olanlarla çakışmaz).
     pub(crate) fn new_local_name(&self) -> String {
         let taken: HashSet<String> = self.locals().into_iter().map(|p| p.name).collect();
-        (1..).map(|n| format!("Playlist'im {n}")).find(|n| !taken.contains(n)).unwrap()
+        (1..).map(|n| t!("uygulama.yeni_liste_adi", n = n)).find(|n| !taken.contains(n)).unwrap()
     }
 
     /// Kutudaki metni ara. `commit`: kullanıcı Enter'a bastı ya da sonuca tıkladı (geçmişe yaz).
@@ -550,8 +631,8 @@ impl App {
         let Some(audio) = &mut self.audio else { return };
         audio.preferred = name.clone();
         let _ = self.engine.db.set("cikis_aygiti", name.as_deref().unwrap_or(""));
-        let label = name.clone().or_else(crate::audio::default_output).unwrap_or_else(|| "varsayılan aygıt".into());
-        self.switch_output(name, Some(format!("Ses çıkışı: {label}")));
+        let label = name.clone().or_else(crate::audio::default_output).unwrap_or_else(|| t!("uygulama.varsayilan_aygit").into());
+        self.switch_output(name, Some(t!("uygulama.ses_cikisi", ad = label)));
     }
 
     /// Akışı aygıtta yeniden aç ve ana mikseri ona bağla (çalan ses kesilmeden taşınır).
@@ -567,7 +648,7 @@ impl App {
                     self.engine.notify_keyed(ToastKind::Success, "cikis", t);
                 }
             }
-            Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", format!("Aygıt açılamadı: {e}")),
+            Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", t!("uygulama.aygit_acilamadi", hata = e)),
         }
     }
 
@@ -585,16 +666,125 @@ impl App {
         };
         let first = audio.seen_rev == 0;
         audio.seen_rev = d.rev;
-        let default = d.default.clone().unwrap_or_else(|| "varsayılan aygıt".into());
+        let default = d.default.clone().unwrap_or_else(|| t!("uygulama.varsayilan_aygit").into());
         let want = audio.preferred.clone().filter(|p| d.list.contains(p));
         let (target, toast) = match (&want, &audio.device) {
-            (Some(p), cur) if cur.as_ref() != Some(p) => (Some(p.clone()), format!("{p} bağlandı · ses oradan çalıyor")),
-            (None, Some(cur)) => (None, format!("{cur} ayrıldı · ses {default} aygıtında")),
-            (None, None) if d.default.is_some() && d.default != audio.opened_on => (None, format!("Ses çıkışı: {default}")),
+            (Some(p), cur) if cur.as_ref() != Some(p) => (Some(p.clone()), t!("uygulama.aygit_baglandi", ad = p)),
+            (None, Some(cur)) => (None, t!("uygulama.aygit_ayrildi", ad = cur, varsayilan = default)),
+            (None, None) if d.default.is_some() && d.default != audio.opened_on => (None, t!("uygulama.ses_cikisi", ad = default)),
             _ => return,
         };
         log::info!("ses çıkışı değişiyor: {:?} → {:?}", audio.device, target.as_deref().unwrap_or(&default));
         self.switch_output(target, (!first).then_some(toast));
+    }
+
+    /// Mat cam şu an etkin mi: ayar açık, GPU efekti çalışıyor.
+    pub(crate) fn glass_on(&self) -> bool {
+        self.player_glass && self.mem.effects() && !self.gfx.glass_failed()
+    }
+
+    pub(crate) fn set_mem_profile(&mut self, ctx: &egui::Context, p: mem::MemProfile) {
+        self.mem = p;
+        ds::set_smooth(p.effects());
+        let _ = self.engine.db.set("bellek_profili", p.key());
+        // Daha sıkı profile geçilince fazlası hemen bırakılsın.
+        self.trim_memory(ctx);
+    }
+
+    /// Ekranda olmayan görselleri ve sayfa önbelleklerini boşalt, belleği sisteme geri ver.
+    pub(crate) fn trim_memory(&mut self, ctx: &egui::Context) {
+        self.evict_hidden(ctx);
+        self.engine.send(Cmd::TrimCaches);
+        mem::release();
+    }
+
+    /// Beş saniyede bir: ayak izi profilin hedefini aşarsa boşalt. Pencere küçültülünce de
+    /// (görünmeyen kapaklar bellekte durmasın).
+    fn memory_watch(&mut self, ctx: &egui::Context) {
+        let t = ctx.input(|i| i.time);
+        if t - self.mem_checked < 5.0 {
+            return;
+        }
+        self.mem_checked = t;
+        if t - self.cache_pruned > 60.0 {
+            self.cache_pruned = t;
+            let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
+            self._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
+        }
+        // Küçültülmüş ya da tamamen örtülmüş (gizlenmiş) pencere: ekranda hiçbir şey yok.
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false) || i.viewport().occluded.unwrap_or(false));
+        if minimized {
+            if !self.images.is_empty() {
+                self.images.clear();
+                ctx.forget_all_images();
+                self.trim_memory(ctx);
+            }
+            return;
+        }
+        let Some(fp) = crate::memory_footprint() else { return };
+        if std::mem::take(&mut self.mem_trimmed) {
+            self.mem_floor = fp;
+        }
+        if fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + (24 << 20) {
+            log::debug!("bellek: {} MB, görünmeyen görseller ve önbellekler boşaltılıyor", fp >> 20);
+            self.trim_memory(ctx);
+            self.mem_trimmed = true;
+        }
+    }
+
+    /// Son iki saniyede çizilmeyen görselleri bırak (ekrandakiler kalır, titreme olmaz).
+    fn evict_hidden(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let old: Vec<String> = self.images.iter().filter(|(_, u)| now - u.seen > 2.0).map(|(k, _)| k.clone()).collect();
+        for u in old {
+            self.images.remove(&u);
+            ctx.forget_image(&u);
+        }
+    }
+
+    pub(crate) fn set_player_glass(&mut self, on: bool) {
+        self.player_glass = on;
+        let _ = self.engine.db.set("oynatici_zemin", if on { "cam" } else { "duz" });
+    }
+
+    pub(crate) fn set_lang_pref(&mut self, pref: &str) {
+        self.lang_pref = pref.to_string();
+        let _ = self.engine.db.set("dil", pref);
+        crate::i18n::set_lang(if pref == "sistem" { crate::i18n::system_lang() } else { pref });
+    }
+
+    pub(crate) fn set_theme_pref(&mut self, ctx: &egui::Context, pref: ThemePref) {
+        self.theme_pref = pref;
+        let _ = self.engine.db.set("tema", pref.key());
+        self.follow_theme(ctx);
+    }
+
+    /// Seçilen (ya da sistemin) temasına geç; değişmediyse bir şey yapmaz (her karede çağrılır:
+    /// "sistemle aynı" seçiliyken işletim sistemi teması değişince arayüz de değişir).
+    fn follow_theme(&mut self, ctx: &egui::Context) {
+        let want = self.theme_pref.resolve(ctx);
+        if ds::palette().theme != want {
+            // Ani geçiş yerine eski zeminden yumuşak geçiş (bkz. `theme_fade_overlay`).
+            if !ds::reduced(ctx) && !self.shot_mode {
+                self.theme_fade = Some((ctx.input(|i| i.time), ds::bg()));
+            }
+            ds::set_theme(want);
+            ds::apply(ctx);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Tema değişince eski zemin rengi bütün pencerenin üstünde 0,3 sn'de söner.
+    fn theme_fade_overlay(&mut self, ctx: &egui::Context) {
+        let Some((at, from)) = self.theme_fade else { return };
+        let k = ((ctx.input(|i| i.time) - at) / 0.3) as f32;
+        if k >= 1.0 {
+            self.theme_fade = None;
+            return;
+        }
+        let a = 1.0 - k * k * (3.0 - 2.0 * k);
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("tema-gecisi"))).rect_filled(ctx.content_rect(), 0.0, from.gamma_multiply(a));
+        ctx.request_repaint();
     }
 
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
@@ -644,10 +834,13 @@ impl App {
         // SOUNDIFY_DEMO_PLAY=spotify: Spotify beğenileri, Connect cihazı kaydolunca (Connect yolu).
         let spotify = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "spotify");
         let sc = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "sc");
+        let local = std::env::var("SOUNDIFY_DEMO_PLAY").is_ok_and(|v| v == "yerel");
         let list = if spotify {
             ListId::Liked(Source::Spotify)
         } else if sc {
             ListId::Liked(Source::SoundCloud)
+        } else if local {
+            ListId::LocalFiles
         } else {
             ListId::LikedAll
         };
@@ -672,6 +865,21 @@ impl App {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
+        }
+        // Geliştirme: SOUNDIFY_GIZLE=<sn> o anda pencereyi gizler (arka plan belleğini ölçmek için).
+        if let Some(at) = std::env::var("SOUNDIFY_GIZLE").ok().and_then(|s| s.parse::<f64>().ok())
+            && ctx.input(|i| i.time) >= at
+            && !self.hidden_once
+        {
+            self.hidden_once = true;
+            self.act(ctx, actions::Action::HideWindow);
+        }
+        // Geliştirme: SOUNDIFY_TEMA_GECIS=<sn> o anda açık temaya geçer (geçiş hatalarını görmek için).
+        if let Some(at) = std::env::var("SOUNDIFY_TEMA_GECIS").ok().and_then(|s| s.parse::<f64>().ok())
+            && ctx.input(|i| i.time) >= at
+            && self.theme_pref != ThemePref::Light
+        {
+            self.set_theme_pref(ctx, ThemePref::Light);
         }
         let wait = std::env::var("SOUNDIFY_SHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
         if let Some((path, at)) = &self.shot {
@@ -741,6 +949,53 @@ impl App {
     }
 }
 
+/// Tema tercihi (kv `tema`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThemePref {
+    Dark,
+    Light,
+    System,
+}
+
+impl ThemePref {
+    pub(crate) const ALL: [ThemePref; 3] = [ThemePref::Dark, ThemePref::Light, ThemePref::System];
+
+    fn from_kv(v: Option<&str>) -> Self {
+        match v {
+            Some("acik") => Self::Light,
+            Some("sistem") => Self::System,
+            _ => Self::Dark,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "koyu",
+            Self::Light => "acik",
+            Self::System => "sistem",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Dark => t!("uygulama.tema_koyu"),
+            Self::Light => t!("uygulama.tema_acik"),
+            Self::System => t!("uygulama.tema_sistem"),
+        }
+    }
+
+    fn resolve(self, ctx: &egui::Context) -> ds::Theme {
+        match self {
+            Self::Dark => ds::Theme::Dark,
+            Self::Light => ds::Theme::Light,
+            Self::System => match ctx.system_theme() {
+                Some(egui::Theme::Light) => ds::Theme::Light,
+                _ => ds::Theme::Dark,
+            },
+        }
+    }
+}
+
 /// macOS'ta "Hareketi azalt" erişilebilirlik ayarı açık mı (ilk açılışta varsayılan).
 fn system_reduce_motion() -> bool {
     if !cfg!(target_os = "macos") {
@@ -766,6 +1021,13 @@ impl eframe::App for App {
         }
         if self.dialog.is_none() {
             kit::dialog::reset_anim(&ctx);
+        }
+        self.follow_theme(&ctx);
+        self.memory_watch(&ctx);
+        // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
+        if !self.quitting && self.engine.state.lock().unwrap().update.restart {
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.screenshot_hook(&ctx);
         // Geliştirme: yazı tipi atlasının boyu (bellek ölçümü için), birkaç saniyede bir.
@@ -804,7 +1066,11 @@ impl eframe::App for App {
             self.toasts(ui, ui.max_rect());
         } else {
             self.frame(ui);
+            if self.game.is_some() {
+                self.game_overlay(&ctx);
+            }
         }
+        self.theme_fade_overlay(&ctx);
         chrome::resize_edges(ui);
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
@@ -823,7 +1089,7 @@ impl eframe::App for App {
         }
         // egui yazı tipi atlasının genişliğini en büyük doku kenarına (GPU'da 16384) kuruyor:
         // %1'i dolu atlas CPU'da ve GPU'da 16'şar MB tutuyordu. Kapaklar zaten en fazla 2048 px.
-        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(2048));
+        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(self.mem.texture_side()));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -108,8 +108,8 @@ impl App {
             let Some(p) = &c.page else { return };
             self.sp_discography(ui, c, p);
             if !p.appears_on.is_empty() {
-                kit::section(ui, "sanatci-gorunur", "Şurada da var", None);
-                let cards: Vec<Card> = p.appears_on.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square)).collect();
+                kit::section(ui, "sanatci-gorunur", t!("sanatci.gorunur"), None);
+                let cards: Vec<Card> = p.appears_on.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square).artists(if a.artist.is_empty() { Vec::new() } else { a.artists.clone() }, "")).collect();
                 if let Some((i, o)) = self.card_row(ui, "sanatci-gorunur", &cards, 160.0)
                     && (o.open || o.play)
                 {
@@ -118,7 +118,7 @@ impl App {
             }
             self.artist_playlists(ui, p);
             if !p.related.is_empty() {
-                kit::section(ui, "benzer", "Hayranlar bunları da dinliyor", None);
+                kit::section(ui, "benzer", t!("sanatci.hayranlar"), None);
                 self.artist_cards(ui, "benzer", &p.related, true);
             }
             self.artist_about(ui, c, p, w);
@@ -138,14 +138,14 @@ impl App {
         let left_w = if side.is_some() { w - SIDE_W - ds::S8 } else { w };
         let origin = ui.cursor().min;
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(origin, vec2(left_w, f32::INFINITY))).layout(egui::Layout::top_down(egui::Align::Min)));
-        kit::section(&mut left, "populer", "Popüler", None);
+        kit::section(&mut left, "populer", t!("sanatci.populer"), None);
         let tl = TrackList { album: false, source_dot: false, plays: p.top_plays.clone(), ..TrackList::new(format!("populer-{}", c.key), PlayAs::Tracks(c.play.clone())) };
         let rows: Vec<usize> = (0..n).collect();
         self.track_rows(&mut left, &tl, &p.top, &rows, None);
         if p.top.len() > 5 {
             let r = kit::space(&mut left, vec2(left_w, 36.0));
-            let label = if more { "Daha az göster" } else { "Daha fazla göster" };
-            if button::link(&left, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, ("populer-daha", c.key.as_str()), label, ds::title_bold(), ds::TEXT2, 200.0).1 {
+            let label = if more { t!("sayfalar.daha_az_goster") } else { t!("sayfalar.daha_fazla_goster") };
+            if button::link(&left, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, ("populer-daha", c.key.as_str()), label, ds::title_bold(), ds::text2(), 200.0).1 {
                 ui.data_mut(|d| d.insert_temp(more_id, !more));
             }
         }
@@ -154,7 +154,7 @@ impl App {
         let below = p.latest_release.clone().filter(|_| w < 900.0);
         if let Some(a) = below {
             let title = pos2(origin.x, origin.y + used + ds::S6 + 16.0);
-            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::TEXT, w);
+            kit::text(ui, title, Align2::LEFT_CENTER, t!("sanatci.son_yayin"), ds::h2(), ds::text(), w);
             let card = Rect::from_min_size(pos2(origin.x, title.y + 16.0 + ds::S3), vec2(w.min(520.0), 120.0));
             if self.release_tile(ui, card, &a) {
                 self.open_release(&a, false);
@@ -164,7 +164,7 @@ impl App {
         if let Some(a) = side {
             let x = origin.x + left_w + ds::S8;
             let title = pos2(x, origin.y + ds::S6 + 16.0);
-            kit::text(ui, title, Align2::LEFT_CENTER, "Son yayın", ds::h2(), ds::TEXT, SIDE_W);
+            kit::text(ui, title, Align2::LEFT_CENTER, t!("sanatci.son_yayin"), ds::h2(), ds::text(), SIDE_W);
             let card = Rect::from_min_size(pos2(x, title.y + 16.0 + ds::S3), vec2(SIDE_W, 132.0));
             if self.release_tile(ui, card, &a) {
                 self.open_release(&a, false);
@@ -178,23 +178,23 @@ impl App {
     fn release_tile(&mut self, ui: &egui::Ui, rect: Rect, a: &AlbumCard) -> bool {
         let resp = kit::click(ui, rect, ("son-yayin", a.id.as_str()), &a.name);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_M, ds::mix(ds::SURFACE, ds::ITEM, hover));
+        ui.painter().rect_filled(rect, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
         let cover = Rect::from_min_size(rect.min + Vec2::splat(ds::S3), Vec2::splat(rect.height() - 2.0 * ds::S3));
-        self.image(ui, a.image.as_deref(), cover, ds::R_S, ds::BOX);
+        self.image(ui, a.image.as_deref(), cover, ds::R_S, ds::well());
         let x = cover.right() + ds::S4;
         let tw = rect.right() - x - ds::S3;
         let mut y = cover.top() + 6.0;
         if !a.date.is_empty() {
-            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &a.date, ds::small(), ds::TEXT2, tw);
+            kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &a.date, ds::small(), ds::text2(), tw);
             y += 22.0;
         }
-        let h = kit::text_wrapped(ui, pos2(x, y), &a.name, ds::title_bold(), ds::TEXT, tw, 2);
+        let h = kit::text_wrapped(ui, pos2(x, y), &a.name, ds::title_bold(), ds::text(), tw, 2);
         y += h + 6.0;
-        let mut sub = a.kind.to_string();
+        let mut sub = kind_label(a.kind).to_string();
         if let Some(n) = a.tracks {
-            sub.push_str(&format!(" · {n} parça"));
+            sub.push_str(&format!(" · {}", super::n_tracks(n as usize)));
         }
-        kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &sub, ds::small(), ds::TEXT2, tw);
+        kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &sub, ds::small(), ds::text2(), tw);
         kit::focus_ring(ui, &resp, rect, ds::R_M);
         resp.clicked()
     }
@@ -202,10 +202,10 @@ impl App {
     /// Diskografi: sekmeler (popüler yayınlar, albümler, single'lar, derlemeler) ve "Tümünü göster".
     fn sp_discography(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage) {
         let tabs: Vec<(String, &Vec<AlbumCard>)> = [
-            ("Popüler yayınlar".to_string(), &p.popular),
-            (count_label("Albümler", p.totals[0], p.albums.len()), &p.albums),
-            (count_label("Single'lar ve EP'ler", p.totals[1], p.singles.len()), &p.singles),
-            (count_label("Derlemeler", p.totals[2], p.compilations.len()), &p.compilations),
+            (t!("sanatci.populer_yayinlar").to_string(), &p.popular),
+            (count_label(t!("sayfalar.albumler"), p.totals[0], p.albums.len()), &p.albums),
+            (count_label(t!("sanatci.single_ep"), p.totals[1], p.singles.len()), &p.singles),
+            (count_label(t!("sanatci.derlemeler"), p.totals[2], p.compilations.len()), &p.compilations),
         ]
         .into_iter()
         .filter(|(_, v)| !v.is_empty())
@@ -213,7 +213,7 @@ impl App {
         if tabs.is_empty() {
             return;
         }
-        if kit::section(ui, "diskografi", "Diskografi", Some("Tümünü göster")) {
+        if kit::section(ui, "diskografi", t!("sanatci.diskografi"), Some(t!("sayfalar.tumunu_goster"))) {
             self.go(Route::Discography(c.key.clone()));
         }
         let tab_id = ui.make_persistent_id(("disko-sekme", c.key.as_str()));
@@ -255,16 +255,16 @@ impl App {
             };
             // Sekmeler: içeriği olanlar.
             let tabs: Vec<(ScTab, String)> = [
-                (ScTab::All, "Tümü".to_string()),
-                (ScTab::Popular, "Popüler".to_string()),
+                (ScTab::All, t!("sayfalar.tumu").to_string()),
+                (ScTab::Popular, t!("sanatci.populer").to_string()),
                 (ScTab::Tracks, match p.track_count {
-                    Some(n) if n > 0 => format!("Parçalar {}", grouped(n)),
-                    _ => "Parçalar".into(),
+                    Some(n) if n > 0 => t!("sanatci.parcalar_n", n = grouped(n)),
+                    _ => t!("sanatci.parcalar").into(),
                 }),
-                (ScTab::Albums, "Albümler".into()),
-                (ScTab::Playlists, "Playlist'ler".into()),
-                (ScTab::Reposts, "Repostlar".into()),
-                (ScTab::About, "Hakkında".into()),
+                (ScTab::Albums, t!("sayfalar.albumler").into()),
+                (ScTab::Playlists, t!("sayfalar.playlistler").into()),
+                (ScTab::Reposts, t!("sanatci.repostlar").into()),
+                (ScTab::About, t!("sanatci.hakkinda").into()),
             ]
             .into_iter()
             .filter(|(t, _)| match t {
@@ -310,12 +310,12 @@ impl App {
                             states::skeleton_rows(ui, 6);
                         }
                         if let Some(e) = error
-                            && kit::states::error(ui, "sc-liste-hata", &format!("Liste alınamadı: {e}"), true)
+                            && kit::states::error(ui, "sc-liste-hata", &t!("sanatci.liste_alinamadi", hata = e), true)
                         {
                             self.engine.send(Cmd::LoadList(id.clone()));
                         }
                         if !loading && tracks.is_empty() && self.tracks_of(&id).2.is_none() && tab == ScTab::Reposts {
-                            states::empty(ui, "repost-yok", Icon::Repeat, "Repost yok", "Bu sanatçı henüz bir parça repostlamamış.", None);
+                            states::empty(ui, "repost-yok", Icon::Repeat, t!("sanatci.repost_yok"), t!("sanatci.repost_yok_ipucu"), None);
                         }
                     } else {
                         let tl = TrackList { album: false, source_dot: false, ..TrackList::new(format!("sc-liste-{}-{:?}", c.key, tab), PlayAs::List(id.clone())) };
@@ -334,14 +334,14 @@ impl App {
                     }
                     if (tab == ScTab::Albums && p.albums.len() >= 24) || (tab == ScTab::Playlists && p.singles.len() >= 24) {
                         let r = kit::space(ui, vec2(w, 40.0));
-                        if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "sc-tum-yayin", "Bütün albüm ve playlist'ler", ds::title_bold(), ds::TEXT2, 300.0).1 {
+                        if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "sc-tum-yayin", t!("sanatci.tum_albumler"), ds::title_bold(), ds::text2(), 300.0).1 {
                             self.go(Route::Discography(c.key.clone()));
                         }
                     }
                 }
                 ScTab::About => self.artist_about(ui, c, &p, w),
             }
-            ui.add_space(ds::S8);
+            ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
         });
     }
 
@@ -349,11 +349,11 @@ impl App {
     fn sc_overview(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage, tab_id: egui::Id) {
         let w = ui.available_width();
         let mut jump = None;
-        for (tab, title, list) in [(ScTab::Popular, "Popüler", &p.top), (ScTab::Tracks, "Son yüklenenler", &p.latest)] {
+        for (tab, title, list) in [(ScTab::Popular, t!("sanatci.populer"), &p.top), (ScTab::Tracks, t!("sanatci.son_yuklenenler"), &p.latest)] {
             if list.is_empty() {
                 continue;
             }
-            let more = (list.len() > 5).then_some("Tümünü göster");
+            let more = (list.len() > 5).then_some(t!("sayfalar.tumunu_goster"));
             if kit::section(ui, &format!("sc-{title}"), title, more) {
                 jump = Some(tab);
             }
@@ -367,7 +367,7 @@ impl App {
                 self.ensure_list(&id);
             }
         }
-        for (title, list) in [("Albümler", &p.albums), ("Playlist'ler", &p.singles)] {
+        for (title, list) in [(t!("sayfalar.albumler"), &p.albums), (t!("sayfalar.playlistler"), &p.singles)] {
             if list.is_empty() {
                 continue;
             }
@@ -381,7 +381,7 @@ impl App {
         }
         self.liked_section(ui, c);
         if !p.related.is_empty() {
-            kit::section(ui, "sc-benzer", "Benzer sanatçılar", None);
+            kit::section(ui, "sc-benzer", t!("sanatci.benzer"), None);
             self.artist_cards(ui, "sc-benzer", &p.related, true);
         }
         if !p.bio.is_empty() {
@@ -400,27 +400,27 @@ impl App {
         let mut chips = Vec::new();
         if let Some(p) = &p {
             if let Some(m) = p.monthly {
-                chips.push((Icon::Headphones, format!("{} aylık dinleyici", compact(m))));
+                chips.push((Icon::Headphones, t!("sanatci.aylik_n", n = compact(m))));
             }
             if let Some(f) = p.followers {
-                chips.push((Icon::Users, format!("{} takipçi", compact(f))));
+                chips.push((Icon::Users, super::n_followers(f)));
             }
             if let Some(r) = p.world_rank {
-                chips.push((Icon::Trophy, format!("Dünyada #{r}")));
+                chips.push((Icon::Trophy, t!("sanatci.dunyada", n = r)));
             }
             if !p.location.is_empty() {
                 chips.push((Icon::MapPin, p.location.clone()));
             }
             if let Some(n) = p.track_count.filter(|n| *n > 0) {
-                chips.push((Icon::Note, format!("{} parça", grouped(n))));
+                chips.push((Icon::Note, if n == 1 { t!("sayfalar.parca_bir").to_string() } else { t!("sayfalar.parca", n = grouped(n)) }));
             }
         }
         if !c.liked.is_empty() {
-            chips.push((Icon::Heart, format!("Kütüphanende {}", c.liked.len())));
+            chips.push((Icon::Heart, t!("sanatci.kutuphanende", n = c.liked.len())));
         }
         let pill = match (&p, source) {
-            (Some(p), Source::Spotify) => p.following.map(|f| if f { ("Takip ediliyor", Icon::UserCheck, "Takibi bırak") } else { ("Takip et", Icon::UserPlus, "Yeni yayınları kütüphanende gör") }),
-            (Some(p), Source::SoundCloud) => p.url.as_ref().map(|_| ("SoundCloud'da aç", Icon::External, "Takip ve mesaj SoundCloud'da")),
+            (Some(p), Source::Spotify) => p.following.map(|f| if f { (t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak")) } else { (t!("sayfalar.takip_et"), Icon::UserPlus, t!("sanatci.takip_ipucu")) }),
+            (Some(p), Source::SoundCloud) => p.url.as_ref().map(|_| (t!("sayfalar.soundcloud_da_ac"), Icon::External, t!("sanatci.sc_ipucu"))),
             _ => None,
         };
         let hero = Hero {
@@ -433,7 +433,7 @@ impl App {
             playable: !c.playable.is_empty(),
             pill,
             radio: !c.playable.is_empty(),
-            ..Hero::new(&c.key, "Sanatçı", &c.name, Cover::Round(c.portrait.as_deref()))
+            ..Hero::new(&c.key, t!("sayfalar.sanatci"), &c.name, Cover::Round(c.portrait.as_deref()))
         };
         let out = self.hero(ui, hero);
         if out.play {
@@ -461,23 +461,23 @@ impl App {
             }
         }
         crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
-            if menu::item(ui, Icon::Disc, "Bütün yayınlar").clicked() {
+            if menu::item(ui, Icon::Disc, t!("sanatci.butun_yayinlar")).clicked() {
                 self.go(Route::Discography(c.key.clone()));
                 ui.close();
             }
-            if !c.playable.is_empty() && menu::item(ui, Icon::Queue, "Popülerleri kuyruğa ekle").clicked() {
+            if !c.playable.is_empty() && menu::item(ui, Icon::Queue, t!("sanatci.populerleri_kuyruga")).clicked() {
                 for t in c.playable.iter().take(10) {
                     self.engine.send(Cmd::Enqueue(t.clone()));
                 }
                 ui.close();
             }
             if let Some(url) = p.as_ref().and_then(|p| p.url.clone()) {
-                if menu::item(ui, Icon::Link, "Bağlantıyı kopyala").clicked() {
+                if menu::item(ui, Icon::Link, t!("sayfalar.baglanti_kopyala")).clicked() {
                     ui.ctx().copy_text(url.clone());
-                    self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                    self.engine.notify(ToastKind::Success, t!("sayfalar.baglanti_kopyalandi"));
                     ui.close();
                 }
-                if menu::item(ui, Icon::External, if source == Source::Spotify { "Spotify'da aç" } else { "SoundCloud'da aç" }).clicked() {
+                if menu::item(ui, Icon::External, if source == Source::Spotify { t!("sanatci.spotify_da_ac") } else { t!("sayfalar.soundcloud_da_ac") }).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     ui.close();
                 }
@@ -493,11 +493,11 @@ impl App {
         if c.loading {
             states::skeleton_rows(ui, 5);
         } else if let Some(e) = &c.failed {
-            if !c.key.starts_with("ad:") && kit::states::error(ui, "sanatci-hata", &format!("Sanatçı sayfası alınamadı: {e}"), true) {
+            if !c.key.starts_with("ad:") && kit::states::error(ui, "sanatci-hata", &t!("sanatci.sayfa_alinamadi", hata = e), true) {
                 self.retry_page(&c.key);
             }
         } else if c.key.starts_with("ad:") && c.liked.is_empty() {
-            states::empty(ui, "sanatci-yok", Icon::User, "Sanatçı bulunamadı", "Bu sanatçının servis sayfası yok.", None);
+            states::empty(ui, "sanatci-yok", Icon::User, t!("sanatci.bulunamadi"), t!("sanatci.bulunamadi_ipucu"), None);
         }
     }
 
@@ -508,8 +508,8 @@ impl App {
         }
         let all_id = ui.make_persistent_id(("begeni-tum", c.key.as_str()));
         let all = ui.data(|d| d.get_temp::<bool>(all_id).unwrap_or(false));
-        let label = (c.liked.len() > 5).then_some(if all { "Daha az göster" } else { "Tümünü göster" });
-        if kit::section(ui, "begenilen", &format!("Beğendiğin {} parça", c.liked.len()), label) {
+        let label = (c.liked.len() > 5).then_some(if all { t!("sayfalar.daha_az_goster") } else { t!("sayfalar.tumunu_goster") });
+        if kit::section(ui, "begenilen", &if c.liked.len() == 1 { t!("sanatci.begendigin_bir").to_string() } else { t!("sanatci.begendigin_n", n = c.liked.len()) }, label) {
             ui.data_mut(|d| d.insert_temp(all_id, !all));
         }
         let n = if all { c.liked.len() } else { c.liked.len().min(5) };
@@ -522,7 +522,7 @@ impl App {
         if p.playlists.is_empty() {
             return;
         }
-        kit::section(ui, "sanatci-liste", &format!("{} ile ilgili playlist'ler", p.name), None);
+        kit::section(ui, "sanatci-liste", &t!("sanatci.ilgili_playlistler", ad = p.name), None);
         let cards: Vec<Card> = p.playlists.iter().map(|x| Card::new(&x.name, if x.owner.is_empty() { "Spotify".into() } else { x.owner.clone() }, x.image.clone())).collect();
         if let Some((i, o)) = self.card_row(ui, "sanatci-liste", &cards, 160.0) {
             let id = ListId::Playlist(p.playlists[i].source, p.playlists[i].id.clone());
@@ -540,7 +540,7 @@ impl App {
         if p.bio.trim().is_empty() && p.followers.is_none() && p.links.is_empty() {
             return;
         }
-        kit::section(ui, "hakkinda", "Hakkında", None);
+        kit::section(ui, "hakkinda", t!("sanatci.hakkinda"), None);
         let card_w = w.min(1100.0);
         let pad = ds::S6;
         let img = if w >= 720.0 { 200.0 } else { 0.0 };
@@ -556,25 +556,25 @@ impl App {
         let stat = |ui: &egui::Ui, big: String, small: &str, y: &mut f32, icon: Option<Icon>| {
             let mut x = tx;
             if let Some(ic) = icon {
-                icons::paint_at(ui.painter(), pos2(x + 11.0, *y + 16.0), 20.0, ic, ds::TEXT2);
+                icons::paint_at(ui.painter(), pos2(x + 11.0, *y + 16.0), 20.0, ic, ds::text2());
                 x += 30.0;
             }
-            let bw = kit::text(ui, pos2(x, *y), Align2::LEFT_TOP, &big, bold(26.0), ds::TEXT, tw);
-            kit::text(ui, pos2(x + bw + 10.0, *y + 30.0), Align2::LEFT_BOTTOM, small, ds::body(), ds::TEXT2, tw - bw - 10.0);
+            let bw = kit::text(ui, pos2(x, *y), Align2::LEFT_TOP, &big, bold(26.0), ds::text(), tw);
+            kit::text(ui, pos2(x + bw + 10.0, *y + 30.0), Align2::LEFT_BOTTOM, small, ds::body(), ds::text2(), tw - bw - 10.0);
             *y += 40.0;
         };
         if let Some(m) = p.monthly {
-            stat(ui, grouped(m), "aylık dinleyici", &mut y, None);
+            stat(ui, grouped(m), t!("sanatci.aylik"), &mut y, None);
         }
         if let Some(f) = p.followers {
-            stat(ui, grouped(f), "takipçi", &mut y, None);
+            stat(ui, grouped(f), t!("sanatci.takipci"), &mut y, None);
         }
         if let Some(r) = p.world_rank {
-            stat(ui, format!("#{r}"), "dünya sıralaması", &mut y, Some(Icon::Trophy));
+            stat(ui, format!("#{r}"), t!("sanatci.dunya_sirasi"), &mut y, Some(Icon::Trophy));
         }
         if p.verified {
             icons::paint_at(ui.painter(), pos2(tx + 10.0, y + 11.0), 20.0, Icon::Verified, VERIFIED);
-            kit::text(ui, pos2(tx + 28.0, y + 11.0), Align2::LEFT_CENTER, &format!("Doğrulanmış {} sanatçısı", p.source.label()), ds::body(), ds::TEXT, tw - 28.0);
+            kit::text(ui, pos2(tx + 28.0, y + 11.0), Align2::LEFT_CENTER, &t!("sanatci.dogrulanmis", servis = p.source.label()), ds::body(), ds::text(), tw - 28.0);
             y += 32.0;
         }
         // Biyografi: kapalıyken 5 satır, "Devamını oku" ile tamamı.
@@ -583,13 +583,13 @@ impl App {
             y += ds::S2;
             let open_id = ui.make_persistent_id(("bio-acik", c.key.as_str()));
             let open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-            let full = kit::galley_wrapped(ui, bio, ds::body(), ds::TEXT2, tw, usize::MAX);
+            let full = kit::galley_wrapped(ui, bio, ds::body(), ds::text2(), tw, usize::MAX);
             let rows = if open { usize::MAX } else { 5 };
-            let h = kit::text_wrapped(ui, pos2(tx, y), bio, ds::body(), ds::TEXT2, tw, rows);
+            let h = kit::text_wrapped(ui, pos2(tx, y), bio, ds::body(), ds::text2(), tw, rows);
             y += h + ds::S2;
             if full.rows.len() > 5 {
-                let label = if open { "Daha az" } else { "Devamını oku" };
-                let (_, clicked) = button::link(ui, pos2(tx, y), Align2::LEFT_TOP, ("bio-daha", c.key.as_str()), label, ds::title_bold(), ds::TEXT, 200.0);
+                let label = if open { t!("sanatci.daha_az") } else { t!("sanatci.devamini_oku") };
+                let (_, clicked) = button::link(ui, pos2(tx, y), Align2::LEFT_TOP, ("bio-daha", c.key.as_str()), label, ds::title_bold(), ds::text(), 200.0);
                 if clicked {
                     ui.data_mut(|d| d.insert_temp(open_id, !open));
                 }
@@ -601,7 +601,7 @@ impl App {
             y += ds::S2;
             let mut lx = tx;
             for (i, (name, url)) in p.links.iter().enumerate() {
-                let est = kit::galley(ui, name, ds::title_bold(), ds::TEXT, 260.0).size().x + 54.0;
+                let est = kit::galley(ui, name, ds::title_bold(), ds::text(), 260.0).size().x + 54.0;
                 if lx + est > tx + tw && lx > tx {
                     lx = tx;
                     y += 42.0;
@@ -618,28 +618,28 @@ impl App {
         // Portre
         if img > 0.0 {
             let ir = Rect::from_min_size(pos2(x0 + pad, top + pad), Vec2::splat(img));
-            self.image(ui, c.portrait.as_deref(), ir, ds::R_M, ds::BOX);
+            self.image(ui, c.portrait.as_deref(), ir, ds::R_M, ds::well());
             bottom = bottom.max(ir.bottom() + pad);
         }
         // Şehirler
         if cities {
             let cx = x0 + card_w - pad - right_w;
             let mut cy = top + pad;
-            kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, "Dinleyicilerin olduğu yerler", ds::title_bold(), ds::TEXT, right_w);
+            kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, t!("sanatci.sehirler"), ds::title_bold(), ds::text(), right_w);
             cy += 34.0;
             let max = p.top_cities.iter().map(|c| c.2).max().unwrap_or(1).max(1) as f32;
             for (i, (city, country, n)) in p.top_cities.iter().enumerate() {
-                kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, &format!("{}. {city}{}", i + 1, if country.is_empty() { String::new() } else { format!(", {country}") }), ds::body(), ds::TEXT, right_w - 90.0);
-                kit::text(ui, pos2(cx + right_w, cy), Align2::RIGHT_TOP, &compact(*n), ds::small(), ds::TEXT2, 90.0);
+                kit::text(ui, pos2(cx, cy), Align2::LEFT_TOP, &format!("{}. {city}{}", i + 1, if country.is_empty() { String::new() } else { format!(", {country}") }), ds::body(), ds::text(), right_w - 90.0);
+                kit::text(ui, pos2(cx + right_w, cy), Align2::RIGHT_TOP, &compact(*n), ds::small(), ds::text2(), 90.0);
                 let bar = Rect::from_min_size(pos2(cx, cy + 24.0), vec2(right_w, 4.0));
-                ui.painter().rect_filled(bar, 2.0, ds::TRACK);
-                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(right_w * (*n as f32 / max), 4.0)), 2.0, ds::GREEN);
+                ui.painter().rect_filled(bar, 2.0, ds::track());
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(right_w * (*n as f32 / max), 4.0)), 2.0, ds::green());
                 cy += 42.0;
             }
             bottom = bottom.max(cy + pad - 10.0);
         }
         let card = Rect::from_min_max(pos2(x0, top), pos2(x0 + card_w, bottom));
-        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::R_L, ds::SURFACE));
+        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::R_L, ds::surface()));
         kit::space(ui, vec2(w, card.height()));
     }
 
@@ -664,6 +664,7 @@ impl App {
                 }
                 self.go(Route::List(id));
             }
+            Source::Local => {}
         }
     }
 
@@ -685,17 +686,21 @@ impl App {
             let w = ui.available_width();
             ui.add_space(ds::S2);
             let r = kit::space(ui, vec2(w, 40.0));
-            if !name.is_empty() && button::link(ui, r.left_center(), Align2::LEFT_CENTER, ("disko-ad", key), &name, ds::h1(), ds::TEXT, w * 0.6).1 {
+            if !name.is_empty() && button::link(ui, r.left_center(), Align2::LEFT_CENTER, ("disko-ad", key), &name, ds::h1(), ds::text(), w * 0.6).1 {
                 self.go(Route::Artist(key.to_string()));
             }
-            let sub = if disc.items.is_empty() { String::new() } else { format!("{} yayın", disc.items.len()) };
-            kit::text(ui, r.right_center(), Align2::RIGHT_CENTER, &sub, ds::body(), ds::TEXT2, 200.0);
+            let sub = match disc.items.len() {
+                0 => String::new(),
+                1 => t!("sanatci.yayin_bir").to_string(),
+                n => t!("sanatci.yayin_n", n = n),
+            };
+            kit::text(ui, r.right_center(), Align2::RIGHT_CENTER, &sub, ds::body(), ds::text2(), 200.0);
             ui.add_space(ds::S2);
             let row = kit::space(ui, vec2(w, 36.0));
             let labels: Vec<String> = if sc {
-                vec!["Tümü".into(), "Albümler".into(), "Playlist'ler".into()]
+                vec![t!("sayfalar.tumu").into(), t!("sayfalar.albumler").into(), t!("sayfalar.playlistler").into()]
             } else {
-                vec!["Tümü".into(), count_label("Albümler", totals[0], 0), count_label("Single'lar ve EP'ler", totals[1], 0), count_label("Derlemeler", totals[2], 0)]
+                vec![t!("sayfalar.tumu").into(), count_label(t!("sayfalar.albumler"), totals[0], 0), count_label(t!("sanatci.single_ep"), totals[1], 0), count_label(t!("sanatci.derlemeler"), totals[2], 0)]
             };
             let mut x = row.left();
             for (i, label) in labels.iter().enumerate() {
@@ -706,15 +711,15 @@ impl App {
                 }
                 x = cr.right() + ds::S2;
             }
-            let (_, resp) = button::pill(ui, row.right_center(), Align2::RIGHT_CENTER, ("disko-sira", key), if oldest { "En eski" } else { "En yeni" }, Some(if oldest { Icon::SortUp } else { Icon::SortDown }));
-            if resp.on_hover_text("Sıralamayı değiştir").clicked() {
+            let (_, resp) = button::pill(ui, row.right_center(), Align2::RIGHT_CENTER, ("disko-sira", key), if oldest { t!("sanatci.en_eski") } else { t!("sanatci.en_yeni") }, Some(if oldest { Icon::SortUp } else { Icon::SortDown }));
+            if resp.on_hover_text(t!("sanatci.sirala_ipucu")).clicked() {
                 oldest = !oldest;
                 ui.data_mut(|d| d.insert_temp(order_id, oldest));
             }
             ui.add_space(ds::S4);
             if disc.items.is_empty() {
                 if let Some(e) = &disc.error {
-                    if kit::states::error(ui, "disko-hata", &format!("Yayınlar alınamadı: {e}"), true) {
+                    if kit::states::error(ui, "disko-hata", &t!("sanatci.yayinlar_alinamadi", hata = e), true) {
                         self.engine.send(Cmd::LoadDiscography(key.to_string()));
                     }
                 } else {
@@ -743,7 +748,7 @@ impl App {
                 items.reverse();
             }
             if items.is_empty() {
-                states::empty(ui, "disko-bos", Icon::Disc, "Bu türde yayın yok", "Başka bir süzgeç dene.", None);
+                states::empty(ui, "disko-bos", Icon::Disc, t!("sanatci.tur_yok"), t!("sanatci.tur_yok_ipucu"), None);
                 return;
             }
             let owned: Vec<AlbumCard> = items.into_iter().cloned().collect();
@@ -766,8 +771,19 @@ fn count_label(label: &str, total: u32, have: usize) -> String {
 /// Kartın alt yazısı: "2026 · Albüm".
 fn release_sub(a: &AlbumCard) -> String {
     match a.year {
-        Some(y) if y > 0 => format!("{y} · {}", a.kind),
-        _ => a.kind.to_string(),
+        Some(y) if y > 0 => format!("{y} · {}", kind_label(a.kind)),
+        _ => kind_label(a.kind).to_string(),
+    }
+}
+
+/// Yayın türünün görünen adı. Türler servis katmanından veri olarak gelir ("Albüm", "Derleme",
+/// "Single", "EP", "Playlist") ve süzgeçlerde karşılaştırılır; yalnız gösterirken çevrilir.
+pub(crate) fn kind_label(kind: &str) -> &str {
+    match kind {
+        "Albüm" => t!("sayfalar.album"),
+        "Derleme" => t!("sanatci.derleme"),
+        "Playlist" => t!("sayfalar.playlist"),
+        k => k,
     }
 }
 
@@ -804,7 +820,7 @@ fn link_icon(name: &str, url: &str) -> Icon {
 
 /// Sanatçı adlı kartlar (kütüphane: farklı sanatçıların albümleri yan yana).
 pub(crate) fn album_cards_with_artist(cards: &[AlbumCard]) -> Vec<Card> {
-    cards.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square)).collect()
+    cards.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square).artists(if a.artist.is_empty() { Vec::new() } else { a.artists.clone() }, "")).collect()
 }
 
 pub(crate) fn album_cards(cards: &[AlbumCard]) -> Vec<Card> {

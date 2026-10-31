@@ -41,10 +41,18 @@ fn report_fatal(msg: &str) {
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (text, title) = (wide(msg), wide("Soundify açılamadı"));
+        let (text, title) = (wide(msg), wide(soundify::t!("motor.acilamadi")));
         // SAFETY: iki dizi de sıfırla biten UTF-16; sahipsiz ileti kutusu.
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
     }
+}
+
+/// Pencere açılamadıysa arayüz dili henüz seçmemiş olabilir: kayıtlı tercihe (yoksa sistemin
+/// diline) göre seç ki hata iletisi doğru dilde çıksın.
+fn pick_lang() {
+    let saved = || soundify::db::Db::open(&soundify::config_dir().join("soundify.db")).ok()?.get("dil").ok().flatten();
+    let pref = std::env::var("SOUNDIFY_DIL").ok().or_else(saved).unwrap_or_else(|| "sistem".into());
+    soundify::i18n::set_lang(if pref == "sistem" { soundify::i18n::system_lang() } else { &pref });
 }
 
 fn main() -> eframe::Result {
@@ -122,17 +130,18 @@ fn main() -> eframe::Result {
             }
             let wake = cc.egui_ctx.clone();
             let audio = stream.map(|s| ui::AudioOut::new(s, output, move || wake.request_repaint()));
-            if audio.is_none() {
-                handle.notify(engine::ToastKind::Error, "Ses çıkışı açılamadı: bir hoparlör ya da kulaklık bağlı mı? Bağlayıp Soundify'ı yeniden aç.");
+            let no_audio = audio.is_none().then(|| handle.clone());
+            let app = ui::App::new(cc, handle, rt, audio);
+            // Arayüz dili seçtikten sonra: bildirim seçili dilde çıksın.
+            if let Some(h) = no_audio {
+                h.notify(engine::ToastKind::Error, soundify::t!("motor.ses_cikisi_yok"));
             }
-            Ok(Box::new(ui::App::new(cc, handle, rt, audio)))
+            Ok(Box::new(app))
         }),
     );
     if let Err(e) = &result {
-        report_fatal(&format!(
-            "Pencere açılamadı: {e}\n\nEkran kartı sürücüsünün güncel olduğundan emin ol (Soundify OpenGL 3 kullanır). Ayrıntılar: {}",
-            soundify::config_dir().join("soundify.log").display()
-        ));
+        pick_lang();
+        report_fatal(&soundify::t!("motor.pencere_acilamadi", e = e, yol = soundify::config_dir().join("soundify.log").display()));
     }
     result
 }

@@ -39,6 +39,8 @@ pub(crate) struct Prefs {
     pub activity: bool,
     /// Panel sığmadığında kullanıcı çekmeceyi açtı.
     pub drawer: bool,
+    /// Oynatıcı mat cam: içerik çubuğun altına uzanır (cam arkasındakini bulanık gösterir).
+    pub glass: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +58,9 @@ pub(crate) struct Shell {
     /// Bu pencerede panel sütun olarak sığar mı (üst çubuktaki düğme neyi açacağını bilsin).
     pub dockable: bool,
     pub player: Rect,
+    /// İçeriğin altında oynatıcının kapladığı pay (mat camda; düz çubukta 0): kaydırılan
+    /// sayfalar sona bu kadar boşluk ekler ki son satır çubuğun altında kalmasın.
+    pub inset: f32,
 }
 
 impl Shell {
@@ -70,10 +75,12 @@ impl Shell {
         let rail = side_w < RAIL_DRAW;
         let side = Rect::from_min_max(screen.min, pos2(screen.left() + side_w, screen.bottom()));
         let player = Rect::from_min_max(pos2(side.right(), screen.bottom() - ds::PLAYER_H), screen.max);
-        let main = Rect::from_min_max(pos2(side.right(), screen.top()), pos2(screen.right(), player.top()));
+        let bottom = if p.glass { screen.bottom() } else { player.top() };
+        let main = Rect::from_min_max(pos2(side.right(), screen.top()), pos2(screen.right(), bottom));
         let topbar = Rect::from_min_size(main.min, vec2(main.width(), ds::TOPBAR_H));
         let body = Rect::from_min_max(pos2(main.left(), topbar.bottom()), main.max);
-        let panel = |right: f32| Rect::from_min_max(pos2(right - ds::ACTIVITY_W, body.top() + ds::S1), pos2(right, body.bottom() - ds::S4));
+        // Panel her durumda çubuğun üstünde biter.
+        let panel = |right: f32| Rect::from_min_max(pos2(right - ds::ACTIVITY_W, body.top() + ds::S1), pos2(right, player.top() - ds::S4));
         let dockable = body.width() - ds::GUTTER - ds::ACTIVITY_W - ds::S4 - ds::S5 >= MIN_CONTENT;
         let (content_right, activity, drawer) = if p.activity && dockable {
             let a = panel(main.right() - ds::S4);
@@ -85,7 +92,8 @@ impl Shell {
             (body.right() - ds::GUTTER, None, None)
         };
         let content = Rect::from_min_max(pos2(body.left() + ds::GUTTER, body.top()), pos2(content_right, body.bottom()));
-        Shell { side, rail, main, topbar, content, activity, drawer, dockable, player }
+        let inset = bottom - player.top();
+        Shell { side, rail, main, topbar, content, activity, drawer, dockable, player, inset }
     }
 }
 
@@ -120,7 +128,7 @@ impl App {
         if a > 0.01 {
             // Tutulabildiğini gösteren ince çizgi.
             let x = side.right();
-            ui.painter().line_segment([pos2(x, side.top() + 60.0), pos2(x, side.bottom() - 20.0)], egui::Stroke::new(2.0, kit_alpha(ds::TEXT3, a)));
+            ui.painter().line_segment([pos2(x, side.top() + 60.0), pos2(x, side.bottom() - 20.0)], egui::Stroke::new(2.0, kit_alpha(ds::text3(), a)));
         }
         if resp.drag_started() {
             self.side_drag = Some(side.width());
@@ -146,7 +154,7 @@ impl App {
         if resp.double_clicked() {
             self.set_rail(!self.rail);
         }
-        resp.on_hover_text("Sürükle: kenar çubuğunu genişlet ya da daralt · çift tık: daralt/aç");
+        resp.on_hover_text(t!("kenar.tutamak_ipucu"));
     }
 }
 
@@ -185,7 +193,7 @@ impl App {
         // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
         let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
         let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };
-        let prefs = Prefs { rail: false, side_w, activity: self.show_activity, drawer: self.drawer_open };
+        let prefs = Prefs { rail: false, side_w, activity: self.show_activity, drawer: self.drawer_open, glass: self.glass_on() };
         let mut shell = Shell::compute(screen, prefs);
         // Panel açılıp kapanırken içerik genişliği panelle aynı eğride yumuşakça değişir (sayfa
         // her karede yeniden akar; kartlar ve sütunlar kayarak yerine oturur), panel sağdan kayar.
@@ -200,9 +208,10 @@ impl App {
         }
         shell.drawer = open.drawer.filter(|_| t_drawer > 0.0).map(|d| d.translate(vec2((1.0 - t_drawer) * (d.width() + ds::S8), 0.0)));
         self.content_w = shell.content.width();
+        ds::set_bottom_inset(ui.ctx(), shell.inset);
         self.last_screen = screen;
         self.shell = shell;
-        ui.painter().rect_filled(screen, 0.0, ds::BG);
+        ui.painter().rect_filled(screen, 0.0, ds::bg());
         // Pencereyi üst şeritten sürükle (düğmeler bu şeridin üstüne çizildiği için tıklamayı alır).
         self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::LIGHTS.y)), "kenar");
         self.drag_strip(ui, shell.topbar, "ust");
@@ -213,6 +222,10 @@ impl App {
         if screen.width() >= RAIL_BELOW {
             self.side_handle(ui, shell.side, screen);
         }
+        // Sayfa zemini için yer (ana sayfanın renk yıkaması üst çubuğun da arkasına uzansın diye
+        // üst çubuktan önce ayrılır; sayfa çizilirken doldurulur, doldurulmazsa boş kalır).
+        let wash_area = Rect::from_min_max(shell.topbar.min, pos2(shell.topbar.right().max(shell.content.right()), shell.content.bottom()));
+        self.wash_slot = Some((ui.layer_id(), ui.painter().add(egui::Shape::Noop), wash_area));
         self.topbar(ui, shell.topbar);
         self.page_area(ui, shell.content);
         if let Some(a) = shell.activity {
@@ -223,7 +236,7 @@ impl App {
         }
         self.player(ui, shell.player);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
-        self.window_buttons(ui, screen.right_top(), ds::TEXT2);
+        self.window_buttons(ui, screen.right_top(), ds::text2());
         self.dialog(ui);
     }
 
@@ -243,6 +256,7 @@ impl App {
             Route::Browse => self.browse_page(&mut child),
             Route::Category(uri) => self.category_page(&mut child, &uri),
             Route::Radio => self.radio_page(&mut child),
+            Route::Podcasts => self.podcasts_page(&mut child),
             Route::Library => self.library_page(&mut child),
             Route::List(id) => self.list_page(&mut child, &id),
             Route::MadeForYou => self.made_for_you_page(&mut child),
@@ -271,7 +285,7 @@ mod tests {
 
     fn sane(s: &Shell, scr: Rect) {
         assert!(s.content.width() > 300.0, "içerik çok dar: {:?}", s.content);
-        assert!(s.content.bottom() <= s.player.top(), "içerik oynatıcının altına girmemeli");
+        assert!(s.content.bottom() - s.inset <= s.player.top() + 0.5, "içerik (cam payı dışında) oynatıcının altına girmemeli");
         assert!(s.content.left() >= s.side.right(), "içerik kenar çubuğuyla çakışmamalı");
         assert!(s.player.left() >= s.side.right() && s.player.right() <= scr.right());
         if let Some(a) = s.activity {
@@ -283,7 +297,7 @@ mod tests {
     #[test]
     fn wide_window_docks_panel() {
         let scr = screen(1711.0, 1210.0);
-        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true, glass: false });
         assert!(!s.rail && s.activity.is_some() && s.drawer.is_none());
         sane(&s, scr);
     }
@@ -291,9 +305,9 @@ mod tests {
     #[test]
     fn medium_window_turns_panel_into_drawer_only_on_request() {
         let scr = screen(1180.0, 760.0);
-        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false, glass: false });
         assert!(s.activity.is_none() && s.drawer.is_none() && !s.dockable, "dar pencerede panel kendiliğinden içeriği örtmez");
-        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true });
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: true, glass: false });
         assert!(s.drawer.is_some());
         sane(&s, scr);
     }
@@ -307,10 +321,18 @@ mod tests {
     }
 
     #[test]
+    fn glass_player_lets_content_run_under_it() {
+        let scr = screen(1440.0, 900.0);
+        let s = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false, glass: true });
+        assert!(s.content.bottom() > s.player.top() && s.inset > 0.0, "camda içerik çubuğun altına uzanmalı");
+        sane(&s, scr);
+    }
+
+    #[test]
     fn closed_panel_gives_space_to_content() {
         let scr = screen(1440.0, 900.0);
-        let open = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false });
-        let closed = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: false, drawer: false });
+        let open = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: true, drawer: false, glass: false });
+        let closed = Shell::compute(scr, Prefs { side_w: 0.0, rail: false, activity: false, drawer: false, glass: false });
         assert!(closed.content.width() > open.content.width());
         sane(&open, scr);
         sane(&closed, scr);

@@ -12,6 +12,8 @@ pub enum Route {
     Category(String),
     /// İstasyonlar: sık dinlenen sanatçı ve parçalardan radyolar.
     Radio,
+    /// Podcast'ler: bölümlerin, takip edilenler, arama.
+    Podcasts,
     /// Tüm playlist'ler (Soundify, Spotify, SoundCloud).
     Library,
     List(ListId),

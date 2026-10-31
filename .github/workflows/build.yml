@@ -1,5 +1,8 @@
-# Her push'ta macOS ve Windows için derler, birim testleri koşar ve çalıştırılabilir dosyayı yükler.
-# Artefaktlar: Actions → ilgili çalıştırma → "Artifacts".
+# Her push'ta macOS ve Windows için derler, birim testleri koşar, çalıştırılabilir dosyaları
+# yükler (Actions → çalıştırma → "Artifacts"). Windows'ta ayrıca uygulama yazılım OpenGL'iyle
+# (Mesa llvmpipe) açılıp sayfaların ekran görüntüleri alınır: gerçek Windows'ta görünüm denetimi.
+# `v*` etiketinde, depoda RELEASES_TOKEN sırrı varsa sürüm herkese açık
+# sar0o/soundify-releases deposunda yayınlanır (yoksa `scripts/release.sh` elle yayınlar).
 name: build
 
 on:
@@ -25,6 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Birim testler
         run: cargo test --release --lib
+      - name: NSIS kur (Windows; imajda artık hazır gelmiyor)
+        if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
       - name: Derle ve kurulum programını üret (Windows, ikon exe'ye gömülü)
         if: runner.os == 'Windows'
         shell: bash
@@ -33,7 +39,13 @@ jobs:
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p dist
           cp target/release/Soundify.exe dist/
-          "/c/Program Files (x86)/NSIS/makensis.exe" -V2 -DVERSION="$VERSION" -DEXE=../target/release/Soundify.exe -DOUT="../dist/Soundify-Kurulum-$VERSION.exe" installer/soundify.nsi
+          MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -x "$MAKENSIS" ] || MAKENSIS="$(command -v makensis)"
+          # Yerel (Windows) makensis göreli yolları betiğin klasörüne göre çözmüyor: mutlak Windows yolları.
+          EXE_W=$(cygpath -w "$PWD/dist/Soundify.exe")
+          OUT_W=$(cygpath -w "$PWD/dist/Soundify-Kurulum-$VERSION.exe")
+          "$MAKENSIS" -V2 -DVERSION="$VERSION" -DEXE="$EXE_W" -DOUT="$OUT_W" installer/soundify.nsi
+          ls -la dist
       - name: Soundify.app paketle (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -43,3 +55,86 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.out }}
+
+  # Windows'ta gerçek çalıştırma: Mesa yazılım OpenGL'i ile açılır, birkaç sayfanın (koyu/açık
+  # tema, iki ölçek) ekran görüntüsü ve bellek kullanımı alınır. Hesap yok (çevrimiçi ama girişsiz).
+  windows-screens:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: soundify-windows
+          path: app
+      - name: Mesa (llvmpipe) OpenGL
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest -Headers @{ "User-Agent" = "soundify-ci" }
+          $asset = $rel.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          Copy-Item mesa/x64/*.dll app/
+      - name: Ekran görüntüleri
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          SOUNDIFY_KURULUM: yok
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $routes = @("home", "settings", "library", "podcast", "radio", "stats", "now", "search")
+          foreach ($theme in @("koyu", "acik")) {
+            foreach ($scale in @("1.0", "1.3")) {
+              foreach ($r in $routes) {
+                $cfg = Join-Path $env:RUNNER_TEMP "cfg-$theme-$scale-$r"
+                $env:SOUNDIFY_CONFIG_DIR = $cfg
+                $env:SOUNDIFY_ROUTE = $r
+                $env:SOUNDIFY_TEMA = $theme
+                $env:SOUNDIFY_OLCEK = $scale
+                $env:SOUNDIFY_SIZE = "1400x900"
+                $env:SOUNDIFY_SHOT = (Join-Path (Get-Location) "shots/$theme-$scale-$r.png")
+                $env:SOUNDIFY_SHOT_WAIT = "10"
+                $env:SOUNDIFY_KAPAN = "14"
+                $p = Start-Process -FilePath app/Soundify.exe -PassThru
+                if (-not $p.WaitForExit(40000)) { $p.Kill() }
+                Copy-Item (Join-Path $cfg "soundify.log") "shots/$theme-$scale-$r.log" -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          Get-ChildItem shots
+      - name: Kurulum ekranı
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          $env:SOUNDIFY_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "cfg-kurulum"
+          $env:SOUNDIFY_KURULUM = "0"
+          $env:SOUNDIFY_SHOT = (Join-Path (Get-Location) "shots/kurulum.png")
+          $env:SOUNDIFY_SHOT_WAIT = "8"
+          $env:SOUNDIFY_KAPAN = "12"
+          $p = Start-Process -FilePath app/Soundify.exe -PassThru
+          if (-not $p.WaitForExit(40000)) { $p.Kill() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-screens
+          path: shots/
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Herkese açık depoda yayınla
+        if: env.GH_TOKEN != ''
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          mkdir -p out
+          cp art/soundify-macos/Soundify-macos.zip out/
+          cp art/soundify-windows/Soundify-Kurulum-*.exe out/
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --repo sar0o/soundify-releases --title "Soundify $VERSION" --notes "Soundify $VERSION"

@@ -40,6 +40,13 @@ pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
     row(ui, icon, text, false)
 }
 
+/// Menü içi bölüm başlığı: küçük, harf aralıklı, satırların yazı çizgisinde.
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+    super::text_spaced_font(ui, pos2(rect.left() + 12.0, rect.center().y + 2.0), egui::Align2::LEFT_CENTER, &crate::ui::data::tr_upper(text), crate::fonts::bold(10.5), 1.2, ds::text3());
+}
+
 /// Alt menü satırı: öbür satırlarla aynı hizada simge ve yazı, sağda ok; üzerine gelince ya
 /// da tıklayınca alt menü yanında açılır. (Kapanış canlandırmasının etkileşimsiz kopyasında
 /// yalnız satır çizilir.)
@@ -52,18 +59,18 @@ pub(crate) fn submenu<R>(ui: &mut egui::Ui, icon: Icon, text: &str, add: impl Fn
 }
 
 fn row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
-    let natural = galley(ui, text, ds::body(), ds::TEXT, f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
+    let natural = galley(ui, text, ds::body(), ds::text(), f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
     let w = if ui.is_sizing_pass() { natural.clamp(220.0, ds::MENU_MAX_W) } else { ui.available_width().max(220.0) };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
     label(&resp, egui::Role::Button, text);
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(rect, 6.0, ds::HOVER);
+        ui.painter().rect_filled(rect, 6.0, ds::hover());
     }
-    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::TEXT2);
-    let g = galley(ui, text, ds::body(), ds::TEXT, w - if chevron { 72.0 } else { 48.0 });
-    ui.painter().galley(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::text2());
+    let g = galley(ui, text, ds::body(), ds::text(), w - if chevron { 72.0 } else { 48.0 });
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::text());
     if chevron {
-        icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::TEXT2);
+        icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::text2());
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -85,6 +92,11 @@ const CLOSE_S: f64 = 0.12;
 /// kopyasıyla oynatılır.
 pub(crate) fn popup_menu<R>(resp: &Response, align: egui::RectAlign, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     animated(egui::Popup::menu(resp).align(align).gap(ds::S2), resp, add)
+}
+
+/// Menü çerçevesi o anki paletten (büyük oynatıcıda açılan menü koyu, açık temada beyaz).
+fn menu_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::menu(ui.style()).fill(ds::popup()).stroke(egui::Stroke::new(1.0, ds::border()))
 }
 
 /// Herhangi bir egui `Popup`'ı (sağ tık menüsü dahil) aynı canlandırmayla göster.
@@ -109,7 +121,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
         }
         ui.set_opacity(e);
         ui.add_space((1.0 - e) * 8.0);
-        egui::Frame::menu(ui.style()).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
+        menu_frame(ui).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
     });
     let out = match shown {
         Some(r) => {
@@ -135,7 +147,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
                             ui.set_opacity(1.0 - k);
                             ui.set_width(rect.width());
                             ui.add_space(k * 6.0);
-                            egui::Frame::menu(ui.style()).show(ui, |ui| add(ui));
+                            menu_frame(ui).show(ui, |ui| add(ui));
                         });
                     ctx.request_repaint();
                 } else {
@@ -162,7 +174,27 @@ pub(crate) fn row_menu_active(ui: &egui::Ui, id: impl egui::AsIdSalt) -> bool {
 pub(crate) fn sep(ui: &mut egui::Ui) {
     let w = if ui.is_sizing_pass() { 0.0 } else { ui.available_width() };
     let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
-    ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::DIVIDER));
+    ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::divider()));
+}
+
+/// Listeyi CSV olarak kaydet (dosya penceresiyle): başlık, sanatçı, albüm, süre, servis, adres.
+/// Başka uygulamalara (Excel, TuneMyMusic, Soundiiz) taşımak için.
+fn export_csv(name: &str, tracks: &[Track], engine: &crate::engine::Handle) {
+    if cfg!(test) {
+        return;
+    }
+    let file = format!("{}.csv", name.replace(['/', '\\', ':'], "-"));
+    let Some(path) = rfd::FileDialog::new().set_title(t!("menu.disa_aktar_baslik")).set_file_name(&file).add_filter("CSV", &["csv"]).save_file() else { return };
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut out = format!("{}\n", t!("menu.csv_baslik"));
+    for t in tracks.iter().filter(|t| t.is_loaded()) {
+        let url = share_url(t).unwrap_or_else(|| t.id.clone());
+        out.push_str(&format!("{},{},{},{},{},{}\n", q(&t.title), q(&t.artist), q(&t.album), t.duration_ms / 1000, t.source.label(), q(&url)));
+    }
+    match std::fs::write(&path, out) {
+        Ok(()) => engine.notify(ToastKind::Success, if tracks.len() == 1 { t!("menu.disa_aktarildi_tek", n = 1) } else { t!("menu.disa_aktarildi", n = tracks.len()) }),
+        Err(e) => engine.notify(ToastKind::Error, t!("menu.disa_aktarilamadi", hata = e)),
+    }
 }
 
 /// Spotify parçasının paylaşılabilir adresi.
@@ -175,23 +207,40 @@ impl App {
     pub(crate) fn track_menu_body(&mut self, ui: &mut egui::Ui, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let mut pick = None;
         ui.set_min_width(240.0);
-        if item(ui, Icon::Play, "Şimdi çal").clicked() {
+        // Üstte: kaç kez dinlediğin (menü açılınca bir kez sorulur).
+        let count_id = egui::Id::NULL.with(("dinleme-sayisi", t.source, t.id.as_str()));
+        let count: u64 = match ui.data(|d| d.get_temp(count_id)) {
+            Some(n) => n,
+            None => {
+                let n = self.engine.db.play_count(t).unwrap_or(0);
+                ui.data_mut(|d| d.insert_temp(count_id, n));
+                n
+            }
+        };
+        if count > 0 && t.is_loaded() {
+            let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
+            let (r, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+            let text = if count == 1 { t!("menu.bir_kez").to_string() } else { t!("menu.kez_dinledin", n = count) };
+            icons::paint_at(ui.painter(), pos2(r.left() + 18.0, r.center().y), 14.0, Icon::Headphones, ds::text3());
+            super::text(ui, pos2(r.left() + 38.0, r.center().y), egui::Align2::LEFT_CENTER, &text, ds::small(), ds::text3(), w - 48.0);
+        }
+        if item(ui, Icon::Play, t!("menu.simdi_cal")).clicked() {
             pick = Some(Pick::PlayNow);
             ui.close();
         }
-        if item(ui, Icon::Queue, "Sıradaki olarak çal").clicked() {
+        if item(ui, Icon::Queue, t!("menu.siradaki")).clicked() {
             self.engine.send(Cmd::PlayNext(t.clone()));
             ui.close();
         }
-        if item(ui, Icon::List, "Kuyruğa ekle").clicked() {
+        if item(ui, Icon::List, t!("menu.kuyruga_ekle")).clicked() {
             self.engine.send(Cmd::Enqueue(t.clone()));
             ui.close();
         }
         sep(ui);
         let locals = self.locals();
-        submenu(ui, Icon::ListPlus, "Playlist'e ekle", |ui| {
+        submenu(ui, Icon::ListPlus, t!("ortak.playliste_ekle"), |ui| {
             ui.set_min_width(220.0);
-            if item(ui, Icon::Plus, "Yeni playlist…").clicked() {
+            if item(ui, Icon::Plus, t!("ortak.yeni_playlist_menu")).clicked() {
                 self.dialog = Some(Dialog::new_playlist(self.new_local_name(), vec![t.clone()]));
                 ui.close();
             }
@@ -219,7 +268,7 @@ impl App {
             });
         });
         let liked = self.is_liked(t);
-        if item(ui, if liked { Icon::HeartFill } else { Icon::Heart }, if liked { "Beğenilerden çıkar" } else { "Beğenilen Şarkılar'a ekle" }).clicked() {
+        if item(ui, if liked { Icon::HeartFill } else { Icon::Heart }, if liked { t!("menu.begeni_cikar") } else { t!("menu.begeni_ekle") }).clicked() {
             // Beğeniler listesindeyken satır da kalkar: animasyonla.
             let in_liked = matches!(self.nav.cur, Route::List(ListId::LikedAll | ListId::Liked(_)));
             if liked && in_liked {
@@ -233,27 +282,27 @@ impl App {
         for e in extras {
             match *e {
                 Extra::RemoveFromLocal(id, i) => {
-                    if item(ui, Icon::Trash, "Bu playlist'ten çıkar").clicked() {
+                    if item(ui, Icon::Trash, t!("menu.listeden_cikar")).clicked() {
                         self.remove_with_fx(t, Cmd::RemoveFromLocal(id, i));
                         ui.close();
                     }
                 }
                 Extra::RemoveFromSpotify(i) => {
                     if let Route::List(ListId::Playlist(Source::Spotify, uri)) = self.nav.cur.clone()
-                        && item(ui, Icon::Trash, "Bu playlist'ten çıkar").clicked()
+                        && item(ui, Icon::Trash, t!("menu.listeden_cikar")).clicked()
                     {
                         self.remove_with_fx(t, Cmd::RemoveFromSpotify(uri, i, t.id.clone()));
                         ui.close();
                     }
                 }
                 Extra::RemoveFromQueue(q) => {
-                    if item(ui, Icon::Close, "Kuyruktan çıkar").clicked() {
+                    if item(ui, Icon::Close, t!("menu.kuyruktan_cikar")).clicked() {
                         self.remove_with_fx(t, Cmd::QueueRemove(q));
                         ui.close();
                     }
                 }
                 Extra::Hide => {
-                    if item(ui, Icon::EyeSlash, "Bunu önerme").clicked() {
+                    if item(ui, Icon::EyeSlash, t!("menu.onerme")).clicked() {
                         self.remove_with_fx(t, Cmd::HideTrack(t.clone()));
                         ui.close();
                     }
@@ -266,7 +315,7 @@ impl App {
         let key = |name: &str, id: &str| if id.is_empty() { format!("ad:{name}") } else { id.to_string() };
         if t.is_loaded() && links.len() > 1 {
             let mut go = None;
-            submenu(ui, Icon::User, "Sanatçıya git", |ui| {
+            submenu(ui, Icon::User, t!("menu.sanatciya_git"), |ui| {
                 ui.set_min_width(200.0);
                 for (name, id) in &links {
                     if item(ui, Icon::User, name).clicked() {
@@ -279,30 +328,39 @@ impl App {
                 self.go(Route::Artist(k));
                 ui.close();
             }
-        } else if t.is_loaded() && !t.artist.is_empty() && item(ui, Icon::User, "Sanatçıya git").clicked() {
+        } else if t.is_loaded() && !t.artist.is_empty() && item(ui, Icon::User, t!("menu.sanatciya_git")).clicked() {
             self.go(Route::Artist(t.artist_key()));
             ui.close();
         }
-        if t.source == Source::Spotify && !t.album.is_empty() && item(ui, Icon::Disc, "Albüme git").clicked() {
+        if t.source == Source::Spotify && !t.album.is_empty() && item(ui, Icon::Disc, t!("menu.albume_git")).clicked() {
             self.go(Route::Album(format!("parca:{}", t.id)));
             ui.close();
         }
         // Hayran yüklemesi: asıl sanatçı başlıktan bulundu, yükleyen hesap ayrıca açılabilir.
         if let Some((name, id)) = t.uploader().filter(|(_, id)| !id.is_empty())
-            && item(ui, Icon::Cloud, &format!("Yükleyen: {name}")).clicked()
+            && item(ui, Icon::Cloud, &t!("menu.yukleyen", ad = name)).clicked()
         {
             self.go(Route::Artist(id.to_string()));
             ui.close();
         }
-        if item(ui, Icon::Radio, "Benzer parçaları çal").clicked() {
+        if t.is_loaded() && !t.artist.is_empty() {
+            let key = t.artist_key();
+            let name = t.artist.split(", ").next().unwrap_or(&t.artist).to_string();
+            let hidden = self.engine.state.lock().unwrap().hidden_artists.contains_key(&key);
+            if item(ui, Icon::EyeSlash, &if hidden { t!("menu.sanatci_ac", ad = name) } else { t!("menu.sanatci_gizle", ad = name) }).clicked() {
+                self.engine.send(Cmd::HideArtist(key, name, !hidden));
+                ui.close();
+            }
+        }
+        if item(ui, Icon::Radio, t!("menu.benzer")).clicked() {
             self.engine.send(Cmd::StartRadio(t.clone()));
             ui.close();
         }
         if let Some(url) = share_url(t) {
             sep(ui);
-            if item(ui, Icon::Link, "Bağlantıyı kopyala").clicked() {
+            if item(ui, Icon::Link, t!("menu.baglanti_kopyala")).clicked() {
                 ui.ctx().copy_text(url);
-                self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                self.engine.notify(ToastKind::Success, t!("menu.baglanti_kopyalandi"));
                 ui.close();
             }
         }
@@ -318,10 +376,10 @@ impl App {
 
     /// Satırdaki "⋯" düğmesi: aynı menüyü düğmenin altında açar.
     pub(crate) fn track_menu_button(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, t: &Track, extras: &[Extra]) -> Option<Pick> {
-        let resp = IconButton::new(Icon::Dots, "Diğer seçenekler").id(("satir-menu", id)).glyph(20.0).show(ui, rect);
+        let resp = IconButton::new(Icon::Dots, t!("menu.diger_secenekler")).id(("satir-menu", id)).glyph(20.0).show(ui, rect);
         if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
-            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size()), rect.height() / 2.0, ds::HOVER.gamma_multiply(0.8));
-            icons::paint_at(ui.painter(), rect.center(), 20.0, Icon::Dots, ds::TEXT);
+            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size()), rect.height() / 2.0, ds::hover().gamma_multiply(0.8));
+            icons::paint_at(ui.painter(), rect.center(), 20.0, Icon::Dots, ds::text());
         }
         let mut pick = None;
         crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| pick = self.track_menu_body(ui, t, extras));
@@ -331,22 +389,22 @@ impl App {
     /// Playlist menüsü (kenar çubuğu, kartlar, liste başlığı).
     pub(crate) fn list_menu_body(&mut self, ui: &mut egui::Ui, id: &ListId) {
         ui.set_min_width(220.0);
-        if item(ui, Icon::Play, "Çal").clicked() {
+        if item(ui, Icon::Play, t!("ortak.cal")).clicked() {
             self.play_list(id);
             ui.close();
         }
-        if item(ui, Icon::Shuffle, "Karıştırarak çal").clicked() {
+        if item(ui, Icon::Shuffle, t!("menu.karistirarak_cal")).clicked() {
             self.play_list_shuffled(id);
             ui.close();
         }
-        if !matches!(self.nav.cur, Route::List(ref cur) if cur == id) && item(ui, Icon::External, "Aç").clicked() {
+        if !matches!(self.nav.cur, Route::List(ref cur) if cur == id) && item(ui, Icon::External, t!("menu.ac")).clicked() {
             self.go(Route::List(id.clone()));
             ui.close();
         }
         // Sabitle: kütüphanede ve kenar çubuğunda en üstte.
         if let Some(key) = Self::cover_key(id) {
             let pinned = self.pinned.contains(&key);
-            if item(ui, Icon::MapPin, if pinned { "Sabitlemeyi kaldır" } else { "Sabitle" }).clicked() {
+            if item(ui, Icon::MapPin, if pinned { t!("menu.sabitleme_kaldir") } else { t!("menu.sabitle") }).clicked() {
                 if pinned {
                     self.pinned.retain(|k| *k != key);
                 } else {
@@ -358,32 +416,36 @@ impl App {
         }
         // Kapak: Soundify listelerinde ve servis listelerinde (servis listesinde yalnız burada görünür).
         if let Some(key) = Self::cover_key(id) {
-            if item(ui, Icon::Image, "Kapağı değiştir…").clicked() {
+            if item(ui, Icon::Image, t!("menu.kapak_degistir")).clicked() {
                 ui.close();
                 self.pick_cover(id);
             }
-            if self.custom_covers.contains_key(&key) && item(ui, Icon::Refresh, "Kapağı eski hâline getir").clicked() {
+            if self.custom_covers.contains_key(&key) && item(ui, Icon::Refresh, t!("menu.kapak_sifirla")).clicked() {
                 self.reset_cover(id);
                 ui.close();
             }
         }
         let (tracks, _, _) = self.tracks_of(id);
         if !tracks.is_empty() {
-            if item(ui, Icon::Queue, "Tümünü kuyruğa ekle").clicked() {
+            if item(ui, Icon::Queue, t!("menu.tumunu_kuyruga")).clicked() {
                 for t in tracks.iter().filter(|t| t.is_loaded()) {
                     self.engine.send(Cmd::Enqueue(t.clone()));
                 }
                 ui.close();
             }
-            if !matches!(id, ListId::Local(_)) && item(ui, Icon::Copy, "Soundify playlist'i olarak kopyala…").clicked() {
+            if !matches!(id, ListId::Local(_)) && item(ui, Icon::Copy, t!("menu.soundify_kopya")).clicked() {
                 let name = self.list_name(id);
-                self.dialog = Some(Dialog::new_playlist(format!("{name} (kopya)"), tracks.iter().filter(|t| t.is_loaded()).cloned().collect()));
+                self.dialog = Some(Dialog::new_playlist(t!("menu.kopya_adi", ad = name), tracks.iter().filter(|t| t.is_loaded()).cloned().collect()));
                 ui.close();
             }
-            if item(ui, Icon::Notes, "Parça listesini kopyala").clicked() {
+            if item(ui, Icon::Export, t!("menu.disa_aktar")).clicked() {
+                export_csv(&self.list_name(id), &tracks, &self.engine);
+                ui.close();
+            }
+            if item(ui, Icon::Notes, t!("menu.liste_kopyala")).clicked() {
                 let text: String = tracks.iter().filter(|t| t.is_loaded()).map(|t| format!("{} — {}\n", t.title, t.artist)).collect();
                 ui.ctx().copy_text(text);
-                self.engine.notify(ToastKind::Success, format!("{} parça panoya kopyalandı", tracks.len()));
+                self.engine.notify(ToastKind::Success, if tracks.len() == 1 { t!("menu.liste_kopyalandi_tek", n = 1) } else { t!("menu.liste_kopyalandi", n = tracks.len()) });
                 ui.close();
             }
         }
@@ -392,22 +454,22 @@ impl App {
                 let pid = *pid;
                 let p = self.locals().into_iter().find(|p| p.id == pid);
                 sep(ui);
-                if item(ui, Icon::Edit, "Ayrıntıları düzenle").clicked() {
+                if item(ui, Icon::Edit, t!("menu.duzenle")).clicked() {
                     if let Some(p) = &p {
                         self.dialog = Some(Dialog::edit_playlist(pid, p.name.clone(), p.description.clone()));
                     }
                     ui.close();
                 }
-                if item(ui, Icon::Copy, "Çoğalt").clicked() {
+                if item(ui, Icon::Copy, t!("menu.cogalt")).clicked() {
                     self.engine.send(Cmd::DuplicateLocal(pid));
                     ui.close();
                 }
-                if item(ui, Icon::Trash, "Sil").clicked() {
+                if item(ui, Icon::Trash, t!("menu.sil")).clicked() {
                     let name = p.map(|p| p.name).unwrap_or_default();
                     self.dialog = Some(Dialog::confirm(
-                        "Playlist silinsin mi?",
-                        format!("“{name}” kalıcı olarak silinecek. Parçalar Spotify ve SoundCloud'da kalır."),
-                        "Sil",
+                        t!("menu.sil_baslik"),
+                        t!("menu.sil_govde", ad = name),
+                        t!("menu.sil"),
                         super::dialog::Confirmed::DeletePlaylist(pid),
                     ));
                     ui.close();
@@ -416,9 +478,9 @@ impl App {
             ListId::Playlist(Source::Spotify, uri) => {
                 if let Some(pid) = uri.strip_prefix("spotify:playlist:") {
                     sep(ui);
-                    if item(ui, Icon::Link, "Bağlantıyı kopyala").clicked() {
+                    if item(ui, Icon::Link, t!("menu.baglanti_kopyala")).clicked() {
                         ui.ctx().copy_text(format!("https://open.spotify.com/playlist/{pid}"));
-                        self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                        self.engine.notify(ToastKind::Success, t!("menu.baglanti_kopyalandi"));
                         ui.close();
                     }
                 }

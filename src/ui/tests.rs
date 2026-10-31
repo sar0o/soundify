@@ -47,6 +47,7 @@ fn seeded_db() -> Arc<Db> {
 }
 
 fn app_with(size: egui::Vec2, db: Arc<Db>) -> Harness<'static, App> {
+    crate::i18n::set_thread_lang(Some("tr"));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let (mixer, _output) = crate::audio::master();
     let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
@@ -196,6 +197,8 @@ fn repeated_toggles_reuse_one_toast() {
         click(&mut h, "Gizli oturum");
         h.run_steps(2);
     }
+    // Motor ayrı thread'de: yavaş makinede (CI'daki Windows) komutlar karelerden sonra işlenir.
+    until(&mut h, "gizli oturum açık bildirimi", |a| a.engine.state.lock().unwrap().private_session);
     let alive: Vec<String> = h.state().engine.state.lock().unwrap().toasts.iter().filter(|t| t.alive()).map(|t| t.text.clone()).collect();
     assert_eq!(alive.len(), 1, "tek bildirim kalmalı: {alive:?}");
     assert!(alive[0].starts_with("Gizli oturum açık"), "son durum yazmalı: {alive:?}");
@@ -322,10 +325,10 @@ fn every_button_survives_a_click() {
 fn menus_keep_a_compact_width() {
     let mut h = app();
     until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
-    click(&mut h, "Profil menüsü");
+    click(&mut h, "Ayarlar ve istatistikler");
     h.run_steps(3);
     let w = h.get_by_label("Ayarlar").rect().width();
-    assert!(w <= super::ds::MENU_MAX_W, "profil menüsü çok geniş: {w}");
+    assert!(w <= super::ds::MENU_MAX_W, "ayarlar menüsü çok geniş: {w}");
     h.key_press(Key::Escape);
     h.run_steps(2);
 
@@ -484,4 +487,171 @@ fn pin_playlist_from_menu() {
     right_click(&mut h, &name);
     click(&mut h, "Sabitlemeyi kaldır");
     assert!(h.state().pinned.is_empty());
+}
+
+/// Karede çizilen metinler: (metin, ekrandaki dikdörtgen), kırpma alanında görünenler.
+fn drawn_texts(out: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+            egui::Shape::Text(t) => {
+                let r = t.visual_bounding_rect();
+                let raw = t.galley.text().trim();
+                // Simgeler (Phosphor, özel kullanım alanı) adıyla görünsün.
+                let text = if raw.chars().all(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) { raw.chars().map(|c| format!("[simge {:X}]", c as u32)).collect() } else { raw.to_string() };
+                // Görünmez (tamamen saydam, kırpılmış) ve boş yazılar sayılmaz.
+                if !text.is_empty() && t.fallback_color.a() > 8 && clip.intersects(r) && r.width() > 1.0 {
+                    out.push((text, r.intersect(clip)));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, c.clip_rect, &mut v);
+    }
+    v
+}
+
+/// Farklı iki yazı birbirinin üstüne binmesin (aynı yazının kopyaları — gölge, parıltı,
+/// kayan başlığın ikinci kopyası — sayılmaz). Kesişim küçük yazının %25'inden azsa önemsiz.
+fn overlaps(texts: &[(String, egui::Rect)], player: egui::Rect) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (i, (a, ra)) in texts.iter().enumerate() {
+        for (b, rb) in &texts[i + 1..] {
+            if a == b || a.contains(b.as_str()) || b.contains(a.as_str()) {
+                continue;
+            }
+            // Mat cam oynatıcının altından kayan içerik çakışma sayılmaz (cam onu örter).
+            if player.contains_rect(*ra) != player.contains_rect(*rb) && (ra.intersects(player) || rb.intersects(player)) {
+                continue;
+            }
+            let x = ra.intersect(*rb);
+            if x.width() <= 0.0 || x.height() <= 0.0 {
+                continue;
+            }
+            let small = ra.area().min(rb.area()).max(1.0);
+            if x.area() / small > 0.25 {
+                bad.push(format!("“{a}” ↔ “{b}”"));
+            }
+        }
+    }
+    bad
+}
+
+/// Her sayfa, üç pencere boyunda, iki arayüz ölçeğinde, koyu ve açık temada: yazılar üst üste
+/// binmemeli (ölçek değişince bozulan hizalamaların bekçisi).
+#[test]
+fn pages_keep_text_apart_at_every_size_and_scale() {
+    let pages = [
+        Route::Home,
+        Route::Library,
+        Route::Settings,
+        Route::List(ListId::LikedAll),
+        Route::List(ListId::Recent),
+        Route::Albums,
+        Route::Artists,
+        Route::Queue,
+        Route::Radio,
+        Route::Podcasts,
+        Route::Search,
+        Route::Browse,
+        Route::MadeForYou,
+    ];
+    let mut problems = Vec::new();
+    for size in [vec2(900.0, 640.0), vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
+        let mut h = app_with(size, seeded_db());
+        // Düz oynatıcı: içerik çubuğun üstünde biter (mat camda altından kayması tasarım gereği).
+        h.state_mut().player_glass = false;
+        until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+        let id = local_playlists(h.state())[0].0;
+        for zoom in [1.0f32, 1.3] {
+            for light in [false, true] {
+                h.state_mut().theme_pref = if light { super::ThemePref::Light } else { super::ThemePref::Dark };
+                h.ctx.set_zoom_factor(zoom);
+                for page in pages.iter().cloned().chain([Route::List(ListId::Local(id))]) {
+                    h.state_mut().go(page.clone());
+                    h.run_steps(4);
+                    let player = h.state().shell.player;
+                    for o in overlaps(&drawn_texts(h.output()), player) {
+                        problems.push(format!("{page:?} {}×{} ölçek {zoom} {}: {o}", size.x, size.y, if light { "açık" } else { "koyu" }));
+                    }
+                }
+            }
+        }
+    }
+    problems.dedup();
+    assert!(problems.is_empty(), "üst üste binen yazılar ({}):\n{}", problems.len(), problems.join("\n"));
+}
+
+/// İstatistik sayfası: içe aktarılan geçmişte dönemler arasında gezinilir (önceki/sonraki,
+/// bugün, hafta, yıl, tümü, servis süzgeci); üç boyda, iki ölçek ve temada yazılar üst üste binmez.
+#[test]
+fn stats_page_walks_through_periods() {
+    use super::pages::stats::{Sel, Span};
+    let db = seeded_db();
+    // 14 aylık geçmiş: üç günde bir, farklı saatlerde, birkaç sanatçı.
+    let now = chrono::Utc::now();
+    let rows: Vec<String> = (0..140i64)
+        .map(|i| {
+            let ts = now - chrono::Duration::days(i * 3) - chrono::Duration::hours(i % 9);
+            format!(
+                r#"{{"ts":"{}","ms_played":{},"master_metadata_track_name":"Şarkı {}","master_metadata_album_artist_name":"Sanatçı {}","master_metadata_album_album_name":"Albüm {}","spotify_track_uri":"spotify:track:t{}"}}"#,
+                ts.format("%Y-%m-%dT%H:%M:%SZ"),
+                60_000 + (i % 7) * 40_000,
+                i % 23,
+                i % 11,
+                i % 5,
+                i % 23
+            )
+        })
+        .collect();
+    assert!(db.import_history(&crate::history::parse(&format!("[{}]", rows.join(",")))).unwrap() > 100);
+    let sel_id = egui::Id::NULL.with("ist-secim");
+    let shown = |a: &App| a.stats_cache.as_ref().and_then(|c| c.shown());
+    let mut problems = Vec::new();
+    for size in [vec2(900.0, 3000.0), vec2(1440.0, 3000.0), vec2(2000.0, 3000.0)] {
+        let mut h = app_with(size, db.clone());
+        h.state_mut().go(Route::Stats);
+        until(&mut h, "istatistikler hesaplansın", |a| shown(a) == Some(Sel::default()));
+        // Düğmelerle gezin.
+        click(&mut h, "Önceki dönem");
+        until(&mut h, "geçen ay", |a| shown(a).is_some_and(|s| s.span == Span::Month && s.offset == -1));
+        click(&mut h, "Hafta");
+        until(&mut h, "bu hafta", |a| shown(a).is_some_and(|s| s.span == Span::Week && s.offset == 0));
+        click(&mut h, "Önceki dönem");
+        click(&mut h, "Önceki dönem");
+        until(&mut h, "iki hafta önce", |a| shown(a).is_some_and(|s| s.span == Span::Week && s.offset == -2));
+        click(&mut h, "Bugün");
+        until(&mut h, "bugüne dönüş", |a| shown(a).is_some_and(|s| s.offset == 0));
+        // Her dönem türü ve servis: iki ölçek, iki tema.
+        for sel in [
+            Sel { span: Span::Week, offset: 0, src: 0 },
+            Sel { span: Span::Month, offset: -1, src: 0 },
+            Sel { span: Span::Year, offset: 0, src: 0 },
+            Sel { span: Span::All, offset: 0, src: 0 },
+            Sel { span: Span::Year, offset: -1, src: 1 },
+            Sel { span: Span::All, offset: 0, src: 2 },
+        ] {
+            h.ctx.data_mut(|d| d.insert_temp(sel_id, sel));
+            until(&mut h, "dönem hesaplansın", |a| shown(a) == Some(sel));
+            for (zoom, light) in [(1.0f32, false), (1.3, true)] {
+                {
+                    h.state_mut().theme_pref = if light { super::ThemePref::Light } else { super::ThemePref::Dark };
+                    h.ctx.set_zoom_factor(zoom);
+                    h.run_steps(4);
+                    // Oynatıcı bu testin konusu değil: altındaki (cam ardındaki) yazılar sayılmaz.
+                    let player = h.state().shell.player;
+                    let texts: Vec<(String, egui::Rect)> = drawn_texts(h.output()).into_iter().filter(|(_, r)| !r.intersects(player)).collect();
+                    for o in overlaps(&texts, player) {
+                        problems.push(format!("{sel:?} {}×{} ölçek {zoom} {}: {o}", size.x, size.y, if light { "açık" } else { "koyu" }));
+                    }
+                }
+            }
+            h.ctx.set_zoom_factor(1.0);
+        }
+    }
+    problems.dedup();
+    assert!(problems.is_empty(), "üst üste binen yazılar ({}):\n{}", problems.len(), problems.join("\n"));
 }

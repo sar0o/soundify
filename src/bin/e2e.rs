@@ -9,11 +9,7 @@ use soundify::{
 };
 
 fn rss_mb() -> f64 {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().unwrap_or(0.0) / 1024.0
+    soundify::memory_footprint().unwrap_or(0) as f64 / (1024.0 * 1024.0)
 }
 
 fn wait(h: &engine::Handle, what: &str, secs: u64, ok: impl Fn(&State) -> bool) {

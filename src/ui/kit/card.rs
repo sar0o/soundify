@@ -35,11 +35,15 @@ pub(crate) struct Card {
     pub playing: bool,
     /// Kütüphanede sabitlenmiş (alt satırın başında yeşil iğne).
     pub pinned: bool,
+    /// Alt satırdaki sanatçılar (ad, sayfa anahtarı): verilirse alt satır tıklanabilir adlar,
+    /// ardından `after` ("· 12 parça", " ve dahası").
+    pub artists: Vec<(String, String)>,
+    pub after: String,
 }
 
 impl Card {
     pub fn new(title: impl Into<String>, subtitle: impl Into<String>, image: Option<String>) -> Self {
-        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false, pinned: false }
+        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false, pinned: false, artists: Vec::new(), after: String::new() }
     }
 
     pub fn art(mut self, a: Art) -> Self {
@@ -64,6 +68,15 @@ impl Card {
 
     pub fn pinned(mut self, p: bool) -> Self {
         self.pinned = p;
+        self
+    }
+
+    /// Alt satırı tıklanabilir sanatçı adları yap (adlar yoksa alt satır değişmez).
+    pub fn artists(mut self, links: Vec<(String, String)>, after: impl Into<String>) -> Self {
+        if !links.is_empty() {
+            self.artists = links;
+            self.after = after.into();
+        }
         self
     }
 }
@@ -97,7 +110,7 @@ impl App {
     pub(crate) fn card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
         let resp = super::click(ui, rect, ("kart", id), &c.title);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::SURFACE, 0), ds::SURFACE, 0.6 + 0.4 * hover));
+        ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
         let size = rect.width() - 2.0 * PAD;
         let img = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(size));
         let radius = if c.art == Art::Round { size / 2.0 } else { ds::R_S };
@@ -108,17 +121,19 @@ impl App {
             Art::Liked => liked_tile(ui, img, radius),
             Art::Icon(ic) if c.image.is_none() && c.covers.is_empty() => icon_tile(ui, img, ic, radius),
             Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, img, radius, ic),
-            _ => self.image(ui, c.image.as_deref(), img, radius, ds::BOX),
+            _ => self.image(ui, c.image.as_deref(), img, radius, ds::well()),
         }
         source_badge(ui, img.right_top() + vec2(-14.0, 14.0), c.source);
         let align = if c.art == Art::Round { Align2::CENTER_TOP } else { Align2::LEFT_TOP };
         let x = if c.art == Art::Round { rect.center().x } else { img.left() };
-        text(ui, pos2(x, img.bottom() + 12.0), align, &c.title, ds::title_bold(), if c.playing { ds::GREEN } else { ds::TEXT }, size);
+        text(ui, pos2(x, img.bottom() + 12.0), align, &c.title, ds::title_bold(), if c.playing { ds::green() } else { ds::text() }, size);
         if c.pinned && c.art != Art::Round {
-            crate::icons::paint_at(ui.painter(), pos2(x + 6.0, img.bottom() + 41.0), 13.0, Icon::MapPin, ds::GREEN);
-            text(ui, pos2(x + 16.0, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size - 16.0);
+            crate::icons::paint_at(ui.painter(), pos2(x + 6.0, img.bottom() + 41.0), 13.0, Icon::MapPin, ds::green());
+            text(ui, pos2(x + 16.0, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::text2(), size - 16.0);
+        } else if !c.artists.is_empty() && c.art != Art::Round {
+            self.card_artists(ui, pos2(x, img.bottom() + 33.0), id, c, size);
         } else {
-            text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::TEXT2, size);
+            text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::text2(), size);
         }
         focus_ring(ui, &resp, rect, ds::R_M);
         let mut play = false;
@@ -126,10 +141,24 @@ impl App {
             let d = (size * 0.26).clamp(40.0, 52.0);
             let k = if c.playing { 1.0 } else { hover };
             let center = img.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - (1.0 - k) * 8.0);
-            let name = if c.playing { "Duraklat" } else { "Çal" };
+            let name = if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
             play = button::play_fab(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
+    }
+
+    /// Kartın alt satırı: tıklanabilir sanatçı adları ve ardından ek (sanatçıya tıklamak
+    /// kartı açmaz, sanatçının sayfasına gider).
+    fn card_artists(&mut self, ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt + Copy, c: &Card, max_w: f32) {
+        let after_w = if c.after.is_empty() { 0.0 } else { galley(ui, &c.after, ds::small(), ds::text2(), max_w).size().x.min(max_w * 0.5) };
+        let links: Vec<(&str, &str)> = c.artists.iter().map(|(n, k)| (n.as_str(), k.as_str())).collect();
+        let (w, open) = button::name_links(ui, pos, Align2::LEFT_TOP, ("kart-sanatci", id), &links, ds::small(), ds::text2(), max_w - after_w);
+        if !c.after.is_empty() {
+            text(ui, pos + vec2(w, 0.0), Align2::LEFT_TOP, &c.after, ds::small(), ds::text2(), max_w - w);
+        }
+        if let Some(key) = open {
+            self.go(crate::ui::Route::Artist(key));
+        }
     }
 
     /// Yatay kart şeridi (raflar). Tıklanan kartın indeksi ve eylemi.
@@ -180,13 +209,13 @@ impl App {
     pub(crate) fn hero_card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
         let resp = super::click(ui, rect, ("buyuk-kart", id), &c.title);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_XL, ds::mix(ds::SURFACE, Color32::from_rgb(30, 30, 30), hover));
+        ui.painter().rect_filled(rect, ds::R_XL, ds::mix(ds::surface(), ds::hover(), hover));
         let size = rect.width() - 16.0;
         let cover = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(size));
         match c.art {
             Art::Liked => liked_tile(ui, cover, ds::R_L),
             Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, cover, ds::R_L, ic),
-            _ => self.image(ui, c.image.as_deref(), cover, ds::R_L, ds::BOX),
+            _ => self.image(ui, c.image.as_deref(), cover, ds::R_L, ds::well()),
         }
         // Servis kapakları sol üstte kendi logosunu taşıyor: rozet sağ üstte.
         source_badge(ui, cover.right_top() + vec2(-22.0, 22.0), c.source);
@@ -202,14 +231,18 @@ impl App {
             let th = big.size * 1.2 * rows;
             text_wrapped(ui, pos2(cover.left() + 24.0, cover.bottom() - 24.0 - th), &c.title, big, Color32::WHITE, tw, 2);
         }
-        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 16.0), Align2::LEFT_TOP, &c.title, ds::title(), ds::TEXT, rect.width() - 40.0);
-        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), Align2::LEFT_TOP, &c.subtitle, ds::small(), ds::TEXT2, rect.width() - 40.0);
+        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 16.0), Align2::LEFT_TOP, &c.title, ds::title(), ds::text(), rect.width() - 40.0);
+        if c.artists.is_empty() {
+            text(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), Align2::LEFT_TOP, &c.subtitle, ds::small(), ds::text2(), rect.width() - 40.0);
+        } else {
+            self.card_artists(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), id, c, rect.width() - 40.0);
+        }
         focus_ring(ui, &resp, rect, ds::R_XL);
         let mut play = false;
         if hover > 0.01 || c.playing {
             let d = 52.0;
             let center = cover.right_bottom() - vec2(d / 2.0 + 16.0, d / 2.0 + 16.0);
-            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { "Duraklat" } else { "Çal" }).clicked();
+            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") }).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
     }

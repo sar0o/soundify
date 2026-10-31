@@ -198,12 +198,37 @@ pub struct Output {
     /// Bir şey çalıyor mu (motor yazar). Değilse musluk mikseri hiç çekmez, sessizlik verir:
     /// boştayken ses iş parçacığı neredeyse hiç CPU harcamaz.
     pub active: Arc<AtomicBool>,
+    /// Çıkan sesin anlık gücü (coşku modu, sözlerin parıltısı).
+    pub meter: Arc<Meter>,
+}
+
+/// Çıkışa giden sesin kısa pencereli gücü: genel RMS ve bas bandının RMS'i (0..1, f32 bitleri).
+/// Musluk her ~10 ms'lik dilimde yazar, arayüz her karede okur; kilit yok.
+#[derive(Default)]
+pub struct Meter {
+    level: std::sync::atomic::AtomicU32,
+    bass: std::sync::atomic::AtomicU32,
+}
+
+impl Meter {
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Relaxed))
+    }
+
+    pub fn bass(&self) -> f32 {
+        f32::from_bits(self.bass.load(Relaxed))
+    }
+
+    fn store(&self, level: f32, bass: f32) {
+        self.level.store(level.to_bits(), Relaxed);
+        self.bass.store(bass.to_bits(), Relaxed);
+    }
 }
 
 /// Ana mikseri kurar: motora `Mixer`, çıkışa bağlamak için `Output`.
 pub fn master() -> (rodio::mixer::Mixer, Output) {
     let (mixer, source) = rodio::mixer::mixer(2, MASTER_RATE);
-    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)), dsp: Arc::new(crate::dsp::Dsp::default()), active: Arc::new(AtomicBool::new(true)) })
+    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)), dsp: Arc::new(crate::dsp::Dsp::default()), active: Arc::new(AtomicBool::new(true)), meter: Arc::default() })
 }
 
 impl Output {
@@ -219,6 +244,8 @@ impl Output {
             dsp: self.dsp.clone(),
             state: crate::dsp::State::new(MASTER_RATE),
             active: self.active.clone(),
+            meter: self.meter.clone(),
+            low: 0.0,
         });
     }
 }
@@ -232,6 +259,9 @@ struct Tap {
     dsp: Arc<crate::dsp::Dsp>,
     state: crate::dsp::State,
     active: Arc<AtomicBool>,
+    meter: Arc<Meter>,
+    /// Bas bandı için tek kutuplu alçak geçiren süzgecin durumu.
+    low: f32,
 }
 
 impl Iterator for Tap {
@@ -246,6 +276,7 @@ impl Iterator for Tap {
             self.pos = 0;
             if !self.active.load(Relaxed) {
                 self.buf.resize(TAP_CHUNK, 0.0);
+                self.meter.store(0.0, 0.0);
             } else {
                 {
                     let mut src = self.slot.lock().unwrap();
@@ -253,6 +284,16 @@ impl Iterator for Tap {
                     self.buf.extend((0..TAP_CHUNK).map(|_| src.next().unwrap_or(0.0)));
                 }
                 self.state.process(&self.dsp, &mut self.buf);
+                // Güç ölçümü: dilimin RMS'i ve ~150 Hz altının RMS'i (vuruşu bas daha iyi taşır).
+                let (mut sum, mut low_sum) = (0.0f32, 0.0f32);
+                for [l, r] in self.buf.as_chunks::<2>().0 {
+                    let m = (l + r) * 0.5;
+                    sum += m * m;
+                    self.low += 0.02 * (m - self.low);
+                    low_sum += self.low * self.low;
+                }
+                let n = (self.buf.len() / 2).max(1) as f32;
+                self.meter.store(((sum / n).sqrt() * 2.2).min(1.0), ((low_sum / n).sqrt() * 3.0).min(1.0));
             }
         }
         let s = self.buf[self.pos];
@@ -368,6 +409,14 @@ pub fn open_stream(device: Option<&str>) -> Result<rodio::OutputStream, String> 
     Ok(stream)
 }
 
+/// Ses çubuğu konumu (0..1) → kazanç. Kulak sesi logaritmik duyar: doğrusal kazançta çubuğun
+/// alt yarısı zaten yüksek, üst yarısı neredeyse fark etmiyordu. Kare eğri her adımı eşit duyurur
+/// (yarıda ≈ −12 dB, %70'te ≈ −6 dB).
+pub fn perceptual(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    v * v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,3 +486,4 @@ mod tests {
         assert_eq!(src.next(), Some(0.0), "flush sonrası eski ses çalmamalı");
     }
 }
+

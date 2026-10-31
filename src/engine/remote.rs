@@ -45,13 +45,22 @@ impl Engine {
             (st.quality, st.normalize, st.volume)
         };
         self.connect_starting = true;
-        let (mixer, tx, token) = (self.mixer.clone(), self.tx.clone(), sp.token.clone());
+        self.connect_gen += 1;
+        let generation = self.connect_gen;
+        // Ana oturumun saklanabilir kimliği: erişim token'ı gibi bir saatte eskimez, kopunca
+        // cihaz yeniden kurulabilir.
+        let (mixer, tx, creds) = (self.mixer.clone(), self.tx.clone(), sp.stored_credentials());
         tokio::spawn(async move {
             let vtx = tx.clone();
             let on_volume = Box::new(move |v| drop(vtx.send(Ev::ConnectVolume(v))));
-            match connect::start(&mixer, &token, device_id, quality, normalize, volume, on_volume).await {
+            match connect::start(&mixer, creds, device_id, quality, normalize, volume, on_volume).await {
                 Ok((device, streams, task)) => {
-                    tokio::spawn(task);
+                    // Spirc döngüsü biterse (oturum düştü) motor duysun: komutlar ölü hedefe gitmesin.
+                    let ltx = tx.clone();
+                    tokio::spawn(async move {
+                        task.await;
+                        let _ = ltx.send(Ev::ConnectLost(generation, "Connect döngüsü bitti".into()));
+                    });
                     let (ptx, ctx) = (tx.clone(), tx.clone());
                     let mut player = streams.player;
                     tokio::spawn(async move {
@@ -90,6 +99,7 @@ impl Engine {
         match r {
             Ok(d) => {
                 log::info!("Spotify Connect: \"{}\" cihazı kaydedildi", connect::NAME);
+                self.connect_retry = None;
                 {
                     let mut st = self.st();
                     st.connect.ready = true;
@@ -110,9 +120,120 @@ impl Engine {
             }
             Err(e) => {
                 log::warn!("Spotify Connect: {e}");
-                let mut st = self.st();
-                st.connect.ready = false;
-                st.connect.error = Some(e);
+                {
+                    let mut st = self.st();
+                    st.connect.ready = false;
+                    st.connect.error = Some(e);
+                }
+                self.schedule_connect_retry();
+            }
+        }
+    }
+
+    /// Bir sonraki Connect kurma denemesi: 2, 5, 15, 30 sn, sonra dakikada bir.
+    fn schedule_connect_retry(&mut self) {
+        let tries = self.connect_retry.map_or(0, |(_, n)| n) + 1;
+        let wait = [2, 5, 15, 30, 60][(tries as usize - 1).min(4)];
+        self.connect_retry = Some((Instant::now() + Duration::from_secs(wait), tries));
+    }
+
+    /// Beş saniyede bir: Connect cihazı ve ana Spotify oturumu canlı mı; değilse yeniden kur.
+    pub(super) fn health_tick(&mut self) {
+        if let Some(c) = &self.connect
+            && c.session.is_invalid()
+        {
+            self.connect_lost("oturum düştü");
+        }
+        if self.connect.is_none()
+            && !self.connect_starting
+            && self.spotify.is_some()
+            && self.connect_retry.is_some_and(|(at, _)| Instant::now() >= at)
+        {
+            self.start_connect();
+        }
+        let dead = self.spotify.as_ref().is_some_and(|sp| sp.is_invalid());
+        if dead {
+            self.reconnect_spotify();
+        }
+    }
+
+    /// Ana Spotify oturumu düştü: desteler durur, oturum yeniden açılır ve çalan parça kaldığı
+    /// yerden sürer (kullanıcının uygulamayı yeniden başlatması gerekmez).
+    fn reconnect_spotify(&mut self) {
+        log::warn!("Spotify oturumu düştü, yeniden bağlanılıyor");
+        let (pos, playing_spotify) = {
+            let st = self.st();
+            let local = st.connect.remote.is_none();
+            (st.position_ms(), local && st.playing && st.queue.current().is_some_and(|t| t.source == Source::Spotify))
+        };
+        for i in 0..DECKS {
+            if self.decks[i].source() == Some(Source::Spotify) {
+                self.stop_deck(i);
+            }
+        }
+        self.spotify = None;
+        self.connect(Source::Spotify);
+        if playing_spotify {
+            self.awaiting_service = Some(pos);
+            let mut st = self.st();
+            st.buffering = true;
+            st.set_position(pos);
+        } else {
+            self.resume_ms.get_or_insert(pos);
+        }
+        self.st().notify_keyed(ToastKind::Info, "yeniden-baglan", t!("connect.yenileniyor"));
+    }
+
+    /// Connect cihazı koptu: uzak kipten çık, burada çalıyorsa yerelde kaldığı yerden sür ve
+    /// cihazı biraz sonra yeniden kur. Denetimler bu sırada yerel destelere gider.
+    pub(super) fn connect_lost(&mut self, why: &str) {
+        log::warn!("Spotify Connect koptu ({why}); yeniden kurulacak");
+        let (remote, pos, playing) = {
+            let st = self.st();
+            (st.connect.remote.clone(), st.position_ms(), st.playing)
+        };
+        if remote.as_ref().is_some_and(|r| r.here) {
+            self.finish_remote_play();
+        }
+        if let Some(c) = self.connect.take() {
+            c.lane.stop();
+            let _ = c.spirc.shutdown();
+        }
+        self.pending_transfer = None;
+        {
+            let mut st = self.st();
+            st.connect.ready = false;
+            st.connect.remote = None;
+            st.connect.devices.clear();
+            st.connect.active = None;
+            st.playing = false;
+            st.buffering = false;
+        }
+        self.schedule_connect_retry();
+        match remote {
+            // Bu bilgisayarda çalıyordu: ses kesilmesin, yerel desteyle sürsün.
+            Some(r) if r.here && playing => self.play_current(pos),
+            Some(r) if r.here => self.resume_ms = Some(pos),
+            _ => {}
+        }
+    }
+
+    /// Uzak cihaza komut gitmedi: o cihaz hâlâ yansıtılıyorsa bırak (ölü cihaza denetim gitmesin).
+    pub(super) fn remote_failed(&mut self, device: &str, e: String) {
+        let mirrored = self.st().connect.remote.as_ref().is_some_and(|r| !r.here && r.device_id == device);
+        if mirrored {
+            self.leave_mirror();
+        }
+        self.st().error(e);
+    }
+
+    /// Spirc komutunun sonucu: kanal kapandıysa cihaz ölmüştür; true dönerse komut yerelde işlenmeli.
+    fn spirc_failed(&mut self, r: std::result::Result<(), librespot::core::Error>) -> bool {
+        match r {
+            Ok(()) => false,
+            Err(e) => {
+                self.connect_lost(&format!("komut gitmedi: {e}"));
+                true
             }
         }
     }
@@ -127,6 +248,7 @@ impl Engine {
             let _ = c.spirc.shutdown();
             c.lane.stop();
         }
+        self.connect_retry = None;
         let mut st = self.st();
         st.connect = ConnectState::default();
     }
@@ -134,13 +256,18 @@ impl Engine {
     /// Bu bilgisayarda çalan Connect parçasının ses kazancı (yerel destelerle aynı kurallar).
     pub(super) fn apply_connect_gain(&self) {
         if let Some(c) = &self.connect {
-            let g = if self.st().muted { 0.0 } else { self.volume * self.sleep_gain };
+            // Başka cihaza aktarılmak üzere yüklenen çalma burada duyulmasın.
+            let g = if self.st().muted || self.pending_transfer.is_some() { 0.0 } else { crate::audio::perceptual(self.volume) * self.sleep_gain };
             c.lane.bus.set_gain(g);
         }
     }
 
     /// Telefon Soundify'ın sesini değiştirdi.
     pub(super) fn connect_volume(&mut self, v: u16) {
+        // Buradan az önce değiştirildi: gelen değer çoğunlukla kendi gönderdiğimizin gecikmiş yankısı.
+        if self.local_volume_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+            return;
+        }
         self.volume = v as f32 / u16::MAX as f32;
         {
             let mut st = self.st();
@@ -184,6 +311,8 @@ impl Engine {
         if let Some(t) = track {
             self.st().connect.remote.as_mut().unwrap().track = Some(t);
         }
+        // Aktarma için susturulmuş şerit, aktarma bekleyen yoksa yeniden duyulsun.
+        self.apply_connect_gain();
         self.wake_audio();
     }
 
@@ -254,8 +383,14 @@ impl Engine {
                 st.buffering = false;
                 drop(st);
                 self.pause_remote_play();
+                // Telefon çalmayı aldıysa o cluster iletisi burada çalarken gelip yok sayılmıştı
+                // (ve aynısı bir daha gelmez): şimdi yeniden değerlendir.
+                if let Some(c) = self.last_cluster.clone() {
+                    self.cluster(c);
+                }
             }
-            PlayerEvent::Unavailable { .. } if here => self.st().error("Spotify Connect: parça çalınamıyor".to_string()),
+            PlayerEvent::SessionDisconnected { .. } => self.connect_lost("oturum bağlantısı kesildi"),
+            PlayerEvent::Unavailable { .. } if here => self.st().error(t!("connect.calinamiyor")),
             // Parça bitti: Connect kendi listesinde sürer; ama sırada elle eklenen ya da Spotify
             // dışı parça varsa (ya da liste bittiyse) sırayı motor sürdürür.
             PlayerEvent::EndOfTrack { .. } if here && !self.st().connect.remote.as_ref().is_some_and(|r| r.foreign) => {
@@ -307,7 +442,7 @@ impl Engine {
         let (tx, own) = (self.tx.clone(), c.id.clone());
         tokio::spawn(async move {
             if let Err(e) = c.transfer(&own, &to, true).await {
-                let _ = tx.send(Ev::ConnectFailed(format!("Aktarılamadı: {e:#}")));
+                let _ = tx.send(Ev::ConnectFailed(t!("connect.aktarilamadi", e = format!("{e:#}"))));
             }
         });
     }
@@ -332,6 +467,7 @@ impl Engine {
 
     /// Hesabın Connect durumu değişti.
     pub(super) fn cluster(&mut self, c: Cluster) {
+        self.last_cluster = Some(c.clone());
         let own = self.st().connect.own_id.clone();
         let (remote, local_playing) = {
             let st = self.st();
@@ -380,7 +516,7 @@ impl Engine {
         if was_here {
             self.finish_remote_play();
         }
-        let info = info.unwrap_or(connect::DeviceInfo { id: id.to_string(), name: "Başka cihaz".into(), kind: connect::Kind::Other, volume: 0.5 });
+        let info = info.unwrap_or(connect::DeviceInfo { id: id.to_string(), name: t!("connect.baska_cihaz").into(), kind: connect::Kind::Other, volume: 0.5 });
         // Yerel kuyruğun konumu: uzak kipten çıkınca oradan.
         let local_pos = {
             let st = self.st();
@@ -470,7 +606,7 @@ impl Engine {
         let (tx, to) = (self.tx.clone(), to.to_string());
         tokio::spawn(async move {
             if let Err(e) = c.command(&to, cmd).await {
-                let _ = tx.send(Ev::ConnectFailed(format!("Cihaz yanıt vermedi: {e:#}")));
+                let _ = tx.send(Ev::RemoteFailed(to, t!("connect.yanit_vermedi", e = format!("{e:#}"))));
             }
         });
     }
@@ -483,7 +619,10 @@ impl Engine {
         match cmd {
             Cmd::TogglePlay => {
                 if r.here {
-                    let _ = if playing { c.spirc.pause() } else { c.spirc.play() };
+                    // Spirc'in kendi durumuna göre: bayat "çalıyor" işaretiyle ters iş yapılmasın.
+                    if self.spirc_failed(c.spirc.play_pause()) {
+                        return false;
+                    }
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": if playing { "pause" } else { "resume" } }));
                     let mut st = self.st();
@@ -497,14 +636,18 @@ impl Engine {
             Cmd::Next if r.here && !r.foreign && self.st().queue.peek_next().is_some() => return false,
             Cmd::Next => {
                 if r.here {
-                    let _ = c.spirc.next();
+                    if self.spirc_failed(c.spirc.next()) {
+                        return false;
+                    }
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "skip_next" }));
                 }
             }
             Cmd::Prev if r.here && !r.foreign => {
                 if self.st().position_ms() > 3000 {
-                    let _ = c.spirc.set_position_ms(0);
+                    if self.spirc_failed(c.spirc.set_position_ms(0)) {
+                        return false;
+                    }
                     self.st().set_position(0);
                 } else {
                     return false;
@@ -512,7 +655,9 @@ impl Engine {
             }
             Cmd::Prev => {
                 if r.here {
-                    let _ = c.spirc.prev();
+                    if self.spirc_failed(c.spirc.prev()) {
+                        return false;
+                    }
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "skip_prev" }));
                 }
@@ -529,7 +674,9 @@ impl Engine {
             }
             Cmd::Seek(ms) => {
                 if r.here {
-                    let _ = c.spirc.set_position_ms(*ms as u32);
+                    if self.spirc_failed(c.spirc.set_position_ms(*ms as u32)) {
+                        return false;
+                    }
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "seek_to", "value": ms }));
                 }
@@ -567,6 +714,8 @@ impl Engine {
             Cmd::SetMute(true) if !r.here => return self.remote_control(&Cmd::SetVolume(0.0)),
             Cmd::SetMute(false) if !r.here => return self.remote_control(&Cmd::SetVolume(0.5)),
             Cmd::SetVolume(v) if !r.here => {
+                // Sürüklerken gelen küme iletisi (eski ses) iyimser değeri geri sarmasın.
+                self.remote_cmd_at = Some(Instant::now());
                 let (v, id) = (v.clamp(0.0, 1.0), r.device_id.clone());
                 if let Some(r) = self.st().connect.remote.as_mut() {
                     r.volume = v;
@@ -574,7 +723,7 @@ impl Engine {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     if let Err(e) = c.set_remote_volume(&id, v).await {
-                        let _ = tx.send(Ev::ConnectFailed(format!("Ses değiştirilemedi: {e:#}")));
+                        let _ = tx.send(Ev::ConnectFailed(t!("connect.ses_degismedi", e = format!("{e:#}"))));
                     }
                 });
             }
@@ -600,11 +749,12 @@ impl Engine {
         // bu aralıkta Connect kendi sürer, telefon da sıradakileri görür.
         let (cur, run, one) = {
             let st = self.st();
-            let Some(cur) = st.queue.current().filter(|t| t.source == Source::Spotify).cloned() else { return false };
+            // Podcast bölümleri yerel destede çalar (Connect yalnız parça dizisi alır).
+            let Some(cur) = st.queue.current().filter(|t| t.source == Source::Spotify && t.id.starts_with("spotify:track:")).cloned() else { return false };
             let run: Vec<String> = if st.queue.manual_len() > 0 || st.queue.repeat == Repeat::One {
                 Vec::new()
             } else {
-                st.queue.upcoming(RUN).map(|(_, t)| t).take_while(|t| t.source == Source::Spotify).map(|t| t.id.clone()).collect()
+                st.queue.upcoming(RUN).map(|(_, t)| t).take_while(|t| t.source == Source::Spotify && t.id.starts_with("spotify:track:")).map(|t| t.id.clone()).collect()
             };
             (cur, run, st.queue.repeat == Repeat::One)
         };
@@ -649,9 +799,9 @@ impl Engine {
     /// cihazına alınır, oradan Spotify'ın kendi aktarmasıyla taşınır.
     pub(super) fn transfer_to(&mut self, to: String) {
         let Some(c) = self.connect.clone() else {
-            return self.st().error("Spotify Connect hazır değil".to_string());
+            return self.st().error(t!("connect.hazir_degil"));
         };
-        let name = self.st().connect.devices.iter().find(|d| d.id == to).map_or_else(|| "cihaz".to_string(), |d| d.name.clone());
+        let name = self.st().connect.devices.iter().find(|d| d.id == to).map_or_else(|| t!("connect.cihaz").to_string(), |d| d.name.clone());
         let remote = self.st().connect.remote.clone();
         let from = match &remote {
             Some(r) if r.device_id == to => return,
@@ -663,10 +813,10 @@ impl Engine {
             let tx = self.tx.clone();
             tokio::spawn(async move {
                 if let Err(e) = c.transfer(&from, &to, playing).await {
-                    let _ = tx.send(Ev::ConnectFailed(format!("Aktarılamadı: {e:#}")));
+                    let _ = tx.send(Ev::ConnectFailed(t!("connect.aktarilamadi", e = format!("{e:#}"))));
                 }
             });
-            self.st().notify_keyed(ToastKind::Info, "aktarim", format!("{name} cihazına aktarılıyor…"));
+            self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.aktariliyor", ad = name));
             return;
         }
         // Yerel çalma: Spotify parçasıysa Connect'e yükle, yüklenince aktar.
@@ -676,10 +826,10 @@ impl Engine {
             (st.queue.current().cloned(), upcoming, st.position_ms())
         };
         let Some(cur) = cur else {
-            return self.st().notify(ToastKind::Info, "Aktarılacak bir şey çalmıyor");
+            return self.st().notify(ToastKind::Info, t!("connect.aktarilacak_yok"));
         };
         if cur.source != Source::Spotify {
-            return self.st().notify(ToastKind::Info, "SoundCloud parçaları yalnız bu bilgisayarda çalar");
+            return self.st().notify(ToastKind::Info, t!("connect.sc_yalniz_burada"));
         }
         let mut uris = vec![cur.id.clone()];
         uris.extend(upcoming.into_iter().map(|t| t.id));
@@ -688,11 +838,17 @@ impl Engine {
             (st.queue.shuffle, st.queue.repeat)
         };
         self.silence_local();
-        if let Err(e) = c.load(uris, 0, pos as u32, false, shuffle, repeat) {
-            return self.st().error(format!("Aktarılamadı: {e:#}"));
-        }
+        // Sessizce çalmaya başlatılır: oynatıcı "Playing" deyince (burada kipine geçilmiş olur)
+        // Spotify'ın kendi aktarmasıyla hedef cihaza taşınır. Duraklatılmış yükleme bu olayı
+        // hiç üretmediği için aktarma eskiden hiç gerçekleşmiyordu.
         self.pending_transfer = Some(to);
-        self.st().notify_keyed(ToastKind::Info, "aktarim", format!("{name} cihazına aktarılıyor…"));
+        c.lane.bus.set_gain(0.0);
+        if let Err(e) = c.load(uris, 0, pos as u32, true, shuffle, repeat) {
+            self.pending_transfer = None;
+            self.apply_connect_gain();
+            return self.st().error(t!("connect.aktarilamadi", e = format!("{e:#}")));
+        }
+        self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.aktariliyor", ad = name));
     }
 
     /// Başka cihazda süren çalmayı bu bilgisayara çek.
@@ -702,10 +858,10 @@ impl Engine {
         let (tx, own, playing) = (self.tx.clone(), c.id.clone(), self.st().playing);
         tokio::spawn(async move {
             if let Err(e) = c.transfer(&from, &own, playing).await {
-                let _ = tx.send(Ev::ConnectFailed(format!("Buraya alınamadı: {e:#}")));
+                let _ = tx.send(Ev::ConnectFailed(t!("connect.buraya_alinamadi", e = format!("{e:#}"))));
             }
         });
-        self.st().notify_keyed(ToastKind::Info, "aktarim", "Bu bilgisayara alınıyor…");
+        self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.buraya_aliniyor"));
     }
 }
 

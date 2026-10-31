@@ -15,11 +15,11 @@ pub(crate) fn skeleton(ui: &egui::Ui, rect: Rect, radius: f32) {
         return;
     }
     let col = if ds::reduced(ui.ctx()) {
-        ds::ITEM
+        ds::item()
     } else {
         let t = ui.input(|i| i.time) as f32;
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-        ds::mix(ds::ITEM, ds::HOVER, (t * 2.4).sin() * 0.5 + 0.5)
+        crate::ui::ds::tick(ui.ctx());
+        ds::mix(ds::item(), ds::hover(), (t * 2.4).sin() * 0.5 + 0.5)
     };
     ui.painter().rect_filled(rect, radius, col);
 }
@@ -43,11 +43,11 @@ pub(crate) fn empty(ui: &mut egui::Ui, id: &str, icon: Icon, title: &str, hint: 
     let h = if action.is_some() { 230.0 } else { 180.0 };
     let r = space(ui, vec2(w, h));
     let c = r.center_top() + vec2(0.0, 52.0);
-    ui.painter().circle_filled(c, 34.0, ds::ITEM);
-    icons::paint_at(ui.painter(), c, 30.0, icon, ds::TEXT2);
-    text(ui, c + vec2(0.0, 56.0), Align2::CENTER_TOP, title, ds::h3(), ds::TEXT, w - 40.0);
+    ui.painter().circle_filled(c, 34.0, ds::item());
+    icons::paint_at(ui.painter(), c, 30.0, icon, ds::text2());
+    text(ui, c + vec2(0.0, 56.0), Align2::CENTER_TOP, title, ds::h3(), ds::text(), w - 40.0);
     let tw = (w - 40.0).min(440.0);
-    super::text_wrapped_centered(ui, egui::pos2(c.x, c.y + 86.0), hint, ds::body(), ds::TEXT2, tw, 2);
+    super::text_wrapped_centered(ui, egui::pos2(c.x, c.y + 86.0), hint, ds::body(), ds::text2(), tw, 2);
     if let Some(a) = action {
         let (_, resp) = button::pill(ui, c + vec2(0.0, 150.0), Align2::CENTER_TOP, ("bos", id), a, None);
         return resp.clicked();
@@ -60,17 +60,17 @@ pub(crate) fn error(ui: &mut egui::Ui, id: &str, msg: &str, retry: bool) -> bool
     let w = ui.available_width();
     let r = space(ui, vec2(w, if retry { 64.0 } else { 44.0 }));
     let row = Rect::from_min_size(r.min, vec2(w.min(720.0), 44.0));
-    ui.painter().rect_filled(row, ds::R_S, Color32::from_rgb(52, 26, 30));
-    icons::paint_at(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), 18.0, Icon::Warning, ds::DANGER);
+    ui.painter().rect_filled(row, ds::R_S, ds::mix(ds::bg(), ds::danger(), 0.16));
+    icons::paint_at(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), 18.0, Icon::Warning, ds::danger());
     // Düğme önce yerleşir; yazı onun soluna sığacak kadar kısalır.
     let mut tw = row.width() - 56.0;
     let mut clicked = false;
     if retry {
-        let (pr, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), "Tekrar dene", Some(Icon::Refresh));
+        let (pr, resp) = button::pill(ui, row.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, ("hata", id), t!("ortak.tekrar_dene"), Some(Icon::Refresh));
         tw = pr.left() - ds::S3 - (row.left() + 42.0);
         clicked = resp.clicked();
     }
-    text(ui, egui::pos2(row.left() + 42.0, row.center().y), Align2::LEFT_CENTER, msg, ds::body(), ds::TEXT, tw);
+    text(ui, egui::pos2(row.left() + 42.0, row.center().y), Align2::LEFT_CENTER, msg, ds::body(), ds::text(), tw);
     clicked
 }
 
@@ -87,6 +87,6 @@ pub(crate) fn arc_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, color: Colo
         .collect();
     ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(2.0, color)));
     if !ds::reduced(ui.ctx()) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+        crate::ui::ds::tick(ui.ctx());
     }
 }

@@ -29,15 +29,15 @@ impl App {
             let w = ui.available_width();
             ui.add_space(ds::S2);
             let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Playlist'lerin", ds::h1(), ds::TEXT, w - 200.0);
-            let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kutuphane-yeni", "Yeni playlist", Some(Icon::Plus));
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("kutuphane.playlistlerin"), ds::h1(), ds::text(), w - 200.0);
+            let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kutuphane-yeni", t!("kutuphane.yeni_playlist"), Some(Icon::Plus));
             if resp.clicked() {
                 self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
             }
             ui.add_space(ds::S3);
             let row = kit::space(ui, vec2(w, 36.0));
             let mut x = row.left();
-            for (i, label) in ["Tümü", "Soundify", "Spotify", "SoundCloud"].iter().enumerate() {
+            for (i, label) in [t!("sayfalar.tumu"), "Soundify", "Spotify", "SoundCloud"].iter().enumerate() {
                 let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("kutuphane-cip", i), label, self.library_filter == i as u8);
                 if clicked {
                     self.library_filter = i as u8;
@@ -47,7 +47,7 @@ impl App {
             // Sıralama (Spotify'daki gibi): varsayılan, alfabetik, parça sayısı. Sabitlenenler hep önde.
             let sort_id = ui.make_persistent_id("kutuphane-sira");
             let sort: u8 = ui.data(|d| d.get_temp(sort_id)).unwrap_or_else(|| self.engine.db.get("kutuphane_sira").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0));
-            let labels = ["Özel sıra", "Alfabetik", "Parça sayısı"];
+            let labels = [t!("sayfalar.ozel_sira"), t!("kutuphane.alfabetik"), t!("kutuphane.parca_sayisi")];
             let (_, sresp) = button::pill(ui, pos2(row.right(), row.center().y), Align2::RIGHT_CENTER, "kutuphane-sirala", labels[sort as usize % 3], Some(Icon::SortDown));
             kit::menu::popup_menu(&sresp, egui::RectAlign::BOTTOM_END, |ui| {
                 for (i, l) in labels.iter().enumerate() {
@@ -64,12 +64,12 @@ impl App {
             let mut cards = Vec::new();
             if f == 0 {
                 ids.push(ListId::LikedAll);
-                cards.push(Card::new("Beğenilen Şarkılar", format!("{} parça", liked.len()), None).art(Art::Liked).playing(playing(&ListId::LikedAll)));
+                cards.push(Card::new(t!("kutuphane.begenilen_sarkilar"), super::n_tracks(liked.len()), None).art(Art::Liked).playing(playing(&ListId::LikedAll)));
             }
             if f == 0 || f == 1 {
                 for p in &locals {
                     let id = ListId::Local(p.id);
-                    cards.push(Card::new(&p.name, format!("Soundify · {} parça", p.len), None).art(Art::Icon(Icon::Playlist)).covers(p.covers.clone()).playing(playing(&id)));
+                    cards.push(Card::new(&p.name, format!("Soundify · {}", super::n_tracks(p.len)), None).art(Art::Icon(Icon::Playlist)).covers(p.covers.clone()).playing(playing(&id)));
                     ids.push(id);
                 }
             }
@@ -78,17 +78,17 @@ impl App {
                     self.request_art(&p.id);
                 }
                 let id = ListId::Playlist(p.source, p.id.clone());
-                let sub = if p.len > 0 { format!("{} · {} parça", p.source.label(), p.len) } else { p.source.label().to_string() };
+                let sub = if p.len > 0 { format!("{} · {}", p.source.label(), super::n_tracks(p.len as usize)) } else { p.source.label().to_string() };
                 cards.push(Card::new(&p.name, sub, p.image.clone()).source(p.source).playing(playing(&id)));
                 ids.push(id);
             }
             if cards.is_empty() {
                 let (t, hint) = if f == 1 {
-                    ("Henüz Soundify playlist'in yok", "Spotify ve SoundCloud parçalarını aynı listede toplayan karışık playlist'ler oluştur.")
+                    (t!("kutuphane.soundify_yok"), t!("kutuphane.soundify_yok_ipucu"))
                 } else {
-                    ("Playlist yok", "Servis bağlandıkça playlist'lerin burada görünür.")
+                    (t!("kutuphane.playlist_yok"), t!("kutuphane.playlist_yok_ipucu"))
                 };
-                if states::empty(ui, "kutuphane-bos", Icon::Playlist, t, hint, (f == 1).then_some("Playlist oluştur")) {
+                if states::empty(ui, "kutuphane-bos", Icon::Playlist, t, hint, (f == 1).then_some(t!("kutuphane.playlist_olustur"))) {
                     self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
                 }
                 return;
@@ -128,14 +128,14 @@ impl App {
         let list = self.made_for_you();
         let ctx = self.now().context;
         scroll(ui, "senin-icin", |ui| {
-            self.page_title(ui, "Senin için", Some("Spotify ve SoundCloud'un dinleme alışkanlıklarından ürettiği listeler"));
+            self.page_title(ui, t!("sayfalar.senin_icin"), Some(t!("kutuphane.senin_icin_alt")));
             if list.is_empty() {
                 states::empty(
                     ui,
                     "senin-icin-bos",
                     Icon::Sparkle,
-                    "Henüz kişisel liste yok",
-                    "Spotify'da kaydettiğin Daily Mix ve Discover Weekly gibi listeler ile SoundCloud'un Daily Drops ve Weekly Wave listeleri burada görünür.",
+                    t!("kutuphane.kisisel_yok"),
+                    t!("kutuphane.kisisel_yok_ipucu"),
                     None,
                 );
                 return;
@@ -168,15 +168,15 @@ impl App {
         // 0: Spotify'da kaydettiklerin, 1: beğendiğin parçaların albümleri.
         let mut tab: u8 = ui.data(|d| d.get_temp(tab_id)).unwrap_or(if saved.as_ref().is_some_and(|s| !s.is_empty()) { 0 } else { 1 });
         scroll(ui, "albumler", |ui| {
-            self.page_title(ui, "Albümler", None);
+            self.page_title(ui, t!("sayfalar.albumler"), None);
             let w = ui.available_width();
             let row = kit::space(ui, vec2(w, 36.0));
             let labels = [
                 match &saved {
-                    Some(s) => format!("Kaydettiklerin {}", s.len()),
-                    None => "Kaydettiklerin".to_string(),
+                    Some(s) => t!("kutuphane.kaydettiklerin_n", n = s.len()),
+                    None => t!("kutuphane.kaydettiklerin").to_string(),
                 },
-                format!("Beğenilerinden {}", albums.len()),
+                t!("kutuphane.begenilerinden_n", n = albums.len()),
             ];
             let mut x = row.left();
             for (i, label) in labels.iter().enumerate() {
@@ -187,14 +187,14 @@ impl App {
                 }
                 x = r.right() + ds::S2;
             }
-            let sub = if tab == 0 { "Spotify kütüphanende kayıtlı albümler, en son kaydedilen önce" } else { "Beğendiğin parçaların albümleri, en çok parçası olan önce" };
-            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, sub, ds::small(), ds::TEXT2, row.right() - x - ds::S3);
+            let sub = if tab == 0 { t!("kutuphane.kayitli_alt") } else { t!("kutuphane.begeni_alt") };
+            kit::text(ui, pos2(x + ds::S3, row.center().y), Align2::LEFT_CENTER, sub, ds::small(), ds::text2(), row.right() - x - ds::S3);
             ui.add_space(ds::S4);
             if tab == 0 {
                 match &saved {
                     None => states::skeleton_rows(ui, 5),
                     Some(list) if list.is_empty() => {
-                        states::empty(ui, "kayitli-bos", Icon::Disc, "Kayıtlı albüm yok", "Bir albüm sayfasında kalbe dokununca Spotify kütüphanene kaydedilir.", None);
+                        states::empty(ui, "kayitli-bos", Icon::Disc, t!("kutuphane.kayitli_yok"), t!("kutuphane.kayitli_yok_ipucu"), None);
                     }
                     Some(list) => {
                         let cards = super::artist::album_cards_with_artist(list);
@@ -211,11 +211,11 @@ impl App {
                 if loading {
                     states::skeleton_rows(ui, 5);
                 } else {
-                    states::empty(ui, "album-bos", Icon::Disc, "Henüz albüm yok", "Beğendiğin parçaların albümleri burada toplanır.", None);
+                    states::empty(ui, "album-bos", Icon::Disc, t!("kutuphane.album_yok"), t!("kutuphane.album_yok_ipucu"), None);
                 }
                 return;
             }
-            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {} parça", a.artist, a.len()), a.cover.clone())).collect();
+            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {}", a.artist, super::n_tracks(a.len())), a.cover.clone()).artists(a.artist_links(), format!(" · {}", super::n_tracks(a.len())))).collect();
             if let Some((i, o)) = self.card_grid(ui, "albumler", &cards, 150.0) {
                 let a = albums[i].clone();
                 if o.play {
@@ -238,14 +238,14 @@ impl App {
         // 0: kütüphanende en çok parçası olanlar, 1: Spotify'da takip ettiklerin.
         let mut tab: u8 = ui.data(|d| d.get_temp(tab_id)).unwrap_or(0);
         scroll(ui, "sanatcilar", |ui| {
-            self.page_title(ui, "Sanatçılar", None);
+            self.page_title(ui, t!("sayfalar.sanatcilar"), None);
             let w = ui.available_width();
             let row = kit::space(ui, vec2(w, 36.0));
             let labels = [
-                format!("Sık dinlediklerin {}", artists.len()),
+                t!("kutuphane.sik_dinlediklerin_n", n = artists.len()),
                 match &followed {
-                    Some(f) => format!("Takip ettiklerin {}", f.len()),
-                    None => "Takip ettiklerin".to_string(),
+                    Some(f) => t!("kutuphane.takip_ettiklerin_n", n = f.len()),
+                    None => t!("kutuphane.takip_ettiklerin").to_string(),
                 },
             ];
             let mut x = row.left();
@@ -262,17 +262,17 @@ impl App {
                 match &followed {
                     None => states::skeleton_rows(ui, 5),
                     Some(f) if f.is_empty() => {
-                        states::empty(ui, "takip-bos", Icon::UserPlus, "Takip ettiğin sanatçı yok", "Bir sanatçı sayfasında “Takip et”e dokununca burada görünür.", None);
+                        states::empty(ui, "takip-bos", Icon::UserPlus, t!("kutuphane.takip_yok"), t!("kutuphane.takip_yok_ipucu"), None);
                     }
                     Some(f) => self.artist_cards(ui, "takip-edilen", f, false),
                 }
                 return;
             }
             if artists.is_empty() {
-                states::empty(ui, "sanatci-bos", Icon::User, "Henüz sanatçı yok", "Beğendiğin parçaların sanatçıları burada toplanır.", None);
+                states::empty(ui, "sanatci-bos", Icon::User, t!("kutuphane.sanatci_yok"), t!("kutuphane.sanatci_yok_ipucu"), None);
                 return;
             }
-            let cards: Vec<Card> = artists.iter().map(|a| Card::new(&a.name, format!("{} parça · {}", a.tracks, a.source.label()), a.image.clone()).art(Art::Round)).collect();
+            let cards: Vec<Card> = artists.iter().map(|a| Card::new(&a.name, format!("{} · {}", super::n_tracks(a.tracks as usize), a.source.label()), a.image.clone()).art(Art::Round)).collect();
             if let Some((i, o)) = self.card_grid(ui, "sanatcilar", &cards, 150.0) {
                 let key = artists[i].key.clone();
                 if o.play {
@@ -303,7 +303,7 @@ impl App {
             let _ = self.engine.db.set("yenilikler_goruldu", &today);
         }
         scroll(ui, "yenilikler", |ui| {
-            self.page_title(ui, "Yenilikler", Some("Takip ettiğin sanatçıların son dört ayda çıkardıkları"));
+            self.page_title(ui, t!("kutuphane.yenilikler"), Some(t!("kutuphane.yenilikler_alt")));
             let list = match list {
                 None => {
                     states::skeleton_rows(ui, 6);
@@ -319,15 +319,15 @@ impl App {
                 Some(Ok(l)) => l,
             };
             if list.is_empty() {
-                states::empty(ui, "yenilikler-bos", Icon::Bell, "Yeni bir şey yok", "Takip ettiğin sanatçılar son dört ayda yayın yapmamış. Sanatçı sayfalarında “Takip et”le listeyi genişletebilirsin.", None);
+                states::empty(ui, "yenilikler-bos", Icon::Bell, t!("kutuphane.yenilik_yok"), t!("kutuphane.yenilik_yok_ipucu"), None);
                 return;
             }
             let day = |n: i64| (chrono::Local::now() - chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
             let (week, month) = (day(7), day(31));
             let groups: [(&str, Vec<&crate::model::NewRelease>); 3] = [
-                ("Bu hafta", list.iter().filter(|r| r.day >= week).collect()),
-                ("Bu ay", list.iter().filter(|r| r.day < week && r.day >= month).collect()),
-                ("Daha önce", list.iter().filter(|r| r.day < month).collect()),
+                (t!("kutuphane.bu_hafta"), list.iter().filter(|r| r.day >= week).collect()),
+                (t!("kutuphane.bu_ay"), list.iter().filter(|r| r.day < week && r.day >= month).collect()),
+                (t!("kutuphane.daha_once"), list.iter().filter(|r| r.day < month).collect()),
             ];
             for (title, items) in groups {
                 if items.is_empty() {
@@ -336,7 +336,13 @@ impl App {
                 kit::section(ui, &format!("yenilik-{title}"), title, None);
                 let cards: Vec<Card> = items
                     .iter()
-                    .map(|r| Card::new(&r.card.name, format!("{} · {} · {}", r.artist_name, r.card.kind, r.card.date), r.card.image.clone()).art(Art::Square).source(Source::Spotify))
+                    .map(|r| {
+                        let links = if r.card.artists.is_empty() { vec![(r.artist_name.clone(), r.artist_key.clone())] } else { r.card.artists.clone() };
+                        Card::new(&r.card.name, format!("{} · {} · {}", r.artist_name, super::artist::kind_label(r.card.kind), r.card.date), r.card.image.clone())
+                            .art(Art::Square)
+                            .source(Source::Spotify)
+                            .artists(links, format!(" · {} · {}", super::artist::kind_label(r.card.kind), r.card.date))
+                    })
                     .collect();
                 if let Some((i, o)) = self.card_grid(ui, &format!("yenilik-izgara-{title}"), &cards, 160.0)
                     && (o.open || o.play)

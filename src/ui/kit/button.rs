@@ -25,7 +25,7 @@ pub(crate) struct IconButton<'a> {
 
 impl<'a> IconButton<'a> {
     pub fn new(icon: Icon, name: &'a str) -> Self {
-        Self { icon, name, tip: None, fg: ds::ICON, active: false, bg: None, glyph: None, enabled: true, id: None, angle: 0.0 }
+        Self { icon, name, tip: None, fg: ds::icon_color(), active: false, bg: None, glyph: None, enabled: true, id: None, angle: 0.0 }
     }
 
     /// Simgeyi döndürerek çiz (radyan; yenile düğmesinin dönmesi).
@@ -89,14 +89,14 @@ impl<'a> IconButton<'a> {
         }
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), self.enabled && resp.hovered(), ds::FAST);
         let pressed = resp.is_pointer_button_down_on();
-        let base = if self.active { ds::GREEN } else { self.fg };
-        let mut fg = if self.active { base } else { ds::mix(base, ds::TEXT, hover) };
+        let base = if self.active { ds::green() } else { self.fg };
+        let mut fg = if self.active { base } else { ds::mix(base, ds::text(), hover) };
         if !self.enabled {
             fg = with_alpha(fg, 100);
         }
         let d = rect.width().min(rect.height());
         if let Some(bg) = self.bg {
-            let bg = ds::mix(bg, ds::mix(bg, Color32::WHITE, 0.10), hover);
+            let bg = ds::lift(bg, 0.10 * hover);
             ui.painter().circle_filled(rect.center(), d / 2.0, if pressed { ds::mix(bg, Color32::BLACK, 0.2) } else { bg });
         }
         let g = self.glyph.unwrap_or(d * if self.bg.is_some() { 0.46 } else { 0.62 }) * if pressed { 0.92 } else { 1.0 };
@@ -106,7 +106,7 @@ impl<'a> IconButton<'a> {
             icons::paint_at(ui.painter(), rect.center(), g, self.icon, fg);
         }
         if self.active {
-            ui.painter().circle_filled(pos2(rect.center().x, rect.center().y + g * 0.5 + 5.0), 2.0, ds::GREEN);
+            ui.painter().circle_filled(pos2(rect.center().x, rect.center().y + g * 0.5 + 5.0), 2.0, ds::green());
         }
         focus_ring(ui, &resp, if self.bg.is_some() { rect } else { hit }, d / 2.0);
         resp.on_hover_text(super::keys(self.tip.unwrap_or(self.name)))
@@ -119,46 +119,45 @@ pub(crate) fn play_fab(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui:
     let resp = ui.interact(rect, ui.scope_id().with(("oynat-fab", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     label(&resp, egui::Role::Button, name);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    let scale = if resp.is_pointer_button_down_on() { 0.96 } else { 1.0 + 0.04 * hover };
+    let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.1);
+    let scale = 1.0 + 0.04 * hover - 0.05 * press;
     let r = d / 2.0 * scale;
-    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], Color32::from_black_alpha(110));
-    ui.painter().circle_filled(center, r, ds::mix(ds::GREEN, Color32::from_rgb(60, 235, 120), hover));
-    let icon = if playing { Icon::Pause } else { Icon::Play };
-    // Üçgen gözle ortada dursun diye biraz sağa.
-    let nudge = if playing { 0.0 } else { d * 0.03 };
-    icons::paint_at(ui.painter(), center + vec2(nudge, 0.0), d * 0.46, icon, Color32::BLACK);
+    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow(110));
+    ui.painter().circle_filled(center, r, ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover));
+    let t = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
+    super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::on_accent());
     focus_ring(ui, &resp, rect, d / 2.0);
     resp.on_hover_text(name)
 }
 
 /// Seçilebilir çip (süzgeçler, sekmeler). Genişliği metne göre; dikdörtgeni döner.
 pub(crate) fn chip(ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt, text: &str, selected: bool) -> (Rect, bool) {
-    let g = galley(ui, text, ds::body(), ds::TEXT, 260.0);
+    let g = galley(ui, text, ds::body(), ds::text(), 260.0);
     let rect = Rect::from_min_size(pos, vec2(g.size().x + 28.0, 32.0));
     let resp = super::click(ui, rect, ("cip", id), text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    let (bg, fg) = if selected { (ds::TEXT, Color32::BLACK) } else { (ds::mix(ds::ITEM, ds::HOVER, hover), ds::TEXT) };
+    let (bg, fg) = if selected { (ds::text(), ds::bg()) } else { (ds::mix(ds::item(), ds::hover(), hover), ds::text()) };
     ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
     let g = galley(ui, text, ds::body(), fg, 260.0);
-    ui.painter().galley(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, fg);
+    ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, fg);
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
     (rect, resp.clicked())
 }
 
 /// Kenarlıklı hap düğme ("Takip et", "Temizle"). `align`'a göre `anchor`'a yerleşir.
 pub(crate) fn pill(ui: &egui::Ui, anchor: egui::Pos2, align: Align2, id: impl egui::AsIdSalt, text: &str, icon: Option<Icon>) -> (Rect, Response) {
-    let g = galley(ui, text, ds::title_bold(), ds::TEXT, 260.0);
+    let g = galley(ui, text, ds::title_bold(), ds::text(), 260.0);
     let iw = if icon.is_some() { 22.0 } else { 0.0 };
     let rect = align.anchor_size(anchor, vec2(g.size().x + 32.0 + iw, 34.0));
     let resp = super::click(ui, rect, ("hap", id), text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::mix(ds::TEXT3, ds::TEXT, hover)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::mix(ds::text3(), ds::text(), hover)), egui::StrokeKind::Inside);
     let mut x = rect.left() + 16.0;
     if let Some(ic) = icon {
-        icons::paint_at(ui.painter(), pos2(x + 8.0, rect.center().y), 17.0, ic, ds::TEXT);
+        icons::paint_at(ui.painter(), pos2(x + 8.0, rect.center().y), 17.0, ic, ds::text());
         x += iw;
     }
-    ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, ds::TEXT);
+    ui.painter().galley_with_override_text_color(pos2(x, rect.center().y - g.size().y / 2.0), g, ds::text());
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
     (rect, resp)
 }
@@ -169,10 +168,10 @@ pub(crate) fn solid(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, text: &s
     let resp = ui.interact(rect, ui.scope_id().with(("dolgu", id)), sense);
     label(&resp, egui::Role::Button, text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), ds::FAST);
-    let bg = if enabled { ds::mix(bg, ds::mix(bg, Color32::WHITE, 0.15), hover) } else { with_alpha(bg, 90) };
+    let bg = if enabled { ds::lift(bg, 0.15 * hover) } else { with_alpha(bg, 90) };
     ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
     let g = galley(ui, text, ds::title_bold(), fg, rect.width());
-    ui.painter().galley(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, if enabled { fg } else { with_alpha(fg, 120) });
+    ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, if enabled { fg } else { with_alpha(fg, 120) });
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
@@ -183,7 +182,7 @@ pub(crate) fn toggle(ui: &egui::Ui, area: Rect, id: &str, on: bool) -> bool {
     let resp = super::click(ui, r, ("anahtar", id), id);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, id));
     let t = ds::anim(ui.ctx(), ui.make_persistent_id(("anahtar-anim", id)), on, ds::MED);
-    let bg = ds::mix(if resp.hovered() { ds::TEXT3 } else { ds::TRACK }, ds::GREEN, t);
+    let bg = ds::mix(if resp.hovered() { ds::text3() } else { ds::track() }, ds::green(), t);
     ui.painter().rect_filled(r, 12.0, bg);
     let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, t);
     ui.painter().circle_filled(pos2(x, r.center().y), 9.0, Color32::WHITE);
@@ -198,8 +197,8 @@ pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui:
     let rect = align.anchor_size(pos, g.size());
     let w = g.size().x;
     let resp = super::click(ui, rect, ("baglanti", id), text);
-    let col = if resp.hovered() { ds::TEXT } else { color };
-    ui.painter().galley(rect.min, g, col);
+    let col = if resp.hovered() { ds::text() } else { color };
+    ui.painter().galley_with_override_text_color(rect.min, g, col);
     if resp.hovered() {
         ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
     }
@@ -212,7 +211,13 @@ pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui:
 /// Sığmazsa son görünen ad "…" ile kısalır. Dönüş: (kaplanan genişlik, tıklanan sanatçının
 /// anahtarı — `Route::Artist` için).
 pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt + Copy, t: &crate::model::Track, font: egui::FontId, color: Color32, max_w: f32) -> (f32, Option<String>) {
-    let links = t.artist_links();
+    name_links(ui, pos, align, id, &t.artist_links(), font, color, max_w)
+}
+
+/// Virgülle ayrılmış tıklanabilir adlar (sanatçılar). Tıklanan adın sayfa anahtarı döner
+/// (anahtarı bilinmeyen ad için "ad:<ad>"); ilk değer çizilen genişlik.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn name_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt + Copy, links: &[(&str, &str)], font: egui::FontId, color: Color32, max_w: f32) -> (f32, Option<String>) {
     let sep = galley(ui, ", ", font.clone(), color, f32::INFINITY);
     // Önce yerleşim: hangi adlar, hangi genişlikte sığıyor.
     let mut parts = Vec::with_capacity(links.len());
@@ -237,18 +242,18 @@ pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: im
     let mut clicked = None;
     for (n, (i, g)) in parts.into_iter().enumerate() {
         if n > 0 {
-            ui.painter().galley(pos2(x, area.top()), sep.clone(), color);
+            ui.painter().galley_with_override_text_color(pos2(x, area.top()), sep.clone(), color);
             x += sep.size().x;
         }
         let (name, key) = links[i];
         let rect = Rect::from_min_size(pos2(x, area.top()), g.size());
         let resp = super::click(ui, rect, ("sanatci-baglanti", id, i), name);
-        let col = if resp.hovered() { ds::TEXT } else { color };
+        let col = if resp.hovered() { ds::text() } else { color };
         if resp.hovered() {
             ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
         }
         x += g.size().x;
-        ui.painter().galley(rect.min, g, col);
+        ui.painter().galley_with_override_text_color(rect.min, g, col);
         focus_ring(ui, &resp, rect, 3.0);
         if resp.clicked() {
             clicked = Some(if key.is_empty() { format!("ad:{name}") } else { key.to_string() });
@@ -259,7 +264,7 @@ pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: im
 
 /// Beğeni kalbi: beğenildiyse yeşil dolu; değişince kısa bir "pop".
 pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: bool) -> Response {
-    let name = if liked { "Beğenilen şarkılardan çıkar" } else { "Beğenilen şarkılara ekle" };
+    let name = if liked { t!("ortak.begenilerden_cikar") } else { t!("ortak.begenilere_ekle") };
     let resp = ui.interact(Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(ds::HIT))), ui.scope_id().with(("kalp", id)), Sense::click());
     label(&resp, egui::Role::Button, name);
     // Durum değiştiği an (bu karede ya da başka yerden: kısayol, öbür kalp) geçiş oynar.
@@ -279,24 +284,24 @@ pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: b
     if liked {
         // Beğenildi: yeşil kalp esneyerek gelir (aşıp geri döner), çevresine yeşil kıvılcımlar saçılır.
         let s = if k < 1.0 { back_out(k) } else { 1.0 };
-        icons::paint_at(ui.painter(), c, size * (0.4 + 0.6 * s), Icon::HeartFill, ds::GREEN);
+        icons::paint_at(ui.painter(), c, size * (0.4 + 0.6 * s), Icon::HeartFill, ds::green());
         if k < 1.0 {
             let spread = rect.height() * (0.55 + 0.6 * k);
             let a = ((1.0 - k) * 230.0) as u8;
             for n in 0..7 {
                 let ang = n as f32 / 7.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
                 let p = c + vec2(ang.cos(), ang.sin()) * spread;
-                ui.painter().circle_filled(p, 2.2 * (1.0 - k) + 0.6, Color32::from_rgba_unmultiplied(30, 215, 96, a));
+                ui.painter().circle_filled(p, 2.2 * (1.0 - k) + 0.6, super::with_alpha(ds::green(), a));
             }
-            ui.painter().circle_stroke(c, rect.height() * (0.4 + 0.5 * k), Stroke::new(2.0 * (1.0 - k), Color32::from_rgba_unmultiplied(30, 215, 96, a / 2)));
+            ui.painter().circle_stroke(c, rect.height() * (0.4 + 0.5 * k), Stroke::new(2.0 * (1.0 - k), super::with_alpha(ds::green(), a / 2)));
         }
     } else {
         // Beğenilmedi: yuvarlak içinde artı; çıkarıldıysa kalp sönerken artı belirir.
         if k < 1.0 {
             let f = 1.0 - k;
-            icons::paint_at(ui.painter(), c, size * (0.5 + 0.5 * f), Icon::HeartFill, ds::GREEN.gamma_multiply(f));
+            icons::paint_at(ui.painter(), c, size * (0.5 + 0.5 * f), Icon::HeartFill, ds::green().gamma_multiply(f));
         }
-        let col = ds::mix(ds::TEXT2, ds::TEXT, hover);
+        let col = ds::mix(ds::text2(), ds::text(), hover);
         icons::paint_at(ui.painter(), c, size * (0.7 + 0.3 * k), Icon::PlusCircle, col.gamma_multiply(k.max(0.15)));
     }
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
@@ -315,11 +320,11 @@ fn back_out(t: f32) -> f32 {
 pub(crate) fn segmented(ui: &egui::Ui, left_center: egui::Pos2, id: &str, items: &[(u8, &str, Option<Icon>)], cur: u8) -> Option<u8> {
     let pad = 4.0;
     let h = 38.0;
-    let widths: Vec<f32> = items.iter().map(|(_, l, ic)| galley(ui, l, ds::title_bold(), ds::TEXT, 200.0).size().x + if ic.is_some() { 52.0 } else { 34.0 }).collect();
+    let widths: Vec<f32> = items.iter().map(|(_, l, ic)| galley(ui, l, ds::title_bold(), ds::text(), 200.0).size().x + if ic.is_some() { 52.0 } else { 34.0 }).collect();
     let total: f32 = widths.iter().sum::<f32>() + 2.0 * pad;
     let outer = Rect::from_min_size(pos2(left_center.x, left_center.y - h / 2.0), vec2(total, h));
-    ui.painter().rect_filled(outer, h / 2.0, Color32::from_black_alpha(70));
-    ui.painter().rect_stroke(outer, h / 2.0, Stroke::new(1.0, Color32::from_white_alpha(16)), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(outer, h / 2.0, Color32::from_black_alpha(if ds::is_light() { 22 } else { 70 }));
+    ui.painter().rect_stroke(outer, h / 2.0, Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
     let mut x = outer.left() + pad;
     let mut rects = Vec::new();
     for w in &widths {
@@ -338,14 +343,14 @@ pub(crate) fn segmented(ui: &egui::Ui, left_center: egui::Pos2, id: &str, items:
         let resp = super::click(ui, r, (id, *i), label);
         // Vurgunun üstündeki yazı siyah; geçerken renk vurgunun kapladığı orana göre.
         let cover = ((hl.right().min(r.right()) - hl.left().max(r.left())) / r.width()).clamp(0.0, 1.0);
-        let col = ds::mix(if resp.hovered() { ds::TEXT } else { Color32::from_white_alpha(210) }, Color32::BLACK, cover);
+        let col = ds::mix(if resp.hovered() { ds::text() } else { ds::text().gamma_multiply(0.82) }, Color32::BLACK, cover);
         let g = galley(ui, label, ds::title_bold(), col, 200.0);
         let iw = if icon.is_some() { 22.0 } else { 0.0 };
         let gx = r.center().x - (g.size().x + iw) / 2.0;
         if let Some(ic) = icon {
             icons::paint_at(ui.painter(), pos2(gx + 8.0, r.center().y), 16.0, *ic, col);
         }
-        ui.painter().galley(pos2(gx + iw, r.center().y - g.size().y / 2.0), g, col);
+        ui.painter().galley_with_override_text_color(pos2(gx + iw, r.center().y - g.size().y / 2.0), g, col);
         if resp.clicked() && *i != cur {
             picked = Some(*i);
         }

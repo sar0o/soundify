@@ -42,7 +42,7 @@ impl App {
                     states::skeleton_rows(ui, 6);
                 });
             } else if let Some(e) = failed
-                && kit::states::error(ui, "album-hata", &format!("Albüm alınamadı: {e}"), true)
+                && kit::states::error(ui, "album-hata", &t!("album.alinamadi", hata = e), true)
             {
                 self.requested_pages.remove(key);
                 self.retry_page(key);
@@ -61,7 +61,7 @@ impl App {
         if let Some(y) = page.as_ref().and_then(|p| p.year).filter(|y| *y > 0) {
             chips.push((Icon::Calendar, y.to_string()));
         }
-        chips.push((Icon::Note, format!("{} şarkı", tracks.len())));
+        chips.push((Icon::Note, if tracks.len() == 1 { t!("album.sarki_bir").to_string() } else { t!("album.sarki", n = tracks.len()) }));
         if total > 0 {
             chips.push((Icon::Clock, fmt_long(total)));
         }
@@ -91,7 +91,7 @@ impl App {
                 playable: !tracks.is_empty(),
                 saved,
                 radio: !tracks.is_empty(),
-                ..Hero::new(key, kind, &name, Cover::Image(image.as_deref()))
+                ..Hero::new(key, super::artist::kind_label(kind), &name, Cover::Image(image.as_deref()))
             };
             let out = self.hero(ui, hero);
             if let Some(r) = out.route {
@@ -117,33 +117,33 @@ impl App {
             }
             let album_url = page.as_ref().and_then(|p| p.id.strip_prefix("spotify:album:").map(|id| format!("https://open.spotify.com/album/{id}")));
             crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
-                if !tracks.is_empty() && menu::item(ui, Icon::List, "Tümünü kuyruğa ekle").clicked() {
+                if !tracks.is_empty() && menu::item(ui, Icon::List, t!("album.kuyruga_ekle")).clicked() {
                     for t in &tracks {
                         self.engine.send(Cmd::Enqueue(t.clone()));
                     }
                     ui.close();
                 }
-                if !tracks.is_empty() && menu::item(ui, Icon::Plus, "Playlist'e ekle…").clicked() {
+                if !tracks.is_empty() && menu::item(ui, Icon::Plus, t!("album.playliste_ekle")).clicked() {
                     self.dialog = Some(kit::dialog::Dialog::new_playlist(name.clone(), tracks.clone()));
                     ui.close();
                 }
-                if !artist_key.is_empty() && menu::item(ui, Icon::User, "Sanatçıya git").clicked() {
+                if !artist_key.is_empty() && menu::item(ui, Icon::User, t!("album.sanatciya_git")).clicked() {
                     self.go(Route::Artist(artist_key.clone()));
                     ui.close();
                 }
                 if let Some(url) = &album_url
-                    && menu::item(ui, Icon::Link, "Bağlantıyı kopyala").clicked()
+                    && menu::item(ui, Icon::Link, t!("sayfalar.baglanti_kopyala")).clicked()
                 {
                     ui.ctx().copy_text(url.clone());
-                    self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                    self.engine.notify(ToastKind::Success, t!("sayfalar.baglanti_kopyalandi"));
                     ui.close();
                 }
             });
             if page.is_none() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 28.0));
-                let note = if loading { "Albümün tamamı yükleniyor; şimdilik kütüphanendeki parçalar." } else { "Kütüphanendeki parçalar gösteriliyor." };
-                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::TEXT2, w);
+                let note = if loading { t!("album.yukleniyor_not") } else { t!("album.kutuphane_not") };
+                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::text2(), w);
             }
             let tl = TrackList { cover: false, album: false, source_dot: false, ..TrackList::new(format!("album-{key}"), PlayAs::Tracks(ctx.clone())) };
             self.track_header(ui, &tl, false);
@@ -154,12 +154,12 @@ impl App {
                 let w = ui.available_width();
                 if !p.date.is_empty() {
                     let r = kit::space(ui, vec2(w, 22.0));
-                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &p.date, ds::small(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &p.date, ds::small(), ds::text2(), w);
                 }
                 let lines: Vec<String> = if p.copyright.is_empty() && !p.label.is_empty() { vec![format!("℗ {}", p.label)] } else { p.copyright.clone() };
                 for line in lines {
                     let r = kit::space(ui, vec2(w, 20.0));
-                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &line, ds::tiny(), ds::TEXT2, w);
+                    kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &line, ds::tiny(), ds::text2(), w);
                 }
             }
             // Sanatçının diğer yayınları (sanatçı sayfası önbellekteyse; değilse bir kez iste).
@@ -172,7 +172,7 @@ impl App {
             };
             if !more.is_empty() {
                 let first = artist.split(", ").next().unwrap_or(&artist).to_string();
-                if kit::section(ui, "diger", &format!("{first} diskografisi"), Some("Sanatçı sayfası")) {
+                if kit::section(ui, "diger", &t!("album.diskografi", ad = first), Some(t!("album.sanatci_sayfasi"))) {
                     self.go(Route::Artist(artist_key.clone()));
                 }
                 let cards = album_cards(&more);

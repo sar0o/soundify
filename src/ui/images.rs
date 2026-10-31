@@ -165,14 +165,41 @@ pub fn sized_uri(url: &str, px: f32) -> String {
 }
 
 fn target_px(uri: &str) -> Option<u32> {
-    uri.rsplit_once('#')?.1.parse().ok()
+    let tag = uri.rsplit_once('#')?.1;
+    tag.trim_start_matches(['b', 's']).parse().ok()
+}
+
+/// Bulanıklık (Gauss sigması, boyun oranı): `#b64` güçlü (yumuşak renk alanı; bulanık küçük
+/// görsel büyütülünce pürüzsüz kalır, bulanıklaştırılmamış 20 px'lik doku ise kareli
+/// görünüyordu), `#s512` hafif (sanatçı fotoğrafı: yüzler seçilir ama keskin değil).
+fn blur_of(uri: &str) -> Option<f32> {
+    let tag = uri.rsplit_once('#')?.1;
+    match tag.chars().next()? {
+        'b' => Some(13.0),
+        's' => Some(110.0),
+        _ => None,
+    }
+}
+
+/// Bulanık zemin adresi.
+pub fn blurred_uri(url: &str) -> String {
+    format!("{url}#b64")
+}
+
+/// Hafif bulanık büyük görsel adresi.
+pub fn soft_uri(url: &str) -> String {
+    format!("{url}#s512")
 }
 
 /// Çöz ve en uzun kenarı `max_px`'i belirgin biçimde aşıyorsa küçült. Baskın rengi de
 /// çıkarır (sayfa başlıklarının degradesi için).
-fn decode_scaled(bytes: &[u8], max_px: u32) -> Result<(ColorImage, [u8; 3]), String> {
+fn decode_scaled(bytes: &[u8], max_px: u32, blur: Option<f32>) -> Result<(ColorImage, [u8; 3]), String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let img = if img.width().max(img.height()) > max_px + max_px / 8 { img.resize(max_px, max_px, image::imageops::FilterType::Triangle) } else { img };
+    let img = match blur {
+        Some(div) => image::DynamicImage::ImageRgba8(image::imageops::blur(&img.to_rgba8(), max_px as f32 / div)),
+        None => img,
+    };
     let color = dominant(&img);
     let rgba = img.to_rgba8();
     Ok((ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), color))
@@ -251,8 +278,9 @@ impl ImageLoader for ScaledImageLoader {
                 self.entries.lock().unwrap().insert(uri.to_string(), Decoded::Pending);
                 let (entries, uri, ctx) = (self.entries.clone(), uri.to_string(), ctx.clone());
                 // Çözmek ve küçültmek birkaç ms sürüyor: arayüz thread'inde değil.
+                let blur = blur_of(&uri);
                 self.rt.spawn_blocking(move || {
-                    let out = match decode_scaled(&data, max_px) {
+                    let out = match decode_scaled(&data, max_px, blur) {
                         Ok((img, color)) => {
                             let mut colors = COLORS.lock().unwrap();
                             if colors.len() > 4000 {
@@ -429,8 +457,8 @@ mod tests {
             image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
             out.into_inner()
         };
-        assert_eq!(decode_scaled(&png(2660, 1140), 640).unwrap().0.size, [640, 274], "en uzun kenar sığdırılır, oran korunur");
-        assert_eq!(decode_scaled(&png(300, 300), 640).unwrap().0.size, [300, 300], "küçük görsel büyütülmez");
+        assert_eq!(decode_scaled(&png(2660, 1140), 640, None).unwrap().0.size, [640, 274], "en uzun kenar sığdırılır, oran korunur");
+        assert_eq!(decode_scaled(&png(300, 300), 640, None).unwrap().0.size, [300, 300], "küçük görsel büyütülmez");
     }
 
     #[test]

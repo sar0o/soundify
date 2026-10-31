@@ -58,6 +58,39 @@ impl AlbumInfo {
     pub fn tracks(&self) -> Vec<Track> {
         self.iter().cloned().collect()
     }
+
+    /// Albüm sanatçıları (ilk parçanın sanatçıları; kartta tıklanabilir).
+    pub fn artist_links(&self) -> Vec<(String, String)> {
+        self.iter().next().map(|t| t.artist_links().into_iter().map(|(n, k)| (n.to_string(), k.to_string())).collect()).unwrap_or_default()
+    }
+}
+
+/// Spotify karışım açıklamasındaki sanatçılar ("Young Thug, Gunna ve Future" / "… and more"):
+/// bütün adlar bilinen sanatçıysa (ad, anahtar) ve geri kalan ek; değilse boş (açıklama düz
+/// yazı olarak kalır).
+pub(crate) fn description_artists(desc: &str) -> (Vec<(String, String)>, String) {
+    let lower = desc.to_lowercase();
+    let mut body = desc.trim().trim_end_matches('.');
+    let mut after = String::new();
+    for tail in [" and more", " ve daha fazlası", " ve dahası", " y más", " et plus"] {
+        if lower.trim_end_matches('.').ends_with(tail) {
+            after = body[body.len() - tail.len()..].to_string();
+            body = &body[..body.len() - tail.len()];
+            break;
+        }
+    }
+    let names: Vec<&str> = body.split([',', '&']).flat_map(|p| p.split(" and ")).flat_map(|p| p.split(" ve ")).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if names.is_empty() || names.len() > 6 {
+        return (Vec::new(), String::new());
+    }
+    let mut out = Vec::new();
+    for n in names {
+        match crate::attribution::known(n) {
+            Some((name, key)) if !key.is_empty() => out.push((name, key)),
+            _ => return (Vec::new(), String::new()),
+        }
+    }
+    (out, after)
 }
 
 /// Kapak adresini istenen boyuta çevirir. Spotify görsel kimliğinde boyut kodu var
@@ -85,23 +118,38 @@ pub(crate) fn art(url: &str, px: f32) -> String {
     url.to_string()
 }
 
-pub(crate) fn fmt_long(ms: u64) -> String {
-    let m = ms / 60_000;
-    if m >= 60 { format!("{} sa {} dk", m / 60, m % 60) } else { format!("{m} dk") }
+/// Türkçe büyük harf: "i" → "İ", "ı" → "I" (Rust'ın `to_uppercase`'i "playlist'i"yi
+/// "PLAYLIST'I" yapıyordu).
+pub(crate) fn tr_upper(s: &str) -> String {
+    crate::i18n::upper(s)
 }
 
+pub(crate) fn fmt_long(ms: u64) -> String {
+    let m = ms / 60_000;
+    if m >= 60 { t!("bicim.sa_dk", sa = m / 60, dk = m % 60) } else { t!("bicim.dk", n = m) }
+}
+
+/// Tarih (dilin biçimiyle: "5.3.2026" / "Mar 5, 2026").
 pub(crate) fn fmt_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%-d.%-m.%Y").to_string()).unwrap_or_default()
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format(t!("bicim.tarih")).to_string()).unwrap_or_default()
 }
 
 pub(crate) fn fmt_ago(ms: i64) -> String {
     let secs = (chrono::Utc::now().timestamp_millis() - ms).max(0) / 1000;
     match secs {
-        0..60 => "şimdi".into(),
-        60..3600 => format!("{} dk önce", secs / 60),
-        3600..86_400 => format!("{} sa önce", secs / 3600),
-        _ => format!("{} gün önce", secs / 86_400),
+        0..60 => t!("bicim.simdi").into(),
+        60..3600 => t!("bicim.dk_once", n = secs / 60),
+        3600..86_400 => t!("bicim.sa_once", n = secs / 3600),
+        _ => match secs / 86_400 {
+            1 => t!("bicim.gun_once_tek", n = 1),
+            d => t!("bicim.gun_once", n = d),
+        },
     }
+}
+
+/// Parça sayısı: "12 parça" ("1 track", "12 tracks").
+pub(crate) fn fmt_tracks(n: u64) -> String {
+    if n == 1 { t!("bicim.parca_tek", n = n) } else { t!("bicim.parca", n = n) }
 }
 
 /// Eklenme tarihi: son 30 gün göreli ("3 gün önce"), daha eskisi tarih.
@@ -110,22 +158,24 @@ pub(crate) fn fmt_added(ms: i64) -> String {
     if days < 30 { fmt_ago(ms) } else { fmt_date(ms) }
 }
 
-/// "1 234 567" → "1,2 Mn"; 12 345 → "12,3 B".
+/// "1 234 567" → "1,2 Mn"; 12 345 → "12,3 B" (İngilizcede "1.2M", "12.3K").
 pub(crate) fn compact(n: u64) -> String {
+    let dec = |x: f64| format!("{x:.1}").replace('.', t!("bicim.ondalik"));
     match n {
         0..=9_999 => n.to_string(),
-        10_000..=999_999 => format!("{:.1} B", n as f64 / 1e3).replace('.', ","),
-        _ => format!("{:.1} Mn", n as f64 / 1e6).replace('.', ","),
+        10_000..=999_999 => t!("bicim.bin", n = dec(n as f64 / 1e3)),
+        _ => t!("bicim.milyon", n = dec(n as f64 / 1e6)),
     }
 }
 
-/// Binlik ayraçlı sayı: 1190611441 → "1.190.611.441".
+/// Binlik ayraçlı sayı: 1190611441 → "1.190.611.441" (İngilizcede "1,190,611,441").
 pub(crate) fn grouped(n: u64) -> String {
     let s = n.to_string();
+    let sep = t!("bicim.binlik");
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push_str(sep);
         }
         out.push(c);
     }
@@ -206,7 +256,11 @@ impl App {
     /// klasörüne yazılır (arka planda; büyük fotoğraf arayüzü bekletmesin).
     pub(crate) fn pick_cover(&mut self, id: &ListId) {
         let Some(key) = Self::cover_key(id) else { return };
-        let Some(path) = rfd::FileDialog::new().set_title("Playlist kapağı seç").add_filter("Görsel", &["jpg", "jpeg", "png"]).pick_file() else { return };
+        // Arayüz testleri dosya penceresi açamaz (macOS'ta ana thread ister).
+        if cfg!(test) {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new().set_title(t!("uygulama.kapak_sec")).add_filter(t!("uygulama.gorsel"), &["jpg", "jpeg", "png"]).pick_file() else { return };
         let jobs = self.cover_jobs.clone();
         let ctx_dir = crate::config_dir().join("kapaklar");
         std::thread::spawn(move || {
@@ -233,7 +287,7 @@ impl App {
             let _ = std::fs::remove_file(old.trim_start_matches("file://"));
         }
         let _ = self.engine.db.delete(&format!("kapak-ozel:{key}"));
-        self.engine.notify(crate::engine::ToastKind::Info, "Kapak eski hâline döndü");
+        self.engine.notify(crate::engine::ToastKind::Info, t!("uygulama.kapak_sifirlandi"));
     }
 
     /// Arka planda hazırlanan kapakları uygula (her karede).
@@ -246,9 +300,9 @@ impl App {
                         let _ = std::fs::remove_file(old.trim_start_matches("file://"));
                     }
                     let _ = self.engine.db.set(&format!("kapak-ozel:{key}"), &url);
-                    self.engine.notify(crate::engine::ToastKind::Success, "Kapak değişti");
+                    self.engine.notify(crate::engine::ToastKind::Success, t!("uygulama.kapak_degisti"));
                 }
-                Err(e) => self.engine.notify(crate::engine::ToastKind::Error, format!("Kapak kaydedilemedi: {e}")),
+                Err(e) => self.engine.notify(crate::engine::ToastKind::Error, t!("uygulama.kapak_kaydedilemedi", hata = e)),
             }
         }
     }
@@ -262,7 +316,7 @@ impl App {
     }
 
     pub(crate) fn profile(&self) -> (String, Option<String>) {
-        self.engine.state.lock().unwrap().profile.clone().unwrap_or_else(|| ("Sen".into(), None))
+        self.engine.state.lock().unwrap().profile.clone().unwrap_or_else(|| (t!("uygulama.sen").into(), None))
     }
 
     pub(crate) fn is_liked(&self, t: &Track) -> bool {
@@ -367,10 +421,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mix_descriptions_become_artist_links() {
+        crate::attribution::learn([("Testçi Bir", "spotify:artist:t1"), ("Testçi İki", "spotify:artist:t2")]);
+        let (links, after) = description_artists("Testçi Bir, Testçi İki and more");
+        assert_eq!(links, vec![("Testçi Bir".to_string(), "spotify:artist:t1".to_string()), ("Testçi İki".to_string(), "spotify:artist:t2".to_string())]);
+        assert_eq!(after, " and more");
+        assert!(description_artists("Testçi Bir ve bilinmeyen biri").0.is_empty(), "bilinmeyen ad varsa düz yazı");
+        assert!(description_artists("Your daily mix of chill tracks").0.is_empty());
+    }
+
+    #[test]
     fn compact_counts_use_turkish_units() {
+        crate::i18n::set_thread_lang(Some("tr"));
         assert_eq!(compact(950), "950");
         assert_eq!(compact(12_345), "12,3 B");
         assert_eq!(compact(1_234_567), "1,2 Mn");
+        assert_eq!(grouped(1_190_611_441), "1.190.611.441");
+        assert_eq!(fmt_long(63 * 60_000), "1 sa 3 dk");
+        assert_eq!(fmt_tracks(4), "4 parça");
+        crate::i18n::set_thread_lang(None);
+    }
+
+    #[test]
+    fn formats_follow_language() {
+        crate::i18n::set_thread_lang(Some("en"));
+        assert_eq!(compact(12_345), "12.3K");
+        assert_eq!(compact(1_234_567), "1.2M");
+        assert_eq!(grouped(1_190_611_441), "1,190,611,441");
+        assert_eq!(fmt_long(63 * 60_000), "1 hr 3 min");
+        assert_eq!(fmt_long(5 * 60_000), "5 min");
+        let now = chrono::Utc::now().timestamp_millis();
+        assert_eq!(fmt_ago(now - 3 * 86_400_000), "3 days ago");
+        assert_eq!(fmt_ago(now - 86_400_000), "1 day ago");
+        assert_eq!(fmt_tracks(1), "1 track");
+        assert_eq!(fmt_tracks(12), "12 tracks");
+        crate::i18n::set_thread_lang(Some("tr"));
+        assert_eq!(fmt_ago(now - 3 * 86_400_000), "3 gün önce");
+        assert_eq!(fmt_ago(now - 5 * 60_000), "5 dk önce");
+        crate::i18n::set_thread_lang(None);
     }
 
     #[test]

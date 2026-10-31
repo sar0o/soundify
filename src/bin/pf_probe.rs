@@ -64,6 +64,36 @@ fn main() -> anyhow::Result<()> {
     }
     // `pf_probe kayipsiz <spotify:track:…>`: parçanın dosya biçimleri; FLAC varsa anahtarı alıp
     // çözülen ilk baytlarda "fLaC" imzası var mı (lossless çalınabilir mi).
+    // `pf_probe podcast [arama]`: takip edilen şovlar, bölümlerin ve arama.
+    if args.get(1).map(String::as_str) == Some("podcast") {
+        let q = args.get(2).cloned().unwrap_or_else(|| "huberman".into());
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let (mixer, _out) = soundify::audio::master();
+        return rt.block_on(async {
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            match sp.followed_shows().await {
+                Ok(s) => println!("takip edilen: {} şov {:?}", s.len(), s.iter().take(3).map(|s| &s.name).collect::<Vec<_>>()),
+                Err(e) => println!("takip edilen: HATA {e:#}"),
+            }
+            match sp.saved_episodes().await {
+                Ok(e) => println!("bölümlerin: {}", e.len()),
+                Err(e) => println!("bölümlerin: HATA {e:#}"),
+            }
+            match sp.search_podcasts(&q).await {
+                Ok(s) => {
+                    println!("arama: {} sonuç {:?}", s.len(), s.iter().take(3).map(|s| (&s.name, &s.uri)).collect::<Vec<_>>());
+                    if let Some(first) = s.first() {
+                        match sp.show_page(&first.uri).await {
+                            Ok(p) => println!("sayfa: {} · {} bölüm, ilk: {:?}", p.show.name, p.episodes.len(), p.episodes.first().map(|t| (&t.title, &t.album, t.duration_ms))),
+                            Err(e) => println!("sayfa: HATA {e:#}"),
+                        }
+                    }
+                }
+                Err(e) => println!("arama: HATA {e:#}"),
+            }
+            anyhow::Ok(())
+        });
+    }
     if args.get(1).map(String::as_str) == Some("kayipsiz") {
         let uri = args.get(2).cloned().unwrap_or_default();
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;

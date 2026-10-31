@@ -7,6 +7,8 @@ pub enum Source {
     #[default]
     Spotify,
     SoundCloud,
+    /// Kullanıcının bilgisayarındaki dosyalar (kimlik: dosya yolu).
+    Local,
 }
 
 impl Source {
@@ -14,6 +16,7 @@ impl Source {
         match self {
             Source::Spotify => "Spotify",
             Source::SoundCloud => "SoundCloud",
+            Source::Local => "Yerel",
         }
     }
 }
@@ -122,6 +125,11 @@ pub enum ListId {
     LikedAll,
     Playlist(Source, String),
     Search,
+    /// Playlist'e parça bulma araması (sorguyla): arama sayfasının sonuçlarını ezmez.
+    Find(String),
+    /// Podcast'in bölümleri (`spotify:show:…`) ve "Bölümlerin" (daha sonra dinle).
+    Show(String),
+    Episodes,
     /// Soundify'ın kendi (karışık) playlist'i; veritabanı kimliği.
     Local(i64),
     /// Yerel geçmişten: son çalınanlar ve en çok dinlenenler.
@@ -129,6 +137,10 @@ pub enum ListId {
     Top,
     /// Çalan parçadan başlatılan radyo.
     Radio,
+    /// Radyo sayfasında açılan (henüz çalmayan) istasyon; adı ve tohumu `State::station`.
+    Station,
+    /// Yerel klasörlerdeki müzik dosyaları.
+    LocalFiles,
     /// SoundCloud listeleri: (tür: "trending" | "top", tür kimliği "soundcloud:genres:…").
     Chart(String, String),
     /// SoundCloud sanatçısının bütün yüklemeleri ve repostları (sanatçı anahtarı `sc-user:…`).
@@ -213,9 +225,22 @@ pub struct AlbumCard {
     pub image: Option<String>,
     /// Arama sonuçlarında sanatçı adı (sanatçı sayfasında boş).
     pub artist: String,
+    /// Sanatçılar ve sayfa anahtarları (karttaki adlar tıklanınca sanatçıya gider).
+    pub artists: Vec<(String, String)>,
     /// Yayın tarihi, okunur ("11 Eylül 2026"; yalnız yıl biliniyorsa yıl).
     pub date: String,
     pub tracks: Option<u32>,
+}
+
+impl AlbumCard {
+    /// Yayın türünün seçili dildeki adı (`kind` Türkçe kimliktir; sayfalar onunla süzer).
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            "Albüm" => t!("model.tur_album"),
+            "Derleme" => t!("model.tur_derleme"),
+            k => k,
+        }
+    }
 }
 
 /// Sanatçının bütün yayınları (diskografi sayfası).
@@ -367,6 +392,31 @@ pub struct Lyrics {
     pub provider: String,
     /// Spotify'ın bu parçanın söz ekranı için seçtiği zemin rengi.
     pub color: Option<[u8; 3]>,
+    /// Zamanlama başka bir kayıttan uyarlandı (süresi farklı yükleme, hızlandırılmış/yavaşlatılmış
+    /// sürüm): kabaca doğru, kullanıcı kaydırabilir.
+    pub approx: bool,
+}
+
+/// Podcast (Spotify "show").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Show {
+    /// `spotify:show:…`
+    pub uri: String,
+    pub name: String,
+    pub publisher: String,
+    pub image: Option<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Podcast sayfası: şov ve bölümleri (en yeni önce). Bölümler çalınabilsin diye parça olarak:
+/// kimlik `spotify:episode:…`, `artist` şovun adı, `album` yayın tarihi metni.
+#[derive(Debug, Clone, Default)]
+pub struct ShowPage {
+    pub show: Show,
+    pub episodes: Vec<Track>,
+    /// Bölüm açıklamaları (kimlikle).
+    pub notes: std::collections::HashMap<String, String>,
 }
 
 /// Künyede bir rol grubu: (grup adı, kişiler: ad, rol, sanatçı anahtarı).

@@ -21,15 +21,15 @@ impl App {
     pub(crate) fn browse_page(&mut self, ui: &mut egui::Ui) {
         let shelves = self.engine.state.lock().unwrap().sc_shelves.clone();
         scroll(ui, "goz-at", |ui| {
-            self.page_title(ui, "Göz at", Some("Spotify kategorileri ve SoundCloud listeleri"));
-            kit::section(ui, "sp-kategori", "Spotify'da keşfet", None);
+            self.page_title(ui, t!("gozat.baslik"), Some(t!("gozat.alt")));
+            kit::section(ui, "sp-kategori", t!("gozat.spotify_kesfet"), None);
             self.category_grid(ui);
 
-            kit::section(ui, "sc-liste", "SoundCloud listeleri", None);
+            kit::section(ui, "sc-liste", t!("gozat.sc_listeleri"), None);
             let w = ui.available_width();
             let row = kit::space(ui, vec2(w, 40.0));
             let mut x = row.left();
-            for (kind, label) in [("trending", "Yükselenler"), ("top", "En çok çalınanlar")] {
+            for (kind, label) in [("trending", t!("gozat.yukselenler")), ("top", t!("gozat.en_cok"))] {
                 let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("liste-tur", kind), label, self.chart_kind == kind);
                 if clicked {
                     self.chart_kind = kind;
@@ -38,7 +38,7 @@ impl App {
             }
             ui.add_space(ds::S3);
             let kind = self.chart_kind;
-            let tiles: Vec<(String, String, [u8; 3])> = GENRES.iter().map(|(id, name)| (id.to_string(), name.to_string(), genre_color(id))).collect();
+            let tiles: Vec<(String, String, [u8; 3])> = GENRES.iter().map(|(id, name)| (id.to_string(), genre_name(id, name).to_string(), genre_color(id))).collect();
             if let Some(i) = self.tile_grid(ui, "sc-turler", &tiles, None) {
                 self.go(Route::List(ListId::Chart(kind.to_string(), GENRES[i].0.to_string())));
             }
@@ -76,7 +76,7 @@ impl App {
                     }
                 }
             } else if let Some(e) = error
-                && kit::states::error(ui, "goz-at-hata", &format!("Spotify kategorileri alınamadı: {e}"), true)
+                && kit::states::error(ui, "goz-at-hata", &t!("gozat.kategoriler_alinamadi", hata = e), true)
             {
                 self.engine.send(crate::engine::Cmd::LoadBrowse);
             }
@@ -134,7 +134,7 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             let c = st.browse.iter().find(|c| c.uri == uri);
             (
-                c.map(|c| c.title.clone()).unwrap_or_else(|| "Kategori".into()),
+                c.map(|c| c.title.clone()).unwrap_or_else(|| t!("gozat.kategori").into()),
                 c.map(|c| c.color).unwrap_or([40, 40, 40]),
                 st.browse_pages.get(uri).cloned(),
                 st.pages_failed.get(uri).cloned(),
@@ -144,11 +144,11 @@ impl App {
             let w = ui.available_width();
             let head = kit::space(ui, vec2(w, 150.0));
             let base = Color32::from_rgb(color[0], color[1], color[2]);
-            kit::round_gradient(ui, head, ds::R_L, base, ds::mix(base, ds::BG, 0.85), true);
+            kit::round_gradient(ui, head, ds::R_L, base, ds::mix(base, ds::bg(), 0.85), true);
             kit::text(ui, head.left_bottom() + vec2(ds::S6, -ds::S6), Align2::LEFT_BOTTOM, &title, crate::fonts::bold(48.0), Color32::WHITE, w - 48.0);
             match (shelves, failed) {
                 (Some(sh), _) if sh.is_empty() => {
-                    states::empty(ui, "kategori-bos", Icon::Browse, "Bu kategoride playlist yok", "Spotify bu kategori için playlist göstermiyor.", None);
+                    states::empty(ui, "kategori-bos", Icon::Browse, t!("gozat.kategori_bos"), t!("gozat.kategori_bos_ipucu"), None);
                 }
                 (Some(sh), _) => {
                     for (n, s) in sh.iter().enumerate() {
@@ -167,7 +167,7 @@ impl App {
                 }
                 (None, Some(e)) => {
                     ui.add_space(ds::S4);
-                    if kit::states::error(ui, "kategori-hata", &format!("Kategori yüklenemedi: {e}"), true) {
+                    if kit::states::error(ui, "kategori-hata", &t!("gozat.kategori_yuklenemedi", hata = e), true) {
                         self.retry_page(uri);
                     }
                 }
@@ -178,6 +178,17 @@ impl App {
                 }
             }
         });
+    }
+}
+
+/// Tür kartının görünen adı: servis katmanındaki adlar Türkçe veri; çevrilecek olanlar kimlikten.
+fn genre_name<'a>(id: &str, name: &'a str) -> &'a str {
+    match id.rsplit(':').next().unwrap_or("") {
+        "all-music" => t!("gozat.tur_tum_muzik"),
+        "electronic" => t!("gozat.tur_elektronik"),
+        "alternativerock" => t!("gozat.tur_alternatif_rock"),
+        "classical" => t!("gozat.tur_klasik"),
+        _ => name,
     }
 }
 

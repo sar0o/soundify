@@ -73,11 +73,16 @@ fn src_str(s: Source) -> &'static str {
     match s {
         Source::Spotify => "spotify",
         Source::SoundCloud => "soundcloud",
+        Source::Local => "yerel",
     }
 }
 
 fn src_parse(s: &str) -> Source {
-    if s == "soundcloud" { Source::SoundCloud } else { Source::Spotify }
+    match s {
+        "soundcloud" => Source::SoundCloud,
+        "yerel" => Source::Local,
+        _ => Source::Spotify,
+    }
 }
 
 /// Birleşik dinleme görünümü (istatistikler): Soundify'ın kendi kaydı ve içe aktarılan Spotify
@@ -425,6 +430,18 @@ impl Db {
 
     /// Çalma başladı; dönen kimlikle bitince süre güncellenir. `context`: çalınan bağlamın
     /// JSON'u (ana sayfadaki "son çalınan listeler" için; bağlamsızsa boş).
+    /// Parça kaç kez dinlendi (en az 30 sn; Soundify kaydı + içe aktarılan Spotify geçmişi).
+    pub fn play_count(&self, t: &Track) -> Result<u64> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM plays WHERE source = ?1 AND track_id = ?2 AND listened_ms >= 30000)
+                  + (SELECT COUNT(*) FROM history WHERE uri = ?2 AND ms >= 30000)",
+            params![src_str(t.source), t.id],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
+    }
+
     pub fn play_started(&self, t: &Track, context: &str) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -590,6 +607,124 @@ impl Db {
         let first: Option<i64> = conn.query_row("SELECT MIN(ts) FROM listens WHERE ms >= 30000", [], |r| r.get(0))?;
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))?;
         Ok((first, n as u64))
+    }
+
+    // ---------- dönemli istatistikler (başlangıç..bitiş, servis süzgeci) ----------
+    //
+    // Hepsinde `since..until` ms cinsinden yarı açık aralık; `src`: "spotify" / "soundcloud" /
+    // "" (hepsi). En az 30 sn dinlenenler sayılır.
+
+    /// Dönem özeti: (dinleme, toplam ms, farklı parça, farklı sanatçı).
+    pub fn stats_range_totals(&self, since: i64, until: i64, src: &str) -> Result<(u32, u64, u32, u32)> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(ms), 0), COUNT(DISTINCT tkey), COUNT(DISTINCT aname) FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+            params![since, until, src],
+            |r| Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)),
+        )?)
+    }
+
+    /// Dönemde gün gün dinlenen süre (yerel tarih "YYYY-MM-DD", eskiden yeniye).
+    pub fn stats_range_days(&self, since: i64, until: i64, src: &str) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT date(ts / 1000, 'unixepoch', 'localtime') AS d, SUM(ms) FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY d ORDER BY d",
+        )?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Dönemde günün saatlerine (0–23) ve haftanın günlerine (Pzt = 0) göre dinlenen süre.
+    pub fn stats_range_clock(&self, since: i64, until: i64, src: &str) -> Result<([u64; 24], [u64; 7])> {
+        let conn = self.conn.lock().unwrap();
+        let mut hours = [0u64; 24];
+        let mut days = [0u64; 7];
+        let mut st = conn.prepare(
+            "SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS h,
+                    CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS w, SUM(ms)
+             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY h, w",
+        )?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? as u64)))?;
+        for (h, w, ms) in rows.filter_map(|r| r.ok()) {
+            hours[(h as usize).min(23)] += ms;
+            days[((w + 6) % 7) as usize] += ms;
+        }
+        Ok((hours, days))
+    }
+
+    /// Dönemde en çok dinlenenler (`stats_top` gibi). `kind`: 0 sanatçı, 1 parça, 2 albüm.
+    pub fn stats_range_top(&self, kind: u8, since: i64, until: i64, src: &str, limit: usize) -> Result<Vec<StatRow>> {
+        let conn = self.conn.lock().unwrap();
+        let (group, name, sub) = match kind {
+            0 => ("aname", "MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END)", "''"),
+            1 => ("tkey", "MAX(title)", "MAX(artist)"),
+            _ => ("lower(album) || '|' || aname", "MAX(album)", "MAX(artist)"),
+        };
+        let filter = if kind == 2 { "AND album != ''" } else { "" };
+        let sql = format!(
+            "SELECT {name}, {sub}, COALESCE(MAX(CASE WHEN akey LIKE 'ad:%' THEN NULL ELSE akey END), 'ad:' || MAX(artist)), COUNT(*), SUM(ms), MAX(art), {group} AS g FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) AND artist != '' {filter}
+             GROUP BY g ORDER BY SUM(ms) DESC LIMIT ?4"
+        );
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![since, until, src, limit as i64], |r| {
+            let key: String = if kind == 1 { r.get(6)? } else { r.get(2)? };
+            Ok(StatRow { name: r.get(0)?, sub: r.get(1)?, key, plays: r.get::<_, i64>(3)? as u32, ms: r.get::<_, i64>(4)? as u64, art: r.get(5)? })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Dönemde servislere göre dinlenen süre: ("spotify" | "soundcloud", ms).
+    pub fn stats_range_sources(&self, since: i64, until: i64, src: &str) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT src, SUM(ms) FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY src ORDER BY SUM(ms) DESC",
+        )?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Keşifler: ilk kez bu dönemde dinlenen sanatçılar. Dönüş: (yeni sanatçı sayısı, yeni parça
+    /// sayısı, sanatçılar). Sanatçılar dönemdeki süreye göre; `oldest_first` ise ilk dinleme
+    /// sırasıyla (bütün zamanlar: "ilk dinlediklerin").
+    pub fn stats_discoveries(&self, since: i64, until: i64, src: &str, limit: usize, oldest_first: bool) -> Result<(u32, u32, Vec<StatRow>)> {
+        let conn = self.conn.lock().unwrap();
+        let artists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) AND artist != '' GROUP BY aname)
+             WHERE f >= ?1 AND f < ?2",
+            params![since, until, src],
+            |r| r.get(0),
+        )?;
+        let tracks: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) GROUP BY tkey)
+             WHERE f >= ?1 AND f < ?2",
+            params![since, until, src],
+            |r| r.get(0),
+        )?;
+        let order = if oldest_first { "MIN(f.f) ASC" } else { "SUM(l.ms) DESC" };
+        let sql = format!(
+            "WITH firsts AS (SELECT aname, MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) AND artist != '' GROUP BY aname)
+             SELECT MAX(CASE WHEN instr(l.artist, ', ') > 0 THEN substr(l.artist, 1, instr(l.artist, ', ') - 1) ELSE l.artist END),
+                    COALESCE(MAX(CASE WHEN l.akey LIKE 'ad:%' THEN NULL ELSE l.akey END), 'ad:' || MAX(l.artist)),
+                    COUNT(*), SUM(l.ms), MAX(l.art)
+             FROM listens l JOIN firsts f ON f.aname = l.aname
+             WHERE l.ms >= 30000 AND l.ts >= ?1 AND l.ts < ?2 AND (?3 = '' OR l.src = ?3) AND l.artist != ''
+                   AND f.f >= ?1 AND f.f < ?2
+             GROUP BY l.aname ORDER BY {order} LIMIT ?4"
+        );
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![since, until, src, limit as i64], |r| {
+            Ok(StatRow { name: r.get(0)?, sub: String::new(), key: r.get(1)?, plays: r.get::<_, i64>(2)? as u32, ms: r.get::<_, i64>(3)? as u64, art: r.get(4)? })
+        })?;
+        Ok((artists as u32, tracks as u32, rows.filter_map(|r| r.ok()).collect()))
+    }
+
+    /// Servis süzgeciyle ilk dinlemenin zamanı (ms).
+    pub fn stats_first(&self, src: &str) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row("SELECT MIN(ts) FROM listens WHERE ms >= 30000 AND (?1 = '' OR src = ?1)", params![src], |r| r.get(0))?)
     }
 
     /// Spotify geçmişini içe aktar; aynı satırlar (zaman + ad + sanatçı) tekrar yazılmaz.
