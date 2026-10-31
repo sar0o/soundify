@@ -378,8 +378,9 @@ impl App {
     /// "Kaldığın yerden": çalan ya da en son çalınan bağlam büyük kartta; yanında son
     /// çalınanların küçük karoları (2 × 3).
     fn home_resume(&mut self, ui: &mut egui::Ui, now: &crate::ui::data::Now, recent: &[(PlayContext, Track)]) {
-        // Kart kapağın koyu bulanık zemininde: açık temada da koyu palet (beyaz yazı).
-        let _dark = ds::dark_scope();
+        // Kart kapağın koyu bulanık zemininde: açık temada da koyu palet (beyaz yazı); karolar
+        // sayfanın kendi temasında.
+        let dark = ds::dark_scope();
         let main = match (&now.track, recent.first()) {
             (Some(t), _) => Some((now.context.clone().unwrap_or_else(|| PlayContext::new(Context::Tracks, t.title.clone())), t.clone())),
             (None, Some((c, t))) => Some((c.clone(), t.clone())),
@@ -437,6 +438,7 @@ impl App {
                 None => self.open_now_playing(),
             }
         }
+        drop(dark);
         if tiles.is_empty() {
             return;
         }
