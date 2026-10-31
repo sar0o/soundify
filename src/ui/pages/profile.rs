@@ -23,8 +23,9 @@ use crate::{
     },
 };
 
-/// En çok dinlenenlerin zaman aralıkları (Spotify'ın adları, görünen ad).
-pub(crate) const RANGES: [(&str, &str); 3] = [("SHORT_TERM", "Son 4 hafta"), ("MEDIUM_TERM", "Son 6 ay"), ("LONG_TERM", "Bütün zamanlar")];
+/// En çok dinlenenlerin zaman aralıkları (Spotify'ın adları, görünen ad; ad seçili dilde
+/// çizilirken alınır).
+pub(crate) const RANGES: [(&str, fn() -> &'static str); 3] = [("SHORT_TERM", || t!("profil.son_4_hafta")), ("MEDIUM_TERM", || t!("profil.son_6_ay")), ("LONG_TERM", || t!("profil.butun_zamanlar"))];
 
 /// Son 30 günün özeti: (zaman, toplamlar, en çok dinlenen sanatçı, parça, seri).
 type Month = (f64, (u32, u64, u32, u32), Vec<crate::db::StatRow>, Vec<crate::db::StatRow>, u32);
@@ -62,13 +63,13 @@ impl App {
             let mut chips = Vec::new();
             if let Some(m) = &me {
                 if let Some(n) = m.followers {
-                    chips.push((Icon::Users, format!("{} takipçi", compact(n))));
+                    chips.push((Icon::Users, super::n_followers(n)));
                 }
                 if let Some(n) = m.following {
-                    chips.push((Icon::UserCheck, format!("{} takip", compact(n))));
+                    chips.push((Icon::UserCheck, t!("profil.takip_n", n = compact(n))));
                 }
                 if let Some(n) = m.playlists_total {
-                    chips.push((Icon::Playlist, format!("{n} herkese açık playlist")));
+                    chips.push((Icon::Playlist, if n == 1 { t!("profil.acik_playlist_bir").to_string() } else { t!("profil.acik_playlist_n", n = n) }));
                 }
             }
             if let Some((u, _)) = &sc_user {
@@ -77,27 +78,27 @@ impl App {
             let hero = Hero {
                 chips,
                 playable: false,
-                pill: Some(("İstatistiklerin", Icon::Stats, "Ayrıntılı dinleme istatistikleri")),
-                ..Hero::new("profil", "Profil", &name, Cover::Round(img.as_deref()))
+                pill: Some((t!("profil.istatistiklerin"), Icon::Stats, t!("profil.istatistik_ipucu"))),
+                ..Hero::new("profil", t!("profil.profil"), &name, Cover::Round(img.as_deref()))
             };
             let out = self.hero(ui, hero);
             if out.pill {
                 self.go(Route::Stats);
             }
             crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
-                if menu::item(ui, Icon::Stats, "İstatistiklerin").clicked() {
+                if menu::item(ui, Icon::Stats, t!("profil.istatistiklerin")).clicked() {
                     self.go(Route::Stats);
                     ui.close();
                 }
-                if menu::item(ui, Icon::Settings, "Hesap ayarları").clicked() {
+                if menu::item(ui, Icon::Settings, t!("profil.hesap_ayarlari")).clicked() {
                     self.go(Route::Settings);
                     ui.close();
                 }
                 if let Some(user) = &spotify_user
-                    && menu::item(ui, Icon::Link, "Spotify profil bağlantısını kopyala").clicked()
+                    && menu::item(ui, Icon::Link, t!("profil.profil_kopyala")).clicked()
                 {
                     ui.ctx().copy_text(format!("https://open.spotify.com/user/{user}"));
-                    self.engine.notify(ToastKind::Success, "Bağlantı panoya kopyalandı");
+                    self.engine.notify(ToastKind::Success, t!("sayfalar.baglanti_kopyalandi"));
                     ui.close();
                 }
             });
@@ -107,18 +108,18 @@ impl App {
             let row = kit::space(ui, vec2(w, 84.0));
             let cw = (w - ds::S4) / 2.0;
             let status = |c: &Conn| match c {
-                Conn::Ready => ("bağlı", ds::green()),
-                Conn::Connecting => ("bağlanıyor…", ds::warn()),
-                Conn::Failed(_) => ("bağlanamadı", ds::danger()),
-                Conn::LoggedOut => ("giriş yapılmadı", ds::text3()),
+                Conn::Ready => (t!("profil.bagli"), ds::green()),
+                Conn::Connecting => (t!("profil.baglaniyor"), ds::warn()),
+                Conn::Failed(_) => (t!("profil.baglanamadi"), ds::danger()),
+                Conn::LoggedOut => (t!("profil.giris_yok"), ds::text3()),
             };
             let sc_line = match (&sc_user, me.as_ref().and_then(|m| m.sc_counts)) {
-                (Some((u, _)), Some((f, _, l))) => format!("{u} · {} takipçi · {} beğeni", compact(f), compact(l)),
+                (Some((u, _)), Some((f, _, l))) => format!("{u} · {} · {}", super::n_followers(f), t!("profil.begeni_n", n = compact(l))),
                 (Some((u, _)), None) => u.clone(),
-                _ => "Hesap bağlı değil".into(),
+                _ => t!("profil.hesap_yok").into(),
             };
             let sp_line = match &me {
-                Some(m) => format!("{name} · {} takipçi", m.followers.map(compact).unwrap_or_else(|| "–".into())),
+                Some(m) => format!("{name} · {}", m.followers.map(super::n_followers).unwrap_or_else(|| t!("sayfalar.takipci", n = "–"))),
                 None => name.clone(),
             };
             for (k, (svc, line, conn, icon, col, url)) in [
@@ -148,11 +149,11 @@ impl App {
             }
 
             // ---- son 30 gün ----
-            if kit::section(ui, "profil-ay", "Son 30 gün", Some("Bütün istatistikler")) {
+            if kit::section(ui, "profil-ay", t!("profil.son_30_gun"), Some(t!("profil.butun_istatistikler"))) {
                 self.go(Route::Stats);
             }
             if month.0 == 0 {
-                states::empty(ui, "profil-ay-bos", Icon::Stats, "Bu ay henüz dinleme yok", "En az 30 saniye dinlediğin parçalar sayılır. Bütün Spotify geçmişini İstatistikler'den içe aktarabilirsin.", None);
+                states::empty(ui, "profil-ay-bos", Icon::Stats, t!("profil.ay_bos"), t!("profil.ay_bos_ipucu"), None);
             } else {
                 let row = kit::space(ui, vec2(w, 120.0));
                 let n = if w > 760.0 { 4 } else { 2 };
@@ -160,10 +161,14 @@ impl App {
                 let first_artist = m_artists.first();
                 let artist_img = first_artist.and_then(|a| self.artist_photo(&a.key, &a.name).or_else(|| a.art.clone()));
                 let tiles: Vec<(String, String, Option<String>, Icon, bool)> = vec![
-                    (fmt_long(month.1), format!("{} dinleme", grouped(month.0 as u64)), None, Icon::Clock, false),
-                    (first_artist.map(|a| a.name.clone()).unwrap_or_default(), "en çok dinlediğin sanatçı".into(), artist_img, Icon::User, true),
+                    (fmt_long(month.1), if month.0 == 1 { t!("profil.dinleme_bir").to_string() } else { t!("profil.dinleme_n", n = grouped(month.0 as u64)) }, None, Icon::Clock, false),
+                    (first_artist.map(|a| a.name.clone()).unwrap_or_default(), t!("profil.en_cok_sanatci").into(), artist_img, Icon::User, true),
                     (m_tracks.first().map(|a| a.name.clone()).unwrap_or_default(), m_tracks.first().map(|a| a.sub.clone()).unwrap_or_default(), m_tracks.first().and_then(|a| a.art.clone()), Icon::Note, false),
-                    (if streak > 0 { format!("{streak} gün") } else { "–".into() }, "üst üste dinleme".into(), None, Icon::Fire, false),
+                    (match streak {
+                        0 => "–".into(),
+                        1 => t!("profil.gun_bir").to_string(),
+                        n => t!("profil.gun_n", n = n),
+                    }, t!("profil.ust_uste").into(), None, Icon::Fire, false),
                 ];
                 for (k, (big, small, image, icon, round)) in tiles.into_iter().take(n).enumerate() {
                     let r = Rect::from_min_size(row.min + vec2(k as f32 * (tw + ds::S3), 0.0), vec2(tw, 120.0));
@@ -190,9 +195,9 @@ impl App {
             }
 
             // ---- Spotify'a göre en çok dinlediklerin ----
-            kit::section(ui, "profil-top", "Spotify'a göre en çok dinlediklerin", None);
+            kit::section(ui, "profil-top", t!("profil.spotify_en_cok"), None);
             let row = kit::space(ui, vec2(w, 40.0));
-            let items: Vec<(u8, &str, Option<Icon>)> = RANGES.iter().enumerate().map(|(i, (_, l))| (i as u8, *l, None)).collect();
+            let items: Vec<(u8, &str, Option<Icon>)> = RANGES.iter().enumerate().map(|(i, (_, l))| (i as u8, l(), None)).collect();
             if let Some(i) = button::segmented(ui, pos2(row.left(), row.center().y), "profil-aralik", &items, range as u8) {
                 range = i as usize;
                 ui.data_mut(|d| d.insert_temp(range_id, range));
@@ -208,11 +213,11 @@ impl App {
                 }
                 None => {
                     let r = kit::space(ui, vec2(w, 40.0));
-                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Spotify'a bağlanınca görünür.", ds::body(), ds::text2(), w);
+                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("profil.spotify_baglaninca"), ds::body(), ds::text2(), w);
                 }
                 Some((artists, tracks)) => {
                     if !artists.is_empty() {
-                        let cards: Vec<Card> = artists.iter().enumerate().map(|(i, a)| Card::new(&a.name, format!("{}. sırada", i + 1), a.image.clone()).art(Art::Round)).collect();
+                        let cards: Vec<Card> = artists.iter().enumerate().map(|(i, a)| Card::new(&a.name, t!("profil.sirada", n = i + 1), a.image.clone()).art(Art::Round)).collect();
                         if let Some((i, o)) = self.card_row(ui, "profil-sanatci", &cards, 150.0)
                             && (o.open || o.play)
                         {
@@ -226,12 +231,12 @@ impl App {
                         let more_id = ui.make_persistent_id("profil-parca-daha");
                         let more = ui.data(|d| d.get_temp::<bool>(more_id).unwrap_or(false));
                         ui.add_space(ds::S3);
-                        let tl = TrackList { album: true, source_dot: false, ..TrackList::new("profil-parca", PlayAs::Tracks(crate::model::PlayContext::new(crate::model::Context::Tracks, format!("En çok dinlediklerin · {}", RANGES[range].1)))) };
+                        let tl = TrackList { album: true, source_dot: false, ..TrackList::new("profil-parca", PlayAs::Tracks(crate::model::PlayContext::new(crate::model::Context::Tracks, t!("profil.en_cok_parcalar", aralik = (RANGES[range].1)())))) };
                         let rows: Vec<usize> = (0..if more { tracks.len() } else { tracks.len().min(5) }).collect();
                         self.track_rows(ui, &tl, tracks, &rows, None);
                         if tracks.len() > 5 {
                             let r = kit::space(ui, vec2(w, 36.0));
-                            if button::link(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "profil-parca-daha", if more { "Daha az göster" } else { "Daha fazla göster" }, ds::title_bold(), ds::text2(), 200.0).1 {
+                            if button::link(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, "profil-parca-daha", if more { t!("sayfalar.daha_az_goster") } else { t!("sayfalar.daha_fazla_goster") }, ds::title_bold(), ds::text2(), 200.0).1 {
                                 ui.data_mut(|d| d.insert_temp(more_id, !more));
                             }
                         }
@@ -243,7 +248,7 @@ impl App {
             if let Some(m) = &me
                 && !m.public_playlists.is_empty()
             {
-                kit::section(ui, "profil-liste", "Herkese açık playlist'lerin", None);
+                kit::section(ui, "profil-liste", t!("profil.acik_playlistlerin"), None);
                 let cards: Vec<Card> = m.public_playlists.iter().map(|p| Card::new(&p.name, if p.owner.is_empty() { "Spotify".into() } else { p.owner.clone() }, p.image.clone()).source(Source::Spotify)).collect();
                 if let Some((i, o)) = self.card_row(ui, "profil-liste", &cards, 150.0) {
                     let id = ListId::Playlist(Source::Spotify, m.public_playlists[i].id.clone());
@@ -256,7 +261,7 @@ impl App {
                 }
             }
             if let Some(f) = followed.filter(|f| !f.is_empty()) {
-                if kit::section(ui, "profil-takip", &format!("Takip ettiğin sanatçılar · {}", f.len()), Some("Tümünü göster")) {
+                if kit::section(ui, "profil-takip", &t!("profil.takip_sanatcilar", n = f.len()), Some(t!("sayfalar.tumunu_goster"))) {
                     self.go(Route::Artists);
                 }
                 self.artist_cards(ui, "profil-takip", &f, true);
@@ -264,7 +269,7 @@ impl App {
             if let Some(m) = &me
                 && !m.recent_artists.is_empty()
             {
-                kit::section(ui, "profil-son", "Son dinlediğin sanatçılar", None);
+                kit::section(ui, "profil-son", t!("profil.son_sanatcilar"), None);
                 self.artist_cards(ui, "profil-son", &m.recent_artists, true);
             }
         });

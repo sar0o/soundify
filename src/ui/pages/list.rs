@@ -55,30 +55,30 @@ impl App {
         };
         let title = self.list_name(id);
         let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-        let mut meta = format!("{} parça", tracks.len());
+        let mut meta = super::n_tracks(tracks.len());
         if total > 0 {
             meta.push_str(&format!(", {}", fmt_long(total)));
         }
         let (kind, desc, owner) = match id {
-            ListId::LikedAll | ListId::Liked(_) => ("Playlist", "Spotify ve SoundCloud'da beğendiklerin bir arada".to_string(), None),
-            ListId::Local(_) => ("Soundify playlist'i", local.as_ref().map(|p| p.description.clone()).unwrap_or_default(), Some("Soundify".to_string())),
+            ListId::LikedAll | ListId::Liked(_) => (t!("sayfalar.playlist"), t!("liste.begeniler_alt").to_string(), None),
+            ListId::Local(_) => (t!("sayfalar.soundify_playlisti"), local.as_ref().map(|p| p.description.clone()).unwrap_or_default(), Some("Soundify".to_string())),
             ListId::Playlist(s, _) => (
-                if s == &Source::Spotify { "Spotify playlist'i" } else { "SoundCloud playlist'i" },
+                if s == &Source::Spotify { t!("liste.spotify_playlisti") } else { t!("liste.soundcloud_playlisti") },
                 pl.as_ref().map(|p| p.description.clone()).unwrap_or_default(),
                 pl.as_ref().and_then(|p| self.owner_name(p.source, &p.owner)),
             ),
-            ListId::Recent => ("Geçmiş", "Soundify'da son dinlediğin parçalar".into(), None),
-            ListId::Top => ("İstatistik", "En az 30 saniye dinlediğin parçalar, en çok çalınan önce".into(), None),
-            ListId::Radio => ("Radyo", "Benzer parçalardan oluşan istasyon".into(), None),
-            ListId::Chart(..) => ("SoundCloud listesi", "SoundCloud'un tür listesi, şu anki sırasıyla".into(), None),
-            ListId::Search | ListId::Find(_) => ("Arama", String::new(), None),
-            ListId::Show(_) => ("Podcast", show.as_ref().map(|s| s.description.clone()).unwrap_or_default(), show.as_ref().map(|s| s.publisher.clone()).filter(|p| !p.is_empty())),
-            ListId::Episodes => ("Podcast", "Daha sonra dinlemek için kaydettiğin bölümler".into(), None),
-            ListId::ArtistTracks(_) => ("SoundCloud sanatçısı", "Bütün yüklemeleri, en yeni önce".into(), None),
-            ListId::ArtistReposts(_) => ("SoundCloud sanatçısı", "Repostladığı parçalar".into(), None),
+            ListId::Recent => (t!("liste.gecmis"), t!("liste.gecmis_alt").into(), None),
+            ListId::Top => (t!("liste.istatistik"), t!("liste.top_alt").into(), None),
+            ListId::Radio => (t!("sayfalar.radyo"), t!("liste.radyo_alt").into(), None),
+            ListId::Chart(..) => (t!("sayfalar.soundcloud_listesi"), t!("liste.chart_alt").into(), None),
+            ListId::Search | ListId::Find(_) => (t!("liste.arama"), String::new(), None),
+            ListId::Show(_) => (t!("liste.podcast"), show.as_ref().map(|s| s.description.clone()).unwrap_or_default(), show.as_ref().map(|s| s.publisher.clone()).filter(|p| !p.is_empty())),
+            ListId::Episodes => (t!("liste.podcast"), t!("liste.bolumler_alt").into(), None),
+            ListId::ArtistTracks(_) => (t!("liste.sc_sanatci"), t!("liste.yuklemeler_alt").into(), None),
+            ListId::ArtistReposts(_) => (t!("liste.sc_sanatci"), t!("liste.repostlar_alt").into(), None),
             ListId::Mix(i) => (
-                "Günlük karışım",
-                self.engine.state.lock().unwrap().mixes.get(*i).map(|m| format!("{} ve benzerleri: sevdiklerin ve aynı çevreden yeniler", m.artists.iter().take(3).map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default(),
+                t!("liste.karisim"),
+                self.engine.state.lock().unwrap().mixes.get(*i).map(|m| t!("liste.karisim_alt", adlar = m.artists.iter().take(3).map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default(),
                 Some("Soundify".to_string()),
             ),
         };
@@ -101,7 +101,7 @@ impl App {
             },
             source_dot: !matches!(id, ListId::Playlist(..) | ListId::Liked(_) | ListId::Chart(..)),
             spotify_edit: pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify),
-            album_head: if matches!(id, ListId::Show(_) | ListId::Episodes) { "Yayın tarihi" } else { "Albüm" },
+            album_head: if matches!(id, ListId::Show(_) | ListId::Episodes) { t!("liste.yayin_tarihi") } else { t!("sayfalar.album") },
             ..TrackList::new(format!("liste-{id:?}"), PlayAs::List(shown.clone()))
         };
 
@@ -118,7 +118,7 @@ impl App {
                 _ => Cover::Image(cover_url.as_deref()),
             };
             let podcast = matches!(id, ListId::Show(_) | ListId::Episodes);
-            let mut chips = vec![(if podcast { Icon::Microphone } else { Icon::Note }, format!("{} {}", tracks.len(), if podcast { "bölüm" } else { "parça" }))];
+            let mut chips = vec![(if podcast { Icon::Microphone } else { Icon::Note }, if podcast { super::n_episodes(tracks.len()) } else { super::n_tracks(tracks.len()) })];
             if total > 0 {
                 chips.push((Icon::Clock, fmt_long(total)));
             }
@@ -139,8 +139,8 @@ impl App {
                 tools: !tracks.is_empty() && !matches!(id, ListId::Search),
                 cover_edit: Self::cover_key(id).is_some(),
                 pill: match id {
-                    ListId::Show(_) if following_show => Some(("Takip ediliyor", Icon::UserCheck, "Takibi bırak")),
-                    ListId::Show(_) => Some(("Takip et", Icon::UserPlus, "Podcast'i kütüphanene ekle")),
+                    ListId::Show(_) if following_show => Some((t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak"))),
+                    ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
                     _ => None,
                 },
                 ..Hero::new(&salt, kind, &title, cover)
@@ -170,7 +170,7 @@ impl App {
                 // Beğenilenler: hangi servis (solda, kayan vurgulu).
                 let mut left = tr.left();
                 if matches!(id, ListId::LikedAll) {
-                    let items: [(u8, &str, Option<Icon>); 3] = [(0, "Tümü", None), (1, "Spotify", Some(Icon::SpotifyLogo)), (2, "SoundCloud", Some(Icon::SoundCloudLogo))];
+                    let items: [(u8, &str, Option<Icon>); 3] = [(0, t!("sayfalar.tumu"), None), (1, "Spotify", Some(Icon::SpotifyLogo)), (2, "SoundCloud", Some(Icon::SoundCloudLogo))];
                     let cur = match self.liked_source {
                         None => 0,
                         Some(Source::Spotify) => 1,
@@ -200,7 +200,7 @@ impl App {
 
             if let Some(e) = &error
                 && tracks.is_empty()
-                && kit::states::error(ui, "liste-hata", &format!("Liste yüklenemedi: {e}"), true)
+                && kit::states::error(ui, "liste-hata", &t!("liste.yuklenemedi", hata = e), true)
             {
                 self.engine.send(crate::engine::Cmd::LoadList(shown.clone()));
             }
@@ -209,14 +209,14 @@ impl App {
                     states::skeleton_rows(ui, 8);
                 } else if error.is_none() {
                     let (icon, t, hint, action) = match id {
-                        ListId::Local(_) => (Icon::Playlist, "Bu playlist boş", "Bir parçaya sağ tıklayıp “Playlist'e ekle”yi seç; Spotify ve SoundCloud parçaları yan yana durabilir.", Some("Parça ara")),
-                        ListId::LikedAll | ListId::Liked(_) => (Icon::Heart, "Henüz beğeni yok", "Bir parçadaki kalbe dokununca burada ve servisinde beğenilmiş olur.", Some("Parça ara")),
-                        ListId::Recent => (Icon::History, "Henüz bir şey dinlemedin", "Çaldığın parçalar burada birikir.", None),
-                        _ => (Icon::Note, "Bu listede parça yok", "", None),
+                        ListId::Local(_) => (Icon::Playlist, t!("liste.bos_playlist"), t!("liste.bos_playlist_ipucu"), Some(t!("liste.parca_ara"))),
+                        ListId::LikedAll | ListId::Liked(_) => (Icon::Heart, t!("liste.begeni_yok"), t!("liste.begeni_yok_ipucu"), Some(t!("liste.parca_ara"))),
+                        ListId::Recent => (Icon::History, t!("sayfalar.gecmis_bos"), t!("sayfalar.gecmis_bos_ipucu"), None),
+                        _ => (Icon::Note, t!("liste.parca_yok"), "", None),
                     };
                     if let ListId::Local(pid) = id {
                         // Boş durum, arama kutusu ve sonuçlar tek ortalı sütunda.
-                        states::empty(ui, "liste-bos", icon, t, "Aşağıda ara, tek tıkla ekle. Spotify ve SoundCloud parçaları yan yana durabilir.", None);
+                        states::empty(ui, "liste-bos", icon, t, t!("liste.bos_playlist_ara"), None);
                         self.playlist_finder(ui, *pid, &tracks, true);
                     } else if states::empty(ui, "liste-bos", icon, t, hint, action) {
                         self.search_focus = true;
@@ -230,7 +230,7 @@ impl App {
             if rows.is_empty() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 60.0));
-                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &format!("“{}” ile eşleşen parça yok", self.filter), ds::body(), ds::text2(), w);
+                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &t!("liste.eslesme_yok", q = self.filter), ds::body(), ds::text2(), w);
                 return;
             }
             self.track_rows(ui, &tl, &tracks, &rows, Some(viewport));
@@ -251,7 +251,7 @@ impl App {
     /// `centered`: boş listede, boş durumun altında ortalı sütun (başlıksız).
     fn playlist_finder(&mut self, ui: &mut egui::Ui, pid: i64, have: &[Track], centered: bool) {
         if !centered {
-            kit::section(ui, "parca-bul", "Bu listeye parça bul", None);
+            kit::section(ui, "parca-bul", t!("liste.parca_bul"), None);
         }
         let full = ui.available_width();
         let w = if centered { full.min(600.0) } else { full };
@@ -265,9 +265,9 @@ impl App {
             .frame(egui::Frame::NONE)
             .font(ds::body())
             .align(Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("Parça ya da sanatçı ara").color(ds::text3()));
+            .hint_text(egui::RichText::new(t!("liste.parca_bul_ipucu")).color(ds::text3()));
         let r = kit::put(ui, "liste-parca-bul", egui::Rect::from_min_max(pos2(row.left() + 44.0, row.top()), pos2(row.right() - 16.0, row.bottom())), edit);
-        kit::label(&r, egui::Role::TextInput, "Bu listeye parça bul");
+        kit::label(&r, egui::Role::TextInput, t!("liste.parca_bul"));
         if r.has_focus() {
             ui.painter().rect_stroke(row, row.height() / 2.0, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -305,7 +305,7 @@ impl App {
         if results.is_empty() {
             let r = col(kit::space(ui, vec2(full, 40.0)));
             let (p, a) = if centered { (r.center(), Align2::CENTER_CENTER) } else { (r.left_center(), Align2::LEFT_CENTER) };
-            kit::text(ui, p, a, &format!("“{q}” için sonuç yok"), ds::body(), ds::text2(), w);
+            kit::text(ui, p, a, &t!("sayfalar.sonuc_yok", q = q), ds::body(), ds::text2(), w);
             return;
         }
         let inside: std::collections::HashSet<(Source, &str)> = have.iter().map(|t| (t.source, t.id.as_str())).collect();
@@ -327,7 +327,7 @@ impl App {
             if added {
                 crate::icons::paint_at(ui.painter(), pos2(rect.right() - 40.0, cy), 20.0, Icon::CheckCircle, ds::green());
             } else {
-                let (_, b) = button::pill(ui, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, ("parca-ekle", n), "Ekle", Some(Icon::Plus));
+                let (_, b) = button::pill(ui, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, ("parca-ekle", n), t!("sayfalar.ekle"), Some(Icon::Plus));
                 if b.clicked() {
                     self.engine.send(crate::engine::Cmd::AddToLocal(pid, vec![t.clone()]));
                 }
@@ -359,13 +359,13 @@ impl App {
             let seeds: Vec<Track> = (0..5).map(|k| loaded[(round * 3 + k * n / 5) % n].clone()).collect();
             self.engine.send(crate::engine::Cmd::Recommend { seeds, purpose: crate::engine::RecPurpose::Suggest(id.clone()) });
         }
-        if kit::section(ui, &format!("oneri-{id:?}"), "Önerilen parçalar", Some("Yenile")) {
+        if kit::section(ui, &format!("oneri-{id:?}"), t!("liste.onerilen"), Some(t!("liste.yenile"))) {
             ui.data_mut(|d| d.insert_temp(round_id, round + 1));
             self.engine.state.lock().unwrap().suggestions.remove(id);
         }
         let w = ui.available_width();
         let r = kit::space(ui, vec2(w, 22.0));
-        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Bu listedekilere benzeyen, henüz kütüphanende olmayan parçalar", ds::small(), ds::text2(), w);
+        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("liste.onerilen_alt"), ds::small(), ds::text2(), w);
         ui.add_space(ds::S2);
         let Some(list) = list else {
             states::skeleton_rows(ui, 4);
@@ -373,7 +373,7 @@ impl App {
         };
         if list.is_empty() {
             let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Şimdilik öneri bulunamadı; “Yenile” başka parçalardan dener.", ds::body(), ds::text2(), w);
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("liste.oneri_yok"), ds::body(), ds::text2(), w);
             return;
         }
         let inside: std::collections::HashSet<(Source, &str)> = tracks.iter().map(|t| (t.source, t.id.as_str())).collect();
@@ -401,7 +401,7 @@ impl App {
             if added {
                 crate::icons::paint_at(ui.painter(), pos2(rect.right() - 40.0, cy), 20.0, Icon::CheckCircle, ds::green());
             } else {
-                let (_, b) = button::pill(ui, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, ("oneri-ekle", n), "Ekle", Some(Icon::Plus));
+                let (_, b) = button::pill(ui, pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, ("oneri-ekle", n), t!("sayfalar.ekle"), Some(Icon::Plus));
                 if b.clicked() {
                     match id {
                         ListId::Local(pid) => self.engine.send(crate::engine::Cmd::AddToLocal(*pid, vec![t.clone()])),
@@ -414,7 +414,7 @@ impl App {
             kit::label(&resp, egui::Role::Button, &format!("{} — {}", t.title, t.artist));
             let pick = self.track_menu(&resp, t, &[crate::ui::kit::menu::Extra::Hide]);
             if resp.double_clicked() || pick == Some(crate::ui::kit::menu::Pick::PlayNow) {
-                self.play_tracks(list.clone(), n, crate::model::PlayContext::new(Context::Tracks, "Önerilen parçalar"));
+                self.play_tracks(list.clone(), n, crate::model::PlayContext::new(Context::Tracks, t!("liste.onerilen")));
             }
         }
     }
@@ -442,20 +442,20 @@ impl App {
 
     /// Sıralama menüsü ("Sırala: Özel sıra ▾"): sağ kenarı `right_center`'a yaslı.
     fn sort_menu(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2) {
-        const OPTIONS: [(Option<SortCol>, &str); 6] = [
-            (None, "Özel sıra"),
-            (Some(SortCol::Title), "Başlık"),
-            (Some(SortCol::Artist), "Sanatçı"),
-            (Some(SortCol::Album), "Albüm"),
-            (Some(SortCol::Added), "Eklenme tarihi"),
-            (Some(SortCol::Duration), "Süre"),
+        let options: [(Option<SortCol>, &str); 6] = [
+            (None, t!("sayfalar.ozel_sira")),
+            (Some(SortCol::Title), t!("liste.baslik")),
+            (Some(SortCol::Artist), t!("sayfalar.sanatci")),
+            (Some(SortCol::Album), t!("sayfalar.album")),
+            (Some(SortCol::Added), t!("liste.eklenme")),
+            (Some(SortCol::Duration), t!("liste.sure")),
         ];
-        let cur = OPTIONS.iter().find(|(c, _)| *c == self.sort.map(|s| s.0)).map_or("Özel sıra", |o| o.1);
+        let cur = options.iter().find(|(c, _)| *c == self.sort.map(|s| s.0)).map_or(options[0].1, |o| o.1);
         let asc = self.sort.is_none_or(|s| s.1);
         let icon = if self.sort.is_none() { Icon::List } else if asc { Icon::SortUp } else { Icon::SortDown };
         let (_, resp) = button::pill(ui, right_center, Align2::RIGHT_CENTER, "siralama", cur, Some(icon));
         crate::ui::kit::menu::animated(egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END), &resp, |ui| {
-            for (col, label) in OPTIONS {
+            for (col, label) in options {
                 let on = self.sort.map(|s| s.0) == col;
                 if kit::menu::item(ui, if on { Icon::Check } else { Icon::Rows }, label).clicked() {
                     // Aynı kolon ikinci kez seçilince yön değişir.

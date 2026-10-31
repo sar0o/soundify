@@ -35,7 +35,7 @@ impl App {
             self.engine.send(Cmd::LoadList(ListId::Episodes));
         }
         scroll(ui, "podcastler", |ui| {
-            self.page_title(ui, "Podcast'ler", None);
+            self.page_title(ui, t!("podcast.baslik"), None);
             let w = ui.available_width();
 
             // Arama: yazmayı bırakınca Spotify'da podcast arar.
@@ -46,9 +46,9 @@ impl App {
                 .frame(egui::Frame::NONE)
                 .font(ds::body())
                 .align(Align2::LEFT_CENTER)
-                .hint_text(egui::RichText::new("Podcast ara").color(ds::text3()));
+                .hint_text(egui::RichText::new(t!("podcast.ara")).color(ds::text3()));
             let r = kit::put(ui, "podcast-ara", Rect::from_min_max(pos2(row.left() + 44.0, row.top()), pos2(row.right() - 16.0, row.bottom())), edit);
-            kit::label(&r, egui::Role::TextInput, "Podcast ara");
+            kit::label(&r, egui::Role::TextInput, t!("podcast.ara"));
             if r.has_focus() {
                 ui.painter().rect_stroke(row, row.height() / 2.0, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             }
@@ -69,11 +69,11 @@ impl App {
             }
             let q = self.podcast_query.trim().to_string();
             if !q.is_empty() {
-                kit::section(ui, "podcast-sonuc", &format!("“{q}” için podcast'ler"), None);
+                kit::section(ui, "podcast-sonuc", &t!("podcast.sonuclar", q = q), None);
                 if search.0 != q || search.1.is_empty() {
                     if search.0 == q {
                         let r = kit::space(ui, vec2(w, 40.0));
-                        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Sonuç yok", ds::body(), ds::text2(), w);
+                        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("podcast.sonuc_yok"), ds::body(), ds::text2(), w);
                     } else {
                         states::skeleton_rows(ui, 2);
                     }
@@ -83,17 +83,17 @@ impl App {
             }
 
             // Bölümlerin: kartı bölüm listesine götürür.
-            kit::section(ui, "bolumlerin", "Bölümlerin", None);
+            kit::section(ui, "bolumlerin", t!("podcast.bolumlerin"), None);
             let card = kit::space(ui, vec2(w, 96.0));
-            let resp = kit::click(ui, card, "bolumlerin-kart", "Bölümlerin");
+            let resp = kit::click(ui, card, "bolumlerin-kart", t!("podcast.bolumlerin"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             let r = ds::R_XL as u8;
             kit::round_gradient(ui, card, egui::CornerRadius::same(r), ds::mix(ds::green(), ds::surface(), 0.55 - 0.1 * hv), ds::surface(), false);
             let ic = pos2(card.left() + 48.0, card.center().y);
             ui.painter().circle_filled(ic, 28.0, ds::green());
             icons::paint_at(ui.painter(), ic, 26.0, Icon::Microphone, ds::on_accent());
-            kit::text(ui, pos2(card.left() + 92.0, card.center().y - 2.0), Align2::LEFT_BOTTOM, "Bölümlerin", ds::h3(), ds::text(), w - 200.0);
-            let sub = if saved_loading && saved.is_empty() { "Yükleniyor…".to_string() } else if saved.is_empty() { "Kaydettiğin bölüm yok".to_string() } else { format!("{} bölüm", saved.len()) };
+            kit::text(ui, pos2(card.left() + 92.0, card.center().y - 2.0), Align2::LEFT_BOTTOM, t!("podcast.bolumlerin"), ds::h3(), ds::text(), w - 200.0);
+            let sub = if saved_loading && saved.is_empty() { t!("podcast.yukleniyor").to_string() } else if saved.is_empty() { t!("podcast.kayitli_yok").to_string() } else { super::n_episodes(saved.len()) };
             kit::text(ui, pos2(card.left() + 92.0, card.center().y + 4.0), Align2::LEFT_TOP, &sub, ds::body(), ds::text2(), w - 200.0);
             icons::paint_at(ui.painter(), pos2(card.right() - 32.0, card.center().y), 18.0, Icon::ChevronRight, ds::text2());
             if resp.clicked() {
@@ -101,17 +101,17 @@ impl App {
             }
 
             // Takip ettiklerin.
-            kit::section(ui, "takip-podcast", "Takip ettiğin podcast'ler", None);
+            kit::section(ui, "takip-podcast", t!("podcast.takip"), None);
             match &followed {
                 None => states::skeleton_rows(ui, 2),
                 Some(Err(e)) => {
-                    if states::error(ui, "podcast-hata", &format!("Podcast'ler yüklenemedi: {e}"), true) {
+                    if states::error(ui, "podcast-hata", &t!("podcast.yuklenemedi", hata = e), true) {
                         self.engine.send(Cmd::LoadPodcasts);
                     }
                 }
                 Some(Ok(list)) if list.is_empty() => {
                     let r = kit::space(ui, vec2(w, 40.0));
-                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Henüz bir podcast takip etmiyorsun; yukarıdan arayabilirsin.", ds::body(), ds::text2(), w);
+                    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("podcast.takip_yok"), ds::body(), ds::text2(), w);
                 }
                 Some(Ok(list)) => self.show_cards(ui, "takip-podcast-kart", list),
             }
