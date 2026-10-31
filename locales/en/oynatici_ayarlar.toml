@@ -109,7 +109,7 @@ klavye_kisayollari = "Keyboard shortcuts"
 hakkinda = "About"
 # Performance
 bellek_profili = "Memory profile"
-bellek_profili_aciklama = "Light: ~100 MB in the background while gaming · Balanced: ~250 MB · Full: all effects"
+bellek_profili_aciklama = "Light: least memory, effects off (for gaming) · Balanced: recommended · Full: all effects, large cache"
 bellek_simdi = "Now {mb} MB · target {hedef} MB"
 olculemiyor = "Can't be measured on this system"
 bellek_kullanimi = "Memory usage"

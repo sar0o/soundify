@@ -1,11 +1,15 @@
 //! Bellek profilleri: kullanıcının RAM'e ne kadar yer vereceği (kv `bellek_profili`).
 //!
 //! - **Hafif** (oyun oynarken arkada): az kapak bellekte, küçük çözülür, önden yükleme yok;
-//!   mat cam, canlı zemin ve akışkan zemin kapalı. Hedef ~100 MB.
-//! - **Dengeli** (varsayılan): ~250 MB.
-//! - **Tam**: bütün efektler, bol kapak önbelleği; ~400 MB'a kadar.
+//!   mat cam, canlı zemin ve akışkan zemin kapalı; animasyonlar saniyede 30 kare.
+//! - **Dengeli** (varsayılan).
+//! - **Tam**: bütün efektler, bol kapak önbelleği.
 //!
-//! Hedef aşılırsa bekçi görselleri ve sayfa önbelleklerini boşaltıp belleği sisteme geri verir.
+//! Ölçüm (31 Ekim 2026, macOS, 1440×841 retina pencere, SoundCloud çalarken): Hafif ~215 MB
+//! görünür / ~200 MB gizli; Dengeli ~250 / ~215; Tam ~250. Bunun ~92 MB'ı pencerenin ekran
+//! yüzeyleri (IOSurface: işletim sisteminin, pencere var oldukça gizliyken de durur), ~30 MB'ı
+//! GPU dokuları; uygulamanın kendi yığını ~40–55 MB. Bütçeler (`budget_mb`) bekçinin eşiği:
+//! aşılırsa görünmeyen görseller ve sayfa önbellekleri boşaltılıp bellek sisteme geri verilir.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemProfile {

@@ -201,6 +201,10 @@ impl App {
             Action::ZoomOut => self.set_zoom(ctx, ctx.zoom_factor() - ZOOM_STEP),
             Action::ZoomReset => self.set_zoom(ctx, 1.0),
             Action::HideWindow => {
+                // Görünmeyen pencere kapak tutmasın: arka planda (oyun oynarken) bellek en aza iner.
+                self.images.clear();
+                ctx.forget_all_images();
+                self.trim_memory(ctx);
                 #[cfg(target_os = "macos")]
                 super::macos::hide_app();
                 #[cfg(not(target_os = "macos"))]

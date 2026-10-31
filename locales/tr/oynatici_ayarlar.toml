@@ -109,7 +109,7 @@ klavye_kisayollari = "Klavye kısayolları"
 hakkinda = "Hakkında"
 # Performans
 bellek_profili = "Bellek profili"
-bellek_profili_aciklama = "Hafif: oyun oynarken arkada ~100 MB · Dengeli: ~250 MB · Tam: bütün efektler"
+bellek_profili_aciklama = "Hafif: en az bellek, efektler kapalı (oyun oynarken) · Dengeli: önerilen · Tam: bütün efektler, bol önbellek"
 bellek_simdi = "Şu an {mb} MB · hedef {hedef} MB"
 olculemiyor = "Bu sistemde ölçülemiyor"
 bellek_kullanimi = "Bellek kullanımı"

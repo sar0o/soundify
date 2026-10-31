@@ -7,7 +7,7 @@
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111?style=flat-square&logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-111?style=flat-square&logo=windows">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-egui%20%C2%B7%20glow-111?style=flat-square&logo=rust">
-  <img alt="RAM" src="https://img.shields.io/badge/RAM-~100%E2%80%93250%20MB-111?style=flat-square">
+  <img alt="RAM" src="https://img.shields.io/badge/RAM-~200%E2%80%93250%20MB-111?style=flat-square">
 </p>
 
 <p align="center"><b>Spotify (Premium) ve SoundCloud'u tek pencerede, tek kuyrukta çalan native istemci.</b><br>
@@ -61,7 +61,7 @@ Dönem dönem geçmişe dönülen, Apple tarzı istatistik sayfası. Spotify'dan
 <td valign="top">
 
 ### ⚙️ Her şey senin elinde
-Koyu / açık tema, Türkçe / English, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif ~100 MB · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
+Koyu / açık tema, Türkçe / English, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
 
 </td>
 </tr>

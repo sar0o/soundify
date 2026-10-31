@@ -166,6 +166,8 @@ pub struct App {
     pub(crate) wash_slot: Option<(egui::LayerId, egui::layers::ShapeIdx, egui::Rect)>,
     /// Tema geçişi: başladığı an ve eski zemin rengi.
     theme_fade: Option<(f64, egui::Color32)>,
+    /// `SOUNDIFY_GIZLE` bir kez uygulandı.
+    hidden_once: bool,
     /// Ses ayarı eski büyük hap mı (kv `ses_stili`).
     pub(crate) volume_pill: bool,
     pub(crate) gfx: gfx::Gfx,
@@ -367,6 +369,7 @@ impl App {
             mem_trimmed: false,
             cache_pruned: 0.0,
             theme_fade: None,
+            hidden_once: false,
             wash_slot: None,
             volume_pill: kv("ses_stili").as_deref() == Some("hap"),
             gfx: gfx::Gfx::default(),
@@ -708,7 +711,8 @@ impl App {
             let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
             self._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
         }
-        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        // Küçültülmüş ya da tamamen örtülmüş (gizlenmiş) pencere: ekranda hiçbir şey yok.
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false) || i.viewport().occluded.unwrap_or(false));
         if minimized {
             if !self.images.is_empty() {
                 self.images.clear();
@@ -861,6 +865,14 @@ impl App {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
+        }
+        // Geliştirme: SOUNDIFY_GIZLE=<sn> o anda pencereyi gizler (arka plan belleğini ölçmek için).
+        if let Some(at) = std::env::var("SOUNDIFY_GIZLE").ok().and_then(|s| s.parse::<f64>().ok())
+            && ctx.input(|i| i.time) >= at
+            && !self.hidden_once
+        {
+            self.hidden_once = true;
+            self.act(ctx, actions::Action::HideWindow);
         }
         // Geliştirme: SOUNDIFY_TEMA_GECIS=<sn> o anda açık temaya geçer (geçiş hatalarını görmek için).
         if let Some(at) = std::env::var("SOUNDIFY_TEMA_GECIS").ok().and_then(|s| s.parse::<f64>().ok())
