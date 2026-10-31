@@ -62,7 +62,7 @@ impl App {
         let _dark = ds::dark_scope();
         let now = self.now();
         let Some(t) = now.track.clone() else {
-            states::empty(ui, "simdi-bos", Icon::Headphones, "Şu an bir şey çalmıyor", "Bir liste ya da parça seçince burada büyük kapağıyla görünür.", None);
+            states::empty(ui, "simdi-bos", Icon::Headphones, t!("simdi.bos_baslik"), t!("simdi.bos_aciklama"), None);
             return;
         };
         if self.requested_pages.insert(format!("soz:{}", t.id)) {
@@ -124,11 +124,11 @@ impl App {
         }
 
         // ---- sekmeler ----
-        let mut tabs: Vec<(u8, &str, Option<Icon>)> = vec![(0, "Oynatıcı", Some(Icon::Disc)), (1, "Sözler", Some(Icon::Lyrics))];
+        let mut tabs: Vec<(u8, &str, Option<Icon>)> = vec![(0, t!("simdi.sekme_oynatici"), Some(Icon::Disc)), (1, t!("simdi.sekme_sozler"), Some(Icon::Lyrics))];
         if t.source == Source::SoundCloud {
-            tabs.push((2, "Yorumlar", Some(Icon::Comment)));
+            tabs.push((2, t!("simdi.sekme_yorumlar"), Some(Icon::Comment)));
         } else {
-            tabs.push((3, "Künye", Some(Icon::Users)));
+            tabs.push((3, t!("simdi.sekme_kunye"), Some(Icon::Users)));
         }
         if !tabs.iter().any(|(i, _, _)| *i == self.now_tab) {
             self.now_tab = 0;
@@ -138,23 +138,26 @@ impl App {
             self.now_tab = i;
         }
         let close = Rect::from_center_size(pos2(stage.right() - 34.0, bar_y), Vec2::splat(36.0));
-        if IconButton::new(Icon::ChevronDown, "Büyük oynatıcıyı kapat").tip("Kapat (Esc)").circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(20.0).show(ui, close).clicked() {
+        if IconButton::new(Icon::ChevronDown, t!("simdi.kapat")).tip(t!("simdi.kapat_ipucu")).circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(20.0).show(ui, close).clicked() {
             self.back();
         }
         let q = Rect::from_center_size(pos2(close.left() - 26.0, bar_y), Vec2::splat(36.0));
-        if IconButton::new(Icon::Queue, "Kuyruk").circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(18.0).show(ui, q).clicked() {
+        if IconButton::new(Icon::Queue, t!("simdi.kuyruk")).circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(18.0).show(ui, q).clicked() {
             self.go(Route::Queue);
         }
         // Zemin seçimi.
         let zb = Rect::from_center_size(pos2(q.left() - 26.0, bar_y), Vec2::splat(36.0));
-        let zresp = IconButton::new(Icon::Image, "Zemin").tip("Arka plan: kapak, sanatçı fotoğrafları ya da düz").circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(18.0).id("simdi-zemin").show(ui, zb);
+        let zresp = IconButton::new(Icon::Image, t!("simdi.zemin")).tip(t!("simdi.zemin_ipucu")).circle(Color32::from_white_alpha(18)).fg(ds::text()).glyph(18.0).id("simdi-zemin").show(ui, zb);
         crate::ui::kit::menu::popup_menu(&zresp, egui::RectAlign::BOTTOM_END, |ui| {
             ui.set_min_width(260.0);
             type Group<'a> = (&'a str, &'a [(Backdrop, Icon, &'a str)]);
             let groups: [Group; 3] = [
-                ("Kapak", &[(Backdrop::Cover, Icon::Disc, "Yumuşak bulanık"), (Backdrop::Pixel, Icon::Image, "Pikselli")]),
-                ("Sanatçı", &[(Backdrop::Artist, Icon::User, "Fotoğraflar")]),
-                ("Temalar", &[(Backdrop::Fluid, Icon::Sparkle, "Akışkan"), (Backdrop::Aurora, Icon::Sparkle, "Kutup ışıkları"), (Backdrop::Plain, Icon::Close, "Düz")]),
+                (t!("simdi.zemin_kapak"), &[(Backdrop::Cover, Icon::Disc, t!("simdi.zemin_bulanik")), (Backdrop::Pixel, Icon::Image, t!("simdi.zemin_pikselli"))]),
+                (t!("simdi.zemin_sanatci"), &[(Backdrop::Artist, Icon::User, t!("simdi.zemin_fotograflar"))]),
+                (
+                    t!("simdi.zemin_temalar"),
+                    &[(Backdrop::Fluid, Icon::Sparkle, t!("simdi.zemin_akiskan")), (Backdrop::Aurora, Icon::Sparkle, t!("simdi.zemin_aurora")), (Backdrop::Plain, Icon::Close, t!("simdi.zemin_duz"))],
+                ),
             ];
             for (gi, (head, items)) in groups.iter().enumerate() {
                 if gi > 0 {
@@ -259,7 +262,7 @@ impl App {
             None => self.image(ui, now.art.as_deref(), cover, ds::R_L, ds::well()),
         }
         // Kapağa tıklayınca çal/duraklat; ortada kısa bir simge belirir.
-        let cr = kit::click(ui, cover, "simdi-kapak", if now.playing { "Duraklat" } else { "Çal" });
+        let cr = kit::click(ui, cover, "simdi-kapak", if now.playing { t!("simdi.duraklat") } else { t!("simdi.cal") });
         let hover = ds::anim(ui.ctx(), cr.id.with("h"), cr.hovered(), ds::MED);
         let flash_id = cr.id.with("flas");
         if cr.clicked() {
@@ -298,9 +301,9 @@ impl App {
         let total = stack + if with_cards { 76.0 } else { 0.0 };
         let mut y = if wide { col.top() + ((col.height() - total) / 2.0).max(0.0) } else { col.top() };
         if let Some(c) = &now.context {
-            // Bağlam satırı: yarı kalın, harf aralıklı büyük harf; adı Türkçe büyük harfle.
-            let from = if t.source == Source::Spotify { "SPOTIFY'DAN ÇALIYOR" } else { "SOUNDCLOUD'DAN ÇALIYOR" };
-            let label = format!("{from}  ·  {}", crate::ui::data::tr_upper(&c.name));
+            // Bağlam satırı: yarı kalın, harf aralıklı büyük harf; adı dile göre büyük harfle.
+            let from = if t.source == Source::Spotify { t!("simdi.caliyor_spotify") } else { t!("simdi.caliyor_soundcloud") };
+            let label = format!("{from}  ·  {}", crate::i18n::upper(&c.name));
             let font = crate::fonts::bold(11.0);
             let size = kit::spaced_size(ui, &label, font.clone(), 1.5).min(vec2(col.width(), 20.0));
             let r = align.anchor_size(pos2(x, y), size);
@@ -308,7 +311,7 @@ impl App {
             let col_c = if resp.hovered() { ds::text() } else { ds::text().gamma_multiply(0.72) };
             kit::text_spaced_font(ui, pos2(x, y), align, &label, font, 1.5, col_c);
             if let Some(route) = context_route(&c.ctx)
-                && resp.on_hover_text("Çaldığı yere git").clicked()
+                && resp.on_hover_text(t!("simdi.baglama_git")).clicked()
             {
                 self.go(route);
             }
@@ -343,19 +346,19 @@ impl App {
             let at = ui.input(|i| i.time);
             self.toggle_like_ui(t, now.liked, at);
         }
-        let add = IconButton::new(Icon::ListPlus, "Playlist'e ekle").fg(ds::text()).glyph(24.0).id("simdi-ekle").show(ui, r(1.0));
+        let add = IconButton::new(Icon::ListPlus, t!("simdi.playliste_ekle")).fg(ds::text()).glyph(24.0).id("simdi-ekle").show(ui, r(1.0));
         crate::ui::kit::menu::animated(egui::Popup::menu(&add).align(egui::RectAlign::BOTTOM_START).gap(ds::S2), &add, |ui| self.add_to_playlist_menu(ui, t));
-        if IconButton::new(Icon::Radio, "Parça radyosu").tip("Bu parçadan radyo başlat").fg(ds::text()).glyph(22.0).id("simdi-radyo").show(ui, r(2.0)).clicked() {
+        if IconButton::new(Icon::Radio, t!("simdi.parca_radyosu")).tip(t!("simdi.radyo_ipucu")).fg(ds::text()).glyph(22.0).id("simdi-radyo").show(ui, r(2.0)).clicked() {
             self.engine.send(Cmd::StartRadio(t.clone()));
         }
         let has_share = share.is_some();
         if let Some(url) = share
-            && IconButton::new(Icon::Link, "Bağlantıyı kopyala").fg(ds::text()).glyph(21.0).id("simdi-baglanti").show(ui, r(3.0)).clicked()
+            && IconButton::new(Icon::Link, t!("simdi.baglanti_kopyala")).fg(ds::text()).glyph(21.0).id("simdi-baglanti").show(ui, r(3.0)).clicked()
         {
             ui.ctx().copy_text(url);
-            self.engine.notify(crate::engine::ToastKind::Success, "Bağlantı panoya kopyalandı");
+            self.engine.notify(crate::engine::ToastKind::Success, t!("simdi.baglanti_kopyalandi"));
         }
-        let more = IconButton::new(Icon::Dots, "Diğer seçenekler").fg(ds::text()).glyph(24.0).id("simdi-menu").show(ui, r(if has_share { 4.0 } else { 3.0 }));
+        let more = IconButton::new(Icon::Dots, t!("simdi.diger")).fg(ds::text()).glyph(24.0).id("simdi-menu").show(ui, r(if has_share { 4.0 } else { 3.0 }));
         crate::ui::kit::menu::animated(egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_START).gap(ds::S2), &more, |ui| {
             self.track_menu_body(ui, t, &[]);
         });
@@ -382,7 +385,7 @@ impl App {
         let right = if self.fx.remaining { format!("-{}", fmt_duration(now.dur.saturating_sub(pos))) } else { fmt_duration(now.dur) };
         let g = kit::galley(ui, &right, ds::time(), ds::text().gamma_multiply(0.78), 70.0);
         let rr = Align2::RIGHT_CENTER.anchor_size(bar.right_bottom() + vec2(0.0, 16.0), g.size());
-        let rresp = kit::click(ui, rr.expand(4.0), "simdi-kalan", "Kalan süreyi göster");
+        let rresp = kit::click(ui, rr.expand(4.0), "simdi-kalan", t!("simdi.kalan_sure"));
         ui.painter().galley_with_override_text_color(rr.min, g, if rresp.hovered() { ds::text() } else { ds::text().gamma_multiply(0.78) });
         if rresp.clicked() {
             self.fx.remaining = !self.fx.remaining;
@@ -394,20 +397,20 @@ impl App {
         let cx = bar.center().x;
         let mid = pos2(cx, y + 34.0);
         let small = |dx: f32| Rect::from_center_size(pos2(cx + dx, mid.y), Vec2::splat(44.0));
-        if IconButton::new(Icon::Shuffle, "Karıştır").active(now.shuffle).fg(ds::text()).glyph(22.0).id("np-karistir").show(ui, small(-138.0)).clicked() {
+        if IconButton::new(Icon::Shuffle, t!("simdi.karistir")).active(now.shuffle).fg(ds::text()).glyph(22.0).id("np-karistir").show(ui, small(-138.0)).clicked() {
             self.engine.send(Cmd::ToggleShuffle);
         }
-        if IconButton::new(Icon::Prev, "Önceki").fg(ds::text()).glyph(30.0).id("np-onceki").show(ui, small(-74.0)).clicked() {
+        if IconButton::new(Icon::Prev, t!("simdi.onceki")).fg(ds::text()).glyph(30.0).id("np-onceki").show(ui, small(-74.0)).clicked() {
             self.engine.send(Cmd::Prev);
         }
         if self.play_button(ui, mid, 68.0, "simdi", now, true) {
             self.engine.send(Cmd::TogglePlay);
         }
-        if IconButton::new(Icon::Next, "Sonraki").fg(ds::text()).glyph(30.0).id("np-sonraki").show(ui, small(74.0)).clicked() {
+        if IconButton::new(Icon::Next, t!("simdi.sonraki")).fg(ds::text()).glyph(30.0).id("np-sonraki").show(ui, small(74.0)).clicked() {
             self.engine.send(Cmd::Next);
         }
         let ricon = if now.repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
-        if IconButton::new(ricon, "Tekrarla").active(now.repeat != Repeat::Off).fg(ds::text()).glyph(22.0).id("np-tekrar").show(ui, small(138.0)).clicked() {
+        if IconButton::new(ricon, t!("simdi.tekrarla")).active(now.repeat != Repeat::Off).fg(ds::text()).glyph(22.0).id("np-tekrar").show(ui, small(138.0)).clicked() {
             self.engine.send(Cmd::CycleRepeat);
         }
         y += 84.0;
@@ -415,7 +418,7 @@ impl App {
         let vol_w = 200.0;
         let vrow = pos2(cx, y + 12.0);
         let vicon = Rect::from_center_size(pos2(vrow.x - vol_w / 2.0 - 24.0, vrow.y), Vec2::splat(30.0));
-        if IconButton::new(if now.muted || now.volume <= 0.0 { Icon::Mute } else { Icon::Volume }, if now.muted { "Sesi aç" } else { "Sessize al" })
+        if IconButton::new(if now.muted || now.volume <= 0.0 { Icon::Mute } else { Icon::Volume }, if now.muted { t!("simdi.sesi_ac") } else { t!("simdi.sessize_al") })
             .id("np-ses")
             .fg(ds::text())
             .glyph(20.0)
@@ -441,13 +444,13 @@ impl App {
         let mut cx0 = cards.left();
         if let Some(n) = next {
             let r = Rect::from_min_size(pos2(cx0, cards.top()), vec2(half, cards_h));
-            let resp = kit::click(ui, r, "np-siradaki", "Sıradaki parçaya geç");
+            let resp = kit::click(ui, r, "np-siradaki", t!("simdi.siradakine_gec"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             ui.painter().rect_filled(r, ds::R_L, Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
             let c = Rect::from_min_size(r.min + Vec2::splat(10.0), Vec2::splat(48.0));
             self.image(ui, n.artwork.as_deref(), c, ds::R_S, ds::well());
             let tw = r.right() - c.right() - 24.0;
-            kit::text_spaced(ui, pos2(c.right() + 12.0, r.center().y - 12.0), Align2::LEFT_CENTER, "SIRADAKİ", Color32::from_white_alpha(170));
+            kit::text_spaced(ui, pos2(c.right() + 12.0, r.center().y - 12.0), Align2::LEFT_CENTER, t!("simdi.siradaki"), Color32::from_white_alpha(170));
             kit::text(ui, pos2(c.right() + 12.0, r.center().y + 9.0), Align2::LEFT_CENTER, &format!("{} · {}", n.title, n.artist), ds::body(), ds::text(), tw);
             if resp.clicked() {
                 let manual = self.engine.state.lock().unwrap().queue.manual_len() > 0;
@@ -457,11 +460,11 @@ impl App {
         }
         if let Some(line) = preview {
             let r = Rect::from_min_size(pos2(cx0, cards.top()), vec2(half, cards_h));
-            let resp = kit::click(ui, r, "np-soz-onizleme", "Sözleri aç");
+            let resp = kit::click(ui, r, "np-soz-onizleme", t!("simdi.sozleri_ac"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             ui.painter().rect_filled(r, ds::R_L, Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
             icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.center().y), 22.0, Icon::Lyrics, ds::green());
-            kit::text_spaced(ui, pos2(r.left() + 54.0, r.center().y - 12.0), Align2::LEFT_CENTER, "SÖZLER", Color32::from_white_alpha(170));
+            kit::text_spaced(ui, pos2(r.left() + 54.0, r.center().y - 12.0), Align2::LEFT_CENTER, t!("simdi.sozler"), Color32::from_white_alpha(170));
             kit::text(ui, pos2(r.left() + 54.0, r.center().y + 9.0), Align2::LEFT_CENTER, &line, ds::title_bold(), ds::text(), r.width() - 70.0);
             if resp.clicked() {
                 self.now_tab = 1;
@@ -469,7 +472,7 @@ impl App {
         } else if has_lyrics && half == cards.width() && cx0 == cards.left() {
             // Zamanlı olmayan sözler: yalnız bağlantı.
             let r = Rect::from_min_size(cards.min, vec2(cards.width(), 44.0));
-            if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "np-soz-ac", "Sözleri göster", ds::title_bold(), ds::text(), 200.0).1 {
+            if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "np-soz-ac", t!("simdi.sozleri_goster"), ds::title_bold(), ds::text(), 200.0).1 {
                 self.now_tab = 1;
             }
         }
@@ -498,12 +501,12 @@ impl App {
                 return;
             }
             Some(Err(e)) => {
-                kit::text_wrapped_centered(ui, lyr.center() - vec2(0.0, 20.0), &format!("Sözler alınamadı: {e}"), ds::body(), ds::text(), lyr.width() - 40.0, 3);
+                kit::text_wrapped_centered(ui, lyr.center() - vec2(0.0, 20.0), &t!("sozler.alinamadi", hata = e), ds::body(), ds::text(), lyr.width() - 40.0, 3);
                 return;
             }
             Some(Ok(None)) => {
-                kit::text(ui, lyr.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "Bu parçanın sözleri bulunamadı", crate::fonts::bold(26.0), ds::text(), lyr.width());
-                let hint = if t.source == Source::Spotify { "Enstrümantal olabilir; Spotify'da ve LRCLIB'de sözü yok." } else { "LRCLIB'de bu parçanın sözü yok. Başlık farklı yazılmış olabilir." };
+                kit::text(ui, lyr.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, t!("sozler.bulunamadi"), crate::fonts::bold(26.0), ds::text(), lyr.width());
+                let hint = if t.source == Source::Spotify { t!("sozler.yok_spotify") } else { t!("sozler.yok_lrclib") };
                 kit::text(ui, lyr.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, hint, ds::body(), Color32::from_white_alpha(200), lyr.width());
                 return;
             }
@@ -532,13 +535,13 @@ impl App {
         kit::text(ui, bar.right_bottom() + vec2(0.0, 14.0), Align2::RIGHT_CENTER, &fmt_duration(now.dur), ds::time(), Color32::from_white_alpha(190), 60.0);
         y += 50.0;
         let cx = side.center().x;
-        if IconButton::new(Icon::Prev, "Önceki").fg(ds::text()).glyph(26.0).id("soz-onceki").show(ui, Rect::from_center_size(pos2(cx - 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
+        if IconButton::new(Icon::Prev, t!("simdi.onceki")).fg(ds::text()).glyph(26.0).id("soz-onceki").show(ui, Rect::from_center_size(pos2(cx - 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
             self.engine.send(Cmd::Prev);
         }
         if self.play_button(ui, pos2(cx, y + 26.0), 54.0, "soz", now, true) {
             self.engine.send(Cmd::TogglePlay);
         }
-        if IconButton::new(Icon::Next, "Sonraki").fg(ds::text()).glyph(26.0).id("soz-sonraki").show(ui, Rect::from_center_size(pos2(cx + 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
+        if IconButton::new(Icon::Next, t!("simdi.sonraki")).fg(ds::text()).glyph(26.0).id("soz-sonraki").show(ui, Rect::from_center_size(pos2(cx + 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
             self.engine.send(Cmd::Next);
         }
     }
@@ -748,7 +751,7 @@ impl App {
         if !l.provider.is_empty() {
             let y_end = area.top() + total - area.height() * 0.5 - self.lv.scroll + ds::S4;
             if y_end < area.bottom() {
-                painter.text(pos2(area.left() + 40.0, y_end), Align2::LEFT_TOP, format!("Sözler: {}", l.provider), ds::small(), Color32::from_white_alpha(170));
+                painter.text(pos2(area.left() + 40.0, y_end), Align2::LEFT_TOP, t!("sozler.kaynak", ad = l.provider), ds::small(), Color32::from_white_alpha(170));
             }
         }
         if !l.synced && following && now.playing {
@@ -765,7 +768,7 @@ impl App {
         // Başka kaynak: bu kayıt yanlış/alakasızsa sıradaki sağlayıcıya geçilir.
         {
             let r = Rect::from_center_size(pos2(tx - 15.0, a_minus.center().y), Vec2::splat(30.0));
-            if IconButton::new(Icon::Refresh, "Başka kaynak dene").tip(&format!("Sözler: {} · başka kaynak dene", l.provider)).circle(Color32::from_white_alpha(20)).fg(ds::text()).glyph(15.0).id("soz-kaynak").show(ui, r).clicked()
+            if IconButton::new(Icon::Refresh, t!("sozler.baska_kaynak")).tip(&t!("sozler.baska_kaynak_ipucu", ad = l.provider)).circle(Color32::from_white_alpha(20)).fg(ds::text()).glyph(15.0).id("soz-kaynak").show(ui, r).clicked()
                 && let Some(t) = now.track.clone()
             {
                 self.engine.send(Cmd::LyricsElsewhere(t));
@@ -774,13 +777,13 @@ impl App {
         }
         if l.synced {
             // Zamanlama: −0,5 sn · değer · +0,5 sn.
-            let label = if offset == 0 { "Zamanlama".to_string() } else { format!("{:+.1} sn", offset as f32 / 1000.0) };
+            let label = if offset == 0 { t!("sozler.zamanlama").to_string() } else { t!("sozler.kayma", n = format!("{:+.1}", offset as f32 / 1000.0)) };
             let g = kit::galley(ui, &label, ds::small(), ds::text(), 120.0);
             let pill = Rect::from_min_max(pos2(tx - g.size().x - 76.0, a_minus.top()), pos2(tx, a_minus.bottom()));
             ui.painter().rect_filled(pill, 15.0, Color32::from_white_alpha(20));
             ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(pill.center(), g.size()).min, g, ds::text());
             let mut set = None;
-            for (dx, d, name) in [(pill.left() + 16.0, -500i64, "Sözler daha geç"), (pill.right() - 16.0, 500, "Sözler daha erken")] {
+            for (dx, d, name) in [(pill.left() + 16.0, -500i64, t!("sozler.daha_gec")), (pill.right() - 16.0, 500, t!("sozler.daha_erken"))] {
                 let r = Rect::from_center_size(pos2(dx, pill.center().y), Vec2::splat(26.0));
                 let resp = kit::click(ui, r, ("soz-kayma-dugme", d), name);
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
@@ -796,13 +799,13 @@ impl App {
             }
             tx = pill.left() - ds::S3;
             if l.approx {
-                kit::text(ui, pos2(tx, a_minus.center().y), Align2::RIGHT_CENTER, "Yaklaşık zamanlama", ds::small(), Color32::from_white_alpha(170), 200.0);
+                kit::text(ui, pos2(tx, a_minus.center().y), Align2::RIGHT_CENTER, t!("sozler.yaklasik"), ds::small(), Color32::from_white_alpha(170), 200.0);
             }
         } else {
-            kit::text(ui, pos2(tx, a_minus.center().y), Align2::RIGHT_CENTER, "Zamanlı değil · şarkıyla kayar", ds::small(), Color32::from_white_alpha(170), 240.0);
+            kit::text(ui, pos2(tx, a_minus.center().y), Align2::RIGHT_CENTER, t!("sozler.zamansiz"), ds::small(), Color32::from_white_alpha(170), 240.0);
         }
         let a_plus = Rect::from_center_size(pos2(area.right() - 24.0, area.top() + 18.0), Vec2::splat(30.0));
-        for (r, d, name) in [(a_minus, -1i8, "Yazıyı küçült"), (a_plus, 1, "Yazıyı büyüt")] {
+        for (r, d, name) in [(a_minus, -1i8, t!("sozler.kucult")), (a_plus, 1, t!("sozler.buyut"))] {
             let resp = kit::click(ui, r, ("soz-boyu", d), name);
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             ui.painter().circle_filled(r.center(), 15.0, Color32::from_white_alpha((20.0 + 26.0 * hv) as u8));
@@ -815,9 +818,9 @@ impl App {
         }
         if !following {
             let k = cubic_out(((t_now - self.lv.touched) / 0.25) as f32);
-            let g = kit::galley(ui, "Şarkıya dön", ds::title_bold(), Color32::BLACK, 200.0);
+            let g = kit::galley(ui, t!("sozler.sarkiya_don"), ds::title_bold(), Color32::BLACK, 200.0);
             let r = Rect::from_center_size(pos2(area.center().x, area.bottom() - 30.0 + (1.0 - k) * 12.0), vec2(g.size().x + 54.0, 40.0));
-            let resp = kit::click(ui, r, "soz-don", "Şarkıya dön");
+            let resp = kit::click(ui, r, "soz-don", t!("sozler.sarkiya_don"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             kit::shadow(ui, r, 20.0, 18, [0, 6], Color32::from_black_alpha((120.0 * k) as u8));
             ui.painter().rect_filled(r, 20.0, ds::mix(Color32::WHITE, ds::green(), hv).gamma_multiply(k));
@@ -848,7 +851,7 @@ impl App {
                 return;
             }
             Some(Err(e)) => {
-                kit::text_wrapped_centered(ui, area.center(), &format!("Künye alınamadı: {e}"), ds::body(), ds::text(), area.width() - 40.0, 3);
+                kit::text_wrapped_centered(ui, area.center(), &t!("simdi.kunye_alinamadi", hata = e), ds::body(), ds::text(), area.width() - 40.0, 3);
                 return;
             }
             Some(Ok(c)) => c,
@@ -862,10 +865,10 @@ impl App {
             kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &t.title, crate::fonts::bold(24.0), ds::text(), w);
             for (group, people) in &c.groups {
                 let label = match group.as_str() {
-                    "Artist" => "SANATÇILAR",
-                    "Composition & Lyrics" => "SÖZ VE BESTE",
-                    "Production & Engineering" => "YAPIM VE MÜHENDİSLİK",
-                    "Performers" => "İCRACILAR",
+                    "Artist" => t!("simdi.kunye_sanatcilar"),
+                    "Composition & Lyrics" => t!("simdi.kunye_soz_beste"),
+                    "Production & Engineering" => t!("simdi.kunye_yapim"),
+                    "Performers" => t!("simdi.kunye_icracilar"),
                     _ => group.as_str(),
                 };
                 ui.add_space(ds::S4);
@@ -889,7 +892,7 @@ impl App {
             if !c.sources.is_empty() {
                 ui.add_space(ds::S5);
                 let r = kit::space(ui, vec2(w, 24.0));
-                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &format!("Kaynak: {}", c.sources.join(", ")), ds::small(), Color32::from_white_alpha(170), w);
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &t!("simdi.kunye_kaynak", ad = c.sources.join(", ")), ds::small(), Color32::from_white_alpha(170), w);
             }
             ui.add_space(ds::S8);
         });
@@ -915,14 +918,14 @@ impl App {
                 return;
             }
             Some(Err(e)) => {
-                kit::text_wrapped_centered(ui, area.center(), &format!("Yorumlar alınamadı: {e}"), ds::body(), ds::text(), area.width() - 40.0, 3);
+                kit::text_wrapped_centered(ui, area.center(), &t!("simdi.yorumlar_alinamadi", hata = e), ds::body(), ds::text(), area.width() - 40.0, 3);
                 return;
             }
             Some(Ok(v)) => v,
         };
         if list.is_empty() {
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
-            states::empty(&mut c, "yorum-yok", Icon::Comment, "Henüz yorum yok", "Bu parçaya SoundCloud'da yorum yazılmamış.", None);
+            states::empty(&mut c, "yorum-yok", Icon::Comment, t!("simdi.yorum_yok"), t!("simdi.yorum_yok_aciklama"), None);
             return;
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -933,7 +936,8 @@ impl App {
         egui::ScrollArea::vertical().id_salt(("yorumlar", t.id.as_str())).auto_shrink(false).show(&mut child, |ui| {
             let w = ui.available_width();
             let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &format!("{} yorum", list.len()), ds::h3(), ds::text(), w);
+            let head = if list.len() == 1 { t!("simdi.yorum_sayisi_1", n = list.len()) } else { t!("simdi.yorum_sayisi", n = list.len()) };
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &head, ds::h3(), ds::text(), w);
             for (i, c) in list.iter().enumerate() {
                 let body = kit::galley_wrapped(ui, &c.body, ds::body(), ds::text(), w - 150.0, 6);
                 let h = (body.size().y + 36.0).max(60.0);
@@ -946,7 +950,7 @@ impl App {
                 self.person_avatar(ui, c.avatar.as_deref(), pos2(r.left() + 30.0, r.top() + 28.0), 17.0);
                 let tx = r.left() + 60.0;
                 let nw = kit::text(ui, pos2(tx, r.top() + 12.0), Align2::LEFT_TOP, &c.user, ds::title_bold(), ds::text(), w * 0.5);
-                kit::text(ui, pos2(tx + nw + 8.0, r.top() + 13.0), Align2::LEFT_TOP, &format!("{}'de", fmt_duration(c.at_ms)), ds::small(), ds::soundcloud(), 80.0);
+                kit::text(ui, pos2(tx + nw + 8.0, r.top() + 13.0), Align2::LEFT_TOP, &t!("simdi.yorum_zamani", sure = fmt_duration(c.at_ms)), ds::small(), ds::soundcloud(), 80.0);
                 ui.painter().galley_with_override_text_color(pos2(tx, r.top() + 34.0), body, ds::text());
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     seek = Some(c.at_ms);
@@ -963,7 +967,7 @@ impl App {
     /// yorum dalganın üstünde kısa bir balonda belirir.
     fn waveform(&mut self, ui: &egui::Ui, rect: Rect, bars: &[f32], now: &Now) {
         let resp = ui.interact(rect, ui.make_persistent_id("dalga-formu"), Sense::click());
-        kit::label(&resp, egui::Role::Slider, "Çalma konumu (dalga formu)");
+        kit::label(&resp, egui::Role::Slider, t!("simdi.dalga_formu"));
         let frac = self.seek_drag.unwrap_or(now.frac());
         let hover_f = resp.hover_pos().map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
         let n = bars.len().max(1);
@@ -1130,23 +1134,23 @@ impl App {
     }
 }
 
-/// Künyedeki rol adlarının Türkçesi ("Composer, Lyricist" → "Besteci, Söz yazarı").
+/// Künyedeki rol adlarının seçili dildeki karşılığı ("Composer, Lyricist" → "Besteci, Söz yazarı").
 fn credit_role(role: &str) -> String {
     role.split(", ")
         .map(|r| match r {
-            "Main Artist" => "Ana sanatçı",
-            "Featured Artist" => "Konuk sanatçı",
-            "Composer" => "Besteci",
-            "Lyricist" => "Söz yazarı",
-            "Producer" => "Yapımcı",
-            "Co-Producer" => "Ortak yapımcı",
-            "Executive Producer" => "Yürütücü yapımcı",
-            "Mixing Engineer" => "Miks mühendisi",
-            "Mastering Engineer" => "Mastering mühendisi",
-            "Recording Engineer" => "Kayıt mühendisi",
-            "Engineer" => "Mühendis",
-            "Writer" | "Songwriter" => "Şarkı yazarı",
-            "Arranger" => "Düzenleyen",
+            "Main Artist" => t!("simdi.rol_ana_sanatci"),
+            "Featured Artist" => t!("simdi.rol_konuk_sanatci"),
+            "Composer" => t!("simdi.rol_besteci"),
+            "Lyricist" => t!("simdi.rol_soz_yazari"),
+            "Producer" => t!("simdi.rol_yapimci"),
+            "Co-Producer" => t!("simdi.rol_ortak_yapimci"),
+            "Executive Producer" => t!("simdi.rol_yurutucu_yapimci"),
+            "Mixing Engineer" => t!("simdi.rol_miks"),
+            "Mastering Engineer" => t!("simdi.rol_mastering"),
+            "Recording Engineer" => t!("simdi.rol_kayit"),
+            "Engineer" => t!("simdi.rol_muhendis"),
+            "Writer" | "Songwriter" => t!("simdi.rol_sarki_yazari"),
+            "Arranger" => t!("simdi.rol_duzenleyen"),
             other => other,
         })
         .collect::<Vec<_>>()
