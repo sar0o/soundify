@@ -79,7 +79,7 @@ impl App {
     pub(crate) fn seek_bar(&mut self, ui: &egui::Ui, rect: Rect, id: &str, now: &Now, thickness: f32) {
         let frac = self.seek_drag.unwrap_or(now.frac());
         let enabled = now.dur > 0;
-        let (resp, v) = line(ui, rect, id, "Çalma konumu", frac, if enabled { ds::green() } else { ds::track() }, thickness, 5000.0 / now.dur.max(1) as f32);
+        let (resp, v) = line(ui, rect, id, t!("ortak.calma_konumu"), frac, if enabled { ds::green() } else { ds::track() }, thickness, 5000.0 / now.dur.max(1) as f32);
         if !enabled {
             return;
         }
@@ -112,7 +112,7 @@ impl App {
 /// kalınlaşır ve tutamak belirir. Sürükle, tıkla, tekerlek, ok tuşları. Yeni değeri döner.
 pub(crate) fn volume(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) -> Option<f32> {
     let resp = ui.interact(rect, ui.scope_id().with("ses-kaydirici"), Sense::click_and_drag());
-    label(&resp, egui::Role::Slider, "Ses seviyesi");
+    label(&resp, egui::Role::Slider, t!("ortak.ses_seviyesi"));
     let v = if muted { 0.0 } else { value.clamp(0.0, 1.0) };
     let active = resp.hovered() || resp.dragged() || resp.has_focus();
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), active, ds::FAST);
@@ -127,7 +127,7 @@ pub(crate) fn volume(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) -> Opti
     }
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
     if resp.hovered() || resp.dragged() {
-        bubble(ui, pos2(kx, track.top() - 6.0), &format!("%{}", (v * 100.0).round()));
+        bubble(ui, pos2(kx, track.top() - 6.0), &t!("ortak.yuzde", n = (v * 100.0).round()));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if (resp.dragged() || resp.clicked())
@@ -153,7 +153,7 @@ pub(crate) fn volume(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) -> Opti
 /// Ses: eski büyük yeşil "anahtar" hapı (ayarlardan seçilir). Tıklanan/sürüklenen değeri döner.
 pub(crate) fn volume_pill(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) -> Option<f32> {
     let resp = ui.interact(rect, ui.scope_id().with("ses-hapi"), Sense::click_and_drag());
-    label(&resp, egui::Role::Slider, "Ses seviyesi");
+    label(&resp, egui::Role::Slider, t!("ortak.ses_seviyesi"));
     let r = rect.height() / 2.0;
     let v = if muted { 0.0 } else { value.clamp(0.0, 1.0) };
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), ds::FAST);
@@ -164,7 +164,7 @@ pub(crate) fn volume_pill(ui: &egui::Ui, rect: Rect, value: f32, muted: bool) ->
     ui.painter().circle_filled(pos2(kx, rect.center().y), r - 3.0, Color32::WHITE);
     focus_ring(ui, &resp, rect, r);
     if resp.hovered() || resp.dragged() {
-        bubble(ui, pos2(kx, rect.top() - 2.0), &format!("%{}", (v * 100.0).round()));
+        bubble(ui, pos2(kx, rect.top() - 2.0), &t!("ortak.yuzde", n = (v * 100.0).round()));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if (resp.dragged() || resp.clicked())

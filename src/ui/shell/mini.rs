@@ -61,8 +61,8 @@ impl App {
         let cover = Rect::from_min_size(r.min + vec2(pad, (r.height() - size) / 2.0 - 3.0), Vec2::splat(size));
         kit::shadow(ui, cover, ds::R_M, 18, [0, 6], Color32::from_black_alpha(140));
         self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::well());
-        let cr = kit::click(ui, cover, "mini-kapak", "Büyük pencereye dön");
-        if cr.on_hover_text("Çift tıkla: büyük pencere").double_clicked() {
+        let cr = kit::click(ui, cover, "mini-kapak", t!("mini.buyuk_don"));
+        if cr.on_hover_text(t!("mini.cift_tikla")).double_clicked() {
             let ctx = ui.ctx().clone();
             self.toggle_mini(&ctx);
             return;
@@ -76,19 +76,19 @@ impl App {
                 kit::text(ui, pos2(x, cover.top() + 26.0), Align2::LEFT_TOP, &t.artist, ds::small(), Color32::from_white_alpha(200), tw);
             }
             None => {
-                kit::text(ui, pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, "Bir şey çalmıyor", ds::title_bold(), ds::text2(), tw);
+                kit::text(ui, pos2(x, cover.top() + 4.0), Align2::LEFT_TOP, t!("oynatici.bos_baslik"), ds::title_bold(), ds::text2(), tw);
             }
         }
         // Denetimler.
         let cy = cover.bottom() - 22.0;
         let has = now.track.is_some();
-        if IconButton::new(Icon::Prev, "Önceki").fg(ds::text()).glyph(20.0).enabled(has).id("mini-onceki").show(ui, Rect::from_center_size(pos2(x + 16.0, cy), Vec2::splat(32.0))).clicked() {
+        if IconButton::new(Icon::Prev, t!("ortak.onceki")).fg(ds::text()).glyph(20.0).enabled(has).id("mini-onceki").show(ui, Rect::from_center_size(pos2(x + 16.0, cy), Vec2::splat(32.0))).clicked() {
             self.engine.send(Cmd::Prev);
         }
         if self.play_button(ui, pos2(x + 60.0, cy), 38.0, "mini", &now, has) {
             self.engine.send(Cmd::TogglePlay);
         }
-        if IconButton::new(Icon::Next, "Sonraki").fg(ds::text()).glyph(20.0).enabled(has).id("mini-sonraki").show(ui, Rect::from_center_size(pos2(x + 104.0, cy), Vec2::splat(32.0))).clicked() {
+        if IconButton::new(Icon::Next, t!("ortak.sonraki")).fg(ds::text()).glyph(20.0).enabled(has).id("mini-sonraki").show(ui, Rect::from_center_size(pos2(x + 104.0, cy), Vec2::splat(32.0))).clicked() {
             self.engine.send(Cmd::Next);
         }
         if let Some(t) = now.track.clone()
@@ -99,7 +99,7 @@ impl App {
         }
         // Sağ üst: büyük pencereye dön.
         let back = Rect::from_center_size(pos2(r.right() - 22.0, r.top() + 22.0), Vec2::splat(30.0));
-        if IconButton::new(Icon::Expand, "Büyük pencereye dön").tip("Büyük pencere (⌥⌘M)").fg(ds::text()).glyph(17.0).show(ui, back).clicked() {
+        if IconButton::new(Icon::Expand, t!("mini.buyuk_don")).tip(t!("mini.buyuk_ipucu")).fg(ds::text()).glyph(17.0).show(ui, back).clicked() {
             let ctx = ui.ctx().clone();
             self.toggle_mini(&ctx);
             return;

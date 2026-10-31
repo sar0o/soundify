@@ -555,7 +555,7 @@ impl App {
     /// Yeni playlist için boş bir ad ("Playlist'im N"; var olanlarla çakışmaz).
     pub(crate) fn new_local_name(&self) -> String {
         let taken: HashSet<String> = self.locals().into_iter().map(|p| p.name).collect();
-        (1..).map(|n| format!("Playlist'im {n}")).find(|n| !taken.contains(n)).unwrap()
+        (1..).map(|n| t!("uygulama.yeni_liste_adi", n = n)).find(|n| !taken.contains(n)).unwrap()
     }
 
     /// Kutudaki metni ara. `commit`: kullanıcı Enter'a bastı ya da sonuca tıkladı (geçmişe yaz).
@@ -591,8 +591,8 @@ impl App {
         let Some(audio) = &mut self.audio else { return };
         audio.preferred = name.clone();
         let _ = self.engine.db.set("cikis_aygiti", name.as_deref().unwrap_or(""));
-        let label = name.clone().or_else(crate::audio::default_output).unwrap_or_else(|| "varsayılan aygıt".into());
-        self.switch_output(name, Some(format!("Ses çıkışı: {label}")));
+        let label = name.clone().or_else(crate::audio::default_output).unwrap_or_else(|| t!("uygulama.varsayilan_aygit").into());
+        self.switch_output(name, Some(t!("uygulama.ses_cikisi", ad = label)));
     }
 
     /// Akışı aygıtta yeniden aç ve ana mikseri ona bağla (çalan ses kesilmeden taşınır).
@@ -608,7 +608,7 @@ impl App {
                     self.engine.notify_keyed(ToastKind::Success, "cikis", t);
                 }
             }
-            Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", format!("Aygıt açılamadı: {e}")),
+            Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", t!("uygulama.aygit_acilamadi", hata = e)),
         }
     }
 
@@ -626,12 +626,12 @@ impl App {
         };
         let first = audio.seen_rev == 0;
         audio.seen_rev = d.rev;
-        let default = d.default.clone().unwrap_or_else(|| "varsayılan aygıt".into());
+        let default = d.default.clone().unwrap_or_else(|| t!("uygulama.varsayilan_aygit").into());
         let want = audio.preferred.clone().filter(|p| d.list.contains(p));
         let (target, toast) = match (&want, &audio.device) {
-            (Some(p), cur) if cur.as_ref() != Some(p) => (Some(p.clone()), format!("{p} bağlandı · ses oradan çalıyor")),
-            (None, Some(cur)) => (None, format!("{cur} ayrıldı · ses {default} aygıtında")),
-            (None, None) if d.default.is_some() && d.default != audio.opened_on => (None, format!("Ses çıkışı: {default}")),
+            (Some(p), cur) if cur.as_ref() != Some(p) => (Some(p.clone()), t!("uygulama.aygit_baglandi", ad = p)),
+            (None, Some(cur)) => (None, t!("uygulama.aygit_ayrildi", ad = cur, varsayilan = default)),
+            (None, None) if d.default.is_some() && d.default != audio.opened_on => (None, t!("uygulama.ses_cikisi", ad = default)),
             _ => return,
         };
         log::info!("ses çıkışı değişiyor: {:?} → {:?}", audio.device, target.as_deref().unwrap_or(&default));
@@ -875,9 +875,9 @@ impl ThemePref {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Koyu",
-            Self::Light => "Açık",
-            Self::System => "Sistem",
+            Self::Dark => t!("uygulama.tema_koyu"),
+            Self::Light => t!("uygulama.tema_acik"),
+            Self::System => t!("uygulama.tema_sistem"),
         }
     }
 

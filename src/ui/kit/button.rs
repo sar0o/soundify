@@ -257,7 +257,7 @@ pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: im
 
 /// Beğeni kalbi: beğenildiyse yeşil dolu; değişince kısa bir "pop".
 pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: bool) -> Response {
-    let name = if liked { "Beğenilen şarkılardan çıkar" } else { "Beğenilen şarkılara ekle" };
+    let name = if liked { t!("ortak.begenilerden_cikar") } else { t!("ortak.begenilere_ekle") };
     let resp = ui.interact(Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(ds::HIT))), ui.scope_id().with(("kalp", id)), Sense::click());
     label(&resp, egui::Role::Button, name);
     // Durum değiştiği an (bu karede ya da başka yerden: kısayol, öbür kalp) geçiş oynar.

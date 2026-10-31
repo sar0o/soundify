@@ -154,7 +154,7 @@ impl App {
         if resp.double_clicked() {
             self.set_rail(!self.rail);
         }
-        resp.on_hover_text("Sürükle: kenar çubuğunu genişlet ya da daralt · çift tık: daralt/aç");
+        resp.on_hover_text(t!("kenar.tutamak_ipucu"));
     }
 }
 

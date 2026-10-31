@@ -35,9 +35,9 @@ impl MemProfile {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Light => "Hafif",
-            Self::Balanced => "Dengeli",
-            Self::Full => "Tam",
+            Self::Light => t!("uygulama.bellek_hafif"),
+            Self::Balanced => t!("uygulama.bellek_dengeli"),
+            Self::Full => t!("uygulama.bellek_tam"),
         }
     }
 

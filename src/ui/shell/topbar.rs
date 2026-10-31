@@ -18,10 +18,10 @@ impl App {
         let y = bar.center().y - 2.0;
         let back = Rect::from_center_size(pos2(bar.left() + ds::GUTTER + d / 2.0, y), Vec2::splat(d));
         let fwd = Rect::from_center_size(pos2(back.right() + ds::S2 + d / 2.0, y), Vec2::splat(d));
-        if IconButton::new(Icon::Back, "Geri").tip("Geri (⌘[)").circle(ds::circle()).enabled(self.nav.can_back()).glyph(20.0).show(ui, back).clicked() {
+        if IconButton::new(Icon::Back, t!("ust.geri")).tip(t!("ust.geri_ipucu")).circle(ds::circle()).enabled(self.nav.can_back()).glyph(20.0).show(ui, back).clicked() {
             self.back();
         }
-        if IconButton::new(Icon::Forward, "İleri").tip("İleri (⌘])").circle(ds::circle()).enabled(self.nav.can_forward()).glyph(20.0).show(ui, fwd).clicked() {
+        if IconButton::new(Icon::Forward, t!("ust.ileri")).tip(t!("ust.ileri_ipucu")).circle(ds::circle()).enabled(self.nav.can_forward()).glyph(20.0).show(ui, fwd).clicked() {
             self.forward();
         }
 
@@ -36,18 +36,18 @@ impl App {
         let up = self.engine.state.lock().unwrap().update.clone();
         if let Some(rel) = &up.available {
             let text = match up.progress {
-                Some(p) => format!("İndiriliyor %{:.0}", p * 100.0),
-                None => "Güncelle".to_string(),
+                Some(p) => t!("ust.indiriliyor", n = format!("{:.0}", p * 100.0)),
+                None => t!("ust.guncelle").to_string(),
             };
             let (r, resp) = button::pill(ui, pos2(lock.left() - ds::S3, y), Align2::RIGHT_CENTER, "ust-guncelle", &text, Some(Icon::Download));
             ui.painter().rect_stroke(r, r.height() / 2.0, egui::Stroke::new(1.5, ds::green()), egui::StrokeKind::Inside);
-            if resp.on_hover_text(format!("Soundify {} · indir, kur ve yeniden başlat", rel.version)).clicked() && up.progress.is_none() {
+            if resp.on_hover_text(t!("ust.guncelle_ipucu", surum = rel.version)).clicked() && up.progress.is_none() {
                 self.engine.send(Cmd::InstallUpdate);
             }
         }
         let private = self.engine.state.lock().unwrap().private_session;
-        let tip = if private { "Gizli oturum açık: dinlediklerin geçmişe yazılmıyor" } else { "Gizli oturumu aç" };
-        if IconButton::new(if private { Icon::Lock } else { Icon::Unlock }, "Gizli oturum")
+        let tip = if private { t!("ust.gizli_acik") } else { t!("ust.gizli_ac") };
+        if IconButton::new(if private { Icon::Lock } else { Icon::Unlock }, t!("ust.gizli"))
             .tip(tip)
             .circle(ds::circle())
             .fg(if private { ds::green() } else { ds::icon_color() })
@@ -60,8 +60,8 @@ impl App {
         // Panel sığıyorsa sütunu, sığmıyorsa çekmeceyi açıp kapatır.
         let dockable = self.shell.dockable;
         let open = if dockable { self.show_activity } else { self.drawer_open };
-        if IconButton::new(Icon::Friends, "Etkinlik paneli")
-            .tip(if open { "Etkinlik panelini kapat" } else { "Etkinlik panelini aç" })
+        if IconButton::new(Icon::Friends, t!("ust.etkinlik"))
+            .tip(if open { t!("ust.etkinlik_kapat") } else { t!("ust.etkinlik_ac") })
             .circle(if open { ds::active() } else { ds::circle() })
             .fg(if open { ds::text() } else { ds::icon_color() })
             .glyph(21.0)
@@ -81,8 +81,8 @@ impl App {
         // Ayarlar: dişli; tıklayınca ayarlar, istatistikler, kısayollar ve hesap durumu.
         let (name, img) = self.profile();
         let on_settings = matches!(self.nav.cur, Route::Settings | Route::Stats);
-        let gresp = IconButton::new(Icon::Gear, "Ayarlar ve istatistikler")
-            .tip("Ayarlar ve istatistikler")
+        let gresp = IconButton::new(Icon::Gear, t!("ust.ayarlar_istatistik"))
+            .tip(t!("ust.ayarlar_istatistik"))
             .circle(if on_settings { ds::active() } else { ds::circle() })
             .fg(if on_settings { ds::text() } else { ds::icon_color() })
             .glyph(21.0)
@@ -91,7 +91,7 @@ impl App {
         crate::ui::kit::menu::animated(egui::Popup::menu(&gresp).align(egui::RectAlign::BOTTOM_END).gap(ds::S2), &gresp, |ui| self.account_menu(ui, &name));
 
         // Profil: fotoğraf; tıklayınca profil sayfası.
-        let resp = kit::click(ui, avatar, "profil", "Profilim").on_hover_text(&name);
+        let resp = kit::click(ui, avatar, "profil", t!("ust.profilim")).on_hover_text(&name);
         if resp.clicked() {
             self.go(Route::Profile);
         }
@@ -114,10 +114,10 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(250.0, 40.0), egui::Sense::hover());
         kit::text(ui, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, ds::title_bold(), ds::text(), 230.0);
         let status = |c: &Conn| match c {
-            Conn::Ready => ("bağlı", ds::green()),
-            Conn::Connecting => ("bağlanıyor…", ds::warn()),
-            Conn::Failed(_) => ("bağlanamadı", ds::danger()),
-            Conn::LoggedOut => ("giriş yapılmadı", ds::text3()),
+            Conn::Ready => (t!("ust.bagli"), ds::green()),
+            Conn::Connecting => (t!("ust.baglaniyor"), ds::warn()),
+            Conn::Failed(_) => (t!("ust.baglanamadi"), ds::danger()),
+            Conn::LoggedOut => (t!("ust.giris_yok"), ds::text3()),
         };
         for (svc, c, who) in [("Spotify", &sp, None), ("SoundCloud", &sc, sc_user.as_ref().map(|u| u.0.clone()))] {
             let (r, _) = ui.allocate_exact_size(vec2(250.0, 24.0), egui::Sense::hover());
@@ -131,20 +131,20 @@ impl App {
         }
         ui.add_space(6.0);
         ui.separator();
-        if menu::item(ui, Icon::Settings, "Ayarlar").clicked() {
+        if menu::item(ui, Icon::Settings, t!("ust.ayarlar")).clicked() {
             self.go(Route::Settings);
             ui.close();
         }
-        if menu::item(ui, Icon::ChartBar, "İstatistikler").clicked() {
+        if menu::item(ui, Icon::ChartBar, t!("ust.istatistikler")).clicked() {
             self.go(Route::Stats);
             ui.close();
         }
-        if menu::item(ui, Icon::Keyboard, "Klavye kısayolları").clicked() {
+        if menu::item(ui, Icon::Keyboard, t!("ust.kisayollar")).clicked() {
             self.settings_anchor = Some("kisayollar");
             self.go(Route::Settings);
             ui.close();
         }
-        if menu::item(ui, Icon::User, "Profilim").clicked() {
+        if menu::item(ui, Icon::User, t!("ust.profilim")).clicked() {
             self.go(Route::Profile);
             ui.close();
         }
