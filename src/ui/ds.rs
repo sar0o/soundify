@@ -274,8 +274,9 @@ pub const R_XL: f32 = 24.0;
 // ---------- yerleşim ----------
 
 pub const SIDEBAR_W: f32 = 296.0;
-/// Daraltılmış kenar çubuğu (ikon rayı).
-pub const RAIL_W: f32 = 88.0;
+/// Daraltılmış kenar çubuğu (ikon rayı). macOS pencere düğmeleri (x 22…76) rayın tam
+/// ortasında dursun diye 98: düğme kümesinin ortası (49) ikon sütununun ortasıyla aynı çizgide.
+pub const RAIL_W: f32 = 98.0;
 pub const TOPBAR_H: f32 = 84.0;
 /// Oynatıcı şeridi (içinde 12 px kenar boşluklu yüzen kart).
 pub const PLAYER_H: f32 = 104.0;
@@ -423,5 +424,22 @@ mod tests {
             // Yeşil: ikon ve dolgu olarak zeminden seçilebilmeli (büyük öğeler için 3:1).
             assert!(ratio(p.green, p.bg) >= 2.2, "{:?} yeşil {}", p.theme, ratio(p.green, p.bg));
         }
+    }
+}
+
+static SMOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Akıcı animasyon (ekranın tazeleme hızında) açık mı; "Hafif" bellek profilinde kapalı.
+pub(crate) fn set_smooth(on: bool) {
+    SMOOTH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Animasyon sürüyor: sonraki kareyi iste. Ekranın tazeleme hızında (60/120 Hz); "Hafif"
+/// profilde pil ve işlemci için saniyede 30 kare.
+pub(crate) fn tick(ctx: &egui::Context) {
+    if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }

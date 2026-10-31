@@ -238,6 +238,18 @@ impl App {
             let keys: Vec<Key> = i.events.iter().filter_map(|e| if let egui::Event::Key { key, pressed: true, .. } = e { Some(*key) } else { None }).collect();
             (i.modifiers, keys, i.pointer.button_pressed(PointerButton::Extra1), i.pointer.button_pressed(PointerButton::Extra2))
         });
+        // Gizli oyun: ↑↑↓↓←→←→BA. Oyun açıkken klavye oyunundur (Boşluk duraklatmasın).
+        if !typing && !m.command {
+            for k in &keys {
+                if self.konami.feed(*k) && self.game.is_none() {
+                    let best = self.engine.db.get("oyun_rekor").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    self.game = Some(crate::ui::easter::Game::new(best, ctx.input(|i| i.time)));
+                }
+            }
+        }
+        if self.game.is_some() {
+            return;
+        }
         let pressed = |k: Key| keys.contains(&k);
         let cmd = m.command;
         let mut todo: Vec<Action> = Vec::new();

@@ -10,7 +10,7 @@ mod data;
 mod easter;
 mod gfx;
 mod hype;
-mod lol;
+pub(crate) mod lol;
 pub(crate) mod mem;
 pub(crate) mod ds;
 pub(crate) mod images;
@@ -142,9 +142,27 @@ pub struct App {
     pub(crate) lang_pref: String,
     /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
     pub(crate) player_glass: bool,
+    /// Coşku modu (kv `cosku`), vuruş izleyicisi ve büyük oynatıcıdaki kapağın yeri (kıvılcımlar
+    /// oradan saçılır); sanatçı sürprizleri (kv `sanatci_surpriz`).
+    pub(crate) hype_on: bool,
+    pub(crate) hype: hype::Hype,
+    /// Gizli oyun (Konami kodu).
+    pub(crate) konami: easter::Konami,
+    pub(crate) game: Option<easter::Game>,
+    pub(crate) np_cover: egui::Rect,
+    pub(crate) surprises: bool,
     /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
     pub(crate) mem: mem::MemProfile,
     mem_checked: f64,
+    /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
+    /// boşaltılmaz (profilin hedefi ulaşılamayacak kadar düşükse her beş saniyede görseller
+    /// silinip yeniden yüklenmesin).
+    mem_floor: u64,
+    mem_trimmed: bool,
+    /// Sayfanın zemin yıkaması için kabukta ayrılan çizim yeri: (katman, şekil sırası, alan).
+    pub(crate) wash_slot: Option<(egui::LayerId, egui::layers::ShapeIdx, egui::Rect)>,
+    /// Tema geçişi: başladığı an ve eski zemin rengi.
+    theme_fade: Option<(f64, egui::Color32)>,
     /// Ses ayarı eski büyük hap mı (kv `ses_stili`).
     pub(crate) volume_pill: bool,
     pub(crate) gfx: gfx::Gfx,
@@ -334,7 +352,17 @@ impl App {
             lang_pref,
             player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
+            hype_on: kv("cosku").as_deref() == Some("1"),
+            hype: hype::Hype::default(),
+            konami: easter::Konami::default(),
+            game: None,
+            np_cover: egui::Rect::NOTHING,
+            surprises: kv("sanatci_surpriz").as_deref() != Some("0"),
             mem_checked: 0.0,
+            mem_floor: 0,
+            mem_trimmed: false,
+            theme_fade: None,
+            wash_slot: None,
             volume_pill: kv("ses_stili").as_deref() == Some("hap"),
             gfx: gfx::Gfx::default(),
             autoplay: None,
@@ -394,6 +422,7 @@ impl App {
         // Arayüz ölçeği (⌘+ / ⌘−); egui'nin kendi kısayolu kapalı, menüden ve buradan yönetilir.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Geliştirme: SOUNDIFY_OLCEK=1.25 ölçeği zorlar (yerleşim denetimi).
+        ds::set_smooth(app.mem.effects());
         if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }
@@ -527,7 +556,7 @@ impl App {
             let st = self.engine.state.lock().unwrap();
             // Yerel listeler her açılışta tazelenir (geçmiş ve karışık listeler sık değişir).
             let local = matches!(id, ListId::Local(_) | ListId::Recent | ListId::Top);
-            !matches!(id, ListId::Search | ListId::Radio) && (local || st.lists.get(id).is_none_or(|l| l.tracks.is_empty() && !l.loading))
+            !matches!(id, ListId::Search | ListId::Radio | ListId::Station) && (local || st.lists.get(id).is_none_or(|l| l.tracks.is_empty() && !l.loading))
         };
         if needs {
             self.engine.send(Cmd::LoadList(id.clone()));
@@ -648,15 +677,15 @@ impl App {
 
     pub(crate) fn set_mem_profile(&mut self, ctx: &egui::Context, p: mem::MemProfile) {
         self.mem = p;
+        ds::set_smooth(p.effects());
         let _ = self.engine.db.set("bellek_profili", p.key());
         // Daha sıkı profile geçilince fazlası hemen bırakılsın.
         self.trim_memory(ctx);
     }
 
-    /// Görselleri ve sayfa önbelleklerini boşalt, belleği sisteme geri ver (bekçi ve gizlenme).
+    /// Ekranda olmayan görselleri ve sayfa önbelleklerini boşalt, belleği sisteme geri ver.
     pub(crate) fn trim_memory(&mut self, ctx: &egui::Context) {
-        self.images.clear();
-        ctx.forget_all_images();
+        self.evict_hidden(ctx);
         self.engine.send(Cmd::TrimCaches);
         mem::release();
     }
@@ -670,10 +699,32 @@ impl App {
         }
         self.mem_checked = t;
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        let over = crate::memory_footprint().is_some_and(|b| b > self.mem.budget_mb() << 20);
-        if minimized && !self.images.is_empty() || over {
-            log::debug!("bellek: {} (küçültüldü {minimized}), önbellekler boşaltılıyor", crate::memory_footprint().map_or("?".into(), |b| format!("{} MB", b >> 20)));
+        if minimized {
+            if !self.images.is_empty() {
+                self.images.clear();
+                ctx.forget_all_images();
+                self.trim_memory(ctx);
+            }
+            return;
+        }
+        let Some(fp) = crate::memory_footprint() else { return };
+        if std::mem::take(&mut self.mem_trimmed) {
+            self.mem_floor = fp;
+        }
+        if fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + (24 << 20) {
+            log::debug!("bellek: {} MB, görünmeyen görseller ve önbellekler boşaltılıyor", fp >> 20);
             self.trim_memory(ctx);
+            self.mem_trimmed = true;
+        }
+    }
+
+    /// Son iki saniyede çizilmeyen görselleri bırak (ekrandakiler kalır, titreme olmaz).
+    fn evict_hidden(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let old: Vec<String> = self.images.iter().filter(|(_, u)| now - u.seen > 2.0).map(|(k, _)| k.clone()).collect();
+        for u in old {
+            self.images.remove(&u);
+            ctx.forget_image(&u);
         }
     }
 
@@ -699,10 +750,27 @@ impl App {
     fn follow_theme(&mut self, ctx: &egui::Context) {
         let want = self.theme_pref.resolve(ctx);
         if ds::palette().theme != want {
+            // Ani geçiş yerine eski zeminden yumuşak geçiş (bkz. `theme_fade_overlay`).
+            if !ds::reduced(ctx) && !self.shot_mode {
+                self.theme_fade = Some((ctx.input(|i| i.time), ds::bg()));
+            }
             ds::set_theme(want);
             ds::apply(ctx);
             ctx.request_repaint();
         }
+    }
+
+    /// Tema değişince eski zemin rengi bütün pencerenin üstünde 0,3 sn'de söner.
+    fn theme_fade_overlay(&mut self, ctx: &egui::Context) {
+        let Some((at, from)) = self.theme_fade else { return };
+        let k = ((ctx.input(|i| i.time) - at) / 0.3) as f32;
+        if k >= 1.0 {
+            self.theme_fade = None;
+            return;
+        }
+        let a = 1.0 - k * k * (3.0 - 2.0 * k);
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("tema-gecisi"))).rect_filled(ctx.content_rect(), 0.0, from.gamma_multiply(a));
+        ctx.request_repaint();
     }
 
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
@@ -780,6 +848,13 @@ impl App {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
+        }
+        // Geliştirme: SOUNDIFY_TEMA_GECIS=<sn> o anda açık temaya geçer (geçiş hatalarını görmek için).
+        if let Some(at) = std::env::var("SOUNDIFY_TEMA_GECIS").ok().and_then(|s| s.parse::<f64>().ok())
+            && ctx.input(|i| i.time) >= at
+            && self.theme_pref != ThemePref::Light
+        {
+            self.set_theme_pref(ctx, ThemePref::Light);
         }
         let wait = std::env::var("SOUNDIFY_SHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
         if let Some((path, at)) = &self.shot {
@@ -966,7 +1041,11 @@ impl eframe::App for App {
             self.toasts(ui, ui.max_rect());
         } else {
             self.frame(ui);
+            if self.game.is_some() {
+                self.game_overlay(&ctx);
+            }
         }
+        self.theme_fade_overlay(&ctx);
         chrome::resize_edges(ui);
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);

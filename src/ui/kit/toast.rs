@@ -147,7 +147,7 @@ impl App {
             self.toast_action(a);
         }
         if animating {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            crate::ui::ds::tick(&ctx);
         } else if let Some(next) = toasts.iter().filter(|t| t.alive() && t.held.is_none()).map(|t| t.ttl().saturating_sub(t.age())).min() {
             ctx.request_repaint_after(next);
         }

@@ -136,7 +136,7 @@ pub(crate) fn chip(ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt, text
     let rect = Rect::from_min_size(pos, vec2(g.size().x + 28.0, 32.0));
     let resp = super::click(ui, rect, ("cip", id), text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    let (bg, fg) = if selected { (ds::text(), Color32::BLACK) } else { (ds::mix(ds::item(), ds::hover(), hover), ds::text()) };
+    let (bg, fg) = if selected { (ds::text(), ds::bg()) } else { (ds::mix(ds::item(), ds::hover(), hover), ds::text()) };
     ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
     let g = galley(ui, text, ds::body(), fg, 260.0);
     ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, fg);
@@ -211,7 +211,13 @@ pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui:
 /// Sığmazsa son görünen ad "…" ile kısalır. Dönüş: (kaplanan genişlik, tıklanan sanatçının
 /// anahtarı — `Route::Artist` için).
 pub(crate) fn artist_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt + Copy, t: &crate::model::Track, font: egui::FontId, color: Color32, max_w: f32) -> (f32, Option<String>) {
-    let links = t.artist_links();
+    name_links(ui, pos, align, id, &t.artist_links(), font, color, max_w)
+}
+
+/// Virgülle ayrılmış tıklanabilir adlar (sanatçılar). Tıklanan adın sayfa anahtarı döner
+/// (anahtarı bilinmeyen ad için "ad:<ad>"); ilk değer çizilen genişlik.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn name_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui::AsIdSalt + Copy, links: &[(&str, &str)], font: egui::FontId, color: Color32, max_w: f32) -> (f32, Option<String>) {
     let sep = galley(ui, ", ", font.clone(), color, f32::INFINITY);
     // Önce yerleşim: hangi adlar, hangi genişlikte sığıyor.
     let mut parts = Vec::with_capacity(links.len());
@@ -317,7 +323,7 @@ pub(crate) fn segmented(ui: &egui::Ui, left_center: egui::Pos2, id: &str, items:
     let widths: Vec<f32> = items.iter().map(|(_, l, ic)| galley(ui, l, ds::title_bold(), ds::text(), 200.0).size().x + if ic.is_some() { 52.0 } else { 34.0 }).collect();
     let total: f32 = widths.iter().sum::<f32>() + 2.0 * pad;
     let outer = Rect::from_min_size(pos2(left_center.x, left_center.y - h / 2.0), vec2(total, h));
-    ui.painter().rect_filled(outer, h / 2.0, Color32::from_black_alpha(70));
+    ui.painter().rect_filled(outer, h / 2.0, Color32::from_black_alpha(if ds::is_light() { 22 } else { 70 }));
     ui.painter().rect_stroke(outer, h / 2.0, Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
     let mut x = outer.left() + pad;
     let mut rects = Vec::new();

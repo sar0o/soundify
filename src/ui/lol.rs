@@ -20,7 +20,6 @@ pub const GOLD_TEXT: Color32 = Color32::from_rgb(0xf0, 0xe6, 0xd2);
 pub const TEXT: Color32 = Color32::from_rgb(0xa0, 0x9b, 0x8c);
 pub const TEAL: Color32 = Color32::from_rgb(0x0a, 0xc8, 0xb9);
 pub const MAGIC: Color32 = Color32::from_rgb(0x3e, 0xf5, 0xf4);
-pub const BLUE: Color32 = Color32::from_rgb(0x03, 0x97, 0xab);
 
 fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
@@ -133,7 +132,7 @@ pub(crate) fn progress(ui: &egui::Ui, r: Rect, id: &str, frac: f32) -> Option<f3
 
 /// Başlık: BÜYÜK HARF, harf aralıklı, altın metin, hafif koyu gölge. Genişliği döner.
 pub(crate) fn title(ui: &egui::Ui, pos: Pos2, align: egui::Align2, text: &str, size: f32, max_w: f32) -> f32 {
-    let up = crate::i18n::upper(text);
+    let up = crate::i18n::upper_content(text);
     let mut fmt = egui::TextFormat::simple(crate::fonts::bold(size), GOLD_TEXT);
     fmt.extra_letter_spacing = size * 0.08;
     let mut job = egui::text::LayoutJob::single_section(up, fmt);

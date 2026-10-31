@@ -447,7 +447,7 @@ impl App {
             {
                 extras.push(Extra::RemoveFromQueue(*q));
             }
-            if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Mix(_))) {
+            if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Station | ListId::Mix(_))) {
                 extras.push(Extra::Hide);
             }
             if over || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
@@ -618,6 +618,6 @@ pub(crate) fn equalizer(ui: &egui::Ui, rect: Rect, animate: bool) {
         ui.painter().rect_filled(Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + bw, rect.bottom())), bw / 2.0, ds::green());
     }
     if animate {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        crate::ui::ds::tick(ui.ctx());
     }
 }

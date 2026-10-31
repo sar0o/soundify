@@ -243,6 +243,31 @@ impl Game {
     }
 }
 
+impl crate::ui::App {
+    /// Gizli oyun pencerenin üstünde: çalan parçanın gücüyle notalar hızlanır, kürek çalan kapak.
+    pub(crate) fn game_overlay(&mut self, ctx: &egui::Context) {
+        let energy = self.energy();
+        let tex = self.now().art.as_deref().and_then(|u| match ctx.try_load_texture(&crate::ui::data::art(u, 128.0), egui::TextureOptions::LINEAR, egui::SizeHint::default()) {
+            Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture.id),
+            _ => None,
+        });
+        let screen = ctx.content_rect();
+        let Some(game) = self.game.as_mut() else { return };
+        let mut alive = true;
+        egui::Area::new(egui::Id::NULL.with("gizli-oyun")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            ui.set_min_size(screen.size());
+            // Alttaki sayfa tıklanmasın.
+            let _ = ui.interact(screen, egui::Id::NULL.with("gizli-oyun-perde"), egui::Sense::click_and_drag());
+            alive = game.frame(ui, screen, 1.6 + energy * 1.4, energy, tex);
+        });
+        if !alive {
+            let best = game.best();
+            let _ = self.engine.db.set("oyun_rekor", &best.to_string());
+            self.game = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

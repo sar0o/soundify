@@ -70,6 +70,11 @@ impl App {
             ListId::Recent => (t!("liste.gecmis"), t!("liste.gecmis_alt").into(), None),
             ListId::Top => (t!("liste.istatistik"), t!("liste.top_alt").into(), None),
             ListId::Radio => (t!("sayfalar.radyo"), t!("liste.radyo_alt").into(), None),
+            ListId::Station => (
+                t!("sayfalar.radyo"),
+                self.engine.state.lock().unwrap().station.as_ref().map(|(_, s)| t!("radyo.ve_benzerleri", ad = format!("{} · {}", s.title, s.artist))).unwrap_or_default(),
+                Some("Soundify".to_string()),
+            ),
             ListId::Chart(..) => (t!("sayfalar.soundcloud_listesi"), t!("liste.chart_alt").into(), None),
             ListId::Search | ListId::Find(_) => (t!("liste.arama"), String::new(), None),
             ListId::Show(_) => (t!("liste.podcast"), show.as_ref().map(|s| s.description.clone()).unwrap_or_default(), show.as_ref().map(|s| s.publisher.clone()).filter(|p| !p.is_empty())),
@@ -86,6 +91,11 @@ impl App {
         let covers = match id {
             // Karışım: sanatçı fotoğraflarından mozaik.
             ListId::Mix(i) => self.engine.state.lock().unwrap().mixes.get(*i).map(|m| m.artists.iter().filter_map(|a| a.image.clone()).take(4).collect()).unwrap_or_default(),
+            // İstasyon: ilk parçaların farklı kapaklarından mozaik.
+            ListId::Station => {
+                let mut seen = std::collections::HashSet::new();
+                tracks.iter().filter_map(|t| t.artwork.clone()).filter(|a| seen.insert(a.clone())).take(4).collect()
+            }
             _ => local.as_ref().map(|p| p.covers.clone()).unwrap_or_default(),
         };
         let playing_ctx = self.is_context(&Context::List(shown.clone())) || self.is_context(&Context::List(id.clone()));
@@ -110,6 +120,7 @@ impl App {
                 ListId::LikedAll | ListId::Liked(_) => Cover::Liked,
                 ListId::Local(_) => Cover::Mosaic(&covers, Icon::Playlist),
                 ListId::Mix(_) => Cover::Mosaic(&covers, Icon::Sparkle),
+                ListId::Station => Cover::Mosaic(&covers, Icon::Radio),
                 ListId::Recent => Cover::Icon(Icon::History),
                 ListId::Top => Cover::Icon(Icon::Stats),
                 ListId::Radio => Cover::Icon(Icon::Radio),
@@ -500,5 +511,5 @@ impl App {
 
 /// Kullanıcının sıralayabileceği listeler (geçmiş ve radyo kendi sırasıyla anlamlı).
 fn sortable_list(id: &ListId) -> bool {
-    !matches!(id, ListId::Recent | ListId::Radio | ListId::Top)
+    !matches!(id, ListId::Recent | ListId::Radio | ListId::Station | ListId::Top)
 }

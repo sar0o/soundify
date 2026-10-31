@@ -601,6 +601,7 @@ fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
         kind,
         image: big(&p["artwork_url"]).or_else(|| big(&p["tracks"][0]["artwork_url"])),
         artist: String::new(),
+        artists: p["user"]["id"].as_u64().map(|id| vec![(p["user"]["username"].as_str().unwrap_or("").to_string(), format!("sc-user:{id}"))]).unwrap_or_default(),
         date: crate::spotify::fmt_release(year, month, day, "DAY"),
         tracks: p["track_count"].as_u64().map(|n| n as u32),
     })

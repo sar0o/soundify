@@ -18,7 +18,7 @@ pub(crate) fn skeleton(ui: &egui::Ui, rect: Rect, radius: f32) {
         ds::item()
     } else {
         let t = ui.input(|i| i.time) as f32;
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        crate::ui::ds::tick(ui.ctx());
         ds::mix(ds::item(), ds::hover(), (t * 2.4).sin() * 0.5 + 0.5)
     };
     ui.painter().rect_filled(rect, radius, col);
@@ -87,6 +87,6 @@ pub(crate) fn arc_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, color: Colo
         .collect();
     ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(2.0, color)));
     if !ds::reduced(ui.ctx()) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+        crate::ui::ds::tick(ui.ctx());
     }
 }

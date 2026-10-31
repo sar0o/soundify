@@ -134,6 +134,8 @@ pub enum ListId {
     Top,
     /// Çalan parçadan başlatılan radyo.
     Radio,
+    /// Radyo sayfasında açılan (henüz çalmayan) istasyon; adı ve tohumu `State::station`.
+    Station,
     /// SoundCloud listeleri: (tür: "trending" | "top", tür kimliği "soundcloud:genres:…").
     Chart(String, String),
     /// SoundCloud sanatçısının bütün yüklemeleri ve repostları (sanatçı anahtarı `sc-user:…`).
@@ -218,6 +220,8 @@ pub struct AlbumCard {
     pub image: Option<String>,
     /// Arama sonuçlarında sanatçı adı (sanatçı sayfasında boş).
     pub artist: String,
+    /// Sanatçılar ve sayfa anahtarları (karttaki adlar tıklanınca sanatçıya gider).
+    pub artists: Vec<(String, String)>,
     /// Yayın tarihi, okunur ("11 Eylül 2026"; yalnız yıl biliniyorsa yıl).
     pub date: String,
     pub tracks: Option<u32>,

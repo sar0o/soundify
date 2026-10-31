@@ -135,6 +135,9 @@ gecmis_bos = "Tracks you play will collect here."
 buyuk_don = "Back to full window"
 cift_tikla = "Double-click: full window"
 buyuk_ipucu = "Full window (⌥⌘M)"
+tema = "Look: Classic / Hextech"
+siradaki = "Up next: {ad}"
+soz_yukleniyor = "Loading lyrics"
 
 [bicim]
 simdi = "now"

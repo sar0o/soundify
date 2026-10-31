@@ -135,6 +135,9 @@ gecmis_bos = "Dinlediğin parçalar burada birikir."
 buyuk_don = "Büyük pencereye dön"
 cift_tikla = "Çift tıkla: büyük pencere"
 buyuk_ipucu = "Büyük pencere (⌥⌘M)"
+tema = "Görünüm: Klasik / Hextech"
+siradaki = "Sıradaki: {ad}"
+soz_yukleniyor = "Sözler yükleniyor"
 
 [bicim]
 simdi = "şimdi"

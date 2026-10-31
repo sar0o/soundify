@@ -720,6 +720,34 @@ impl App {
                 let _ = app.engine.db.set("canli_zemin", if live { "0" } else { "1" });
             }
         });
+        let (hype, surprises) = (self.hype_on, self.surprises);
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.cosku"), t!("ayarlar_ek.cosku_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar_ek.cosku"), hype) {
+                app.hype_on = !hype;
+                let _ = app.engine.db.set("cosku", if app.hype_on { "1" } else { "0" });
+            }
+        });
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar_ek.surpriz"), surprises) {
+                app.surprises = !surprises;
+                let _ = app.engine.db.set("sanatci_surpriz", if app.surprises { "1" } else { "0" });
+            }
+        });
+        let hex = self.engine.db.get("mini_tema").ok().flatten().as_deref() == Some("hextech");
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.mini_gorunum"), "", |app, ui, ctrl| {
+            let mut x = ctrl.right();
+            for (on, label) in [(false, t!("ayarlar_ek.klasik")), (true, t!("ayarlar_ek.hextech"))].iter().rev() {
+                let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
+                x -= gw;
+                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("mini-tema", *on), label, hex == *on).1 {
+                    let _ = app.engine.db.set("mini_tema", if *on { "hextech" } else { "klasik" });
+                    if let Some(m) = app.mini.as_mut() {
+                        m.hex = *on;
+                    }
+                }
+                x -= ds::S2;
+            }
+        });
         row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.etkinlik_paneli"), &kit::keys("⌘⌥A"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.etkinlik_paneli"), panel) {
                 app.set_activity(!panel);

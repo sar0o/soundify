@@ -563,7 +563,7 @@ impl App {
             cache.pending = Some((sel, slot));
         }
         if cache.pending.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(40));
+            crate::ui::ds::tick(ctx);
         }
         let snap = cache.snaps.get(&sel).or_else(|| cache.shown.and_then(|k| cache.snaps.get(&k))).map(|x| x.1.clone());
         if let Some(s) = &snap

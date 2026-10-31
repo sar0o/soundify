@@ -352,7 +352,7 @@ pub(crate) fn marquee(ui: &egui::Ui, id: egui::Id, pos: Pos2, align: Align2, s: 
             let x = area.left() - ((p - PAUSE) * SPEED) as f32;
             painter.galley_with_override_text_color(pos2(x, area.top()), full.clone(), color);
             painter.galley_with_override_text_color(pos2(x + cycle as f32, area.top()), full, color);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+            crate::ui::ds::tick(ui.ctx());
         }
         Some(p) => {
             // Tur başındaki bekleme: baştan görünen hâli, kısaltmadan.

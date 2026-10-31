@@ -521,6 +521,7 @@ impl Spotify {
                     },
                     image: pf_image(&d["coverArt"]["sources"], 300),
                     artist: d["artists"]["items"][0]["profile"]["name"].as_str().unwrap_or("").to_string(),
+                    artists: pf_artist_links(&d["artists"]),
                     ..Default::default()
                 })
             })
@@ -887,6 +888,7 @@ impl Spotify {
                     kind: album_kind(a.album_type),
                     image: img(&a.covers, ImageSize::DEFAULT),
                     artist: a.artists.first().map(|x| x.name.clone()).unwrap_or_default(),
+                    artists: a.artists.iter().filter_map(|x| Some((x.name.clone(), x.id.to_uri().ok()?))).collect(),
                     date: fmt_release(Some(a.date.year()), Some(u8::from(a.date.month())), Some(a.date.day()), "DAY"),
                     tracks: None,
                 })
@@ -1095,6 +1097,11 @@ fn pf_date(d: &Value) -> (Option<i32>, String) {
     (year, fmt_release(year, month, day, d["precision"].as_str().unwrap_or("YEAR")))
 }
 
+/// Pathfinder `artists.items` → (ad, `spotify:artist:…`).
+fn pf_artist_links(v: &Value) -> Vec<(String, String)> {
+    v["items"].as_array().map(|a| a.iter().filter_map(|x| Some((x["profile"]["name"].as_str()?.to_string(), x["uri"].as_str()?.to_string()))).collect()).unwrap_or_default()
+}
+
 /// Pathfinder yayını (albüm, single, EP, derleme) → kart.
 fn pf_release(r: &Value) -> Option<AlbumCard> {
     let kind = match r["type"].as_str().unwrap_or("") {
@@ -1112,6 +1119,7 @@ fn pf_release(r: &Value) -> Option<AlbumCard> {
         kind,
         image: pf_image(&r["coverArt"]["sources"], 300),
         artist: r["artists"]["items"].as_array().map(|a| a.iter().filter_map(|x| x["profile"]["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+        artists: pf_artist_links(&r["artists"]),
         date,
         tracks: r["tracks"]["totalCount"].as_u64().map(|n| n as u32),
     })

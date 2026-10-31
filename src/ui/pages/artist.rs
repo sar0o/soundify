@@ -109,7 +109,7 @@ impl App {
             self.sp_discography(ui, c, p);
             if !p.appears_on.is_empty() {
                 kit::section(ui, "sanatci-gorunur", t!("sanatci.gorunur"), None);
-                let cards: Vec<Card> = p.appears_on.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square)).collect();
+                let cards: Vec<Card> = p.appears_on.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square).artists(if a.artist.is_empty() { Vec::new() } else { a.artists.clone() }, "")).collect();
                 if let Some((i, o)) = self.card_row(ui, "sanatci-gorunur", &cards, 160.0)
                     && (o.open || o.play)
                 {
@@ -819,7 +819,7 @@ fn link_icon(name: &str, url: &str) -> Icon {
 
 /// Sanatçı adlı kartlar (kütüphane: farklı sanatçıların albümleri yan yana).
 pub(crate) fn album_cards_with_artist(cards: &[AlbumCard]) -> Vec<Card> {
-    cards.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square)).collect()
+    cards.iter().map(|a| Card::new(&a.name, if a.artist.is_empty() { release_sub(a) } else { a.artist.clone() }, a.image.clone()).art(Art::Square).artists(if a.artist.is_empty() { Vec::new() } else { a.artists.clone() }, "")).collect()
 }
 
 pub(crate) fn album_cards(cards: &[AlbumCard]) -> Vec<Card> {

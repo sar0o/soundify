@@ -1,6 +1,7 @@
 //! Radyo: sık dinlediğin sanatçılardan ve son çaldığın parçalardan istasyonlar. İstasyon,
 //! servisin kendi benzerlik verisiyle kurulur (Spotify radyosu, SoundCloud "related").
-//! Çalan istasyonun sıradaki parçaları en üstte.
+//! Çalan istasyonun sıradaki parçaları en üstte. Karta tıklayınca istasyon kendi sayfasında
+//! (kapak mozaiği, parçalar) açılır; oynat düğmesi doğrudan çalar.
 
 use eframe::egui;
 
@@ -36,6 +37,8 @@ impl App {
         let sp_seeds = pick(Source::Spotify, &mut seen);
         let sc_seeds = pick(Source::SoundCloud, &mut seen);
         let mut open_queue = false;
+        // Karta tıklamak istasyonun sayfasını açar (çalmaz); oynat düğmesi doğrudan çalar.
+        let mut open: Option<(crate::model::Track, bool)> = None;
         scroll(ui, "radyo", |ui| {
             self.page_title(ui, t!("sayfalar.radyo"), Some(t!("radyo.alt")));
             if let Some(st) = &station {
@@ -56,7 +59,7 @@ impl App {
                     && (o.open || o.play)
                 {
                     match self.artist_tracks(&artists[i].key).into_iter().next() {
-                        Some(seed) => self.engine.send(Cmd::StartRadio(seed)),
+                        Some(seed) => open = Some((seed, o.play)),
                         None => self.engine.notify(crate::engine::ToastKind::Error, t!("radyo.parca_yok")),
                     }
                 }
@@ -67,7 +70,7 @@ impl App {
                 if let Some((i, o)) = self.card_row(ui, "parca-radyo", &cards, 150.0)
                     && (o.open || o.play)
                 {
-                    self.engine.send(Cmd::StartRadio(seeds[i].clone()));
+                    open = Some((seeds[i].clone(), o.play));
                 }
             }
             for (salt, title, list) in [("begeni-radyo", t!("radyo.begenilerinden"), &sp_seeds), ("sc-radyo", t!("radyo.sc_istasyonlari"), &sc_seeds)] {
@@ -79,7 +82,7 @@ impl App {
                 if let Some((i, o)) = self.card_row(ui, salt, &cards, 150.0)
                     && (o.open || o.play)
                 {
-                    self.engine.send(Cmd::StartRadio(list[i].clone()));
+                    open = Some((list[i].clone(), o.play));
                 }
             }
             if artists.is_empty() && seeds.is_empty() && sp_seeds.is_empty() && sc_seeds.is_empty() && station.is_none() {
@@ -89,6 +92,14 @@ impl App {
         });
         if open_queue {
             self.go(crate::ui::Route::Queue);
+        }
+        match open {
+            Some((seed, true)) => self.engine.send(Cmd::StartRadio(seed)),
+            Some((seed, false)) => {
+                self.engine.send(Cmd::OpenStation(seed));
+                self.go(crate::ui::Route::List(ListId::Station));
+            }
+            None => {}
         }
     }
 }

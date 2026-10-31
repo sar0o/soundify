@@ -5,3 +5,20 @@ rekor = "Rekor {n}"
 ipucu = "Fareyle ya da ← → ile yakala · ☠ kaçır · Esc çık"
 bitti = "OYUN BİTTİ"
 yeniden = "Yeniden başlamak için tıkla"
+
+[simdi]
+cosku = "Coşku modu"
+cosku_ipucu = "Vuruşlarda nabız, kıvılcım ve parıltı"
+zemin_renk_agi = "Renk ağı"
+zemin_muzik = "Müzikle"
+zemin_dalgalar = "Dalgalar"
+zemin_yildizlar = "Yıldızlar"
+
+[ayarlar_ek]
+cosku = "Coşku modu"
+cosku_aciklama = "Büyük oynatıcıda vuruşlarla ışık, kıvılcım ve parlayan sözler"
+surpriz = "Sanatçı sürprizleri"
+surpriz_aciklama = "Bazı sanatçılara özel küçük dokunuşlar"
+mini_gorunum = "Mini oynatıcı"
+klasik = "Klasik"
+hextech = "Hextech"

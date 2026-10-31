@@ -107,6 +107,23 @@ pub fn upper(s: &str) -> String {
     up.replace("SPOTİFY", "SPOTIFY").replace("SOUNDİFY", "SOUNDIFY")
 }
 
+/// İçerik (şarkı, sanatçı, liste adı) büyük harfe: dilin kuralı yerine metnin kendisine bakılır.
+/// Türkçeye özgü harf (ı ğ ş İ) geçiyorsa Türkçe kural ("Gülşen" → "GÜLŞEN", "kır" → "KIR"),
+/// yoksa evrensel ("Right Now" Türkçe arayüzde de "RIGHT NOW", "RİGHT" değil).
+pub fn upper_content(s: &str) -> String {
+    if s.chars().any(|c| matches!(c, 'ı' | 'ğ' | 'ş' | 'İ' | 'Ğ' | 'Ş')) {
+        s.chars()
+            .flat_map(|c| match c {
+                'i' => vec!['İ'],
+                'ı' => vec!['I'],
+                c => c.to_uppercase().collect(),
+            })
+            .collect()
+    } else {
+        s.to_uppercase()
+    }
+}
+
 /// TOML alt kümesi: `[bölüm]`, `anahtar = "değer"` (\" \\ \n \t kaçışlarıyla), `#` yorumlar.
 fn parse(text: &'static str) -> HashMap<&'static str, &'static str> {
     let mut out = HashMap::new();

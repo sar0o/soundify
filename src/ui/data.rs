@@ -58,6 +58,39 @@ impl AlbumInfo {
     pub fn tracks(&self) -> Vec<Track> {
         self.iter().cloned().collect()
     }
+
+    /// Albüm sanatçıları (ilk parçanın sanatçıları; kartta tıklanabilir).
+    pub fn artist_links(&self) -> Vec<(String, String)> {
+        self.iter().next().map(|t| t.artist_links().into_iter().map(|(n, k)| (n.to_string(), k.to_string())).collect()).unwrap_or_default()
+    }
+}
+
+/// Spotify karışım açıklamasındaki sanatçılar ("Young Thug, Gunna ve Future" / "… and more"):
+/// bütün adlar bilinen sanatçıysa (ad, anahtar) ve geri kalan ek; değilse boş (açıklama düz
+/// yazı olarak kalır).
+pub(crate) fn description_artists(desc: &str) -> (Vec<(String, String)>, String) {
+    let lower = desc.to_lowercase();
+    let mut body = desc.trim().trim_end_matches('.');
+    let mut after = String::new();
+    for tail in [" and more", " ve daha fazlası", " ve dahası", " y más", " et plus"] {
+        if lower.trim_end_matches('.').ends_with(tail) {
+            after = body[body.len() - tail.len()..].to_string();
+            body = &body[..body.len() - tail.len()];
+            break;
+        }
+    }
+    let names: Vec<&str> = body.split([',', '&']).flat_map(|p| p.split(" and ")).flat_map(|p| p.split(" ve ")).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if names.is_empty() || names.len() > 6 {
+        return (Vec::new(), String::new());
+    }
+    let mut out = Vec::new();
+    for n in names {
+        match crate::attribution::known(n) {
+            Some((name, key)) if !key.is_empty() => out.push((name, key)),
+            _ => return (Vec::new(), String::new()),
+        }
+    }
+    (out, after)
 }
 
 /// Kapak adresini istenen boyuta çevirir. Spotify görsel kimliğinde boyut kodu var
@@ -386,6 +419,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mix_descriptions_become_artist_links() {
+        crate::attribution::learn([("Testçi Bir", "spotify:artist:t1"), ("Testçi İki", "spotify:artist:t2")]);
+        let (links, after) = description_artists("Testçi Bir, Testçi İki and more");
+        assert_eq!(links, vec![("Testçi Bir".to_string(), "spotify:artist:t1".to_string()), ("Testçi İki".to_string(), "spotify:artist:t2".to_string())]);
+        assert_eq!(after, " and more");
+        assert!(description_artists("Testçi Bir ve bilinmeyen biri").0.is_empty(), "bilinmeyen ad varsa düz yazı");
+        assert!(description_artists("Your daily mix of chill tracks").0.is_empty());
+    }
 
     #[test]
     fn compact_counts_use_turkish_units() {

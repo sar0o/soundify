@@ -215,7 +215,7 @@ impl App {
                 }
                 return;
             }
-            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {}", a.artist, super::n_tracks(a.len())), a.cover.clone())).collect();
+            let cards: Vec<Card> = albums.iter().take(300).map(|a| Card::new(&a.name, format!("{} · {}", a.artist, super::n_tracks(a.len())), a.cover.clone()).artists(a.artist_links(), format!(" · {}", super::n_tracks(a.len())))).collect();
             if let Some((i, o)) = self.card_grid(ui, "albumler", &cards, 150.0) {
                 let a = albums[i].clone();
                 if o.play {
@@ -336,7 +336,13 @@ impl App {
                 kit::section(ui, &format!("yenilik-{title}"), title, None);
                 let cards: Vec<Card> = items
                     .iter()
-                    .map(|r| Card::new(&r.card.name, format!("{} · {} · {}", r.artist_name, super::artist::kind_label(r.card.kind), r.card.date), r.card.image.clone()).art(Art::Square).source(Source::Spotify))
+                    .map(|r| {
+                        let links = if r.card.artists.is_empty() { vec![(r.artist_name.clone(), r.artist_key.clone())] } else { r.card.artists.clone() };
+                        Card::new(&r.card.name, format!("{} · {} · {}", r.artist_name, super::artist::kind_label(r.card.kind), r.card.date), r.card.image.clone())
+                            .art(Art::Square)
+                            .source(Source::Spotify)
+                            .artists(links, format!(" · {} · {}", super::artist::kind_label(r.card.kind), r.card.date))
+                    })
                     .collect();
                 if let Some((i, o)) = self.card_grid(ui, &format!("yenilik-izgara-{title}"), &cards, 160.0)
                     && (o.open || o.play)

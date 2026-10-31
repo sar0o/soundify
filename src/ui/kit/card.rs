@@ -35,11 +35,15 @@ pub(crate) struct Card {
     pub playing: bool,
     /// Kütüphanede sabitlenmiş (alt satırın başında yeşil iğne).
     pub pinned: bool,
+    /// Alt satırdaki sanatçılar (ad, sayfa anahtarı): verilirse alt satır tıklanabilir adlar,
+    /// ardından `after` ("· 12 parça", " ve dahası").
+    pub artists: Vec<(String, String)>,
+    pub after: String,
 }
 
 impl Card {
     pub fn new(title: impl Into<String>, subtitle: impl Into<String>, image: Option<String>) -> Self {
-        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false, pinned: false }
+        Self { title: title.into(), subtitle: subtitle.into(), image, covers: Vec::new(), art: Art::Square, source: None, playing: false, pinned: false, artists: Vec::new(), after: String::new() }
     }
 
     pub fn art(mut self, a: Art) -> Self {
@@ -64,6 +68,15 @@ impl Card {
 
     pub fn pinned(mut self, p: bool) -> Self {
         self.pinned = p;
+        self
+    }
+
+    /// Alt satırı tıklanabilir sanatçı adları yap (adlar yoksa alt satır değişmez).
+    pub fn artists(mut self, links: Vec<(String, String)>, after: impl Into<String>) -> Self {
+        if !links.is_empty() {
+            self.artists = links;
+            self.after = after.into();
+        }
         self
     }
 }
@@ -117,6 +130,8 @@ impl App {
         if c.pinned && c.art != Art::Round {
             crate::icons::paint_at(ui.painter(), pos2(x + 6.0, img.bottom() + 41.0), 13.0, Icon::MapPin, ds::green());
             text(ui, pos2(x + 16.0, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::text2(), size - 16.0);
+        } else if !c.artists.is_empty() && c.art != Art::Round {
+            self.card_artists(ui, pos2(x, img.bottom() + 33.0), id, c, size);
         } else {
             text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::text2(), size);
         }
@@ -130,6 +145,20 @@ impl App {
             play = button::play_fab(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
+    }
+
+    /// Kartın alt satırı: tıklanabilir sanatçı adları ve ardından ek (sanatçıya tıklamak
+    /// kartı açmaz, sanatçının sayfasına gider).
+    fn card_artists(&mut self, ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt + Copy, c: &Card, max_w: f32) {
+        let after_w = if c.after.is_empty() { 0.0 } else { galley(ui, &c.after, ds::small(), ds::text2(), max_w).size().x.min(max_w * 0.5) };
+        let links: Vec<(&str, &str)> = c.artists.iter().map(|(n, k)| (n.as_str(), k.as_str())).collect();
+        let (w, open) = button::name_links(ui, pos, Align2::LEFT_TOP, ("kart-sanatci", id), &links, ds::small(), ds::text2(), max_w - after_w);
+        if !c.after.is_empty() {
+            text(ui, pos + vec2(w, 0.0), Align2::LEFT_TOP, &c.after, ds::small(), ds::text2(), max_w - w);
+        }
+        if let Some(key) = open {
+            self.go(crate::ui::Route::Artist(key));
+        }
     }
 
     /// Yatay kart şeridi (raflar). Tıklanan kartın indeksi ve eylemi.
@@ -203,7 +232,11 @@ impl App {
             text_wrapped(ui, pos2(cover.left() + 24.0, cover.bottom() - 24.0 - th), &c.title, big, Color32::WHITE, tw, 2);
         }
         text(ui, pos2(rect.left() + 22.0, cover.bottom() + 16.0), Align2::LEFT_TOP, &c.title, ds::title(), ds::text(), rect.width() - 40.0);
-        text(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), Align2::LEFT_TOP, &c.subtitle, ds::small(), ds::text2(), rect.width() - 40.0);
+        if c.artists.is_empty() {
+            text(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), Align2::LEFT_TOP, &c.subtitle, ds::small(), ds::text2(), rect.width() - 40.0);
+        } else {
+            self.card_artists(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), id, c, rect.width() - 40.0);
+        }
         focus_ring(ui, &resp, rect, ds::R_XL);
         let mut play = false;
         if hover > 0.01 || c.playing {

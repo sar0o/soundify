@@ -86,7 +86,7 @@ impl App {
         let card_bg = ds::mix(ds::surface(), ds::bg(), 0.2);
         // Camda gölge yok: gölge içi dolu bulanık bir kutu, camın arkasını karartıp bulanık
         // içeriği gizliyordu. Cam kendi ince kenarı ve üst ışığıyla ayrılır.
-        let glass = self.glass_on() && self.gfx.glass(ui, card, ds::R_XL, if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 110) } else { Color32::from_rgba_unmultiplied(22, 22, 26, 80) }, 0.8);
+        let glass = self.glass_on() && self.gfx.glass(ui, card, ds::R_XL, if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 96) } else { Color32::from_rgba_unmultiplied(18, 18, 22, 72) }, 0.85);
         if !glass {
             kit::shadow(ui, card, ds::R_XL, 28, [0, 4], ds::shadow(120));
         }
@@ -98,12 +98,9 @@ impl App {
         let r = ds::R_XL as u8;
         let glow_from = kit::with_alpha(tint, if glass { 70 } else { 77 });
         kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, glow_from, kit::with_alpha(base, 0), false);
-        // Camın üst kenarında ince ışık (malzeme hissi), çevresinde ince çizgi.
-        if glass {
-            let top = Rect::from_min_max(card.min, pos2(card.right(), card.top() + card.height() * 0.5));
-            kit::round_gradient(ui, top, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, ds::veil(14), ds::veil(0), true);
-        }
-        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(if glass { 22 } else { 12 })), egui::StrokeKind::Inside);
+        // Düz kartın ince çizgisi; camda kenar ışığını gölgelendirici çizer, yalnız çok soluk
+        // bir dış hat (açık zeminde camın sınırı kaybolmasın).
+        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(if glass { 10 } else { 12 })), egui::StrokeKind::Inside);
 
         // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı
         // genişlikte ki denetimler gerçekten ortada dursun. Yer azalınca önce sağ, sonra sol
@@ -347,9 +344,9 @@ impl App {
         if age < 4.2 && !ds::reduced(ui.ctx()) {
             let pulse = ((age * 1.4) % 1.0) as f32;
             painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::R_M + 4.0, Stroke::new(2.0, ds::green().gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            crate::ui::ds::tick(ui.ctx());
         } else if k < 1.0 {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            crate::ui::ds::tick(ui.ctx());
         } else {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((SHOW - 0.5 - age).max(0.05)));
         }

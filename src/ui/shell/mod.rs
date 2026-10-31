@@ -222,6 +222,10 @@ impl App {
         if screen.width() >= RAIL_BELOW {
             self.side_handle(ui, shell.side, screen);
         }
+        // Sayfa zemini için yer (ana sayfanın renk yıkaması üst çubuğun da arkasına uzansın diye
+        // üst çubuktan önce ayrılır; sayfa çizilirken doldurulur, doldurulmazsa boş kalır).
+        let wash_area = Rect::from_min_max(shell.topbar.min, pos2(shell.topbar.right().max(shell.content.right()), shell.content.bottom()));
+        self.wash_slot = Some((ui.layer_id(), ui.painter().add(egui::Shape::Noop), wash_area));
         self.topbar(ui, shell.topbar);
         self.page_area(ui, shell.content);
         if let Some(a) = shell.activity {

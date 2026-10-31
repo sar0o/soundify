@@ -93,7 +93,7 @@ impl App {
         let pal = [f(dark), f(ds::mix(tint, dark, 0.55)), f(ds::mix(tint, Color32::from_rgb(40, 60, 160), 0.5)), f(ds::mix(tint, Color32::WHITE, 0.2))];
         let fluid = !ds::reduced(ui.ctx()) && self.gfx.fluid(ui, screen, 0.0, t as f32 * 1.6, pal);
         if fluid {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            crate::ui::ds::tick(ui.ctx());
         } else {
             kit::glow(ui, Rect::from_center_size(screen.center() - vec2(0.0, 80.0), vec2(520.0, 320.0)), 260.0, kit::with_alpha(tint, 26), 240.0);
         }
@@ -231,7 +231,7 @@ impl App {
                 let title = t!("kurulum.tarayicida_tamamla", sure = format!("{}:{:02}", left / 60, left % 60));
                 kit::text(ui, pos2(status.left() + 32.0, status.top() + 14.0), Align2::LEFT_CENTER, &title, ds::title_bold(), ds::text(), status.width() - 40.0);
                 kit::text_wrapped(ui, pos2(status.left() + 32.0, status.top() + 34.0), t!("kurulum.tarayici_ipucu"), ds::small(), ds::text2(), status.width() - 40.0, 2);
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                crate::ui::ds::tick(ui.ctx());
             }
             Conn::LoggedOut | Conn::Failed(_) => {
                 let b = Rect::from_min_size(status.min, vec2(260.0, 48.0));
@@ -336,7 +336,7 @@ impl App {
             Conn::Connecting => {
                 states::arc_spinner(ui, pos2(r.left() + 8.0, y + 9.0), 7.0, ds::soundcloud());
                 kit::text(ui, pos2(r.left() + 24.0, y + 9.0), Align2::LEFT_CENTER, t!("kurulum.soruluyor"), ds::small(), ds::text2(), r.width());
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                crate::ui::ds::tick(ui.ctx());
             }
             Conn::Failed(e) => {
                 kit::text_wrapped(ui, pos2(r.left(), y), e.lines().next().unwrap_or(""), ds::small(), ds::danger(), r.width(), 3);

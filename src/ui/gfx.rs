@@ -267,7 +267,13 @@ void main() {
 }
 "#;
 
-/// Bulanık dokuyu cam olarak bindir: doygunluk, tonlama, gren, yuvarlak maske.
+/// Bulanık dokuyu cam olarak bindir. Malzeme:
+/// - canlılık (doygunluk artışı) ve parlak arka planda ışık sıkıştırma (cam parlamaz);
+/// - kenarda mercek kırılması: kenara yaklaştıkça arkadaki görüntü içe doğru bükülür, çok
+///   hafif renk ayrışmasıyla (gerçek camın kalınlığı);
+/// - üstten gelen ışık: üst kenarda parlak, altta sönük ince yansıma çizgisi ve içte üstten
+///   aşağı solan hafif aydınlık;
+/// - ince gren (degradelerde bantlaşma olmasın), yuvarlak köşeli maske.
 const COMPOSITE: &str = r#"
 in vec2 v_uv;
 out vec4 frag;
@@ -281,15 +287,37 @@ float hash(vec2 p) {
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
 }
+vec3 sample_at(vec2 local) {
+    return texture(u_tex, u_uv.xy + local * u_uv.zw).rgb;
+}
 void main() {
-    vec3 c = texture(u_tex, u_uv.xy + v_uv * u_uv.zw).rgb;
+    vec2 p = v_uv * u_size;
+    float d = rounded_box(p, u_size, u_radius);
+    vec2 e = vec2(1.0, 0.0);
+    vec2 g = vec2(rounded_box(p + e.xy, u_size, u_radius) - rounded_box(p - e.xy, u_size, u_radius),
+                  rounded_box(p + e.yx, u_size, u_radius) - rounded_box(p - e.yx, u_size, u_radius));
+    vec2 n = g / max(length(g), 1e-4);
+    float band = 16.0 * (u_size.y / 72.0 + 0.5);
+    float edge = clamp(1.0 + d / band, 0.0, 1.0);
+    float bend = edge * edge * edge;
+    vec2 off = -n * bend * band * 0.55 / u_size;
+    vec3 c;
+    c.r = sample_at(v_uv + off * 1.12).r;
+    c.g = sample_at(v_uv + off).g;
+    c.b = sample_at(v_uv + off * 0.88).b;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.5);
+    c = mix(vec3(l), c, 1.6);
+    c = c / (1.0 + l * 0.45) * 1.12;
     c = mix(c, u_tint.rgb, u_tint.a);
-    // Malzeme hissi: koyu camda hafif aydınlatma (arkası çok koyuyken de cam okunur).
-    c = c * 0.92 + 0.035;
-    c += (hash(gl_FragCoord.xy) - 0.5) * 0.025;
-    float a = 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_size, u_size, u_radius));
+    float lightness = dot(u_tint.rgb, vec3(0.333));
+    float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    c += vec3(mix(0.05, 0.03, lightness)) * smoothstep(0.35, 1.0, v_uv.y);
+    c += vec3(0.05) * bend * (0.4 + 0.6 * up);
+    float rim = 1.0 - smoothstep(0.0, 1.4, abs(d + 0.9));
+    c += vec3(rim * mix(0.04, 0.42, up * up) * mix(1.0, 0.55, lightness));
+    c -= vec3(rim * 0.06 * (1.0 - up));
+    c += (hash(gl_FragCoord.xy) - 0.5) * 0.02;
+    float a = 1.0 - smoothstep(-1.0, 0.5, d);
     frag = vec4(clamp(c, 0.0, 1.0) * a, a);
 }
 "#;

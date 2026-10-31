@@ -108,8 +108,9 @@ pub enum ToastAction {
 /// Öneri isteğinin amacı: sonuç nereye gidecek.
 #[derive(Debug, Clone)]
 pub enum RecPurpose {
-    /// Radyo / otomatik devam: bağlam adı; `seed` verilirse en başta o çalar.
-    Radio { ctx: Box<PlayContext>, seed: Option<Box<Track>> },
+    /// Radyo / otomatik devam: bağlam adı; `seed` verilirse en başta o çalar. `play` false ise
+    /// istasyon yalnız hazırlanır (radyo sayfasında açılır, çalmaz).
+    Radio { ctx: Box<PlayContext>, seed: Option<Box<Track>>, play: bool },
     /// Playlist sayfasının altındaki "Önerilen parçalar".
     Suggest(ListId),
 }
@@ -283,6 +284,8 @@ pub struct State {
     pub hidden_artists: std::collections::BTreeMap<String, String>,
     /// Podcast'ler: takip edilenler, arama (sorgu, sonuçlar) ve açılan şov sayfaları.
     pub podcasts: Option<std::result::Result<Vec<crate::model::Show>, String>>,
+    /// Radyo sayfasında açık istasyon: çalınca kullanılacak bağlam ve tohum parça.
+    pub station: Option<(PlayContext, Track)>,
     pub podcast_search: (String, Vec<crate::model::Show>),
     pub show_pages: HashMap<String, crate::model::ShowPage>,
     pub album_pages: HashMap<String, AlbumPage>,
@@ -407,6 +410,7 @@ impl State {
             ListId::Recent => t!("motor.liste_son_calinanlar").into(),
             ListId::Top => t!("motor.liste_en_cok_dinlenen").into(),
             ListId::Radio => self.context.as_ref().filter(|c| matches!(c.ctx, Context::Radio(..))).map(|c| c.name.clone()).unwrap_or_else(|| t!("oneri.radyo").into()),
+            ListId::Station => self.station.as_ref().map(|(c, _)| c.name.clone()).unwrap_or_else(|| t!("oneri.radyo").into()),
             ListId::Chart(kind, genre) => chart_name(kind, genre),
             ListId::ArtistTracks(k) => t!("motor.liste_sanatci_parcalari", ad = self.artist_pages.get(k).map_or(t!("motor.sanatci"), |p| p.name.as_str())),
             ListId::ArtistReposts(k) => t!("motor.liste_sanatci_repostlari", ad = self.artist_pages.get(k).map_or(t!("motor.sanatci"), |p| p.name.as_str())),
@@ -516,6 +520,8 @@ pub enum Cmd {
     ToggleLike(Track),
     /// Parçadan radyo: benzer parçalarla yeni bağlam (öneri motoruyla).
     StartRadio(Track),
+    /// İstasyonu çalmadan radyo sayfasında aç.
+    OpenStation(Track),
     /// Öneri: tohumlara benzeyen parçalar (sonuç `purpose`'a göre gider).
     Recommend { seeds: Vec<Track>, purpose: RecPurpose },
     /// Günlük karışımları hazırla (`true`: bugünkü olsa da yeniden).
@@ -1209,7 +1215,25 @@ impl Engine {
                     }
                 }
                 match purpose {
-                    RecPurpose::Radio { ctx, seed } => {
+                    RecPurpose::Radio { ctx, seed, play: false } => {
+                        let mut st = self.st();
+                        // Bu arada başka istasyon açıldıysa eski sonuç yazılmaz.
+                        if st.station.as_ref().is_none_or(|(c, _)| c.ctx != ctx.ctx) {
+                            return;
+                        }
+                        let l = st.lists.entry(ListId::Station).or_default();
+                        l.loading = false;
+                        match r {
+                            Ok(mut tracks) => {
+                                if let Some(s) = seed {
+                                    tracks.insert(0, *s);
+                                }
+                                l.tracks = Arc::new(tracks);
+                            }
+                            Err(e) => st.error(t!("oneri.radyo_baslatilamadi", e = e)),
+                        }
+                    }
+                    RecPurpose::Radio { ctx, seed, .. } => {
                         if seq != self.rec_seq {
                             return;
                         }
@@ -2341,6 +2365,7 @@ impl Engine {
             }
             Cmd::ToggleLike(t) => self.toggle_like(t),
             Cmd::StartRadio(seed) => self.start_radio(seed, false),
+            Cmd::OpenStation(seed) => self.open_station(seed),
             Cmd::Recommend { seeds, purpose } => self.recommend(seeds, purpose),
             Cmd::BuildMixes(force) => self.build_mixes(force),
             Cmd::HideTrack(t) => {
@@ -2352,7 +2377,7 @@ impl Engine {
                     let _ = self.db.set("gizli_oneriler", &j);
                     // Radyo, karışım ve önerilerden de çıkar.
                     for (id, l) in st.lists.iter_mut() {
-                        if matches!(id, ListId::Radio | ListId::Mix(_)) && l.tracks.iter().any(|x| x.like_key() == key) {
+                        if matches!(id, ListId::Radio | ListId::Station | ListId::Mix(_)) && l.tracks.iter().any(|x| x.like_key() == key) {
                             Arc::make_mut(&mut l.tracks).retain(|x| x.like_key() != key);
                         }
                     }
@@ -2477,6 +2502,7 @@ impl Engine {
                         kind: p.kind,
                         image: p.image.clone(),
                         artist: p.artist.clone(),
+                        artists: p.artists.clone(),
                         date: p.date.clone(),
                         tracks: Some(p.tracks.len() as u32),
                     });
@@ -2616,7 +2642,22 @@ impl Engine {
         if !autoplay {
             self.st().notify_keyed(ToastKind::Info, "radyo", t!("oneri.hazirlaniyor", ad = ctx.name));
         }
-        let purpose = RecPurpose::Radio { ctx: Box::new(ctx), seed: (!autoplay).then(|| Box::new(seed.clone())) };
+        let purpose = RecPurpose::Radio { ctx: Box::new(ctx), seed: (!autoplay).then(|| Box::new(seed.clone())), play: true };
+        self.recommend(vec![seed], purpose);
+    }
+
+    /// İstasyonu çalmadan hazırla (radyo sayfası): `ListId::Station`'a dolar.
+    fn open_station(&mut self, seed: Track) {
+        let name = if seed.is_loaded() { t!("oneri.parca_radyosu", ad = seed.title) } else { t!("oneri.radyo").to_string() };
+        let ctx = PlayContext::new(Context::Radio(seed.source, seed.id.clone()), name);
+        {
+            let mut st = self.st();
+            st.station = Some((ctx.clone(), seed.clone()));
+            let l = st.lists.entry(ListId::Station).or_default();
+            l.tracks = Arc::new(Vec::new());
+            l.loading = true;
+        }
+        let purpose = RecPurpose::Radio { ctx: Box::new(ctx), seed: Some(Box::new(seed.clone())), play: false };
         self.recommend(vec![seed], purpose);
     }
 
@@ -2650,7 +2691,7 @@ impl Engine {
                 (crate::recommend::Mode::Discover, 20, 3, 2, 3)
             }
         };
-        if matches!(purpose, RecPurpose::Radio { .. }) {
+        if matches!(purpose, RecPurpose::Radio { play: true, .. }) {
             self.rec_seq += 1;
         }
         let seq = self.rec_seq;
@@ -2896,7 +2937,7 @@ impl Engine {
             .into_iter()
             .filter_map(|(json, t, _)| {
                 let ctx: PlayContext = serde_json::from_str(&json).ok()?;
-                let keep = !matches!(ctx.ctx, Context::Tracks | Context::List(ListId::Search | ListId::Radio | ListId::Recent | ListId::Top));
+                let keep = !matches!(ctx.ctx, Context::Tracks | Context::List(ListId::Search | ListId::Radio | ListId::Station | ListId::Recent | ListId::Top));
                 keep.then(|| (ctx, if t.is_loaded() { t } else { self.meta.get(&t.id).cloned().unwrap_or(t) }))
             })
             .collect();
@@ -3198,7 +3239,7 @@ impl Engine {
                     let _ = tx.send(Ev::List(id2, sp.saved_episodes().await));
                 });
             }
-            ListId::Search | ListId::Find(_) | ListId::Radio | ListId::Mix(_) => self.st().lists.entry(id).or_default().loading = false,
+            ListId::Search | ListId::Find(_) | ListId::Radio | ListId::Station | ListId::Mix(_) => self.st().lists.entry(id).or_default().loading = false,
             // Yerel kaynaklar: veritabanından anında; meta verisi olmayan Spotify satırları
             // görünür olunca NeedMeta ile dolar.
             ListId::Local(_) | ListId::Recent | ListId::Top => {

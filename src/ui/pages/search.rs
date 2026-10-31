@@ -290,7 +290,7 @@ impl App {
                     Some(y) if y > 0 => format!("{y} · {}", a.artist),
                     _ => a.artist.clone(),
                 };
-                Card::new(&a.name, sub, a.image.clone()).source(a.source)
+                Card::new(&a.name, sub, a.image.clone()).source(a.source).artists(a.artists.clone(), a.year.filter(|y| *y > 0).map(|y| format!(" · {y}")).unwrap_or_default())
             })
             .collect();
         let hit = if row { self.card_row(ui, "arama-album", &cards, 150.0) } else { self.card_grid(ui, "arama-album-tum", &cards, 150.0) };

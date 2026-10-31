@@ -5,3 +5,20 @@ rekor = "Best {n}"
 ipucu = "Catch with the mouse or ← → · dodge ☠ · Esc to quit"
 bitti = "GAME OVER"
 yeniden = "Click to play again"
+
+[simdi]
+cosku = "Hype mode"
+cosku_ipucu = "Pulses, sparks and glow on the beat"
+zemin_renk_agi = "Color mesh"
+zemin_muzik = "Music-reactive"
+zemin_dalgalar = "Waves"
+zemin_yildizlar = "Stars"
+
+[ayarlar_ek]
+cosku = "Hype mode"
+cosku_aciklama = "Beat-reactive light, sparks and glowing lyrics in the big player"
+surpriz = "Artist surprises"
+surpriz_aciklama = "Small touches for certain artists"
+mini_gorunum = "Mini player"
+klasik = "Classic"
+hextech = "Hextech"
