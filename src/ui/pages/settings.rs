@@ -45,20 +45,56 @@ const CACHE_LIMITS: [u64; 4] = [100, 250, 500, 1000];
 /// Arayüz ölçeği seçenekleri.
 const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
-/// Kategoriler (soldaki liste): (kimlik, ad, simge).
-pub(crate) const SECTIONS: [(&str, &str, Icon); 11] = [
-    ("hesaplar", "Hesaplar", Icon::User),
-    ("calma", "Çalma", Icon::Play),
-    ("esitleyici", "Ekolayzer", Icon::Equalizer),
-    ("kalite", "Ses kalitesi", Icon::Waveform),
-    ("arayuz", "Görünüm", Icon::Palette),
-    ("performans", "Performans", Icon::Cpu),
-    ("oneriler", "Öneriler", Icon::Sparkle),
-    ("gizlilik", "Gizlilik", Icon::Lock),
-    ("depolama", "Depolama", Icon::Folder),
-    ("kisayollar", "Kısayollar", Icon::Keyboard),
-    ("hakkinda", "Hakkında", Icon::Info),
+/// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
+pub(crate) const SECTIONS: [(&str, Icon); 11] = [
+    ("hesaplar", Icon::User),
+    ("calma", Icon::Play),
+    ("esitleyici", Icon::Equalizer),
+    ("kalite", Icon::Waveform),
+    ("arayuz", Icon::Palette),
+    ("performans", Icon::Cpu),
+    ("oneriler", Icon::Sparkle),
+    ("gizlilik", Icon::Lock),
+    ("depolama", Icon::Folder),
+    ("kisayollar", Icon::Keyboard),
+    ("hakkinda", Icon::Info),
 ];
+
+/// Kategorinin seçili dildeki adı.
+fn section_label(id: &'static str) -> &'static str {
+    match id {
+        "hesaplar" => t!("ayarlar.hesaplar"),
+        "calma" => t!("ayarlar.calma"),
+        "esitleyici" => t!("ayarlar.ekolayzer"),
+        "kalite" => t!("ayarlar.ses_kalitesi"),
+        "arayuz" => t!("ayarlar.gorunum"),
+        "performans" => t!("ayarlar.performans"),
+        "oneriler" => t!("ayarlar.oneriler"),
+        "gizlilik" => t!("ayarlar.gizlilik"),
+        "depolama" => t!("ayarlar.depolama"),
+        "kisayollar" => t!("ayarlar.kisayollar"),
+        "hakkinda" => t!("ayarlar.hakkinda"),
+        other => other,
+    }
+}
+
+/// Ekolayzer hazır ayarının seçili dildeki adı. Kayıtlı ad (`dsp::PRESETS`, ayarlarda saklanan
+/// `preset`) Türkçe kimlik olarak kalır; yalnız gösterilirken çevrilir.
+fn preset_label(name: &str) -> &str {
+    match name {
+        "Düz" => t!("ayarlar.eq_duz"),
+        "Bas güçlendir" => t!("ayarlar.eq_bas_guclendir"),
+        "Bas azalt" => t!("ayarlar.eq_bas_azalt"),
+        "Tiz güçlendir" => t!("ayarlar.eq_tiz_guclendir"),
+        "Vokal" => t!("ayarlar.eq_vokal"),
+        "Elektronik" => t!("ayarlar.eq_elektronik"),
+        "Akustik" => t!("ayarlar.eq_akustik"),
+        "Gece (kısık seste net)" => t!("ayarlar.eq_gece"),
+        "Kulaklık yükü" => t!("ayarlar.eq_kulaklik"),
+        "Özel" => t!("ayarlar.eq_ozel"),
+        other => other,
+    }
+}
 
 thread_local! {
     /// Ayarlarda arama: sorgu ve henüz çizilmemiş grup başlığı. Arama sürerken bütün
@@ -116,14 +152,14 @@ impl App {
         // ---- sol: başlık, arama, kategoriler ----
         let side = Rect::from_min_size(area.min, vec2(if wide { side_w } else { area.width() }, area.height()));
         let mut y = side.top() + ds::S2;
-        kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, "Ayarlar", ds::h1(), ds::text(), side.width());
+        kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, t!("ayarlar.baslik"), ds::h1(), ds::text(), side.width());
         y += 52.0;
         let search = Rect::from_min_size(pos2(side.left(), y), vec2(if wide { side_w - ds::S4 } else { area.width().min(420.0) }, 38.0));
         ui.painter().rect_filled(search, ds::R_S, ds::item());
         icons::paint_at(ui.painter(), pos2(search.left() + 18.0, search.center().y), 15.0, Icon::Search, ds::text2());
-        let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::body()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new("Ayarlarda ara").color(ds::text3()));
+        let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::body()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new(t!("ayarlar.ara")).color(ds::text3()));
         let r = kit::put(ui, "ayar-ara", Rect::from_min_max(pos2(search.left() + 34.0, search.top()), pos2(search.right() - 8.0, search.bottom())), edit);
-        kit::label(&r, egui::Role::TextInput, "Ayarlarda ara");
+        kit::label(&r, egui::Role::TextInput, t!("ayarlar.ara"));
         if r.has_focus() {
             ui.painter().rect_stroke(search, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -134,7 +170,8 @@ impl App {
         let query = self.settings_query.trim().to_lowercase();
         let cat_h = 40.0;
         if wide {
-            for (id, label, icon) in SECTIONS {
+            for (id, icon) in SECTIONS {
+                let label = section_label(id);
                 let row = Rect::from_min_size(pos2(side.left() - ds::S2, y), vec2(side_w - ds::S2, cat_h));
                 let on = query.is_empty() && self.settings_cat == id;
                 let resp = kit::click(ui, row, ("ayar-kategori", id), label);
@@ -159,7 +196,8 @@ impl App {
         } else {
             // Dar pencerede kategoriler aramanın altında yatay çipler (sarar).
             let mut x = area.left();
-            for (id, label, _) in SECTIONS {
+            for (id, _) in SECTIONS {
+                let label = section_label(id);
                 let g = kit::galley(ui, label, ds::body(), ds::text(), 200.0);
                 if x + g.size().x + 28.0 > area.right() {
                     x = area.left();
@@ -218,7 +256,7 @@ impl App {
             if all && FILTER.with(|f| f.borrow().2) == 0 {
                 ui.add_space(ds::S8);
                 let r = kit::space(ui, vec2(w, 40.0));
-                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &format!("“{}” ile eşleşen ayar yok", self.settings_query.trim()), ds::body(), ds::text2(), w);
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &t!("ayarlar.eslesme_yok", sorgu = self.settings_query.trim()), ds::body(), ds::text2(), w);
             }
         });
         FILTER.with(|f| *f.borrow_mut() = (String::new(), None, 0));
@@ -226,9 +264,9 @@ impl App {
 
     /// Performans: bellek profili ve şu anki kullanım.
     fn settings_performance(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Performans");
+        group(ui, t!("ayarlar.performans"));
         let cur = self.mem;
-        row(self, ui, w, Pos::First, 84.0, "Bellek profili", "Hafif: oyun oynarken arkada ~100 MB · Dengeli: ~250 MB · Tam: bütün efektler", |app, ui, ctrl| {
+        row(self, ui, w, Pos::First, 84.0, t!("ayarlar.bellek_profili"), t!("ayarlar.bellek_profili_aciklama"), |app, ui, ctrl| {
             let mut x = ctrl.right();
             for p in crate::ui::mem::MemProfile::ALL.iter().rev() {
                 let gw = kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0;
@@ -242,15 +280,15 @@ impl App {
         });
         let used = crate::memory_footprint().map(|b| b >> 20);
         let desc = match used {
-            Some(mb) => format!("Şu an {mb} MB · hedef {} MB", cur.budget_mb()),
-            None => "Bu sistemde ölçülemiyor".to_string(),
+            Some(mb) => t!("ayarlar.bellek_simdi", mb = mb, hedef = cur.budget_mb()),
+            None => t!("ayarlar.olculemiyor").to_string(),
         };
-        row(self, ui, w, Pos::Last, 76.0, "Bellek kullanımı", &desc, |app, ui, ctrl| {
-            let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "bellek-bosalt", "Şimdi boşalt", Some(Icon::Broom));
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.bellek_kullanimi"), &desc, |app, ui, ctrl| {
+            let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "bellek-bosalt", t!("ayarlar.simdi_bosalt"), Some(Icon::Broom));
             if b.clicked() {
                 let ctx = ui.ctx().clone();
                 app.trim_memory(&ctx);
-                app.engine.notify(crate::engine::ToastKind::Success, "Önbellekler boşaltıldı");
+                app.engine.notify(crate::engine::ToastKind::Success, t!("ayarlar.onbellek_bosaltildi"));
             }
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
@@ -270,17 +308,17 @@ impl App {
     /// Ekolayzer: aç/kapa ve hazır ayarlar; frekans yanıtı eğrisi, 10 dikey bant ve ön
     /// kazanç. Bant çubuğuna çift tıklamak sıfırlar, üzerindeyken tekerlek ±0.5 dB oynatır.
     fn settings_eq(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Ekolayzer");
+        group(ui, t!("ayarlar.ekolayzer"));
         let s = self.sound.clone();
-        row(self, ui, w, Pos::First, 76.0, "Ekolayzer", "", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Ekolayzer", s.eq) {
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.ekolayzer"), "", |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.ekolayzer"), s.eq) {
                 app.set_sound(crate::dsp::Settings { eq: !s.eq, ..s.clone() });
             }
-            let (_, resp) = button::pill(ui, ctrl.right_center() - vec2(60.0, 0.0), Align2::RIGHT_CENTER, "eq-hazir", &s.preset, Some(Icon::Sliders));
+            let (_, resp) = button::pill(ui, ctrl.right_center() - vec2(60.0, 0.0), Align2::RIGHT_CENTER, "eq-hazir", preset_label(&s.preset), Some(Icon::Sliders));
             crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
                 ui.set_min_width(240.0);
                 for (name, gains) in crate::dsp::PRESETS {
-                    if menu::item(ui, if s.preset == name { Icon::Check } else { Icon::Equalizer }, name).clicked() {
+                    if menu::item(ui, if s.preset == name { Icon::Check } else { Icon::Equalizer }, preset_label(name)).clicked() {
                         app.set_sound(crate::dsp::Settings { eq: true, gains, preset: name.into(), ..s.clone() });
                         ui.close();
                     }
@@ -337,24 +375,30 @@ impl App {
             preamp = v;
             changed = true;
         }
-        kit::text(ui, pos2(pre.center().x, plot.bottom() + 20.0), Align2::CENTER_CENTER, "Ön", ds::tiny(), ds::text2(), 40.0);
+        kit::text(ui, pos2(pre.center().x, plot.bottom() + 20.0), Align2::CENTER_CENTER, t!("ayarlar.on_kazanc"), ds::tiny(), ds::text2(), 40.0);
         if changed {
             self.set_sound(crate::dsp::Settings { eq: true, gains, preamp, preset: "Özel".into(), ..s.clone() });
         }
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Middle, 64.0, "Sıfırla", "", |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "eq-sifirla", "Sıfırla", Some(Icon::Refresh));
+        row(self, ui, w, Pos::Middle, 64.0, t!("ayarlar.sifirla"), "", |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "eq-sifirla", t!("ayarlar.sifirla"), Some(Icon::Refresh));
             if resp.clicked() {
                 app.set_sound(crate::dsp::Settings { gains: [0.0; 10], preamp: 0.0, preset: "Düz".into(), ..s.clone() });
             }
         });
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Middle, 76.0, "Denge", "", |app, ui, ctrl| {
-            let label = if s.balance.abs() < 0.02 { "Orta".to_string() } else if s.balance < 0.0 { format!("Sol %{}", (-s.balance * 100.0).round()) } else { format!("Sağ %{}", (s.balance * 100.0).round()) };
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.denge"), "", |app, ui, ctrl| {
+            let label = if s.balance.abs() < 0.02 {
+                t!("ayarlar.orta").to_string()
+            } else if s.balance < 0.0 {
+                t!("ayarlar.sol", n = (-s.balance * 100.0).round())
+            } else {
+                t!("ayarlar.sag", n = (s.balance * 100.0).round())
+            };
             kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &label, ds::title_bold(), ds::text(), 80.0);
             let bar = Rect::from_min_max(pos2(ctrl.left() + 40.0, ctrl.center().y - 8.0), pos2(ctrl.right() - 90.0, ctrl.center().y + 8.0));
             ui.painter().line_segment([pos2(bar.center().x, bar.top() - 4.0), pos2(bar.center().x, bar.bottom() + 4.0)], egui::Stroke::new(1.0, ds::text3()));
-            if let Some(f) = slider::plain(ui, bar, "ayar-denge", "Denge", (s.balance + 1.0) / 2.0, 0.05) {
+            if let Some(f) = slider::plain(ui, bar, "ayar-denge", t!("ayarlar.denge"), (s.balance + 1.0) / 2.0, 0.05) {
                 let mut b = f * 2.0 - 1.0;
                 if b.abs() < 0.04 {
                     b = 0.0; // ortaya yapışır
@@ -363,14 +407,14 @@ impl App {
             }
         });
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Middle, 76.0, "Mono ses", "Tek kulaklıkla dinlerken", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Mono ses", s.mono) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.mono"), t!("ayarlar.mono_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.mono"), s.mono) {
                 app.set_sound(crate::dsp::Settings { mono: !s.mono, ..s.clone() });
             }
         });
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Last, 76.0, "Ses sınırlayıcı", "Yükseltilmiş bantlarda bozulmayı önler", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Ses sınırlayıcı", s.limiter) {
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.sinirlayici"), t!("ayarlar.sinirlayici_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.sinirlayici"), s.limiter) {
                 app.set_sound(crate::dsp::Settings { limiter: !s.limiter, ..s.clone() });
             }
         });
@@ -378,32 +422,37 @@ impl App {
 
     /// Öneriler: günlük karışımlar ve "bunu önerme" dediklerin.
     fn settings_recs(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Öneriler");
+        group(ui, t!("ayarlar.oneriler"));
         let (hidden, mixes, loading) = {
             let st = self.engine.state.lock().unwrap();
             (st.hidden.len(), st.mixes.len(), st.mixes_loading)
         };
-        let desc = if loading { "Hazırlanıyor…".to_string() } else { format!("Bugün {mixes} karışım hazır. Kütüphanendeki sanatçı kümelerinden, her gün yenilenir.") };
-        row(self, ui, w, Pos::First, 76.0, "Günlük karışımlar", &desc, |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-karisim", "Şimdi yenile", Some(Icon::Refresh));
+        let desc = match (loading, mixes) {
+            (true, _) => t!("ayarlar.hazirlaniyor").to_string(),
+            (false, 1) => t!("ayarlar.karisim_hazir_1", n = mixes),
+            (false, _) => t!("ayarlar.karisim_hazir", n = mixes),
+        };
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.gunluk_karisimlar"), &desc, |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-karisim", t!("ayarlar.simdi_yenile"), Some(Icon::Refresh));
             if resp.clicked() && !loading {
                 app.engine.send(Cmd::BuildMixes(true));
             }
         });
-        row(self, ui, w, Pos::Last, 76.0, "Önerilmeyen parçalar", &format!("“Bunu önerme” dediğin {hidden} parça radyo, karışım ve önerilerde çıkmaz."), |app, ui, ctrl| {
+        let desc = if hidden == 1 { t!("ayarlar.onerilmeyenler_aciklama_1", n = hidden) } else { t!("ayarlar.onerilmeyenler_aciklama", n = hidden) };
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.onerilmeyenler"), &desc, |app, ui, ctrl| {
             if hidden > 0 {
-                let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gizli", "Listeyi temizle", Some(Icon::Trash));
+                let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gizli", t!("ayarlar.listeyi_temizle"), Some(Icon::Trash));
                 if resp.clicked() {
                     app.engine.state.lock().unwrap().hidden.clear();
                     let _ = app.engine.db.set("gizli_oneriler", "[]");
-                    app.engine.notify(crate::engine::ToastKind::Success, "Önerilmeyenler listesi temizlendi");
+                    app.engine.notify(crate::engine::ToastKind::Success, t!("ayarlar.onerilmeyenler_temizlendi"));
                 }
             }
         });
     }
 
     fn settings_accounts(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Hesaplar");
+        group(ui, t!("ayarlar.hesaplar"));
         let (sp, sc, profile, sc_user) = {
             let st = self.engine.state.lock().unwrap();
             (st.spotify.clone(), st.soundcloud.clone(), st.profile.clone(), st.sc_user.clone())
@@ -411,26 +460,26 @@ impl App {
         let rows = [("Spotify", sp, profile, Source::Spotify), ("SoundCloud", sc, sc_user, Source::SoundCloud)];
         for (i, (service, conn, user, src)) in rows.into_iter().enumerate() {
             let (label, dot) = match &conn {
-                Conn::Ready => ("Bağlı", ds::green()),
-                Conn::Connecting => ("Bağlanıyor…", ds::warn()),
-                Conn::Failed(_) => ("Bağlanamadı", ds::danger()),
-                Conn::LoggedOut => ("Giriş yapılmadı", ds::text3()),
+                Conn::Ready => (t!("ayarlar.bagli"), ds::green()),
+                Conn::Connecting => (t!("ayarlar.baglaniyor"), ds::warn()),
+                Conn::Failed(_) => (t!("ayarlar.baglanamadi"), ds::danger()),
+                Conn::LoggedOut => (t!("ayarlar.giris_yapilmadi"), ds::text3()),
             };
             let desc = match (&conn, &user) {
                 (Conn::Failed(e), _) => e.lines().next().unwrap_or("").to_string(),
-                (Conn::LoggedOut, _) if src == Source::Spotify => "Spotify Premium hesabınla tarayıcıda giriş yap.".to_string(),
-                (Conn::LoggedOut, _) => "Tarayıcıdaki SoundCloud oturumunla bağla.".to_string(),
-                (_, Some((name, _))) => format!("{name} olarak bağlı"),
-                (Conn::Connecting, _) => "Bağlanıyor…".to_string(),
+                (Conn::LoggedOut, _) if src == Source::Spotify => t!("ayarlar.spotify_giris_aciklama").to_string(),
+                (Conn::LoggedOut, _) => t!("ayarlar.soundcloud_bagla_aciklama").to_string(),
+                (_, Some((name, _))) => t!("ayarlar.olarak_bagli", ad = name),
+                (Conn::Connecting, _) => t!("ayarlar.baglaniyor").to_string(),
                 _ => String::new(),
             };
             // Duruma göre tek eylem: giriş yap / bağla, yeniden bağlan ya da çıkış yap.
             let action = match (&conn, src) {
-                (Conn::Ready, _) => Some(("Çıkış yap", Icon::Logout)),
+                (Conn::Ready, _) => Some((t!("ayarlar.cikis_yap"), Icon::Logout)),
                 (Conn::Connecting, _) => None,
-                (Conn::LoggedOut, Source::Spotify) => Some(("Giriş yap", Icon::SpotifyLogo)),
-                (Conn::LoggedOut | Conn::Failed(_), Source::SoundCloud) => Some(("Bağla", Icon::SoundCloudLogo)),
-                (Conn::Failed(_), Source::Spotify) => Some(("Yeniden bağlan", Icon::Refresh)),
+                (Conn::LoggedOut, Source::Spotify) => Some((t!("ayarlar.giris_yap"), Icon::SpotifyLogo)),
+                (Conn::LoggedOut | Conn::Failed(_), Source::SoundCloud) => Some((t!("ayarlar.bagla"), Icon::SoundCloudLogo)),
+                (Conn::Failed(_), Source::Spotify) => Some((t!("ayarlar.yeniden_baglan"), Icon::Refresh)),
             };
             let img = user.and_then(|(_, i)| i);
             row(self, ui, w, pos_of(i, 3), 76.0, service, &desc, |app, ui, ctrl| {
@@ -442,8 +491,8 @@ impl App {
                     if resp.clicked() {
                         match (&conn, src) {
                             (Conn::Ready, _) => {
-                                let body = format!("Bu bilgisayarda {service} oturumu kapanır; {service} beğenileri ve playlist'leri buradan kalkar. Soundify playlist'lerin ve geçmişin kalır.");
-                                app.dialog = Some(Dialog::confirm(format!("{service} hesabından çıkılsın mı?"), body, "Çıkış yap", Confirmed::Logout(src)));
+                                let body = t!("ayarlar.cikis_govde", servis = service);
+                                app.dialog = Some(Dialog::confirm(t!("ayarlar.cikis_baslik", servis = service), body, t!("ayarlar.cikis_yap"), Confirmed::Logout(src)));
                             }
                             (_, Source::SoundCloud) => app.setup = Some(crate::ui::pages::setup::Setup::only(crate::ui::pages::setup::Step::SoundCloud)),
                             (Conn::LoggedOut, Source::Spotify) => app.engine.send(Cmd::Login(Source::Spotify)),
@@ -458,8 +507,8 @@ impl App {
                 app.person_avatar(ui, img.as_deref(), c, 16.0);
             });
         }
-        row(self, ui, w, Pos::Last, 76.0, "Kurulum", "Hesapları adım adım bağla", |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-kurulum", "Kurulumu aç", Some(Icon::Sparkle));
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.kurulum"), t!("ayarlar.kurulum_aciklama"), |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-kurulum", t!("ayarlar.kurulumu_ac"), Some(Icon::Sparkle));
             if resp.clicked() {
                 app.setup = Some(crate::ui::pages::setup::Setup::new());
             }
@@ -467,31 +516,31 @@ impl App {
     }
 
     fn settings_playback(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Çalma");
+        group(ui, t!("ayarlar.calma"));
         let (crossfade, volume, autoplay, sleep) = {
             let st = self.engine.state.lock().unwrap();
             (st.crossfade_secs, st.volume, st.autoplay, st.sleep)
         };
-        row(self, ui, w, Pos::First, 76.0, "Geçiş (crossfade)", "", |app, ui, ctrl| {
-            let label = if crossfade == 0 { "Kapalı".to_string() } else { format!("{crossfade} sn") };
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.gecis"), "", |app, ui, ctrl| {
+            let label = if crossfade == 0 { t!("ayarlar.kapali").to_string() } else { t!("ayarlar.sn", n = crossfade) };
             kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &label, ds::title_bold(), ds::text(), 60.0);
             let s = Rect::from_min_max(pos2(ctrl.left() + 40.0, ctrl.center().y - 8.0), pos2(ctrl.right() - 70.0, ctrl.center().y + 8.0));
-            if let Some(f) = slider::plain(ui, s, "ayar-gecis", "Geçiş süresi", crossfade as f32 / 12.0, 1.0 / 12.0) {
+            if let Some(f) = slider::plain(ui, s, "ayar-gecis", t!("ayarlar.gecis_suresi"), crossfade as f32 / 12.0, 1.0 / 12.0) {
                 let v = (f * 12.0).round() as u32;
                 if v != crossfade {
                     app.engine.send(Cmd::SetCrossfade(v));
                 }
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Otomatik oynatma", "Liste bitince benzer parçalarla sürer", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Otomatik oynatma", autoplay) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.otomatik_oynatma"), t!("ayarlar.otomatik_oynatma_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.otomatik_oynatma"), autoplay) {
                 app.engine.send(Cmd::SetAutoplay(!autoplay));
             }
         });
-        row(self, ui, w, Pos::Middle, 64.0, "Ses seviyesi", "", |app, ui, ctrl| {
-            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &format!("%{}", (volume * 100.0).round()), ds::title_bold(), ds::text(), 60.0);
+        row(self, ui, w, Pos::Middle, 64.0, t!("ayarlar.ses_seviyesi"), "", |app, ui, ctrl| {
+            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &t!("ayarlar.yuzde", n = (volume * 100.0).round()), ds::title_bold(), ds::text(), 60.0);
             let s = Rect::from_min_max(pos2(ctrl.left() + 40.0, ctrl.center().y - 8.0), pos2(ctrl.right() - 70.0, ctrl.center().y + 8.0));
-            if let Some(v) = slider::plain(ui, s, "ayar-ses", "Ses seviyesi", volume, 0.05) {
+            if let Some(v) = slider::plain(ui, s, "ayar-ses", t!("ayarlar.ses_seviyesi"), volume, 0.05) {
                 app.engine.send(Cmd::SetVolume(v));
             }
         });
@@ -499,12 +548,12 @@ impl App {
             let playing_on = a.device.clone().or_else(|| a.device_list().0);
             let icon = playing_on.as_deref().map_or(Icon::Speaker, crate::audio::device_icon);
             let cur = match (&a.preferred, &playing_on) {
-                (None, Some(d)) => format!("Sistemle aynı · {d}"),
-                (None, None) => "Sistemle aynı".into(),
+                (None, Some(d)) => t!("ayarlar.sistemle_ayni_cihaz", cihaz = d),
+                (None, None) => t!("ayarlar.sistemle_ayni").into(),
                 (Some(p), _) => p.clone(),
             };
-            let desc = "Kulaklık, Bluetooth ya da AirPlay hoparlör bağlanınca ses kendiliğinden geçer. Spotify Connect cihazları da burada.";
-            row(self, ui, w, Pos::Middle, 76.0, "Ses çıkışı", desc, |app, ui, ctrl| {
+            let desc = t!("ayarlar.ses_cikisi_aciklama");
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ses_cikisi"), desc, |app, ui, ctrl| {
                 let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-aygit", &cur, Some(icon));
                 crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| app.device_menu(ui));
             });
@@ -516,31 +565,32 @@ impl App {
             (kv("spotify_connect").as_deref() != Some("0"), kv("connect_yayin").as_deref() != Some("0"), st.connect.clone())
         };
         let desc = match (&connect.error, connect.ready, connect_on) {
-            (_, _, false) => "Kapalı: telefondaki Spotify Soundify'ı görmez.".to_string(),
-            (_, true, _) => format!("Telefondaki Spotify'da “Soundify” olarak görünüyor · hesapta {} cihaz daha var.", connect.devices.len()),
-            (Some(e), _, _) => format!("Kaydedilemedi: {e}"),
-            _ => "Spotify bağlanınca kaydedilir.".to_string(),
+            (_, _, false) => t!("ayarlar.connect_kapali").to_string(),
+            (_, true, _) if connect.devices.len() == 1 => t!("ayarlar.connect_gorunuyor_1", n = connect.devices.len()),
+            (_, true, _) => t!("ayarlar.connect_gorunuyor", n = connect.devices.len()),
+            (Some(e), _, _) => t!("ayarlar.kaydedilemedi", hata = e),
+            _ => t!("ayarlar.connect_bekliyor").to_string(),
         };
-        row(self, ui, w, Pos::Middle, 76.0, "Spotify Connect cihazı", &desc, |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Spotify Connect cihazı", connect_on) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.connect_cihazi"), &desc, |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.connect_cihazi"), connect_on) {
                 app.engine.send(Cmd::SetConnect(!connect_on));
             }
         });
         if connect_on {
-            row(self, ui, w, Pos::Middle, 76.0, "Çalanı telefonda göster", "Spotify listeleri Connect üzerinden çalar", |app, ui, ctrl| {
-                if button::toggle(ui, ctrl, "Çalanı telefonda göster", publish_on) {
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.telefonda_goster"), t!("ayarlar.telefonda_goster_aciklama"), |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, t!("ayarlar.telefonda_goster"), publish_on) {
                     app.engine.send(Cmd::SetConnectPublish(!publish_on));
                 }
             });
         }
-        let left = sleep.and_then(|s| s.remaining()).map(|d| format!("{} dk kaldı", d.as_secs().div_ceil(60)));
+        let left = sleep.and_then(|s| s.remaining()).map(|d| t!("ayarlar.dk_kaldi", n = d.as_secs().div_ceil(60)));
         let desc = match (sleep.map(|s| s.choice), left) {
-            (Some(crate::engine::Sleep::EndOfTrack), _) => "Çalan parça bitince duracak.".to_string(),
-            (Some(_), Some(l)) => format!("Ses yavaşça kısılıp duracak · {l}"),
-            _ => "Belirlediğin süre sonunda ses yavaşça kısılıp durur.".to_string(),
+            (Some(crate::engine::Sleep::EndOfTrack), _) => t!("ayarlar.uyku_parca_sonu").to_string(),
+            (Some(_), Some(l)) => t!("ayarlar.uyku_kalan", kalan = l),
+            _ => t!("ayarlar.uyku_aciklama").to_string(),
         };
-        row(self, ui, w, Pos::Last, 76.0, "Uyku zamanlayıcısı", &desc, |app, ui, ctrl| {
-            let cur = SLEEP_CHOICES.iter().find(|(c, _)| *c == sleep.map(|s| s.choice)).map_or("Kapalı", |c| c.1);
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.uyku"), &desc, |app, ui, ctrl| {
+            let cur = SLEEP_CHOICES.iter().find(|(c, _)| *c == sleep.map(|s| s.choice)).map_or(t!("ayarlar.kapali"), |c| c.1);
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-uyku", cur, Some(Icon::Moon));
             crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
                 for (choice, label) in SLEEP_CHOICES {
@@ -557,12 +607,12 @@ impl App {
     }
 
     fn settings_quality(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Ses kalitesi");
+        group(ui, t!("ayarlar.ses_kalitesi"));
         let (quality, normalize) = {
             let st = self.engine.state.lock().unwrap();
             (st.quality, st.normalize)
         };
-        row(self, ui, w, Pos::First, 76.0, "Spotify akış kalitesi", "Yeniden bağlanınca uygulanır", |app, ui, ctrl| {
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.spotify_kalite"), t!("ayarlar.kalite_aciklama"), |app, ui, ctrl| {
             let mut x = ctrl.right();
             for (q, label) in [(2u8, "320 kbps"), (1, "160"), (0, "96")] {
                 let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
@@ -574,28 +624,28 @@ impl App {
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Ses seviyesini dengele", "Parçalar arası ses farkını eşitler", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Ses seviyesini dengele", normalize) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.normalize"), t!("ayarlar.normalize_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.normalize"), normalize) {
                 app.engine.send(Cmd::SetNormalize(!normalize));
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Kayıpsız (FLAC)", "Spotify kayıpsız sesi yalnız kendi uygulamasına veriyor", |_, ui, ctrl| {
-            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "Kullanılamıyor", ds::body(), ds::text3(), 160.0);
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kayipsiz"), t!("ayarlar.kayipsiz_aciklama"), |_, ui, ctrl| {
+            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("ayarlar.kullanilamiyor"), ds::body(), ds::text3(), 160.0);
         });
-        row(self, ui, w, Pos::Last, 76.0, "SoundCloud akış kalitesi", "Go+ hesapta 256 kbps", |_, ui, ctrl| {
-            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "Otomatik (en yüksek)", ds::body(), ds::text2(), 200.0);
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.soundcloud_kalite"), t!("ayarlar.soundcloud_kalite_aciklama"), |_, ui, ctrl| {
+            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("ayarlar.otomatik_en_yuksek"), ds::body(), ds::text2(), 200.0);
         });
     }
 
     fn settings_interface(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Arayüz");
+        group(ui, t!("ayarlar.arayuz"));
         let (reduce, panel, rail, bg) = (self.reduce_motion, self.show_activity, self.rail, self.close_to_background);
         let zoom = ui.ctx().zoom_factor();
         // Dil: sistemle aynı + bütün diller (yeni dil klasörü eklenince burada kendiliğinden çıkar).
         let lang = self.lang_pref.clone();
-        let mut options: Vec<(String, String)> = vec![("sistem".into(), "Sistem".into())];
+        let mut options: Vec<(String, String)> = vec![("sistem".into(), t!("ayarlar.sistem").into())];
         options.extend(crate::i18n::langs().into_iter().map(|(c, n)| (c.to_string(), n.to_string())));
-        row(self, ui, w, Pos::First, 76.0, "Dil", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.dil"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
             for (code, name) in options.iter().rev() {
                 let gw = kit::galley(ui, name, ds::body(), ds::text(), 120.0).size().x + 28.0;
@@ -607,7 +657,7 @@ impl App {
             }
         });
         let pref = self.theme_pref;
-        row(self, ui, w, Pos::Middle, 76.0, "Tema", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.tema"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
             for p in crate::ui::ThemePref::ALL.iter().rev() {
                 let gw = kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0;
@@ -621,33 +671,33 @@ impl App {
             }
         });
         let (glass, pill) = (self.player_glass, self.volume_pill);
-        row(self, ui, w, Pos::Middle, 76.0, "Oynatıcı çubuğu", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.oynatici_cubugu"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
-            for (on, label) in [(false, "Düz"), (true, "Mat cam")].iter().rev() {
+            for (on, label) in [(false, t!("ayarlar.duz")), (true, t!("ayarlar.mat_cam"))].iter().rev() {
                 let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
                 x -= gw;
-                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("cubuk", *label), label, glass == *on).1 {
+                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("cubuk", *on), label, glass == *on).1 {
                     app.set_player_glass(*on);
                 }
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Ses ayarı", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ses_ayari"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
-            for (on, label) in [(false, "İnce çubuk"), (true, "Büyük hap")].iter().rev() {
+            for (on, label) in [(false, t!("ayarlar.ince_cubuk")), (true, t!("ayarlar.buyuk_hap"))].iter().rev() {
                 let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
                 x -= gw;
-                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("ses-stili", *label), label, pill == *on).1 {
+                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("ses-stili", *on), label, pill == *on).1 {
                     app.volume_pill = *on;
                     let _ = app.engine.db.set("ses_stili", if *on { "hap" } else { "ince" });
                 }
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Arayüz ölçeği", &kit::keys("⌘+ / ⌘−"), |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.olcek"), &kit::keys("⌘+ / ⌘−"), |app, ui, ctrl| {
             let mut x = ctrl.right();
             for z in ZOOMS.iter().rev() {
-                let label = format!("%{}", (z * 100.0).round());
+                let label = t!("ayarlar.yuzde", n = (z * 100.0).round());
                 let gw = kit::galley(ui, &label, ds::body(), ds::text(), 120.0).size().x + 28.0;
                 x -= gw;
                 let (_, clicked) = button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("olcek", (z * 100.0) as u32), &label, (zoom - z).abs() < 0.01);
@@ -658,30 +708,30 @@ impl App {
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Hareketi azalt", "", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Hareketi azalt", reduce) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.hareketi_azalt"), "", |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.hareketi_azalt"), reduce) {
                 let ctx = ui.ctx().clone();
                 app.set_reduce_motion(&ctx, !reduce);
             }
         });
         let live = self.engine.db.get("canli_zemin").ok().flatten().as_deref() != Some("0");
-        row(self, ui, w, Pos::Middle, 76.0, "Canlı zemin", "Büyük oynatıcıda", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Canlı zemin", live) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.canli_zemin"), t!("ayarlar.canli_zemin_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.canli_zemin"), live) {
                 let _ = app.engine.db.set("canli_zemin", if live { "0" } else { "1" });
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Etkinlik paneli", &kit::keys("⌘⌥A"), |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Etkinlik paneli", panel) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.etkinlik_paneli"), &kit::keys("⌘⌥A"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.etkinlik_paneli"), panel) {
                 app.set_activity(!panel);
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Kenar çubuğunu daralt", &kit::keys("⌘⌥S"), |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Kenar çubuğunu daralt", rail) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kenar_daralt"), &kit::keys("⌘⌥S"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.kenar_daralt"), rail) {
                 app.set_rail(!rail);
             }
         });
-        row(self, ui, w, Pos::Last, 76.0, "Kapatınca arka planda çal", if cfg!(target_os = "macos") { "Çıkmak için ⌘Q" } else { "Pencere küçülür, müzik sürer" }, |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Kapatınca arka planda çal", bg) {
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.arka_planda_cal"), if cfg!(target_os = "macos") { t!("ayarlar.cikmak_icin") } else { t!("ayarlar.pencere_kuculur") }, |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.arka_planda_cal"), bg) {
                 app.close_to_background = !bg;
                 let _ = app.engine.db.set("kapatinca", if app.close_to_background { "arka" } else { "cik" });
             }
@@ -689,34 +739,35 @@ impl App {
     }
 
     fn settings_privacy(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Gizlilik");
+        group(ui, t!("ayarlar.gizlilik"));
         let private = self.engine.state.lock().unwrap().private_session;
-        row(self, ui, w, Pos::First, 76.0, "Gizli oturum", "Dinlediklerin geçmişe yazılmaz", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Gizli oturum", private) {
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.gizli_oturum"), t!("ayarlar.gizli_oturum_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.gizli_oturum"), private) {
                 app.engine.send(Cmd::SetPrivate(!private));
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Dinleme geçmişi", "Son çalınanlar ve istatistikler silinir", |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gecmis", "Temizle", Some(Icon::Trash));
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.dinleme_gecmisi"), t!("ayarlar.dinleme_gecmisi_aciklama"), |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gecmis", t!("ayarlar.temizle"), Some(Icon::Trash));
             if resp.clicked() {
-                app.dialog = Some(Dialog::confirm("Dinleme geçmişi silinsin mi?", "Son çalınanlar, ana sayfa kısayolları ve istatistiklerin sıfırlanır. Spotify ve SoundCloud'daki geçmişin etkilenmez.", "Temizle", Confirmed::ClearHistory));
+                app.dialog = Some(Dialog::confirm(t!("ayarlar.dinleme_gecmisi_sil"), t!("ayarlar.dinleme_gecmisi_sil_govde"), t!("ayarlar.temizle"), Confirmed::ClearHistory));
             }
         });
         let n = self.search_history.len();
-        row(self, ui, w, Pos::Last, 76.0, "Arama geçmişi", &format!("{n} kayıtlı arama"), |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-arama", "Temizle", Some(Icon::Trash));
+        let desc = if n == 1 { t!("ayarlar.kayitli_arama_1", n = n) } else { t!("ayarlar.kayitli_arama", n = n) };
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.arama_gecmisi"), &desc, |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-arama", t!("ayarlar.temizle"), Some(Icon::Trash));
             if resp.clicked() {
-                app.dialog = Some(Dialog::confirm("Arama geçmişi silinsin mi?", "Arama kutusunun önerdiği son aramalar silinir.", "Temizle", Confirmed::ClearSearchHistory));
+                app.dialog = Some(Dialog::confirm(t!("ayarlar.arama_gecmisi_sil"), t!("ayarlar.arama_gecmisi_sil_govde"), t!("ayarlar.temizle"), Confirmed::ClearSearchHistory));
             }
         });
         // Çalınmasın denen sanatçılar: tek tek geri alınır.
         let hidden: Vec<(String, String)> = self.engine.state.lock().unwrap().hidden_artists.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         if !hidden.is_empty() {
-            group(ui, "Çalınmayan sanatçılar");
+            group(ui, t!("ayarlar.gizli_sanatcilar"));
             let n = hidden.len();
             for (i, (key, name)) in hidden.into_iter().enumerate() {
                 row(self, ui, w, pos_of(i, n), 60.0, &name, "", |app, ui, ctrl| {
-                    let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("gizli-sanatci", key.as_str()), "Yeniden çal", Some(Icon::Refresh));
+                    let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("gizli-sanatci", key.as_str()), t!("ayarlar.yeniden_cal"), Some(Icon::Refresh));
                     if b.clicked() {
                         app.engine.send(Cmd::HideArtist(key.clone(), name.clone(), false));
                     }
@@ -726,7 +777,7 @@ impl App {
     }
 
     fn settings_storage(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Depolama");
+        group(ui, t!("ayarlar.depolama"));
         // Boyut her karede diskten okunmasın: birkaç saniyede bir tazelenir.
         let id = ui.make_persistent_id("ayar-onbellek-boyut");
         let now = ui.input(|i| i.time);
@@ -741,14 +792,14 @@ impl App {
         };
         let mb = size as f64 / 1_048_576.0;
         let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
-        row(self, ui, w, Pos::First, 76.0, "Kapak önbelleği", &format!("{mb:.1} MB"), |app, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-onbellek", "Temizle", Some(Icon::Broom));
+        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.kapak_onbellegi"), &format!("{mb:.1} MB"), |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-onbellek", t!("ayarlar.temizle"), Some(Icon::Broom));
             if resp.clicked() {
-                app.dialog = Some(Dialog::confirm("Kapak önbelleği temizlensin mi?", "Kapaklar gerektikçe yeniden indirilir; çalma geçmişin ve playlist'lerin etkilenmez.", "Temizle", Confirmed::ClearCache));
+                app.dialog = Some(Dialog::confirm(t!("ayarlar.kapak_onbellegi_sil"), t!("ayarlar.kapak_onbellegi_sil_govde"), t!("ayarlar.temizle"), Confirmed::ClearCache));
                 ui.data_mut(|d| d.remove::<(f64, u64)>(id));
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, "Önbellek sınırı", "", |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.onbellek_siniri"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
             for l in CACHE_LIMITS.iter().rev() {
                 let label = if *l >= 1000 { format!("{} GB", l / 1000) } else { format!("{l} MB") };
@@ -765,8 +816,8 @@ impl App {
             }
         });
         let dir = crate::config_dir();
-        row(self, ui, w, Pos::Last, 76.0, "Veriler", &format!("Ayarlar, geçmiş ve Soundify playlist'leri: {}", dir.display()), |_, ui, ctrl| {
-            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-klasor", "Klasörü aç", Some(Icon::Folder));
+        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.veriler"), &t!("ayarlar.veriler_aciklama", yol = dir.display()), |_, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-klasor", t!("ayarlar.klasoru_ac"), Some(Icon::Folder));
             if resp.clicked() {
                 open_folder(&dir);
             }
@@ -774,30 +825,30 @@ impl App {
     }
 
     fn settings_shortcuts(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Klavye kısayolları");
+        group(ui, t!("ayarlar.klavye_kisayollari"));
         // macOS sembolleriyle yazılır; diğer sistemlerde `kit::keys` Ctrl/Alt/Shift'e çevirir.
         let c = "⌘";
         let rows = [
-            ("Çal / duraklat", "Boşluk".to_string()),
-            ("Sonraki / önceki parça", format!("⌃{c}→  /  ⌃{c}←")),
-            ("5 sn ileri / geri sar", "⇧ →  /  ⇧ ←".to_string()),
-            ("Sesi aç / kıs", format!("{c} ↑  /  {c} ↓")),
-            ("Sessize al", "M".to_string()),
-            ("Karıştır / tekrarla", format!("{c} S  /  {c} R")),
-            ("Beğen", format!("{c} L")),
-            ("Ara", format!("{c} K")),
-            ("Yeni playlist / kuyruğu kaydet", format!("{c} N  /  ⇧{c} S")),
-            ("Ana sayfa / göz at / kütüphane", format!("{c} 1  /  {c} 2  /  {c} 3")),
-            ("Kuyruk / büyük oynatıcı / sözler", format!("⌥{c} Q  /  ⌥{c} N  /  ⌥{c} L")),
-            ("Benzer parçaları çal / ekolayzer", format!("⌥{c} R  /  ⌥{c} E")),
-            ("İstatistikler", format!("⇧{c} I")),
-            ("Kenar çubuğu / Etkinlik paneli", format!("⌥{c} S  /  ⌥{c} A")),
-            ("Profil / ayarlar", format!("⇧{c} P  /  {c} ,")),
-            ("Geri / ileri", format!("{c} [  /  {c} ]")),
-            ("Yakınlaştır / uzaklaştır / sıfırla", format!("{c} +  /  {c} −  /  {c} 0")),
-            ("Pencereyi gizle / çık", format!("{c} W  /  {c} Q")),
-            ("Listede gezin / çal", "↑ ↓  /  Enter".to_string()),
-            ("Kapat (diyalog, panel)", "Esc".to_string()),
+            (t!("ayarlar.ks_cal"), t!("ayarlar.ks_bosluk").to_string()),
+            (t!("ayarlar.ks_sonraki"), format!("⌃{c}→  /  ⌃{c}←")),
+            (t!("ayarlar.ks_sar"), "⇧ →  /  ⇧ ←".to_string()),
+            (t!("ayarlar.ks_ses"), format!("{c} ↑  /  {c} ↓")),
+            (t!("ayarlar.ks_sessiz"), "M".to_string()),
+            (t!("ayarlar.ks_karistir"), format!("{c} S  /  {c} R")),
+            (t!("ayarlar.ks_begen"), format!("{c} L")),
+            (t!("ayarlar.ks_ara"), format!("{c} K")),
+            (t!("ayarlar.ks_yeni_playlist"), format!("{c} N  /  ⇧{c} S")),
+            (t!("ayarlar.ks_sayfalar"), format!("{c} 1  /  {c} 2  /  {c} 3")),
+            (t!("ayarlar.ks_kuyruk"), format!("⌥{c} Q  /  ⌥{c} N  /  ⌥{c} L")),
+            (t!("ayarlar.ks_benzer"), format!("⌥{c} R  /  ⌥{c} E")),
+            (t!("ayarlar.ks_istatistik"), format!("⇧{c} I")),
+            (t!("ayarlar.ks_kenar"), format!("⌥{c} S  /  ⌥{c} A")),
+            (t!("ayarlar.ks_profil"), format!("⇧{c} P  /  {c} ,")),
+            (t!("ayarlar.ks_geri"), format!("{c} [  /  {c} ]")),
+            (t!("ayarlar.ks_zoom"), format!("{c} +  /  {c} −  /  {c} 0")),
+            (t!("ayarlar.ks_pencere"), format!("{c} W  /  {c} Q")),
+            (t!("ayarlar.ks_liste"), "↑ ↓  /  Enter".to_string()),
+            (t!("ayarlar.ks_kapat"), "Esc".to_string()),
         ];
         let n = rows.len();
         for (i, (what, keys)) in rows.into_iter().enumerate() {
@@ -812,29 +863,31 @@ impl App {
     }
 
     fn settings_about(&mut self, ui: &mut egui::Ui, w: f32) {
-        group(ui, "Hakkında");
+        group(ui, t!("ayarlar.hakkinda"));
         let ver = format!("Soundify {}", env!("CARGO_PKG_VERSION"));
-        row(self, ui, w, Pos::First, 76.0, &ver, "Spotify ve SoundCloud tek istemcide. Inter, Noto Emoji (OFL), Phosphor (MIT).", |_, _, _| {});
+        row(self, ui, w, Pos::First, 76.0, &ver, t!("ayarlar.surum_aciklama"), |_, _, _| {});
         // Güncellemeler: otomatik denetim ve şimdi denetle / güncelle.
         let up = self.engine.state.lock().unwrap().update.clone();
         let auto = self.engine.db.get("guncelleme_denetle").ok().flatten().as_deref() != Some("0");
-        row(self, ui, w, Pos::Middle, 76.0, "Güncellemeleri denetle", "Açılışta ve altı saatte bir", |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, "Güncellemeleri denetle", auto) {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.guncelleme_denetle"), t!("ayarlar.guncelleme_denetle_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.guncelleme_denetle"), auto) {
                 let _ = app.engine.db.set("guncelleme_denetle", if auto { "0" } else { "1" });
             }
         });
+        // Eylem: Some(true) güncelle, Some(false) şimdi denetle.
         let (desc, action) = match (&up.available, up.progress, up.checking) {
-            (Some(r), Some(p), _) => (format!("Soundify {} indiriliyor… %{:.0}", r.version, p * 100.0), None),
-            (Some(r), None, _) => (format!("Soundify {} hazır", r.version), Some("Güncelle")),
-            (None, _, true) => ("Denetleniyor…".to_string(), None),
-            (None, _, false) if up.checked => ("Güncel".to_string(), Some("Şimdi denetle")),
-            (None, _, false) => (String::new(), Some("Şimdi denetle")),
+            (Some(r), Some(p), _) => (t!("ayarlar.indiriliyor", surum = r.version, yuzde = format!("{:.0}", p * 100.0)), None),
+            (Some(r), None, _) => (t!("ayarlar.hazir", surum = r.version), Some(true)),
+            (None, _, true) => (t!("ayarlar.denetleniyor").to_string(), None),
+            (None, _, false) if up.checked => (t!("ayarlar.guncel").to_string(), Some(false)),
+            (None, _, false) => (String::new(), Some(false)),
         };
-        row(self, ui, w, Pos::Middle, 76.0, "Sürüm", &desc, |app, ui, ctrl| {
-            if let Some(a) = action {
-                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-guncelle", a, Some(if a == "Güncelle" { Icon::Download } else { Icon::Refresh }));
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.surum"), &desc, |app, ui, ctrl| {
+            if let Some(install) = action {
+                let (text, icon) = if install { (t!("ayarlar.guncelle"), Icon::Download) } else { (t!("ayarlar.simdi_denetle"), Icon::Refresh) };
+                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-guncelle", text, Some(icon));
                 if b.clicked() {
-                    app.engine.send(if a == "Güncelle" { Cmd::InstallUpdate } else { Cmd::CheckUpdate(true) });
+                    app.engine.send(if install { Cmd::InstallUpdate } else { Cmd::CheckUpdate(true) });
                 }
             }
         });
@@ -849,8 +902,8 @@ impl App {
             }),
         };
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
-        let label = mem.map_or("bilinmiyor".to_string(), |m| format!("{:.0} MB", m as f64 / 1_048_576.0));
-        row(self, ui, w, Pos::Last, 64.0, "Bellek kullanımı", "", |_, ui, ctrl| {
+        let label = mem.map_or(t!("ayarlar.bilinmiyor").to_string(), |m| format!("{:.0} MB", m as f64 / 1_048_576.0));
+        row(self, ui, w, Pos::Last, 64.0, t!("ayarlar.bellek_kullanimi"), "", |_, ui, ctrl| {
             kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &label, ds::title_bold(), ds::text(), 160.0);
             icons::paint_at(ui.painter(), pos2(ctrl.right() - kit::galley(ui, &label, ds::title_bold(), ds::text(), 160.0).size().x - 18.0, ctrl.center().y), 18.0, Icon::Memory, ds::text2());
         });
