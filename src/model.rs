@@ -223,6 +223,17 @@ pub struct AlbumCard {
     pub tracks: Option<u32>,
 }
 
+impl AlbumCard {
+    /// Yayın türünün seçili dildeki adı (`kind` Türkçe kimliktir; sayfalar onunla süzer).
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            "Albüm" => t!("model.tur_album"),
+            "Derleme" => t!("model.tur_derleme"),
+            k => k,
+        }
+    }
+}
+
 /// Sanatçının bütün yayınları (diskografi sayfası).
 #[derive(Debug, Clone, Default)]
 pub struct Discography {

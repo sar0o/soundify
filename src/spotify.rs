@@ -51,14 +51,14 @@ pub fn forget_login() {
 async fn access_token(client_id: &str) -> Result<String> {
     let oauth = OAuthClientBuilder::new(client_id, REDIRECT, SCOPES.to_vec())
         .open_in_browser()
-        .with_custom_message("Soundify'a bağlandın. Bu sekmeyi kapatabilirsin.")
+        .with_custom_message(t!("spotify.giris_tamam"))
         .build()?;
 
     // Tarayıcıdaki giriş beklenir; sekme kapatılırsa sonsuza dek beklemesin (yeniden denenebilsin).
     let interactive = || async {
         tokio::time::timeout(std::time::Duration::from_secs(240), oauth.get_access_token_async())
             .await
-            .map_err(|_| anyhow::anyhow!("Tarayıcıdaki giriş tamamlanmadı (4 dk). Yeniden deneyebilirsin."))?
+            .map_err(|_| anyhow::anyhow!(t!("spotify.giris_zaman_asimi")))?
             .map_err(anyhow::Error::from)
     };
     let token = match fs::read_to_string(token_path()) {
@@ -132,7 +132,7 @@ impl Spotify {
         session
             .connect(Credentials::with_access_token(&token), false)
             .await
-            .context("Spotify oturumu açılamadı (Premium gerekli)")?;
+            .context(t!("spotify.oturum_acilamadi"))?;
 
         let mut lanes = Vec::new();
         let mut events = Vec::new();
@@ -269,7 +269,7 @@ impl Spotify {
         let mut found = 0;
         self.playlist_changes(uri, |current| {
             let raw: Vec<&str> = current.contents.items.iter().map(|i| i.uri()).collect();
-            let raw_index = raw_index(&raw, index, track).ok_or_else(|| anyhow::anyhow!("parça listede yok"))?;
+            let raw_index = raw_index(&raw, index, track).ok_or_else(|| anyhow::anyhow!(t!("spotify.parca_listede_yok")))?;
             found = raw_index;
             let mut rem = Rem::new();
             rem.set_from_index(raw_index as i32);
@@ -575,7 +575,7 @@ impl Spotify {
     pub async fn radio(&self, track_uri: &str) -> Result<Vec<String>> {
         let bytes = self.session.spclient().get_radio_for_track(&SpotifyUri::from_uri(track_uri)?).await?;
         let v: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let pl = v["mediaItems"][0]["uri"].as_str().ok_or_else(|| anyhow::anyhow!("radyo listesi yok"))?.to_string();
+        let pl = v["mediaItems"][0]["uri"].as_str().ok_or_else(|| anyhow::anyhow!(t!("spotify.radyo_listesi_yok")))?.to_string();
         Ok(self.playlist_tracks(&pl).await?.into_iter().map(|(u, _)| u).collect())
     }
 
@@ -651,7 +651,7 @@ impl Spotify {
         let t = &v["data"]["trackUnion"]["creditsTrait"];
         let mut groups: Vec<crate::model::CreditGroup> = Vec::new();
         for c in t["contributors"]["items"].as_array().cloned().unwrap_or_default() {
-            let group = c["roleGroup"]["name"].as_str().unwrap_or("Diğer").to_string();
+            let group = c["roleGroup"]["name"].as_str().unwrap_or(t!("spotify.kunye_diger")).to_string();
             let name = c["name"].as_str().unwrap_or("").to_string();
             let role = c["role"].as_str().unwrap_or("").to_string();
             let uri = c["uri"].as_str().unwrap_or("").to_string();
@@ -1060,15 +1060,27 @@ fn pf_track(d: &Value) -> Option<Track> {
     })
 }
 
-const AYLAR: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-
 /// Yayın tarihi okunur biçimde; kesinliğe göre "11 Eylül 2026", "Eylül 2026" ya da "2026".
 pub(crate) fn fmt_release(year: Option<i32>, month: Option<u8>, day: Option<u8>, precision: &str) -> String {
     let Some(y) = year else { return String::new() };
-    let m = month.filter(|m| (1..=12).contains(m)).map(|m| AYLAR[m as usize - 1]);
+    let months = [
+        t!("spotify.ay_01"),
+        t!("spotify.ay_02"),
+        t!("spotify.ay_03"),
+        t!("spotify.ay_04"),
+        t!("spotify.ay_05"),
+        t!("spotify.ay_06"),
+        t!("spotify.ay_07"),
+        t!("spotify.ay_08"),
+        t!("spotify.ay_09"),
+        t!("spotify.ay_10"),
+        t!("spotify.ay_11"),
+        t!("spotify.ay_12"),
+    ];
+    let m = month.filter(|m| (1..=12).contains(m)).map(|m| months[m as usize - 1]);
     match (precision, m, day) {
-        ("DAY", Some(m), Some(d)) => format!("{d} {m} {y}"),
-        ("DAY" | "MONTH", Some(m), _) => format!("{m} {y}"),
+        ("DAY", Some(m), Some(d)) => t!("spotify.tarih_gun", gun = d, ay = m, yil = y),
+        ("DAY" | "MONTH", Some(m), _) => t!("spotify.tarih_ay", ay = m, yil = y),
         _ => y.to_string(),
     }
 }

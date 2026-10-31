@@ -181,7 +181,7 @@ impl Engine {
         } else {
             self.resume_ms.get_or_insert(pos);
         }
-        self.st().notify_keyed(ToastKind::Info, "yeniden-baglan", "Spotify bağlantısı yenileniyor…");
+        self.st().notify_keyed(ToastKind::Info, "yeniden-baglan", t!("connect.yenileniyor"));
     }
 
     /// Connect cihazı koptu: uzak kipten çık, burada çalıyorsa yerelde kaldığı yerden sür ve
@@ -386,7 +386,7 @@ impl Engine {
                 }
             }
             PlayerEvent::SessionDisconnected { .. } => self.connect_lost("oturum bağlantısı kesildi"),
-            PlayerEvent::Unavailable { .. } if here => self.st().error("Spotify Connect: parça çalınamıyor".to_string()),
+            PlayerEvent::Unavailable { .. } if here => self.st().error(t!("connect.calinamiyor")),
             // Parça bitti: Connect kendi listesinde sürer; ama sırada elle eklenen ya da Spotify
             // dışı parça varsa (ya da liste bittiyse) sırayı motor sürdürür.
             PlayerEvent::EndOfTrack { .. } if here && !self.st().connect.remote.as_ref().is_some_and(|r| r.foreign) => {
@@ -438,7 +438,7 @@ impl Engine {
         let (tx, own) = (self.tx.clone(), c.id.clone());
         tokio::spawn(async move {
             if let Err(e) = c.transfer(&own, &to, true).await {
-                let _ = tx.send(Ev::ConnectFailed(format!("Aktarılamadı: {e:#}")));
+                let _ = tx.send(Ev::ConnectFailed(t!("connect.aktarilamadi", e = format!("{e:#}"))));
             }
         });
     }
@@ -512,7 +512,7 @@ impl Engine {
         if was_here {
             self.finish_remote_play();
         }
-        let info = info.unwrap_or(connect::DeviceInfo { id: id.to_string(), name: "Başka cihaz".into(), kind: connect::Kind::Other, volume: 0.5 });
+        let info = info.unwrap_or(connect::DeviceInfo { id: id.to_string(), name: t!("connect.baska_cihaz").into(), kind: connect::Kind::Other, volume: 0.5 });
         // Yerel kuyruğun konumu: uzak kipten çıkınca oradan.
         let local_pos = {
             let st = self.st();
@@ -602,7 +602,7 @@ impl Engine {
         let (tx, to) = (self.tx.clone(), to.to_string());
         tokio::spawn(async move {
             if let Err(e) = c.command(&to, cmd).await {
-                let _ = tx.send(Ev::RemoteFailed(to, format!("Cihaz yanıt vermedi: {e:#}")));
+                let _ = tx.send(Ev::RemoteFailed(to, t!("connect.yanit_vermedi", e = format!("{e:#}"))));
             }
         });
     }
@@ -717,7 +717,7 @@ impl Engine {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     if let Err(e) = c.set_remote_volume(&id, v).await {
-                        let _ = tx.send(Ev::ConnectFailed(format!("Ses değiştirilemedi: {e:#}")));
+                        let _ = tx.send(Ev::ConnectFailed(t!("connect.ses_degismedi", e = format!("{e:#}"))));
                     }
                 });
             }
@@ -793,9 +793,9 @@ impl Engine {
     /// cihazına alınır, oradan Spotify'ın kendi aktarmasıyla taşınır.
     pub(super) fn transfer_to(&mut self, to: String) {
         let Some(c) = self.connect.clone() else {
-            return self.st().error("Spotify Connect hazır değil".to_string());
+            return self.st().error(t!("connect.hazir_degil"));
         };
-        let name = self.st().connect.devices.iter().find(|d| d.id == to).map_or_else(|| "cihaz".to_string(), |d| d.name.clone());
+        let name = self.st().connect.devices.iter().find(|d| d.id == to).map_or_else(|| t!("connect.cihaz").to_string(), |d| d.name.clone());
         let remote = self.st().connect.remote.clone();
         let from = match &remote {
             Some(r) if r.device_id == to => return,
@@ -807,10 +807,10 @@ impl Engine {
             let tx = self.tx.clone();
             tokio::spawn(async move {
                 if let Err(e) = c.transfer(&from, &to, playing).await {
-                    let _ = tx.send(Ev::ConnectFailed(format!("Aktarılamadı: {e:#}")));
+                    let _ = tx.send(Ev::ConnectFailed(t!("connect.aktarilamadi", e = format!("{e:#}"))));
                 }
             });
-            self.st().notify_keyed(ToastKind::Info, "aktarim", format!("{name} cihazına aktarılıyor…"));
+            self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.aktariliyor", ad = name));
             return;
         }
         // Yerel çalma: Spotify parçasıysa Connect'e yükle, yüklenince aktar.
@@ -820,10 +820,10 @@ impl Engine {
             (st.queue.current().cloned(), upcoming, st.position_ms())
         };
         let Some(cur) = cur else {
-            return self.st().notify(ToastKind::Info, "Aktarılacak bir şey çalmıyor");
+            return self.st().notify(ToastKind::Info, t!("connect.aktarilacak_yok"));
         };
         if cur.source != Source::Spotify {
-            return self.st().notify(ToastKind::Info, "SoundCloud parçaları yalnız bu bilgisayarda çalar");
+            return self.st().notify(ToastKind::Info, t!("connect.sc_yalniz_burada"));
         }
         let mut uris = vec![cur.id.clone()];
         uris.extend(upcoming.into_iter().map(|t| t.id));
@@ -840,9 +840,9 @@ impl Engine {
         if let Err(e) = c.load(uris, 0, pos as u32, true, shuffle, repeat) {
             self.pending_transfer = None;
             self.apply_connect_gain();
-            return self.st().error(format!("Aktarılamadı: {e:#}"));
+            return self.st().error(t!("connect.aktarilamadi", e = format!("{e:#}")));
         }
-        self.st().notify_keyed(ToastKind::Info, "aktarim", format!("{name} cihazına aktarılıyor…"));
+        self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.aktariliyor", ad = name));
     }
 
     /// Başka cihazda süren çalmayı bu bilgisayara çek.
@@ -852,10 +852,10 @@ impl Engine {
         let (tx, own, playing) = (self.tx.clone(), c.id.clone(), self.st().playing);
         tokio::spawn(async move {
             if let Err(e) = c.transfer(&from, &own, playing).await {
-                let _ = tx.send(Ev::ConnectFailed(format!("Buraya alınamadı: {e:#}")));
+                let _ = tx.send(Ev::ConnectFailed(t!("connect.buraya_alinamadi", e = format!("{e:#}"))));
             }
         });
-        self.st().notify_keyed(ToastKind::Info, "aktarim", "Bu bilgisayara alınıyor…");
+        self.st().notify_keyed(ToastKind::Info, "aktarim", t!("connect.buraya_aliniyor"));
     }
 }
 

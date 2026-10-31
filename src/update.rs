@@ -92,7 +92,7 @@ pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f
         progress((data.len() as f32 / total as f32).min(1.0));
     }
     // Doğrulama: Release'teki özet listesinde bu dosyanın satırı olmalı ve tutmalı.
-    let Some(sums) = &rel.sums else { bail!("Sürümde doğrulama dosyası (SHA256SUMS.txt) yok") };
+    let Some(sums) = &rel.sums else { bail!(t!("guncelleme.ozet_dosyasi_yok")) };
     let text = http.get(sums).send().await?.error_for_status()?.text().await?;
     let want = text
         .lines()
@@ -100,10 +100,10 @@ pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f
             let (hash, name) = l.split_once(char::is_whitespace)?;
             (name.trim().trim_start_matches('*') == rel.asset.0).then(|| hash.trim().to_lowercase())
         })
-        .context("Özet listesinde bu dosya yok")?;
+        .context(t!("guncelleme.ozette_dosya_yok"))?;
     let got = sha256_hex(&data);
     if got != want {
-        bail!("İndirilen dosya doğrulanamadı (özet tutmuyor)");
+        bail!(t!("guncelleme.dogrulanamadi"));
     }
     std::fs::write(&path, &data)?;
     Ok(path)
@@ -131,15 +131,15 @@ pub fn install(file: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         // Çalışan .app: …/Soundify.app/Contents/MacOS/Soundify
-        let app = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).context("Uygulama bir .app paketinden çalışmıyor; güncelleme elle kurulmalı")?.to_path_buf();
+        let app = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).context(t!("guncelleme.app_paketi_yok"))?.to_path_buf();
         let stage = file.with_extension("acik");
         let _ = std::fs::remove_dir_all(&stage);
         std::fs::create_dir_all(&stage)?;
         let ok = std::process::Command::new("ditto").args(["-x", "-k"]).arg(file).arg(&stage).status()?.success();
         if !ok {
-            bail!("Güncelleme paketi açılamadı");
+            bail!(t!("guncelleme.paket_acilamadi"));
         }
-        let new_app = std::fs::read_dir(&stage)?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).context("Pakette uygulama yok")?;
+        let new_app = std::fs::read_dir(&stage)?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).context(t!("guncelleme.pakette_uygulama_yok"))?;
         let pid = std::process::id();
         let script = format!(
             "while kill -0 {pid} 2>/dev/null; do sleep 0.3; done; rm -rf {app}; mv {new} {app} && xattr -dr com.apple.quarantine {app} 2>/dev/null; open {app}",
@@ -152,7 +152,7 @@ pub fn install(file: &Path) -> Result<()> {
     #[allow(unreachable_code)]
     {
         let _ = (exe, file);
-        bail!("Bu sistemde otomatik kurulum yok")
+        bail!(t!("guncelleme.otomatik_kurulum_yok"))
     }
 }
 

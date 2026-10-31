@@ -34,6 +34,17 @@ pub const GENRES: &[(&str, &str)] = &[
     ("soundcloud:genres:classical", "Klasik"),
 ];
 
+/// Türün seçili dildeki adı (`GENRES`'teki ad Türkçedir); bilinmeyen tür "Tüm müzik".
+pub fn genre_name(id: &str) -> &'static str {
+    match id {
+        "soundcloud:genres:electronic" => t!("soundcloud.tur_elektronik"),
+        "soundcloud:genres:alternativerock" => t!("soundcloud.tur_alternatif_rock"),
+        "soundcloud:genres:classical" => t!("soundcloud.tur_klasik"),
+        "soundcloud:genres:all-music" => t!("soundcloud.tur_tum_muzik"),
+        _ => GENRES.iter().find(|(g, _)| *g == id).map(|(_, n)| *n).unwrap_or_else(|| t!("soundcloud.tur_tum_muzik")),
+    }
+}
+
 /// Sorgu parametrelerini doğru kodlanmış bir adrese çevirir ("&", "#", "?" içeren aramalar).
 fn url(path: &str, params: &[(&str, &str)]) -> String {
     reqwest::Url::parse_with_params(&format!("{API}{path}"), params).map(|u| u.to_string()).unwrap_or_else(|_| format!("{API}{path}"))
@@ -111,7 +122,7 @@ async fn scrape_client_id(http: &reqwest::Client) -> Result<String> {
             return Ok(id);
         }
     }
-    bail!("SoundCloud client_id bulunamadı")
+    bail!(t!("soundcloud.client_id_yok"))
 }
 
 /// API yanıtındaki parça. Sanatçı başlıktan çıkarılır (hayran yüklemelerinde yükleyen değil
@@ -176,7 +187,7 @@ fn to_playlist(p: &Value, made_for_you: bool) -> Option<PlaylistInfo> {
 
 impl SoundCloud {
     pub async fn connect() -> Result<Self> {
-        let token = load_token().ok_or_else(|| anyhow!("SoundCloud hesabı bağlı değil"))?;
+        let token = load_token().ok_or_else(|| anyhow!(t!("soundcloud.hesap_bagli_degil")))?;
         Self::connect_with(token).await
     }
 
@@ -184,9 +195,9 @@ impl SoundCloud {
     pub async fn login(raw: &str) -> Result<Self> {
         let token = clean_token(raw);
         if token.len() < 20 {
-            bail!("Bu bir SoundCloud oauth_token'ı gibi görünmüyor (“2-” ile başlayan uzun bir değer olmalı)");
+            bail!(t!("soundcloud.token_bicimi"));
         }
-        let sc = Self::connect_with(token.clone()).await.map_err(|e| anyhow!("SoundCloud bu token'ı kabul etmedi ({e:#}). Tarayıcıda oturum açık mı, değer tam kopyalandı mı?"))?;
+        let sc = Self::connect_with(token.clone()).await.map_err(|e| anyhow!(t!("soundcloud.token_kabul_edilmedi", e = format!("{e:#}"))))?;
         crate::write_private(&token_file(), serde_json::json!({ "token": token }).to_string().as_bytes())?;
         Ok(sc)
     }
@@ -199,7 +210,7 @@ impl SoundCloud {
         };
         let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0, username: String::new(), avatar: None, counts: (0, 0, 0), permalink: None };
         let me = sc.get(&format!("{API}/me")).await?;
-        sc.user_id = me["id"].as_u64().ok_or_else(|| anyhow!("/me yanıtı beklenmedik"))?;
+        sc.user_id = me["id"].as_u64().ok_or_else(|| anyhow!(t!("soundcloud.me_beklenmedik")))?;
         sc.username = me["username"].as_str().unwrap_or("").to_string();
         sc.avatar = me["avatar_url"].as_str().map(|a| a.replace("-large.", "-t200x200."));
         sc.counts = (me["followers_count"].as_u64().unwrap_or(0), me["followings_count"].as_u64().unwrap_or(0), me["likes_count"].as_u64().or(me["public_favorites_count"].as_u64()).unwrap_or(0));
@@ -229,7 +240,7 @@ impl SoundCloud {
             }
             return Ok(());
         }
-        bail!("SoundCloud token reddedildi — tarayıcıdan yeni oauth_token al")
+        bail!(t!("soundcloud.token_reddedildi"))
     }
 
     pub async fn set_liked(&self, track_id: &str, liked: bool) -> Result<()> {
@@ -290,7 +301,7 @@ impl SoundCloud {
             .iter()
             .filter_map(|l| {
                 let url = l["url"].as_str()?.to_string();
-                let title = l["title"].as_str().filter(|t| !t.is_empty()).or(l["network"].as_str()).unwrap_or("Bağlantı");
+                let title = l["title"].as_str().filter(|t| !t.is_empty()).or(l["network"].as_str()).unwrap_or(t!("soundcloud.baglanti"));
                 Some((title.to_string(), url))
             })
             .collect();
@@ -398,7 +409,7 @@ impl SoundCloud {
             }
             return Ok(resp.json().await?);
         }
-        bail!("SoundCloud token reddedildi — tarayıcıdan yeni oauth_token al")
+        bail!(t!("soundcloud.token_reddedildi"))
     }
 
     /// linked_partitioning ile tüm sayfaları gezer.
@@ -542,7 +553,7 @@ impl SoundCloud {
         let tc = ["aac_256k", "aac_160k", "aac_96k"]
             .iter()
             .find_map(|p| tcs.iter().find(|x| x["preset"] == *p))
-            .ok_or_else(|| anyhow!("bu parça için AAC akışı yok"))?;
+            .ok_or_else(|| anyhow!(t!("soundcloud.aac_yok")))?;
         let auth = t["track_authorization"].as_str().unwrap_or("");
         let stream = self
             .get(&format!("{}?track_authorization={auth}", tc["url"].as_str().unwrap_or("")))
@@ -554,7 +565,7 @@ impl SoundCloud {
             if let Some(rest) = line.strip_prefix("#EXT-X-MAP:URI=\"") {
                 urls.push(rest.trim_end_matches('"').to_string());
             } else if line.starts_with("#EXT-X-KEY") && !line.contains("METHOD=NONE") {
-                bail!("şifreli akış (DRM) — bu parça çalınamıyor");
+                bail!(t!("soundcloud.drm"));
             } else if !line.starts_with('#') && !line.is_empty() {
                 urls.push(line.to_string());
             }

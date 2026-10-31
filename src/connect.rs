@@ -99,14 +99,14 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Computer => "Bilgisayar",
-            Kind::Phone => "Telefon",
-            Kind::Tablet => "Tablet",
-            Kind::Speaker => "Hoparlör",
-            Kind::Tv => "TV",
-            Kind::Car => "Araç",
-            Kind::Watch => "Saat",
-            Kind::Other => "Cihaz",
+            Kind::Computer => t!("connect.tur_bilgisayar"),
+            Kind::Phone => t!("connect.tur_telefon"),
+            Kind::Tablet => t!("connect.tur_tablet"),
+            Kind::Speaker => t!("connect.tur_hoparlor"),
+            Kind::Tv => t!("connect.tur_tv"),
+            Kind::Car => t!("connect.tur_arac"),
+            Kind::Watch => t!("connect.tur_saat"),
+            Kind::Other => t!("connect.tur_cihaz"),
         }
     }
 }
@@ -289,7 +289,7 @@ pub async fn start(
     let config = ConnectConfig { name: NAME.into(), device_type: DeviceType::Computer, initial_volume: level, ..ConnectConfig::default() };
     let (spirc, task) = Spirc::new(config, session.clone(), creds, player.clone(), vol.clone())
         .await
-        .context("Spotify Connect cihazı kaydedilemedi")?;
+        .context(t!("connect.cihaz_kaydedilemedi"))?;
     let device = Device { spirc, session, lane: Lane { player, bus }, id: device_id, volume: vol };
     Ok((device, Streams { player: events, cluster: Box::pin(cluster) }, task))
 }
@@ -338,7 +338,7 @@ impl Device {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             conn = self.session.connection_id();
         }
-        anyhow::ensure!(!conn.is_empty(), "Connect bağlantısı kurulmadı");
+        anyhow::ensure!(!conn.is_empty(), t!("connect.baglanti_kurulmadi"));
         let observer = format!("hobs_{}", &self.id[..self.id.len().min(35)]);
         let mut req = PutStateRequest::new();
         req.member_type = MemberType::CONNECT_STATE.into();

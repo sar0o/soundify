@@ -53,6 +53,24 @@ pub const PRESETS: [(&str, [f32; 10]); 12] = [
     ("Kulaklık yükü", [3.5, 3.0, 1.5, 0.0, -0.5, -0.5, 0.0, 1.0, 2.0, 2.5]),
 ];
 
+/// Hazır ayarın seçili dildeki adı. `PRESETS` ve kayıtlı `Settings::preset` Türkçe adı kimlik
+/// olarak tutar (ayar dosyası dil değişince bozulmasın); ekranda bu gösterilir.
+pub fn preset_label(name: &str) -> &str {
+    match name {
+        "Düz" => t!("eq.duz"),
+        "Bas güçlendir" => t!("eq.bas_guclendir"),
+        "Bas azalt" => t!("eq.bas_azalt"),
+        "Tiz güçlendir" => t!("eq.tiz_guclendir"),
+        "Vokal" => t!("eq.vokal"),
+        "Elektronik" => t!("eq.elektronik"),
+        "Akustik" => t!("eq.akustik"),
+        "Gece (kısık seste net)" => t!("eq.gece"),
+        "Kulaklık yükü" => t!("eq.kulaklik"),
+        "Özel" => t!("eq.ozel"),
+        other => other,
+    }
+}
+
 /// Paylaşılan denetim: arayüz yazar, ses iş parçacığı okur.
 pub struct Dsp {
     on: AtomicBool,

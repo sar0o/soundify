@@ -55,7 +55,7 @@ pub async fn query(session: &Session, http: &reqwest::Client, q: &Query, variabl
     }
     // GraphQL hataları 200 ile gelir; veri hiç yoksa hata say.
     if v["data"].is_null() {
-        let msg = v["errors"][0]["message"].as_str().unwrap_or("veri yok");
+        let msg = v["errors"][0]["message"].as_str().unwrap_or(t!("spotify.pf_veri_yok"));
         bail!("pathfinder {}: {msg}", q.name);
     }
     Ok(v)
