@@ -61,7 +61,7 @@ impl App {
         let w = ui.available_width();
         let bar = kit::space(ui, vec2(w, 44.0));
         let mut x = bar.left();
-        for (tab, label) in [(Tab::All, "Tümü"), (Tab::Tracks, "Parçalar"), (Tab::Artists, "Sanatçılar"), (Tab::Albums, "Albümler"), (Tab::Playlists, "Playlist'ler")] {
+        for (tab, label) in [(Tab::All, t!("sayfalar.tumu")), (Tab::Tracks, t!("arama.parcalar")), (Tab::Artists, t!("sayfalar.sanatcilar")), (Tab::Albums, t!("sayfalar.albumler")), (Tab::Playlists, t!("sayfalar.playlistler"))] {
             let (r, clicked) = button::chip(ui, pos2(x, bar.top() + 6.0), ("arama-sekme", label), label, self.search_tab == tab);
             if clicked {
                 self.search_tab = tab;
@@ -69,7 +69,7 @@ impl App {
             x = r.right() + ds::S2;
         }
         // Kaynak çipleri: yer varsa aynı satırın sağında, yoksa alt satırın solunda.
-        let sources = [(None, "İki servis"), (Some(Source::Spotify), "Spotify"), (Some(Source::SoundCloud), "SoundCloud")];
+        let sources = [(None, t!("arama.iki_servis")), (Some(Source::Spotify), "Spotify"), (Some(Source::SoundCloud), "SoundCloud")];
         let widths: f32 = sources.iter().map(|(_, l)| kit::galley(ui, l, ds::body(), ds::text(), 200.0).size().x + 28.0 + ds::S2).sum();
         let (row, mut sx) = if bar.right() - x > widths + ds::S6 { (bar, bar.right() - widths) } else {
             let r = kit::space(ui, vec2(w, 40.0));
@@ -96,7 +96,7 @@ impl App {
             }
             if let Some(e) = err
                 && nothing
-                && kit::states::error(ui, "arama-hata", &format!("Arama başarısız: {e}"), true)
+                && kit::states::error(ui, "arama-hata", &t!("arama.basarisiz", hata = e), true)
             {
                 self.last_search.clear();
                 self.run_search(false);
@@ -110,10 +110,10 @@ impl App {
                 return;
             }
             if nothing {
-                states::empty(ui, "arama-bos", Icon::Search, &format!("“{query}” için sonuç yok"), "Yazımı kontrol et ya da daha kısa bir arama dene.", None);
+                states::empty(ui, "arama-bos", Icon::Search, &t!("sayfalar.sonuc_yok", q = query), t!("arama.sonuc_yok_ipucu"), None);
                 return;
             }
-            let ctx = PlayContext::new(Context::List(ListId::Search), format!("“{query}” araması"));
+            let ctx = PlayContext::new(Context::List(ListId::Search), t!("arama.aramasi", q = query));
             let tl = TrackList { added: false, album: true, ..TrackList::new("arama-parcalar", PlayAs::Tracks(ctx)) };
             match self.search_tab {
                 Tab::All => {
@@ -130,29 +130,29 @@ impl App {
                         let right = Rect::from_min_max(pos2(card.right() + ds::S6, area.top()), area.max);
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
                         let r = kit::space(&mut child, vec2(right.width(), 36.0));
-                        kit::text(&child, r.left_center(), Align2::LEFT_CENTER, "Parçalar", ds::h2(), ds::text(), right.width());
+                        kit::text(&child, r.left_center(), Align2::LEFT_CENTER, t!("arama.parcalar"), ds::h2(), ds::text(), right.width());
                         let few: Vec<usize> = shown_tracks.iter().take(4).cloned().collect();
                         let narrow = TrackList { album: false, ..TrackList::new("arama-parcalar", tl.play.clone()) };
                         self.track_rows(&mut child, &narrow, &tracks, &few, None);
                     } else {
-                        kit::section(ui, "parcalar", "Parçalar", None);
+                        kit::section(ui, "parcalar", t!("arama.parcalar"), None);
                         let few: Vec<usize> = shown_tracks.iter().take(5).cloned().collect();
                         self.track_rows(ui, &tl, &tracks, &few, None);
                     }
                     if !artists.is_empty() {
-                        if kit::section(ui, "a-sanatci", "Sanatçılar", Some("Tümünü göster")) {
+                        if kit::section(ui, "a-sanatci", t!("sayfalar.sanatcilar"), Some(t!("sayfalar.tumunu_goster"))) {
                             self.search_tab = Tab::Artists;
                         }
                         self.artist_cards(ui, "arama-sanatci", &artists, true);
                     }
                     if !albums.is_empty() {
-                        if kit::section(ui, "a-album", "Albümler", Some("Tümünü göster")) {
+                        if kit::section(ui, "a-album", t!("sayfalar.albumler"), Some(t!("sayfalar.tumunu_goster"))) {
                             self.search_tab = Tab::Albums;
                         }
                         self.album_result_cards(ui, &albums, true);
                     }
                     if !lists.is_empty() {
-                        if kit::section(ui, "a-liste", "Playlist'ler", Some("Tümünü göster")) {
+                        if kit::section(ui, "a-liste", t!("sayfalar.playlistler"), Some(t!("sayfalar.tumunu_goster"))) {
                             self.search_tab = Tab::Playlists;
                         }
                         self.playlist_result_cards(ui, &lists, true);
@@ -175,10 +175,10 @@ impl App {
             if !self.search_history.is_empty() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 36.0));
-                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, "Son aramalar", ds::h2(), ds::text(), w);
-                let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "gecmis-temizle", "Temizle", None);
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("arama.son_aramalar"), ds::h2(), ds::text(), w);
+                let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "gecmis-temizle", t!("sayfalar.temizle"), None);
                 if resp.clicked() {
-                    self.dialog = Some(Dialog::confirm("Arama geçmişi silinsin mi?", "Son aramaların listesi temizlenecek.", "Temizle", Confirmed::ClearSearchHistory));
+                    self.dialog = Some(Dialog::confirm(t!("arama.gecmis_sil_baslik"), t!("arama.gecmis_sil_metin"), t!("sayfalar.temizle"), Confirmed::ClearSearchHistory));
                 }
                 ui.add_space(ds::S2);
                 let row = kit::space(ui, vec2(w, 40.0));
@@ -199,7 +199,7 @@ impl App {
                         pick = Some(h.clone());
                     }
                     let x_btn = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(20.0));
-                    if IconButton::new(Icon::Close, "Geçmişten sil").id(("gecmis-sil", i)).fg(ds::text3()).glyph(13.0).show(ui, x_btn).clicked() {
+                    if IconButton::new(Icon::Close, t!("arama.gecmisten_sil")).id(("gecmis-sil", i)).fg(ds::text3()).glyph(13.0).show(ui, x_btn).clicked() {
                         remove = Some(i);
                     }
                     x = rect.right() + ds::S2;
@@ -213,27 +213,27 @@ impl App {
                     self.save_search_history();
                 }
             }
-            kit::section(ui, "hepsine-goz-at", "Hepsine göz at", None);
+            kit::section(ui, "hepsine-goz-at", t!("arama.hepsine_goz_at"), None);
             self.category_grid(ui);
         });
     }
 
     /// "En iyi sonuç" kartı: sanatçı ya da parça; tıklayınca açar/çalar.
     fn best_result(&mut self, ui: &egui::Ui, card: Rect, artist: Option<&ArtistRef>, track: Option<&Track>, tracks: &[Track], rows: &[usize]) {
-        kit::text(ui, card.left_top() + vec2(0.0, 18.0), Align2::LEFT_CENTER, "En iyi sonuç", ds::h2(), ds::text(), card.width());
+        kit::text(ui, card.left_top() + vec2(0.0, 18.0), Align2::LEFT_CENTER, t!("arama.en_iyi"), ds::h2(), ds::text(), card.width());
         let body = Rect::from_min_max(card.min + vec2(0.0, 44.0), card.max);
-        let resp = kit::click(ui, body, "en-iyi", "En iyi sonuç");
+        let resp = kit::click(ui, body, "en-iyi", t!("arama.en_iyi"));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
         ui.painter().rect_filled(body, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
         let img = Rect::from_min_size(body.min + Vec2::splat(ds::S5), Vec2::splat(96.0));
         let (name, kind, src) = match (artist, track) {
             (Some(a), _) => {
                 self.image(ui, a.image.as_deref(), img, 48.0, ds::well());
-                (a.name.clone(), "Sanatçı", a.source())
+                (a.name.clone(), t!("sayfalar.sanatci"), a.source())
             }
             (None, Some(t)) => {
                 self.image(ui, t.artwork.as_deref(), img, ds::R_S, ds::well());
-                (t.title.clone(), "Parça", t.source)
+                (t.title.clone(), t!("arama.parca"), t.source)
             }
             _ => return,
         };
@@ -245,7 +245,7 @@ impl App {
         kit::text(ui, pos2(chip.right() + 22.0, chip.center().y), Align2::LEFT_CENTER, src.label(), ds::small(), ds::text2(), 120.0);
         let mut play = false;
         if hover > 0.01 {
-            play = button::play_fab(ui, body.right_bottom() - vec2(44.0, 44.0), 52.0, "en-iyi-oynat", false, "Çal").clicked();
+            play = button::play_fab(ui, body.right_bottom() - vec2(44.0, 44.0), 52.0, "en-iyi-oynat", false, t!("sayfalar.cal")).clicked();
         }
         let q = self.search.clone();
         if play || resp.clicked() {
@@ -258,7 +258,7 @@ impl App {
                 }
                 (None, Some(_)) => {
                     let shown: Vec<Track> = rows.iter().map(|&i| tracks[i].clone()).collect();
-                    self.play_tracks(shown, 0, PlayContext::new(Context::List(ListId::Search), format!("“{q}” araması")));
+                    self.play_tracks(shown, 0, PlayContext::new(Context::List(ListId::Search), t!("arama.aramasi", q = q)));
                 }
                 _ => {}
             }
@@ -267,7 +267,7 @@ impl App {
 
     /// Sanatçı kartları (şerit ya da ızgara).
     pub(crate) fn artist_cards(&mut self, ui: &mut egui::Ui, salt: &str, artists: &[ArtistRef], row: bool) {
-        let cards: Vec<Card> = artists.iter().map(|a| Card::new(&a.name, format!("Sanatçı · {}", a.source().label()), a.image.clone()).art(Art::Round)).collect();
+        let cards: Vec<Card> = artists.iter().map(|a| Card::new(&a.name, format!("{} · {}", t!("sayfalar.sanatci"), a.source().label()), a.image.clone()).art(Art::Round)).collect();
         let hit = if row { self.card_row(ui, salt, &cards, 150.0) } else { self.card_grid(ui, salt, &cards, 150.0) };
         if let Some((i, o)) = hit
             && (o.open || o.play)

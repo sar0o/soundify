@@ -218,14 +218,14 @@ impl App {
             }
             if h.cover_edit {
                 // Üzerine gelince karartılır, kalem ve "Kapağı değiştir" çıkar.
-                let resp = kit::click(ui, cover, ("sahne-kapak-degistir", h.salt), "Kapağı değiştir");
+                let resp = kit::click(ui, cover, ("sahne-kapak-degistir", h.salt), t!("sahne.kapak_degistir"));
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
                 if hv > 0.01 {
                     let p = ui.painter();
                     p.rect_filled(cover, radius, Color32::from_black_alpha((140.0 * hv) as u8));
                     let c = cover.center() - vec2(0.0, 12.0 * (1.0 - 0.3 * hv));
                     icons::paint_at(p, c, 40.0, Icon::Edit, Color32::from_white_alpha((255.0 * hv) as u8));
-                    kit::text(ui, cover.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Kapağı değiştir", ds::title_bold(), Color32::from_white_alpha((255.0 * hv) as u8), cs - 16.0);
+                    kit::text(ui, cover.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, t!("sahne.kapak_degistir"), ds::title_bold(), Color32::from_white_alpha((255.0 * hv) as u8), cs - 16.0);
                 }
                 cover_edit = resp.clicked();
             }
@@ -238,7 +238,7 @@ impl App {
         let fade_in = |c: Color32| c.gamma_multiply(0.25 + 0.75 * enter);
         let dy = (1.0 - enter) * 10.0;
         let actions_y = cover.bottom() - 26.0;
-        let label = crate::ui::data::tr_upper(h.kind);
+        let label = crate::i18n::upper(h.kind);
         let label_h = 16.0;
         let mut meta_h = if h.links.is_empty() && h.chips.is_empty() { 0.0 } else { 34.0 };
         let mut desc_h = if h.desc.is_empty() { 0.0 } else { 24.0 };
@@ -285,7 +285,7 @@ impl App {
             let vx = lx + lw + ds::S3;
             ui.painter().circle_filled(pos2(vx + 8.0, y + label_h / 2.0), 6.0, Color32::WHITE);
             icons::paint_at(ui.painter(), pos2(vx + 8.0, y + label_h / 2.0), 18.0, Icon::Verified, Color32::from_rgb(61, 145, 244));
-            kit::text(ui, pos2(vx + 20.0, y + label_h / 2.0), Align2::LEFT_CENTER, "Doğrulanmış sanatçı", ds::small(), fade_in(ds::text()), 180.0);
+            kit::text(ui, pos2(vx + 20.0, y + label_h / 2.0), Align2::LEFT_CENTER, t!("sahne.dogrulanmis"), ds::small(), fade_in(ds::text()), 180.0);
         }
         y += label_h + 8.0;
         if h.banner.is_some() {
@@ -343,10 +343,10 @@ impl App {
         let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit };
         let mut ax = x;
         if h.playable {
-            out.play = button::play_fab(ui, pos2(ax + 26.0, cy), 52.0, ("sahne-oynat", h.salt), h.playing, if h.playing { "Duraklat" } else { "Çal" }).clicked();
+            out.play = button::play_fab(ui, pos2(ax + 26.0, cy), 52.0, ("sahne-oynat", h.salt), h.playing, if h.playing { t!("sayfalar.duraklat") } else { t!("sayfalar.cal") }).clicked();
             ax += 52.0 + ds::S3;
             let sh = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-            out.shuffle = IconButton::new(Icon::Shuffle, "Karıştırarak çal").fg(ds::text()).glyph(22.0).id(("sahne-karistir", h.salt)).show(ui, sh).clicked();
+            out.shuffle = IconButton::new(Icon::Shuffle, t!("sahne.karistir")).fg(ds::text()).glyph(22.0).id(("sahne-karistir", h.salt)).show(ui, sh).clicked();
             ax += 40.0 + ds::S1;
         }
         if let Some(s) = h.saved {
@@ -361,12 +361,12 @@ impl App {
         }
         if h.radio {
             let rr = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-            out.radio = IconButton::new(Icon::Radio, "Radyo").tip("Benzer parçalarla istasyon başlat").fg(ds::text()).glyph(22.0).id(("sahne-radyo", h.salt)).show(ui, rr).clicked();
+            out.radio = IconButton::new(Icon::Radio, t!("sayfalar.radyo")).tip(t!("sahne.radyo_ipucu")).fg(ds::text()).glyph(22.0).id(("sahne-radyo", h.salt)).show(ui, rr).clicked();
             ax += 40.0 + ds::S1;
         }
         // Boş listede "⋯" tek başına: eylem satırının ilk yerinde, diğer düğmelerle aynı çizgide.
         let m = Rect::from_center_size(pos2(ax + 20.0, cy), Vec2::splat(40.0));
-        out.menu = IconButton::new(Icon::Dots, "Diğer seçenekler").fg(ds::text()).glyph(24.0).id(("sahne-menu", h.salt)).show(ui, m);
+        out.menu = IconButton::new(Icon::Dots, t!("sahne.diger")).fg(ds::text()).glyph(24.0).id(("sahne-menu", h.salt)).show(ui, m);
         ax += 48.0;
         if h.tools {
             out.tools = if compact || right - ax < 420.0 {
@@ -389,9 +389,9 @@ impl App {
             .frame(egui::Frame::NONE)
             .font(ds::body())
             .align(egui::Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new("Listede ara").color(ds::text2()));
+            .hint_text(egui::RichText::new(t!("sahne.listede_ara")).color(ds::text2()));
         let r = kit::put(ui, "liste-suzgec", Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
-        kit::label(&r, egui::Role::TextInput, "Listede ara");
+        kit::label(&r, egui::Role::TextInput, t!("sahne.listede_ara"));
         if r.has_focus() {
             ui.painter().rect_stroke(rect, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -400,6 +400,21 @@ impl App {
             }
         }
     }
+}
+
+/// "12 parça" (İngilizcede tekil/çoğul ayrı: "1 track", "12 tracks").
+pub(crate) fn n_tracks(n: usize) -> String {
+    if n == 1 { t!("sayfalar.parca_bir").to_string() } else { t!("sayfalar.parca", n = n) }
+}
+
+/// "12 bölüm" (podcast).
+pub(crate) fn n_episodes(n: usize) -> String {
+    if n == 1 { t!("sayfalar.bolum_bir").to_string() } else { t!("sayfalar.bolum", n = n) }
+}
+
+/// "1,2 B takipçi".
+pub(crate) fn n_followers(n: u64) -> String {
+    if n == 1 { t!("sayfalar.takipci_bir").to_string() } else { t!("sayfalar.takipci", n = super::data::compact(n)) }
 }
 
 /// Fotoğraf yokken: adın baş harfi, koyu dairede.
