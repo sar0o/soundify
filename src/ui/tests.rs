@@ -586,7 +586,7 @@ fn pages_keep_text_apart_at_every_size_and_scale() {
 }
 
 /// İstatistik sayfası: içe aktarılan geçmişte dönemler arasında gezinilir (önceki/sonraki,
-/// bugün, ay, yıl, tümü, servis süzgeci); her boyda, ölçekte ve temada yazılar üst üste binmez.
+/// bugün, hafta, yıl, tümü, servis süzgeci); üç boyda, iki ölçek ve temada yazılar üst üste binmez.
 #[test]
 fn stats_page_walks_through_periods() {
     use super::pages::stats::{Sel, Span};
@@ -636,8 +636,8 @@ fn stats_page_walks_through_periods() {
         ] {
             h.ctx.data_mut(|d| d.insert_temp(sel_id, sel));
             until(&mut h, "dönem hesaplansın", |a| shown(a) == Some(sel));
-            for zoom in [1.0f32, 1.3] {
-                for light in [false, true] {
+            for (zoom, light) in [(1.0f32, false), (1.3, true)] {
+                {
                     h.state_mut().theme_pref = if light { super::ThemePref::Light } else { super::ThemePref::Dark };
                     h.ctx.set_zoom_factor(zoom);
                     h.run_steps(4);

@@ -8,6 +8,7 @@ pub(crate) mod button;
 pub(crate) mod card;
 pub(crate) mod dialog;
 pub(crate) mod menu;
+pub(crate) mod morph;
 pub(crate) mod slider;
 pub(crate) mod states;
 pub(crate) mod toast;

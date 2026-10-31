@@ -1,0 +1,7 @@
+# Yeni özellikler: oyun, coşku modu, sanatçı sürprizleri, mini oynatıcı.
+[oyun]
+skor = "Puan {n}"
+rekor = "Rekor {n}"
+ipucu = "Fareyle ya da ← → ile yakala · ☠ kaçır · Esc çık"
+bitti = "OYUN BİTTİ"
+yeniden = "Yeniden başlamak için tıkla"

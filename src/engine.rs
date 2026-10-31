@@ -692,8 +692,10 @@ const MANUAL_FADE_OUT_MS: u64 = 150;
 #[derive(Default)]
 struct Deck {
     track: Option<Track>,
-    /// SoundCloud parçası çalıyorsa onun rodio sesi.
+    /// SoundCloud parçası çalıyorsa onun rodio sesi ve indirilmiş verisi (atlamada çözücü
+    /// bu veriden yeniden kurulur).
     sc: Option<Sink>,
+    sc_data: Option<Arc<Vec<u8>>>,
     start_ms: u64,
     /// SoundCloud indirmesinin hangi çalma isteğine ait olduğu.
     seq: u64,
@@ -706,6 +708,35 @@ struct Deck {
     play_id: Option<i64>,
     listened: Duration,
     resumed_at: Option<Instant>,
+}
+
+/// İndirilmiş SoundCloud verisi (paylaşımlı): çözücü her atlamada bundan yeniden kurulur.
+struct ScBytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for ScBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// SoundCloud verisinden `start_ms`'den başlayan ses: önce çözücünün kendi atlaması, olmazsa
+/// baştan çözüp atlayarak (her zaman doğru, biraz daha yavaş).
+fn sc_sink(mixer: &Mixer, data: &Arc<Vec<u8>>, start_ms: u64) -> std::result::Result<Sink, rodio::decoder::DecoderError> {
+    let build = || rodio::Decoder::builder().with_data(Cursor::new(ScBytes(data.clone()))).with_byte_len(data.len() as u64).with_hint("mp4").with_seekable(true).build();
+    let sink = Sink::connect_new(mixer);
+    let mut src = build()?;
+    if start_ms == 0 {
+        sink.append(src);
+        return Ok(sink);
+    }
+    let at = Duration::from_millis(start_ms);
+    use rodio::Source;
+    if src.try_seek(at).is_ok() {
+        sink.append(src);
+    } else {
+        sink.append(build()?.skip_duration(at));
+    }
+    Ok(sink)
 }
 
 impl Deck {
@@ -3564,26 +3595,16 @@ impl Engine {
                 return if deck == self.cur { self.skip_failed(&format!("SoundCloud: {e:#}")) } else { self.stop_deck(deck) };
             }
         };
-        let len = data.len() as u64;
-        let decoder = rodio::Decoder::builder()
-            .with_data(Cursor::new(data))
-            .with_byte_len(len)
-            .with_hint("mp4")
-            .with_seekable(true)
-            .build();
-        let src = match decoder {
+        let data = Arc::new(data);
+        let start = self.decks[deck].start_ms;
+        let sink = match sc_sink(&self.mixer, &data, start) {
             Ok(s) => s,
             Err(e) => {
                 return if deck == self.cur { self.skip_failed(&t!("motor.sc_cozulemedi", e = e)) } else { self.stop_deck(deck) };
             }
         };
-        let sink = Sink::connect_new(&self.mixer);
-        sink.append(src);
-        let start = self.decks[deck].start_ms;
-        if start > 0 {
-            let _ = sink.try_seek(Duration::from_millis(start));
-        }
         self.decks[deck].sc = Some(sink);
+        self.decks[deck].sc_data = Some(data);
         self.apply_gain(deck);
         if deck == self.cur {
             let mut st = self.st();
@@ -3799,8 +3820,23 @@ impl Engine {
                 }
             }
             Some(Source::SoundCloud) => {
-                if let Some(s) = &self.decks[i].sc {
-                    let _ = s.try_seek(Duration::from_millis(ms));
+                // Çözücü indirilmiş veriden o noktada yeniden kurulur: parçalı MP4'te yerinde
+                // atlama bazen başarısız olup sesi takılı bırakıyordu (yoruma tıklayınca parça bir
+                // daha çalmıyordu).
+                if let Some(data) = self.decks[i].sc_data.clone() {
+                    let paused = self.decks[i].sc.as_ref().is_some_and(|s| s.is_paused());
+                    match sc_sink(&self.mixer, &data, ms) {
+                        Ok(sink) => {
+                            if paused {
+                                sink.pause();
+                            }
+                            if let Some(old) = self.decks[i].sc.replace(sink) {
+                                old.stop();
+                            }
+                            self.apply_gain(i);
+                        }
+                        Err(e) => log::warn!("SoundCloud atlama: {e}"),
+                    }
                 }
             }
             None => {}

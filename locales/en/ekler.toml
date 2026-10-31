@@ -1,0 +1,7 @@
+# New features: game, hype mode, artist surprises, mini player.
+[oyun]
+skor = "Score {n}"
+rekor = "Best {n}"
+ipucu = "Catch with the mouse or ← → · dodge ☠ · Esc to quit"
+bitti = "GAME OVER"
+yeniden = "Click to play again"

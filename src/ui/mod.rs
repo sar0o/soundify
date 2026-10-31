@@ -7,7 +7,10 @@
 mod actions;
 mod chrome;
 mod data;
+mod easter;
 mod gfx;
+mod hype;
+mod lol;
 pub(crate) mod mem;
 pub(crate) mod ds;
 pub(crate) mod images;

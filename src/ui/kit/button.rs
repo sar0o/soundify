@@ -119,12 +119,13 @@ pub(crate) fn play_fab(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui:
     let resp = ui.interact(rect, ui.scope_id().with(("oynat-fab", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     label(&resp, egui::Role::Button, name);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    let scale = if resp.is_pointer_button_down_on() { 0.96 } else { 1.0 + 0.04 * hover };
+    let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.1);
+    let scale = 1.0 + 0.04 * hover - 0.05 * press;
     let r = d / 2.0 * scale;
-    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], Color32::from_black_alpha(110));
+    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow(110));
     ui.painter().circle_filled(center, r, ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover));
-    let icon = if playing { Icon::Pause } else { Icon::Play };
-    icons::paint_at(ui.painter(), center, d * 0.46, icon, ds::on_accent());
+    let t = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
+    super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::on_accent());
     focus_ring(ui, &resp, rect, d / 2.0);
     resp.on_hover_text(name)
 }

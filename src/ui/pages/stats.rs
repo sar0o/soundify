@@ -16,7 +16,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
@@ -48,6 +51,9 @@ const TTL_NOW: f64 = 30.0;
 const TTL_PAST: f64 = 300.0;
 
 const SPANS: [(Span, &str); 4] = [(Span::Week, "Hafta"), (Span::Month, "Ay"), (Span::Year, "Yıl"), (Span::All, "Tümü")];
+/// İçe aktarma bitince artar: önbellekteki (geçmiş dönemler dahil) bütün veri tazelenir.
+static IMPORTS: AtomicU64 = AtomicU64::new(0);
+
 /// Servis süzgeci: ad ve `listens.src` değeri.
 const SOURCES: [(&str, &str); 3] = [("Hepsi", ""), ("Spotify", "spotify"), ("SoundCloud", "soundcloud")];
 const DAYS: [&str; 7] = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
@@ -144,6 +150,8 @@ pub(crate) struct Snap {
 /// hareketlerin başlangıç anları. Sayfaya her girişte boşalır (`Route::Stats` hazırlığı).
 #[derive(Default)]
 pub(crate) struct StatsData {
+    /// Hesaplandığı andaki içe aktarma sayacı.
+    imports: u64,
     snaps: HashMap<Sel, (f64, Arc<Snap>)>,
     pending: Option<(Sel, Arc<Mutex<Option<Snap>>>)>,
     shown: Option<Sel>,
@@ -511,6 +519,15 @@ impl App {
     /// ekrandaki eski veri kalır (sayfa boşalıp titremez).
     fn stats_snapshot(&mut self, ctx: &egui::Context, sel: Sel, t: f64) -> Option<Arc<Snap>> {
         let cache = self.stats_cache.get_or_insert_with(StatsData::default);
+        let imports = IMPORTS.load(Ordering::Relaxed);
+        if cache.imports != imports {
+            // İçe aktarma bitti: eski hesaplar atılır, ekrandaki yeni veri gelene dek kalır.
+            cache.imports = imports;
+            cache.snaps.retain(|k, _| Some(*k) == cache.shown);
+            for v in cache.snaps.values_mut() {
+                v.0 = f64::NEG_INFINITY;
+            }
+        }
         let mut arrived = None;
         if let Some((k, slot)) = &cache.pending
             && let Some(s) = slot.lock().unwrap().take()
@@ -655,11 +672,13 @@ impl App {
             let span = SPANS.iter().find(|(sp, _)| *sp as u8 == i).map(|x| x.0).unwrap_or_default();
             act = Some(Act::Sel(Sel { span, offset: 0, ..sel }));
         }
-        let nav_at = if w - span_w - ds::S4 >= nav_w {
+        // "Bugün" düğmesinin yeri de hesaba katılır: geçmişe gidince gezgin satır değiştirmesin.
+        let today_w = kit::galley(ui, "Bugün", ds::title_bold(), ds::text(), 200.0).size().x + 32.0 + ds::S3;
+        let nav_at = if w - span_w - ds::S4 >= nav_w + today_w {
             r.right_center()
         } else {
             ui.add_space(ds::S3);
-            kit::space(ui, vec2(w, 40.0)).left_center() + vec2(nav_w, 0.0)
+            kit::space(ui, vec2(w, 40.0)).right_center()
         };
         if let Some(a) = navigator(ui, nav_at, nav_w, sel, p, today, first) {
             act = Some(a);
@@ -723,7 +742,7 @@ impl App {
                 self.stat_card(ui, r, "ist-gunler", next(), |_, ui, r| day_bars(ui, r, s, fx));
             }
             Span::Year => {
-                let (cell, gap) = heat_cell(w - 2.0 * PAD);
+                let (cell, gap) = heat_cell(w - 2.0 * PAD, year_cols(s.p.start.year()));
                 let h = PAD + HEAD + ds::S4 + heat_h(cell, gap) + ds::S5 + 14.0 + PAD;
                 let r = grid_row(ui, &[(12, h)])[0];
                 if let Some(Some(d)) = self.stat_card(ui, r, "ist-takvim", next(), |_, ui, r| calendar_year(ui, r, s, cell, gap, fx)) {
@@ -736,7 +755,7 @@ impl App {
                 }
             }
             Span::All => {
-                let (cell, gap) = heat_cell(w - 2.0 * PAD);
+                let (cell, gap) = heat_cell(w - 2.0 * PAD, s.years.iter().map(|y| year_cols(y.0)).max().unwrap_or(53));
                 let n = s.years.len().max(1) as f32;
                 let h = PAD + HEAD + ds::S4 + n * (26.0 + heat_h(cell, gap)) + (n - 1.0) * ds::S6 + ds::S5 + 14.0 + PAD;
                 let r = grid_row(ui, &[(12, h)])[0];
@@ -754,8 +773,15 @@ impl App {
         }
 
         // ---- seriler ve keşifler ----
-        let pair = w >= 700.0;
-        let rs = grid_row(ui, &[(if pair { 4 } else { 12 }, 236.0), (if pair { 8 } else { 12 }, 236.0)]);
+        // Geniş: 4 + 8; orta: 6 + 6; dar: alt alta (seri kartı yatay, kısa).
+        let cards = if w >= 700.0 {
+            [(4, 236.0), (8, 236.0)]
+        } else if w >= 560.0 {
+            [(6, 236.0), (6, 236.0)]
+        } else {
+            [(12, 152.0), (12, 236.0)]
+        };
+        let rs = grid_row(ui, &cards);
         self.stat_card(ui, rs[0], "ist-seri", next(), |_, ui, r| streak_card(ui, r, s));
         if let Some(Some(k)) = self.stat_card(ui, rs[1], "ist-kesif", next(), |app, ui, r| app.discoveries_card(ui, r, s, images, fx)) {
             act = Some(Act::Artist(k));
@@ -764,9 +790,8 @@ impl App {
         // ---- sanatçılar ----
         if !s.artists.is_empty() {
             let inner = w - 2.0 * PAD;
-            let (n, d) = artist_layout(inner, s.artists.len());
+            let (_, d) = artist_layout(inner, s.artists.len());
             let h = PAD + HEAD + ds::S5 + d + 14.0 + 20.0 + 18.0 + PAD;
-            let _ = n;
             let r = grid_row(ui, &[(12, h)])[0];
             if let Some(Some(k)) = self.stat_card(ui, r, "ist-sanatcilar", next(), |app, ui, r| app.artists_card(ui, r, s, images, fx)) {
                 act = Some(Act::Artist(k));
@@ -793,9 +818,15 @@ impl App {
         }
 
         // ---- ne zaman, nereden ----
-        let three = w >= 700.0;
-        let span = if three { 4 } else { 12 };
-        let rs = grid_row(ui, &[(span, 300.0), (span, 300.0), (span, 300.0)]);
+        // Geniş: 4 + 4 + 4; orta: 6 + 6 + 12; dar: alt alta. Tek başına kalan servis kartı yatay.
+        let cards = if w >= 700.0 {
+            [(4, 300.0), (4, 300.0), (4, 300.0)]
+        } else if w >= 560.0 {
+            [(6, 300.0), (6, 300.0), (12, 200.0)]
+        } else {
+            [(12, 300.0), (12, 260.0), (12, 200.0)]
+        };
+        let rs = grid_row(ui, &cards);
         self.stat_card(ui, rs[0], "ist-saat", next(), |_, ui, r| clock_card(ui, r, &s.hours, fx));
         self.stat_card(ui, rs[1], "ist-hafta", next(), |_, ui, r| weekday_card(ui, r, &s.weekdays, fx));
         self.stat_card(ui, rs[2], "ist-servis", next(), |_, ui, r| sources_card(ui, r, &s.sources, fx));
@@ -938,14 +969,16 @@ impl App {
             let cover = Rect::from_min_size(pos2(lx + 30.0, cy - 22.0), Vec2::splat(44.0));
             self.image(&rui, row.art.as_deref(), cover, ds::R_S, ds::well());
             let tx = cover.right() + ds::S3;
-            let rw = 96.0;
-            let tw = (rr.right() - 10.0 - rw - ds::S3 - tx).max(40.0);
+            let dur = fmt_dur(row.ms);
+            let plays = format!("{} dinleme", grouped(row.plays as u64));
+            let rw = kit::galley(&rui, &dur, bold(13.5), ds::text(), 200.0).size().x.max(kit::galley(&rui, &plays, ds::tiny(), ds::text3(), 200.0).size().x);
+            let tw = (rr.right() - 10.0 - rw - ds::S4 - tx).max(40.0);
             kit::text(&rui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, &row.name, ds::title_bold(), ds::text(), tw);
             let sub = row.sub.split(", ").next().unwrap_or(&row.sub);
             kit::text(&rui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, sub, ds::small(), ds::text2(), tw);
             let vx = rr.right() - 10.0;
-            kit::text(&rui, pos2(vx, cy - 1.0), Align2::RIGHT_BOTTOM, &fmt_dur(row.ms), bold(13.5), ds::text(), rw);
-            kit::text(&rui, pos2(vx, cy + 3.0), Align2::RIGHT_TOP, &format!("{} dinleme", grouped(row.plays as u64)), ds::tiny(), ds::text3(), rw);
+            kit::text(&rui, pos2(vx, cy - 1.0), Align2::RIGHT_BOTTOM, &dur, bold(13.5), ds::text(), rw + 1.0);
+            kit::text(&rui, pos2(vx, cy + 3.0), Align2::RIGHT_TOP, &plays, ds::tiny(), ds::text3(), rw + 1.0);
             if resp.clicked() {
                 out = Some(row.key.clone());
             }
@@ -993,7 +1026,7 @@ impl App {
             let narrow = r.width() < 560.0;
             let cy = if narrow { r.top() + PAD + 28.0 } else { r.center().y };
             let tile = Rect::from_min_size(pos2(r.left() + PAD, cy - 28.0), Vec2::splat(56.0));
-            ui.painter().rect_filled(tile, ds::R_M, ds::mix(ds::item(), kit::with_alpha(ds::green(), 60), hv));
+            ui.painter().rect_filled(tile, ds::R_M, ds::mix(ds::item(), ds::green(), 0.22 * hv));
             icons::paint_at(ui.painter(), tile.center(), 26.0, Icon::Folder, ds::mix(ds::text2(), ds::green(), hv));
             let (label, icon) = if imported > 0 { ("Geçmişi kaldır", Icon::Trash) } else { ("Spotify'da iste", Icon::External) };
             let anchor = if narrow { pos2(r.left() + PAD, r.bottom() - PAD) } else { r.right_center() - vec2(PAD, 0.0) };
@@ -1016,13 +1049,17 @@ impl App {
             } else {
                 "Spotify geçmişini içe aktar"
             };
-            kit::text(ui, pos2(tx, cy - 3.0), Align2::LEFT_BOTTOM, title, ds::title_bold(), ds::text(), tw);
             let hint = if imported > 0 {
                 format!("{} kayıt. Yeni indirdiğin klasörü buraya bırakınca yalnız eksikler eklenir.", grouped(imported))
             } else {
                 "Spotify'da Gizlilik → “Genişletilmiş dinleme geçmişi”ni iste; gelen klasörü bu pencereye bırak.".to_string()
             };
-            kit::text_wrapped(ui, pos2(tx, cy + 1.0), &hint, ds::small(), ds::text2(), tw, 2);
+            // Başlık ve açıklama birlikte simgeye göre ortalanır.
+            let th = kit::galley(ui, title, ds::title_bold(), ds::text(), tw).size().y;
+            let hh = kit::galley_wrapped(ui, &hint, ds::small(), ds::text2(), tw, 2).size().y;
+            let y0 = cy - (th + 2.0 + hh) / 2.0;
+            kit::text(ui, pos2(tx, y0), Align2::LEFT_TOP, title, ds::title_bold(), ds::text(), tw);
+            kit::text_wrapped(ui, pos2(tx, y0 + th + 2.0), &hint, ds::small(), ds::text2(), tw, 2);
         });
     }
 
@@ -1051,6 +1088,7 @@ impl App {
                     added += db.import_history(&rows).unwrap_or(0);
                 }
             }
+            IMPORTS.fetch_add(1, Ordering::Relaxed);
             handle.state.lock().unwrap().notify_keyed(
                 crate::engine::ToastKind::Success,
                 "ice-aktar",
@@ -1072,7 +1110,7 @@ fn nav_label_w(ui: &egui::Ui, span: Span) -> f32 {
         Span::Week => "28 Ara 2026 – 3 Oca 2027",
         Span::Month => "Ağustos 2026",
         Span::Year => "Geçen yıl",
-        Span::All => "Tüm zamanlar",
+        Span::All => "28 Ara 2026 – bugün",
     };
     kit::galley(ui, sample, ds::title_bold(), ds::text(), 400.0).size().x + ds::S4
 }
@@ -1087,12 +1125,17 @@ fn navigator(ui: &egui::Ui, right_center: Pos2, w: f32, sel: Sel, p: Period, tod
     let d = 34.0;
     let cy = right_center.y;
     let next = Rect::from_center_size(pos2(right_center.x - d / 2.0, cy), Vec2::splat(d));
-    let lab = Rect::from_min_max(pos2(right_center.x - w + d + ds::S2, cy - d / 2.0), pos2(next.left() - ds::S2, cy + d / 2.0));
-    let prev = Rect::from_center_size(pos2(lab.left() - ds::S2 - d / 2.0, cy), Vec2::splat(d));
     let all = sel.span == Span::All;
+    // Tümünde ok yok: ad bütün alana yayılır (sağa yaslı).
+    let lab = if all {
+        Rect::from_min_max(pos2(right_center.x - w, cy - d / 2.0), pos2(right_center.x, cy + d / 2.0))
+    } else {
+        Rect::from_min_max(pos2(right_center.x - w + d + ds::S2, cy - d / 2.0), pos2(next.left() - ds::S2, cy + d / 2.0))
+    };
+    let prev = Rect::from_center_size(pos2(lab.left() - ds::S2 - d / 2.0, cy), Vec2::splat(d));
     let label = if all {
         match first {
-            Some(f) => range_label(f, today, today),
+            Some(f) => format!("{} {} {} – bugün", f.day(), MONTHS_SHORT[f.month0() as usize], f.year()),
             None => "Tüm zamanlar".into(),
         }
     } else {
@@ -1130,14 +1173,35 @@ fn navigator(ui: &egui::Ui, right_center: Pos2, w: f32, sel: Sel, p: Period, tod
 
 // ---------- çizim yardımcıları ----------
 
+/// Kart başlığı ve altında alt başlık (yan yana dizilen küçük grafik kartlarında hepsi aynı
+/// hizada başlasın diye). İçeriğin başladığı y döner.
+fn card_title_sub(ui: &egui::Ui, r: Rect, title: &str, sub: Option<&str>) -> f32 {
+    let y = r.top() + PAD + HEAD / 2.0;
+    let inner = r.width() - 2.0 * PAD;
+    kit::text(ui, pos2(r.left() + PAD, y), Align2::LEFT_CENTER, title, ds::h3(), ds::text(), inner);
+    if let Some(s) = sub {
+        kit::text(ui, pos2(r.left() + PAD, y + 22.0), Align2::LEFT_CENTER, s, ds::small(), ds::text2(), inner);
+    }
+    r.top() + PAD + HEAD + 18.0 + ds::S4
+}
+
 /// Kart başlığı (sol) ve isteğe bağlı yan bilgi (sağ). İçeriğin başladığı y döner.
 fn card_title(ui: &egui::Ui, r: Rect, title: &str, accessory: Option<&str>) -> f32 {
     let y = r.top() + PAD + HEAD / 2.0;
     let inner = r.width() - 2.0 * PAD;
-    let aw = accessory.map(|a| kit::galley(ui, a, ds::small(), ds::text2(), inner * 0.45).size().x + ds::S4).unwrap_or(0.0);
-    kit::text(ui, pos2(r.left() + PAD, y), Align2::LEFT_CENTER, title, ds::h3(), ds::text(), inner - aw);
-    if let Some(a) = accessory {
-        kit::text(ui, pos2(r.right() - PAD, y), Align2::RIGHT_CENTER, a, ds::small(), ds::text2(), inner * 0.45);
+    let tw = kit::galley(ui, title, ds::h3(), ds::text(), f32::INFINITY).size().x;
+    let aw = accessory.map(|a| kit::galley(ui, a, ds::small(), ds::text2(), f32::INFINITY).size().x).unwrap_or(0.0);
+    kit::text(ui, pos2(r.left() + PAD, y), Align2::LEFT_CENTER, title, ds::h3(), ds::text(), inner);
+    match accessory {
+        // Sığarsa sağda; dar kartta başlığın altında.
+        Some(a) if tw + ds::S4 + aw <= inner => {
+            kit::text(ui, pos2(r.right() - PAD, y), Align2::RIGHT_CENTER, a, ds::small(), ds::text2(), inner);
+        }
+        Some(a) => {
+            kit::text(ui, pos2(r.left() + PAD, y + 22.0), Align2::LEFT_CENTER, a, ds::small(), ds::text2(), inner);
+            return r.top() + PAD + HEAD + 18.0 + ds::S4;
+        }
+        None => {}
     }
     r.top() + PAD + HEAD + ds::S4
 }
@@ -1248,7 +1312,9 @@ fn hero_h(w: f32, rows: usize) -> f32 {
 }
 
 fn hero(ui: &egui::Ui, r: Rect, g: &Grid, s: &Snap, rel: &str, rows: &[(String, u64)], fx: &Fx) {
-    kit::round_gradient(ui, r, ds::R_XL, kit::with_alpha(ds::green(), if ds::is_light() { 22 } else { 26 }), Color32::TRANSPARENT, false);
+    // Soldan sağa sönen yeşil ton (opak renklerle: yarı saydam karışım koyulaştırıyordu).
+    kit::round_gradient(ui, r, ds::R_XL, ds::mix(ds::surface(), ds::green(), if ds::is_light() { 0.07 } else { 0.085 }), ds::surface(), false);
+    ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
     let x = r.left() + PAD;
     let right = r.right() - PAD;
     let top = r.top() + PAD;
@@ -1322,7 +1388,7 @@ fn hero(ui: &egui::Ui, r: Rect, g: &Grid, s: &Snap, rel: &str, rows: &[(String, 
     for (i, (val, label)) in items.iter().enumerate() {
         let (col, row) = if two_rows { (i % 2, i / 2) } else { (i, 0) };
         let mx = if two_rows { x + col as f32 * (right - x) / 2.0 } else if i == 0 { x } else { g.x(3 * i) + PAD };
-        let mw = if two_rows { (right - x) / 2.0 - ds::S3 } else { g.w(3) - ds::S3 };
+        let mw = if two_rows { (right - x) / 2.0 - ds::S3 } else { (g.w(3) - ds::S3).min(right - mx) };
         let vb = div + 20.0 + 24.0 + row as f32 * 64.0;
         if i == 3 {
             let avg = ((s.totals.1 / days) as f32 * k) as u64;
@@ -1330,6 +1396,8 @@ fn hero(ui: &egui::Ui, r: Rect, g: &Grid, s: &Snap, rel: &str, rows: &[(String, 
         } else {
             kit::text(ui, pos2(mx, vb - baseline_of(&kit::galley(ui, val, bold(26.0), ds::text(), mw))), Align2::LEFT_TOP, val, bold(26.0), ds::text(), mw);
         }
+        // Sığmazsa kısa adı ("Günlük ortalama" → "Günlük ort.").
+        let label = if *label == "Günlük ortalama" && kit::galley(ui, label, ds::small(), ds::text2(), f32::INFINITY).size().x > mw { "Günlük ort." } else { label };
         kit::text(ui, pos2(mx, vb + 16.0), Align2::LEFT_CENTER, label, ds::small(), ds::text2(), mw);
     }
 }
@@ -1384,7 +1452,7 @@ fn day_bars(ui: &egui::Ui, r: Rect, s: &Snap, fx: &Fx) {
             tipped = Some((pos2(cx, plot.bottom() - h), day_label(d, s.today), if ms > 0 { fmt_long(ms) } else { "Dinleme yok".into() }));
         }
         // Gün adı / numarası.
-        let lab = if n <= 7 { DAYS[i].to_string() } else { d.day().to_string() };
+        let lab = if n <= 7 { DAYS[d.weekday().num_days_from_monday() as usize].to_string() } else { d.day().to_string() };
         let show = n <= 7 || slot >= 20.0 || matches!(d.day(), 1 | 5 | 10 | 15 | 20 | 25) || i == n - 1;
         if show {
             let (font, col) = if d == s.today { (bold(12.0), ds::text()) } else { (ds::tiny(), if future { ds::text3() } else { ds::text2() }) };
@@ -1403,10 +1471,17 @@ fn day_bars(ui: &egui::Ui, r: Rect, s: &Snap, fx: &Fx) {
     }
 }
 
-/// Takvim hücresi boyu ve aralığı (genişliğe göre; en fazla 54 hafta sütunu).
-fn heat_cell(avail: f32) -> (f32, f32) {
+/// Yılın takvimindeki hafta sütunu sayısı (53 ya da 54).
+fn year_cols(y: i32) -> usize {
+    ((ymd(y, 12, 31) - monday(ymd(y, 1, 1))).num_days() / 7 + 1) as usize
+}
+
+/// Takvim hücresi boyu ve aralığı: `cols` sütun kartın iç genişliğini tam doldurur (sağ
+/// kenar başlıkla aynı hizada); çok geniş ekranda hücre büyümeyi bırakır.
+fn heat_cell(avail: f32, cols: usize) -> (f32, f32) {
     let gap = if avail > 1000.0 { 4.0 } else { 3.0 };
-    let cell = ((avail - LABW - 53.0 * gap) / 54.0).floor().clamp(5.0, 20.0);
+    let n = cols.max(1) as f32;
+    let cell = ((avail - LABW - (n - 1.0) * gap) / n).clamp(5.0, 22.0);
     (cell, gap)
 }
 
@@ -1456,7 +1531,7 @@ fn heatmap(ui: &egui::Ui, origin: Pos2, cell: f32, gap: f32, from: NaiveDate, to
         let c = ((p.x - x0) / pitch).floor() as i64;
         let r = ((p.y - y0) / pitch).floor() as i64;
         let d = m0 + Duration::days(c * 7 + r);
-        (r >= 0 && r < 7 && c >= 0 && d >= from && d < to && d <= s.today).then_some(d)
+        ((0..7).contains(&r) && c >= 0 && d >= from && d < to && d <= s.today).then_some(d)
     });
     if hovered.is_some() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1468,7 +1543,8 @@ fn heatmap(ui: &egui::Ui, origin: Pos2, cell: f32, gap: f32, from: NaiveDate, to
         let (c, row) = (idx / 7, idx % 7);
         let cr = Rect::from_min_size(pos2(x0 + c as f32 * pitch, y0 + row as f32 * pitch), Vec2::splat(cell));
         let k = fx.grow(0.05 + c as f64 * 0.006, 0.35);
-        if d > s.today {
+        // Gelecek ve ilk dinlemeden önceki günler: yalnız silik iz.
+        if d > s.today || s.first.is_some_and(|f| d < f) {
             ui.painter().rect_filled(cr, rad, ds::veil((5.0 * k) as u8));
         } else {
             let ms = s.days.get(&d).copied().unwrap_or(0);
@@ -1536,6 +1612,7 @@ fn calendar_all(ui: &egui::Ui, r: Rect, s: &Snap, cell: f32, gap: f32, fx: &Fx) 
 
 /// Dönem çubukları (yılın ayları, bütün yıllar): her çubuk tıklanınca o döneme iner. Tıklanan
 /// çubuğun sırası döner.
+#[allow(clippy::too_many_arguments)]
 fn period_bars(ui: &egui::Ui, r: Rect, title: &str, acc: Option<&str>, items: &[(String, String, u64, bool)], current: Option<usize>, fx: &Fx, salt: &str) -> Option<usize> {
     let ct = card_title(ui, r, title, acc);
     let plot = Rect::from_min_max(pos2(r.left() + PAD, ct + 20.0), pos2(r.right() - PAD, r.bottom() - PAD - 26.0));
@@ -1607,18 +1684,25 @@ fn streak_card(ui: &egui::Ui, r: Rect, s: &Snap) {
     let x = r.left() + PAD;
     let right = r.right() - PAD;
     let base = ct + 34.0;
+    // Geniş kartta (dar ekranda tek başına) iki küçük sayı sağ yarıda, büyük sayıyla aynı hizada.
+    let wide = r.width() >= 520.0;
+    let left_w = if wide { (right - x) / 2.0 - ds::S4 } else { right - x };
     icons::paint_at(ui.painter(), pos2(x + 13.0, base - 13.0), 28.0, Icon::Fire, if s.streak_now > 0 { ds::warn() } else { ds::text3() });
     rich(ui, x + 36.0, base, &[(grouped(s.streak_now as u64), bold(36.0), ds::text()), (" gün".into(), bold(17.0), ds::text2())]);
     let cap = if s.streak_record > s.streak_now { format!("Şu anki seri · rekor {} gün", grouped(s.streak_record as u64)) } else { "Şu anki seri · rekor bu".to_string() };
-    kit::text(ui, pos2(x, base + 20.0), Align2::LEFT_CENTER, &cap, ds::small(), ds::text2(), right - x);
-    let div = r.bottom() - PAD - 56.0;
-    ui.painter().line_segment([pos2(x, div), pos2(right, div)], Stroke::new(1.0, ds::veil(12)));
-    let half = (right - x) / 2.0;
-    let minis = [(format!("{} gün", grouped(s.streak_best as u64)), "Dönemin en uzunu"), (format!("{} / {}", s.active, s.elapsed), "Aktif gün")];
+    kit::text(ui, pos2(x, base + 20.0), Align2::LEFT_CENTER, &cap, ds::small(), ds::text2(), left_w);
+    let minis = [(format!("{} gün", grouped(s.streak_best as u64)), "En uzun"), (format!("{} / {}", s.active, s.elapsed), "Aktif gün")];
+    let (x0, vy, half) = if wide {
+        (x + (right - x) / 2.0, base, (right - x) / 4.0)
+    } else {
+        let div = r.bottom() - PAD - 56.0;
+        ui.painter().line_segment([pos2(x, div), pos2(right, div)], Stroke::new(1.0, ds::veil(12)));
+        (x, div + 30.0, (right - x) / 2.0)
+    };
     for (i, (v, l)) in minis.iter().enumerate() {
-        let mx = x + i as f32 * half;
-        kit::text(ui, pos2(mx, div + 30.0), Align2::LEFT_BOTTOM, v, bold(20.0), ds::text(), half - ds::S2);
-        kit::text(ui, pos2(mx, div + 44.0), Align2::LEFT_CENTER, l, ds::tiny(), ds::text2(), half - ds::S2);
+        let mx = x0 + i as f32 * half;
+        rich(ui, mx, vy, &[(v.clone(), bold(20.0), ds::text())]);
+        kit::text(ui, pos2(mx, vy + if wide { 20.0 } else { 14.0 }), Align2::LEFT_CENTER, l, if wide { ds::small() } else { ds::tiny() }, ds::text2(), half - ds::S2);
     }
 }
 
@@ -1645,7 +1729,7 @@ fn clock_card(ui: &egui::Ui, r: Rect, hours: &[u64; 24], fx: &Fx) {
     let max = hours.iter().copied().max().unwrap_or(0);
     let peak = hours.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, _)| i).unwrap_or(0);
     let acc = (max > 0).then(|| format!("En çok {}", part_of_day(peak)));
-    let ct = card_title(ui, r, "Günün saatleri", acc.as_deref());
+    let ct = card_title_sub(ui, r, "Günün saatleri", acc.as_deref());
     let area = Rect::from_min_max(pos2(r.left() + PAD, ct), pos2(r.right() - PAD, r.bottom() - PAD));
     let c = area.center();
     let r1 = (area.width().min(area.height()) / 2.0 - 16.0).max(30.0);
@@ -1708,7 +1792,7 @@ fn weekday_card(ui: &egui::Ui, r: Rect, days: &[u64; 7], fx: &Fx) {
     let max = days.iter().copied().max().unwrap_or(0);
     let peak = days.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, _)| i).unwrap_or(0);
     let acc = (max > 0).then(|| format!("En çok {}", DAYS_LONG[peak].to_lowercase()));
-    let ct = card_title(ui, r, "Haftanın günleri", acc.as_deref());
+    let ct = card_title_sub(ui, r, "Haftanın günleri", acc.as_deref());
     let plot = Rect::from_min_max(pos2(r.left() + PAD, ct + 22.0), pos2(r.right() - PAD, r.bottom() - PAD - 24.0));
     let slot = plot.width() / 7.0;
     let bw = (slot * 0.56).clamp(8.0, 32.0);
@@ -1741,12 +1825,19 @@ fn weekday_card(ui: &egui::Ui, r: Rect, days: &[u64; 7], fx: &Fx) {
 
 /// Servis payı: halka ve açıklama.
 fn sources_card(ui: &egui::Ui, r: Rect, sources: &[(String, u64)], fx: &Fx) {
-    let ct = card_title(ui, r, "Servisler", None);
-    let total: u64 = sources.iter().map(|s| s.1).sum::<u64>().max(1);
     let name = |s: &str| if s == "soundcloud" { "SoundCloud" } else { "Spotify" };
+    let acc = sources.first().map(|s| format!("En çok {}", name(&s.0)));
+    let ct = card_title_sub(ui, r, "Servisler", acc.as_deref());
+    let total: u64 = sources.iter().map(|s| s.1).sum::<u64>().max(1);
     let color = |s: &str| if s == "soundcloud" { ds::soundcloud() } else { ds::spotify() };
     let legend_h = sources.len() as f32 * 26.0;
-    let area = Rect::from_min_max(pos2(r.left() + PAD, ct), pos2(r.right() - PAD, r.bottom() - PAD - legend_h - ds::S3));
+    // Geniş ve alçak kartta halka solda, açıklama sağda (dikey ortalı).
+    let side = r.width() > r.height() * 1.8;
+    let area = if side {
+        Rect::from_min_max(pos2(r.left() + PAD, ct), pos2(r.left() + PAD + (r.bottom() - PAD - ct), r.bottom() - PAD))
+    } else {
+        Rect::from_min_max(pos2(r.left() + PAD, ct), pos2(r.right() - PAD, r.bottom() - PAD - legend_h - ds::S3))
+    };
     let c = area.center();
     let th = 14.0;
     let rad = (area.width().min(area.height()) / 2.0 - th / 2.0 - 2.0).max(20.0);
@@ -1773,10 +1864,11 @@ fn sources_card(ui: &egui::Ui, r: Rect, sources: &[(String, u64)], fx: &Fx) {
         kit::text(ui, c - vec2(0.0, 7.0), Align2::CENTER_CENTER, &format!("%{}", (*ms as f32 / total as f32 * 100.0).round()), bold(22.0), ds::text(), rad * 2.0);
         kit::text(ui, c + vec2(0.0, 14.0), Align2::CENTER_CENTER, name(s), ds::tiny(), ds::text2(), rad * 2.0 - th);
     }
-    let x = r.left() + PAD;
-    let right = r.right() - PAD;
+    let x = if side { area.right() + ds::S8 } else { r.left() + PAD };
+    let right = if side { (x + 320.0).min(r.right() - PAD) } else { r.right() - PAD };
+    let y0 = if side { c.y - legend_h / 2.0 } else { r.bottom() - PAD - legend_h };
     for (i, (s, ms)) in sources.iter().enumerate() {
-        let y = r.bottom() - PAD - legend_h + 13.0 + i as f32 * 26.0;
+        let y = y0 + 13.0 + i as f32 * 26.0;
         ui.painter().circle_filled(pos2(x + 5.0, y), 5.0, color(s));
         kit::text(ui, pos2(x + 18.0, y), Align2::LEFT_CENTER, name(s), ds::small(), ds::text(), (right - x) * 0.5);
         let pct = format!("%{}", (*ms as f32 / total as f32 * 100.0).round());

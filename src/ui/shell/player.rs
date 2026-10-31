@@ -457,20 +457,14 @@ impl App {
         let name = if now.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
         kit::label(&resp, egui::Role::Button, name);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), ds::FAST);
-        let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
-        let scale = 1.0 + 0.05 * hover - 0.08 * press;
+        let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.1);
+        let scale = 1.0 + 0.035 * hover - 0.06 * press;
         let r = d / 2.0 * scale;
         let fill = if enabled { ds::text() } else { ds::text3() };
         ui.painter().circle_filled(center, r, fill);
-        // Simge geçişi: biri küçülüp sönerken öbürü büyüyerek gelir.
-        let t = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, ds::MED);
-        let g = d * 0.44 * scale;
-        if t < 1.0 {
-            icons::paint_at(ui.painter(), center, g * (1.0 - 0.4 * t), Icon::Play, ds::bg().gamma_multiply(1.0 - t));
-        }
-        if t > 0.0 {
-            icons::paint_at(ui.painter(), center, g * (0.6 + 0.4 * t), Icon::Pause, ds::bg().gamma_multiply(t));
-        }
+        // Simge: üçgen ikiye ayrılıp iki çubuğa akar (iki simgenin solup büyümesi yerine).
+        let t = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, 0.26);
+        kit::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::bg());
         if now.buffering {
             states::arc_spinner(ui, center, d / 2.0 + 5.0, ds::text2());
         }
