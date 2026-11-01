@@ -26,7 +26,7 @@ use crate::{
         App, ds,
         kit::{self, button, button::IconButton, slider},
         lol,
-        pages::now::{current_line, line_progress},
+        pages::lyrics::{current_line, line_progress},
     },
 };
 
@@ -343,13 +343,14 @@ impl App {
         if self.requested_pages.insert(format!("soz:{}", t.id)) {
             self.engine.send(Cmd::LoadLyrics(t.clone()));
         }
+        let pos = self.lyric_pos(&t.id, now.pos);
         let st = self.engine.state.lock().unwrap();
         let (id, res) = st.lyrics.as_ref()?;
         if *id != t.id {
             return None;
         }
         let l = res.as_ref().ok()?.as_ref().filter(|l| l.synced)?;
-        let i = current_line(l, now.pos).filter(|i| !l.lines[*i].1.trim().is_empty())?;
-        Some((i, l.lines[i].1.clone(), line_progress(l, i, now.pos)))
+        let i = current_line(l, pos).filter(|i| !l.lines[*i].1.trim().is_empty())?;
+        Some((i, l.lines[i].1.clone(), line_progress(l, i, pos)))
     }
 }

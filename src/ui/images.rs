@@ -336,7 +336,8 @@ impl BytesLoader for CachedHttpLoader {
 
     fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
         // Yerel dosya (kullanıcının seçtiği playlist kapağı): diskten okunur, önbelleğe girmez.
-        if let Some(path) = uri.strip_prefix("file://") {
+        // Boyut eki (`#512`) dosya adının parçası değil.
+        if let Some(path) = net_url(uri).strip_prefix("file://") {
             let mut entries = self.entries.lock().unwrap();
             if let Some(Entry::Ready(bytes, mime)) = entries.get(uri) {
                 return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes.clone()), mime: Some((*mime).to_string()) });

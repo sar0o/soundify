@@ -7,6 +7,7 @@ mod browse;
 mod home;
 mod library;
 mod list;
+pub(crate) mod lyrics;
 pub(crate) mod now;
 mod podcasts;
 mod queue;

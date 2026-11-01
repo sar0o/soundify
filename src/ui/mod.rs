@@ -23,6 +23,7 @@ mod macos;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod vinyl;
 
 use std::collections::{HashMap, HashSet};
 
@@ -146,6 +147,11 @@ pub struct App {
     /// oradan saçılır); sanatçı sürprizleri (kv `sanatci_surpriz`).
     pub(crate) hype_on: bool,
     pub(crate) hype: hype::Hype,
+    /// Büyük oynatıcıda kapak plak olarak (kv `kapak_stili` = "plak") ve plağın dönüşü.
+    pub(crate) cover_vinyl: bool,
+    pub(crate) vinyl: vinyl::Vinyl,
+    /// Büyük oynatıcıda son fare/klavye hareketi (odak: bir süre kıpırdamazsa üst denetimler söner).
+    pub(crate) np_active_at: f64,
     /// Gizli oyun (Konami kodu).
     pub(crate) konami: easter::Konami,
     pub(crate) game: Option<easter::Game>,
@@ -210,7 +216,11 @@ pub struct App {
     /// (birkaç saniye kendiliğinden kaydırma durur).
     pub(crate) now_tab: u8,
     /// Söz ekranının kayma/geçiş durumu.
-    pub(crate) lv: pages::now::LyricsView,
+    pub(crate) lv: pages::lyrics::LyricsView,
+    /// Çalan parçanın söz eşitlemesi (kayma, hız).
+    pub(crate) lsync: pages::lyrics::LyricSync,
+    /// SoundCloud sözlerinde "satıra tıklayarak eşle" ipucu henüz gösterilmeli mi.
+    pub(crate) tip_lyric_tap: bool,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
     pub(crate) find: String,
     pub(crate) find_edit_at: Option<f64>,
@@ -360,6 +370,9 @@ impl App {
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
             hype_on: kv("cosku").as_deref() == Some("1"),
             hype: hype::Hype::default(),
+            cover_vinyl: kv("kapak_stili").as_deref() == Some("plak"),
+            vinyl: vinyl::Vinyl::default(),
+            np_active_at: 0.0,
             konami: easter::Konami::default(),
             game: None,
             np_cover: egui::Rect::NOTHING,
@@ -397,7 +410,9 @@ impl App {
                 Ok("kunye") => 3,
                 _ => 0,
             },
-            lv: pages::now::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
+            lsync: Default::default(),
+            tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
+            lv: pages::lyrics::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
             find: String::new(),
             find_edit_at: None,
             find_sent: String::new(),

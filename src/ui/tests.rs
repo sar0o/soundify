@@ -680,3 +680,198 @@ fn stats_page_walks_through_periods() {
     problems.dedup();
     assert!(problems.is_empty(), "üst üste binen yazılar ({}):\n{}", problems.len(), problems.join("\n"));
 }
+
+/// SoundCloud sözlerinde satıra tıklamak "bu satır şimdi" demek: sözler o ana eşlenir ve
+/// parça için kaydedilir; ikinci bir satır hızı da bulur.
+#[test]
+fn clicking_lyric_line_syncs_soundcloud_lyrics() {
+    let mut h = app();
+    let lyr = shots::demo_lyrics(false);
+    shots::playing(&mut h, track(1), 30_000, Some(lyr.clone()));
+    h.state_mut().now_tab = 1;
+    h.state_mut().go(Route::NowPlaying);
+    h.run_steps(20);
+    let line = "Uyanırım yine seninle";
+    let at = lyr.lines.iter().find(|l| l.1 == line).unwrap().0;
+    click(&mut h, line);
+    let pos = h.state().engine.state.lock().unwrap().position_ms();
+    let s = h.state().lsync.clone();
+    assert!(s.map(pos).abs_diff(at) < 600, "tıklanan satır şimdiye eşlenmeli: {} ≠ {at}", s.map(pos));
+    assert_ne!(s.offset, 0);
+    let saved = h.state().engine.db.get(&format!("soz_kayma:{}", track(1).id)).unwrap();
+    assert_eq!(saved, Some(s.offset.to_string()), "eşitleme parça için kaydedilmeli");
+}
+
+/// Görsel inceleme: `SOUNDIFY_TEST_SHOTS=<klasör>` verilirse sahneleri GPU'da (wgpu, ekransız)
+/// çizip PNG kaydeder. `cargo test --lib shots -- --ignored` ile çalışır; ekran kilitliyken de olur.
+mod shots {
+    use super::*;
+    use crate::model::Lyrics;
+
+    fn save(h: &mut Harness<'static, App>, name: &str) {
+        let Some(dir) = std::env::var_os("SOUNDIFY_TEST_SHOTS").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let img = h.render().expect("çizim");
+        img.save(dir.join(format!("{name}.png"))).expect("kaydet");
+    }
+
+    /// 60 kare/sn adımlı, istenen ölçekte uygulama (canlandırmalar gerçek hızda).
+    pub(super) fn smooth_app(size: egui::Vec2, ppp: f32) -> Harness<'static, App> {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (mixer, _output) = crate::audio::master();
+        let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(seeded_db()), ..Default::default() });
+        crate::i18n::set_thread_lang(Some("tr"));
+        let mut h = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
+        h.run_steps(3);
+        if h.state().shell.activity.is_some() {
+            click(&mut h, "Etkinlik paneli");
+            h.run_steps(30);
+        }
+        h
+    }
+
+    pub(super) fn demo_lyrics(words: bool) -> Lyrics {
+        let text = [
+            "Gece yarısı sokaklar ıssız",
+            "Işıklar söner birer birer",
+            "",
+            "Sesin kalır yalnız kulağımda",
+            "Bir şarkı gibi tekrar tekrar, hiç bitmeyen bir nakarat gibi döner",
+            "Uyanırım yine seninle",
+            "Sabah olur, sen yoksun",
+            "Yine de beklerim kapıda",
+        ];
+        let mut at = 12_000u64;
+        let mut lines = Vec::new();
+        let mut all_words = Vec::new();
+        for l in text {
+            lines.push((at, l.to_string()));
+            let mut w = Vec::new();
+            if words && !l.is_empty() {
+                let mut c = 0u16;
+                for (k, part) in l.split(' ').enumerate() {
+                    w.push((at + k as u64 * 420, c));
+                    c += part.chars().count() as u16 + 1;
+                }
+            }
+            all_words.push(w);
+            at += if l.is_empty() { 6_000 } else { 4_200 };
+        }
+        Lyrics { synced: true, lines, words: if words { all_words } else { Vec::new() }, provider: "LRCLIB".into(), ..Default::default() }
+    }
+
+    /// Deneme kapağı: canlı renkli degrade ve daireler (diskte, `file://` adresiyle).
+    pub(super) fn cover_art() -> String {
+        let dir = std::env::temp_dir().join("soundify-test-kapak");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("kapak.png");
+        if !path.exists() {
+            let img = image::RgbImage::from_fn(600, 600, |x, y| {
+                let (fx, fy) = (x as f32 / 600.0, y as f32 / 600.0);
+                let d = ((fx - 0.62).powi(2) + (fy - 0.38).powi(2)).sqrt();
+                let ring = if (d - 0.22).abs() < 0.03 { 1.0 } else { 0.0 };
+                let r = 230.0 * (1.0 - fy) + 40.0 * fx + 200.0 * ring;
+                let g = 60.0 + 80.0 * fx * fy + 120.0 * ring;
+                let b = 120.0 + 135.0 * fy - 60.0 * (1.0 - d).max(0.0);
+                image::Rgb([r.min(255.0) as u8, g.min(255.0) as u8, b.clamp(0.0, 255.0) as u8])
+            });
+            img.save(&path).unwrap();
+        }
+        format!("file://{}", path.display())
+    }
+
+    pub(super) fn playing(h: &mut Harness<'static, App>, t: Track, pos: u64, lyrics: Option<Lyrics>) {
+        let ctx = h.ctx.clone();
+        h.state_mut().set_reduce_motion(&ctx, false);
+        {
+            let mut st = h.state().engine.state.lock().unwrap();
+            let id = t.id.clone();
+            st.queue.set(vec![t], 0);
+            st.playing = true;
+            st.set_position(pos);
+            if let Some(l) = lyrics {
+                st.lyrics = Some((id, Ok(Some(l))));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lyrics_screen() {
+        // (boyut, ad, konum, kelime zamanlı mı, etkinlik paneli kapalı mı, ölçek)
+        let cases = [
+            (vec2(1440.0, 900.0), "genis", 27_300u64, true, true, 1.0f32),
+            (vec2(1440.0, 900.0), "genis-satir", 27_300, false, true, 1.0),
+            (vec2(960.0, 700.0), "dar", 32_200, true, false, 1.0),
+            (vec2(1100.0, 720.0), "yakin-2x", 27_300, true, true, 2.0),
+        ];
+        for (size, name, pos, words, close_panel, ppp) in cases {
+            let db = seeded_db();
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+            let (mixer, _output) = crate::audio::master();
+            let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
+            crate::i18n::set_thread_lang(Some("tr"));
+            let mut h = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
+            h.run_steps(3);
+            if close_panel && h.query_all_by_label("Etkinlik paneli").next().is_some() && h.state().shell.activity.is_some() {
+                click(&mut h, "Etkinlik paneli");
+            }
+            playing(&mut h, track(1), pos, Some(demo_lyrics(words)));
+            h.state_mut().now_tab = 1;
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(90);
+            // Çalarken konum ilerlemesin: aynı ana dön (karede kelime ortası görünsün).
+            h.state().engine.state.lock().unwrap().set_position(pos);
+            h.run_steps(1);
+            save(&mut h, &format!("sozler-{name}"));
+        }
+    }
+
+    /// Coşku modu: patlama anından birkaç kare sonra (halka, kıvılcım, büyüyen kapak).
+    #[test]
+    #[ignore]
+    fn hype_burst() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 40_000, None);
+        h.state_mut().hype_on = true;
+        h.state_mut().now_tab = 0;
+        h.state_mut().go(Route::NowPlaying);
+        h.run_steps(60);
+        save(&mut h, "cosku-0-sakin");
+        let now = h.ctx.input(|i| i.time);
+        let cover = h.state().np_cover;
+        {
+            let app = h.state_mut();
+            app.hype.update((0, 0.0), 0, 0.016);
+            let b = app.hype.update((1, 1.0), 1, 0.016).unwrap();
+            app.hype.burst(cover, b, now);
+        }
+        h.run_steps(8);
+        save(&mut h, "cosku-1-patlama");
+        h.run_steps(14);
+        save(&mut h, "cosku-2-sonra");
+    }
+
+    /// Plak kapak stili: çalarken (kol plakta, plak dönüyor) ve duraklatınca.
+    #[test]
+    #[ignore]
+    fn vinyl_cover() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 40_000, None);
+        h.state_mut().cover_vinyl = true;
+        h.state_mut().now_tab = 0;
+        h.state_mut().go(Route::NowPlaying);
+        h.run_steps(120);
+        save(&mut h, "plak-caliyor");
+        h.state().engine.state.lock().unwrap().playing = false;
+        h.run_steps(120);
+        save(&mut h, "plak-duraklatildi");
+    }
+}
+

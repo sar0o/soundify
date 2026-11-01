@@ -103,6 +103,16 @@ impl App {
         }
     }
 
+    /// Görselin dokusu (hazırsa): kendi çizimini yapanlar için (plak etiketi gibi). Aynı
+    /// önbellek ve bellek sınırlarından geçer.
+    pub(crate) fn cover_texture(&mut self, ui: &egui::Ui, url: Option<&str>, px: f32) -> Option<egui::TextureId> {
+        let url = url.filter(|u| !u.is_empty())?;
+        let px = (px * ui.ctx().pixels_per_point()).min(self.mem.decode_cap());
+        let url = super::images::sized_uri(&data::art(url, px), px);
+        self.keep_image(ui, &url);
+        ui.ctx().try_load_texture(&url, egui::TextureOptions::default(), egui::SizeHint::default()).ok().and_then(|t| t.texture_id())
+    }
+
     /// Görseli LRU'ya işle: sınır aşılınca en uzun süredir çizilmeyen, birkaç saniyede bir de
     /// `IMAGE_TTL` boyunca görülmeyenler bellekten atılır (bu karede görünen asla atılmaz).
     pub(crate) fn keep_image(&mut self, ui: &egui::Ui, uri: &str) {

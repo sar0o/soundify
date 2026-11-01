@@ -349,7 +349,7 @@ impl State {
         }
     }
 
-    fn set_position(&mut self, ms: u64) {
+    pub(crate) fn set_position(&mut self, ms: u64) {
         self.position_ms = ms;
         self.position_at = Some(Instant::now());
     }

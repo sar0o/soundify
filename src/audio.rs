@@ -184,6 +184,8 @@ pub fn lane(mixer: &rodio::mixer::Mixer) -> (Arc<Bus>, impl FnOnce() -> Box<dyn 
 pub const MASTER_RATE: u32 = 44_100;
 /// Musluğun tek kilitte çektiği örnek sayısı (~12 ms): her örnekte kilit almamak için.
 const TAP_CHUNK: usize = 1024;
+/// Bir dilimin süresi (ms; stereo, iç içe örnekler).
+const CHUNK_MS: f32 = (TAP_CHUNK / 2) as f32 * 1000.0 / MASTER_RATE as f32;
 
 /// Uygulamanın ana mikseri ile çıkış aygıtı arasındaki "musluk".
 ///
@@ -202,12 +204,16 @@ pub struct Output {
     pub meter: Arc<Meter>,
 }
 
-/// Çıkışa giden sesin kısa pencereli gücü: genel RMS ve bas bandının RMS'i (0..1, f32 bitleri).
-/// Musluk her ~10 ms'lik dilimde yazar, arayüz her karede okur; kilit yok.
+/// Çıkışa giden sesin kısa pencereli gücü: genel RMS ve bas bandının RMS'i (0..1, f32 bitleri),
+/// ayrıca ses iş parçacığında yakalanan vuruşlar (sayaç + güç) ve patlamalar (nakarat girişi).
+/// Musluk her ~12 ms'lik dilimde yazar, arayüz her karede okur; kilit yok.
 #[derive(Default)]
 pub struct Meter {
     level: std::sync::atomic::AtomicU32,
     bass: std::sync::atomic::AtomicU32,
+    beats: std::sync::atomic::AtomicU32,
+    strength: std::sync::atomic::AtomicU32,
+    drops: std::sync::atomic::AtomicU32,
 }
 
 impl Meter {
@@ -219,9 +225,110 @@ impl Meter {
         f32::from_bits(self.bass.load(Relaxed))
     }
 
+    /// Şimdiye dek yakalanan vuruş sayısı ve sonuncusunun gücü (0..1): sayaç değiştiyse vuruş.
+    pub fn beats(&self) -> (u32, f32) {
+        (self.beats.load(Relaxed), f32::from_bits(self.strength.load(Relaxed)))
+    }
+
+    /// Patlama sayacı: bas enerjisi birkaç saniyelik ortalamasının çok üstüne çıktı.
+    pub fn drops(&self) -> u32 {
+        self.drops.load(Relaxed)
+    }
+
     fn store(&self, level: f32, bass: f32) {
         self.level.store(level.to_bits(), Relaxed);
         self.bass.store(bass.to_bits(), Relaxed);
+    }
+}
+
+/// Vuruş yakalayıcı (ses iş parçacığında, her dilimde): bas bandının ham enerjisi son ~1 sn'nin
+/// ortalamasını ve dalgalanmasını belirgin aşıp yükselirken vuruş sayılır. Ham enerjiyle çalışır
+/// (yüksek sesli, sıkıştırılmış kayıtlarda da doymaz) ve kare hızından bağımsızdır.
+pub(crate) struct BeatDetector {
+    /// ~1 sn ve ~4 sn'lik ortalamalar, ~1 sn'lik varyans.
+    avg: f32,
+    slow: f32,
+    var: f32,
+    prev: f32,
+    /// Görülen dilim (ilk yarım saniye ortalamalar oturana dek vuruş yok).
+    seen: u32,
+    warmup: u32,
+    /// Son vuruştan ve son patlamadan bu yana geçen dilim.
+    since: u32,
+    since_drop: u32,
+    /// Vuruşlar arası en az dilim (~250 ms) ve patlamalar arası (~8 sn).
+    gap: u32,
+    drop_gap: u32,
+    alpha: f32,
+    alpha_slow: f32,
+    /// Eşik: ortalamanın kaç katı ve kaç standart sapma üstü.
+    ratio: f32,
+    sds: f32,
+}
+
+impl BeatDetector {
+    /// Bas bandı için (davul, 808): duyarlı.
+    pub(crate) fn new(chunk_ms: f32) -> Self {
+        Self::with(chunk_ms, 1.18, 1.1)
+    }
+
+    /// Bas üstü bant için (trampet, hi-hat): vokal ve sürekli sesler yüzünden daha seçici.
+    pub(crate) fn high(chunk_ms: f32) -> Self {
+        Self::with(chunk_ms, 1.6, 2.0)
+    }
+
+    fn with(chunk_ms: f32, ratio: f32, sds: f32) -> Self {
+        let per_s = 1000.0 / chunk_ms;
+        Self {
+            avg: 0.0,
+            slow: 0.0,
+            var: 0.0,
+            prev: 0.0,
+            seen: 0,
+            warmup: (per_s / 2.0) as u32,
+            since: u32::MAX / 2,
+            since_drop: 0,
+            gap: (250.0 / chunk_ms) as u32,
+            drop_gap: (8.0 * per_s) as u32,
+            alpha: 1.0 / per_s,
+            alpha_slow: 1.0 / (4.0 * per_s),
+            ratio,
+            sds,
+        }
+    }
+
+    /// Bir dilimin bas enerjisi (ortalama kare). Vuruşsa gücü (0..1) ve patlama olup olmadığı.
+    pub(crate) fn push(&mut self, e: f32) -> Option<(f32, bool)> {
+        self.since = self.since.saturating_add(1);
+        self.since_drop = self.since_drop.saturating_add(1);
+        let sd = self.var.max(0.0).sqrt();
+        self.seen = self.seen.saturating_add(1);
+        let warm = self.seen > self.warmup;
+        let beat = warm && e > 1e-6 && e > self.prev && e > self.avg * self.ratio && e > self.avg + self.sds * sd && self.since >= self.gap;
+        let mut out = None;
+        if beat {
+            self.since = 0;
+            let strength = ((e - self.avg) / (2.5 * sd + 0.6 * self.avg).max(1e-9)).clamp(0.25, 1.0);
+            // Patlama: son bir saniye, son dört saniyenin çok üstünde (sessiz girişten nakarata).
+            let drop = self.avg > self.slow * 1.8 && self.since_drop >= self.drop_gap;
+            if drop {
+                self.since_drop = 0;
+            }
+            out = Some((strength, drop));
+        }
+        let d = e - self.avg;
+        self.avg += self.alpha * d;
+        self.var += self.alpha * (d * d - self.var);
+        // Isınırken ortalamalar hızla otursun (sıfırdan yavaşça tırmanmasın).
+        if !warm {
+            let k = 1.0 / self.seen as f32;
+            self.avg += (e - self.avg) * k;
+            self.slow += (e - self.slow) * k;
+        } else {
+            self.slow += self.alpha_slow * (e - self.slow);
+        }
+        self.prev = e;
+        out
     }
 }
 
@@ -246,6 +353,9 @@ impl Output {
             active: self.active.clone(),
             meter: self.meter.clone(),
             low: 0.0,
+            beat: BeatDetector::new(CHUNK_MS),
+            beat_hi: BeatDetector::high(CHUNK_MS),
+            since_beat: 0,
         });
     }
 }
@@ -262,6 +372,11 @@ struct Tap {
     meter: Arc<Meter>,
     /// Bas bandı için tek kutuplu alçak geçiren süzgecin durumu.
     low: f32,
+    /// Vuruş yakalayıcılar: bas (güçlü vuruş, patlama) ve bas üstü (trampet, hi-hat: hafif vuruş).
+    beat: BeatDetector,
+    beat_hi: BeatDetector,
+    /// Son yayımlanan vuruştan bu yana dilim (iki bant aynı vuruşu iki kez saymasın).
+    since_beat: u32,
 }
 
 impl Iterator for Tap {
@@ -285,15 +400,30 @@ impl Iterator for Tap {
                 }
                 self.state.process(&self.dsp, &mut self.buf);
                 // Güç ölçümü: dilimin RMS'i ve ~150 Hz altının RMS'i (vuruşu bas daha iyi taşır).
-                let (mut sum, mut low_sum) = (0.0f32, 0.0f32);
+                let (mut sum, mut low_sum, mut hi_sum) = (0.0f32, 0.0f32, 0.0f32);
                 for [l, r] in self.buf.as_chunks::<2>().0 {
                     let m = (l + r) * 0.5;
                     sum += m * m;
                     self.low += 0.02 * (m - self.low);
                     low_sum += self.low * self.low;
+                    hi_sum += (m - self.low) * (m - self.low);
                 }
                 let n = (self.buf.len() / 2).max(1) as f32;
                 self.meter.store(((sum / n).sqrt() * 2.2).min(1.0), ((low_sum / n).sqrt() * 3.0).min(1.0));
+                // Bas vuruşu tam güçle; yalnız bas üstünde yakalanan (trampet, hi-hat) yarı güçle.
+                let lo = self.beat.push(low_sum / n);
+                let hi = self.beat_hi.push(hi_sum / n).map(|(s, _)| (s * 0.5, false));
+                self.since_beat = self.since_beat.saturating_add(1);
+                if let Some((strength, drop)) = lo.or(hi)
+                    && (self.since_beat as f32 * CHUNK_MS >= 180.0 || lo.is_some())
+                {
+                    self.since_beat = 0;
+                    self.meter.strength.store(strength.to_bits(), Relaxed);
+                    self.meter.beats.fetch_add(1, Relaxed);
+                    if drop {
+                        self.meter.drops.fetch_add(1, Relaxed);
+                    }
+                }
             }
         }
         let s = self.buf[self.pos];
@@ -487,3 +617,101 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod beat_tests {
+    use super::BeatDetector;
+
+    /// 120 BPM davul: her 0,5 sn'de ~80 ms'lik güçlü bas vuruşu, altında sürekli yüksek bas
+    /// (sıkıştırılmış, yüksek sesli kayıt gibi). Dilim ~11,6 ms.
+    fn kick_pattern(secs: f32, kick: f32, floor: f32) -> Vec<f32> {
+        let chunk = 11.6;
+        (0..(secs * 1000.0 / chunk) as usize)
+            .map(|i| {
+                let t = i as f32 * chunk % 500.0;
+                let wobble = 1.0 + 0.08 * ((i as f32) * 0.37).sin();
+                floor * wobble + if t < 80.0 { kick * (1.0 - t / 80.0) } else { 0.0 }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_kicks_on_loud_dense_mix() {
+        let mut d = BeatDetector::new(11.6);
+        let beats = kick_pattern(10.0, 0.5, 0.35).into_iter().filter(|e| d.push(*e).is_some()).count();
+        // 10 sn × 2 vuruş; ısınma için birkaç tanesi kaçabilir.
+        assert!((16..=21).contains(&beats), "120 BPM'de ~20 vuruş beklenir: {beats}");
+    }
+
+    #[test]
+    fn steady_bass_has_no_beats() {
+        let mut d = BeatDetector::new(11.6);
+        let beats = kick_pattern(10.0, 0.0, 0.4).into_iter().filter(|e| d.push(*e).is_some()).count();
+        assert_eq!(beats, 0);
+    }
+
+    #[test]
+    fn quiet_intro_then_chorus_is_a_drop() {
+        let mut d = BeatDetector::new(11.6);
+        let mut drops = 0;
+        for e in kick_pattern(6.0, 0.02, 0.01).into_iter().chain(kick_pattern(4.0, 0.6, 0.3)) {
+            if let Some((_, true)) = d.push(e) {
+                drops += 1;
+            }
+        }
+        assert_eq!(drops, 1, "sessiz girişten nakarata bir patlama");
+    }
+
+    /// Gerçek bir kayıtta dene: `SOUNDIFY_TEST_AUDIO=<dosya>`; vuruş sayısını ve dakikadaki
+    /// vuruşu yazar (gerçek çalmadaki gibi: aynı süzgeç, aynı dilim).
+    #[test]
+    #[ignore]
+    fn real_recording() {
+        use rodio::Source;
+        let Some(path) = std::env::var_os("SOUNDIFY_TEST_AUDIO") else {
+            return;
+        };
+        let f = std::fs::File::open(path).unwrap();
+        let dec = rodio::Decoder::new(std::io::BufReader::new(f)).unwrap();
+        let (ch, rate) = (dec.channels() as usize, dec.sample_rate() as f32);
+        let samples: Vec<f32> = dec.collect();
+        let frames = 512;
+        let mut d = BeatDetector::new(frames as f32 * 1000.0 / rate);
+        let mut dh = BeatDetector::high(frames as f32 * 1000.0 / rate);
+        let mut soft = 0;
+        let mut low = 0.0f32;
+        let coef = 0.02 * 44_100.0 / rate;
+        let (mut beats, mut drops) = (0, 0);
+        let mut times = Vec::new();
+        for (ci, chunk) in samples.chunks(frames * ch).enumerate() {
+            let (mut e, mut hi) = (0.0, 0.0);
+            for fr in chunk.chunks(ch) {
+                let m = fr.iter().sum::<f32>() / ch as f32;
+                low += coef * (m - low);
+                e += low * low;
+                hi += (m - low) * (m - low);
+            }
+            let e = e / (chunk.len() / ch).max(1) as f32;
+            let hi = hi / (chunk.len() / ch).max(1) as f32;
+            if let Some(out) = std::env::var_os("SOUNDIFY_TEST_AUDIO_DUMP") {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
+                let _ = writeln!(f, "{e} {hi}");
+            }
+            if dh.push(hi).is_some() {
+                soft += 1;
+            }
+            if let Some((_, drop)) = d.push(e) {
+                beats += 1;
+                drops += drop as u32;
+                times.push(ci as f32 * frames as f32 / rate);
+            }
+        }
+        let secs = samples.len() as f32 / ch as f32 / rate;
+        let gaps: Vec<f32> = times.windows(2).map(|w| w[1] - w[0]).collect();
+        let mut sorted = gaps.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+        println!("{secs:.0} sn, {beats} bas vuruşu ({:.0}/dk), ortanca aralık {median:.3} sn, {soft} hafif vuruş ({:.0}/dk), {drops} patlama", beats as f32 / secs * 60.0, soft as f32 / secs * 60.0);
+        assert!(beats as f32 / secs > 0.5, "müzikte vuruş yakalanmalı");
+    }
+}

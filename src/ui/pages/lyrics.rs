@@ -1,0 +1,845 @@
+//! Sözler sekmesi (büyük oynatıcı), Apple Music'teki gibi:
+//!
+//! - Satırlar büyük ve kalın; çalan satır tam parlak, ötekiler uzaklaştıkça söner. Satır
+//!   değişince her satır kendi yayıyla yerine oturur: çalanın altındakiler biraz geriden gelir.
+//! - Kelime zamanı olan sözlerde söylenen kelime soldan sağa yumuşak kenarla dolar, hafifçe
+//!   yükselir ve parlar. Yalnız satır zamanı olanlarda bütün satır birden yanar: sesle tutmayan
+//!   tahmini süpürme hatalı görünür.
+//! - Yazı tek ağ (mesh) olarak çizilir: renk köşe başına (yumuşak kesim, kenarlarda sönme),
+//!   glifler atlastakilerin aynısı (yeni yazı boyu yok, bellek büyümez).
+//! - Eşitleme parça başına ve kalıcı: sözlerin zamanı = (çalma konumu + kayma) × hız.
+//!   SoundCloud'da satıra tıklamak "bu satır şimdi" demektir; iki ayrı satıra tıklanınca hız da
+//!   bulunur (hızlandırılmış/yavaşlatılmış yüklemeler). Spotify'da satıra tıklayınca o ana atlar;
+//!   ⌥ ile tıklamak öbürünü yapar.
+//! - Elle kaydırınca takip birkaç saniye durur; "Şarkıya dön" hemen döner.
+
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Vec2, epaint::Vertex, pos2, vec2};
+
+use super::now::cubic_out;
+use crate::{
+    engine::Cmd,
+    icons::{self, Icon},
+    model::{Lyrics, Source, Track, fmt_duration},
+    ui::{
+        App, Route,
+        data::Now,
+        ds,
+        kit::{self, button, button::IconButton, states},
+    },
+};
+
+/// Söz ekranının kayma ve geçiş durumu (parça değişince sıfırlanır).
+pub(crate) struct LyricsView {
+    track: String,
+    /// Temel kayma (elle kaydırma bunu değiştirir) ve hızı.
+    scroll: f32,
+    vel: f32,
+    /// Satır başına yay (kendi kayması, hızı): satırlar kaymaya kendi hızlarıyla katılır.
+    lines: Vec<(f32, f32)>,
+    active: Option<usize>,
+    prev: Option<usize>,
+    changed_at: f64,
+    /// Elle kaydırılan an: birkaç saniye otomatik takip durur.
+    touched: f64,
+    /// "Bu satır şimdi" onayı (satır, an): satır kısa bir an yeşil parlar.
+    tapped: Option<(usize, f64)>,
+    /// Yazı boyu (0..=3), kalıcı.
+    pub size: u8,
+}
+
+impl LyricsView {
+    pub fn new(size: u8) -> Self {
+        Self { track: String::new(), scroll: 0.0, vel: 0.0, lines: Vec::new(), active: None, prev: None, changed_at: f64::NEG_INFINITY, touched: f64::NEG_INFINITY, tapped: None, size: size.min(3) }
+    }
+}
+
+const SIZES: [f32; 4] = [24.0, 30.0, 36.0, 44.0];
+/// Elle kaydırmadan sonra takibin yeniden başlaması (sn).
+const FOLLOW_AFTER: f64 = 4.0;
+/// "Bu satır şimdi" dokunuşunda tepki payı: insan satırı duyduktan biraz sonra tıklar.
+const REACTION_MS: u64 = 220;
+
+/// Parça başına söz eşitlemesi: sözlerin zamanı = (çalma konumu + `offset`) × `rate`.
+/// kv: `soz_kayma:<parça>` (ms) ve `soz_hiz:<parça>`; varsayılanlar yazılmaz.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LyricSync {
+    pub track: String,
+    pub offset: i64,
+    pub rate: f32,
+    /// Son "bu satır şimdi" dokunuşu (çalma konumu, söz zamanı): sonraki dokunuş hızı bulur.
+    anchor: Option<(u64, u64)>,
+}
+
+impl Default for LyricSync {
+    fn default() -> Self {
+        Self { track: String::new(), offset: 0, rate: 1.0, anchor: None }
+    }
+}
+
+impl LyricSync {
+    /// Çalma konumundan söz zamanına.
+    pub fn map(&self, pos: u64) -> u64 {
+        ((pos as i64 + self.offset).max(0) as f64 * self.rate as f64) as u64
+    }
+
+    /// Söz zamanından çalma konumuna (satıra tıklayınca atlanacak an).
+    pub fn unmap(&self, at: u64) -> u64 {
+        ((at as f64 / self.rate as f64).round() as i64 - self.offset).max(0) as u64
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.offset == 0 && (self.rate - 1.0).abs() < 0.0005
+    }
+
+    /// Kullanıcı `line_at` anlı satırın şu an (`pos`) söylendiğini söyledi. Önceki dokunuştan
+    /// yeterince uzaksa iki nokta hızı da belirler (makul aralıktaysa).
+    pub fn tap(&mut self, pos: u64, line_at: u64) {
+        let p = pos.saturating_sub(REACTION_MS);
+        if let Some((p1, l1)) = self.anchor
+            && line_at.abs_diff(l1) >= 6_000
+            && p.abs_diff(p1) >= 4_000
+        {
+            let rate = ((line_at as f64 - l1 as f64) / (p as f64 - p1 as f64)) as f32;
+            if (0.6..=1.6).contains(&rate) {
+                self.rate = (rate * 1000.0).round() / 1000.0;
+            }
+        }
+        self.offset = (line_at as f64 / self.rate as f64).round() as i64 - p as i64;
+        self.anchor = Some((p, line_at));
+    }
+
+    pub fn nudge_offset(&mut self, ms: i64) {
+        self.offset += ms;
+        self.anchor = None;
+    }
+
+    /// Hızı değiştir; o anda söylenen yer kaymasın diye kayma da düzeltilir.
+    pub fn set_rate(&mut self, rate: f32, pos: u64) {
+        let at = self.map(pos);
+        self.rate = (rate.clamp(0.5, 2.0) * 100.0).round() / 100.0;
+        self.offset = (at as f64 / self.rate as f64).round() as i64 - pos as i64;
+        self.anchor = None;
+    }
+}
+
+impl App {
+    /// Parçanın söz eşitlemesi (gerekirse veritabanından yüklenir).
+    pub(crate) fn lyric_sync(&mut self, track: &str) -> &mut LyricSync {
+        if self.lsync.track != track {
+            let get = |k: &str| self.engine.db.get(&format!("{k}:{track}")).ok().flatten();
+            self.lsync = LyricSync {
+                track: track.to_string(),
+                offset: get("soz_kayma").and_then(|v| v.parse().ok()).unwrap_or(0),
+                rate: get("soz_hiz").and_then(|v| v.parse::<f32>().ok()).filter(|r| (0.5..=2.0).contains(r)).unwrap_or(1.0),
+                anchor: None,
+            };
+        }
+        &mut self.lsync
+    }
+
+    /// Çalma konumunun sözlerdeki karşılığı (eşitleme uygulanmış).
+    pub(crate) fn lyric_pos(&mut self, track: &str, pos: u64) -> u64 {
+        self.lyric_sync(track).map(pos)
+    }
+
+    fn save_lyric_sync(&self) {
+        let s = &self.lsync;
+        let db = &self.engine.db;
+        let _ = if s.offset == 0 { db.delete(&format!("soz_kayma:{}", s.track)) } else { db.set(&format!("soz_kayma:{}", s.track), &s.offset.to_string()) };
+        let _ = if (s.rate - 1.0).abs() < 0.0005 { db.delete(&format!("soz_hiz:{}", s.track)) } else { db.set(&format!("soz_hiz:{}", s.track), &format!("{:.3}", s.rate)) };
+    }
+
+    pub(super) fn now_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now, lyrics: Option<Result<Option<Lyrics>, String>>, t_now: f64) {
+        if self.lv.track != t.id {
+            self.lv = LyricsView { track: t.id.clone(), ..LyricsView::new(self.lv.size) };
+        }
+        let wide = area.width() > 980.0;
+        // Yan sütun (geniş) ya da üst şerit (dar): kapak, başlık, küçük denetimler.
+        let lyr = if wide {
+            let side = Rect::from_min_max(pos2(area.left() + ds::S8, area.top() + ds::S4), pos2(area.left() + ds::S8 + 280.0, area.bottom() - ds::S6));
+            self.lyrics_side(ui, side, t, now);
+            Rect::from_min_max(pos2(side.right() + ds::S8 + ds::S4, area.top()), pos2(area.right() - ds::S8, area.bottom() - ds::S3))
+        } else {
+            let head = Rect::from_min_size(pos2(area.left() + ds::S6, area.top() + ds::S2), vec2(area.width() - 2.0 * ds::S6, 64.0));
+            self.lyrics_head(ui, head, t, now);
+            Rect::from_min_max(pos2(area.left() + ds::S6, head.bottom() + ds::S2), pos2(area.right() - ds::S6, area.bottom() - ds::S3))
+        };
+        let l = match lyrics {
+            None => {
+                states::arc_spinner(ui, lyr.center(), 18.0, ds::text());
+                return;
+            }
+            Some(Err(e)) => {
+                kit::text_wrapped_centered(ui, lyr.center() - vec2(0.0, 20.0), &t!("sozler.alinamadi", hata = e), ds::body(), ds::text(), lyr.width() - 40.0, 3);
+                return;
+            }
+            Some(Ok(None)) => {
+                kit::text(ui, lyr.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, t!("sozler.bulunamadi"), crate::fonts::bold(26.0), ds::text(), lyr.width());
+                let hint = if t.source == Source::Spotify { t!("sozler.yok_spotify") } else { t!("sozler.yok_lrclib") };
+                kit::text(ui, lyr.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, hint, ds::body(), Color32::from_white_alpha(200), lyr.width());
+                return;
+            }
+            Some(Ok(Some(l))) => l,
+        };
+        // Araç satırı (eşitleme, yazı boyu) satırların üstünde kendi şeridinde.
+        let bar = Rect::from_min_size(lyr.min, vec2(lyr.width(), 36.0));
+        self.lyrics_toolbar(ui, bar, t, now, &l);
+        let lines = Rect::from_min_max(pos2(lyr.left(), bar.bottom() + ds::S2), lyr.max);
+        self.lyrics_lines(ui, lines, t, &l, now, wide, t_now);
+    }
+
+    /// Söz ekranının yan sütunu: kapak, başlık, sanatçılar, küçük denetimler ve ilerleme.
+    fn lyrics_side(&mut self, ui: &mut egui::Ui, side: Rect, t: &Track, now: &Now) {
+        let size = side.width();
+        // Kapak + başlık + sanatçı + çubuk + denetimler bloğu (≈ size + 190) dikeyde ortalanır.
+        let block = size + 190.0;
+        let top = (side.center().y - block / 2.0).max(side.top());
+        let cover = Rect::from_min_size(pos2(side.left(), top), Vec2::splat(size));
+        kit::shadow(ui, cover, ds::R_L, 36, [0, 16], Color32::from_black_alpha(150));
+        self.image(ui, now.art.as_deref(), cover, ds::R_L, ds::well());
+        self.np_cover = cover;
+        let mut y = cover.bottom() + ds::S5;
+        kit::marquee(ui, egui::Id::NULL.with("soz-baslik"), pos2(side.left(), y), Align2::LEFT_TOP, &t.title, crate::fonts::bold(22.0), ds::text(), size, None);
+        y += 32.0;
+        if let (_, Some(key)) = button::artist_links(ui, pos2(side.left(), y), Align2::LEFT_TOP, "soz-yan", t, ds::body(), Color32::from_white_alpha(200), size) {
+            self.go(Route::Artist(key));
+        }
+        y += 34.0;
+        let bar = Rect::from_min_size(pos2(side.left(), y), vec2(size, 5.0));
+        self.seek_bar(ui, bar, "soz-ilerleme", now, 4.0);
+        let pos = self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos).min(now.dur);
+        kit::text(ui, bar.left_bottom() + vec2(0.0, 14.0), Align2::LEFT_CENTER, &fmt_duration(pos), ds::time(), Color32::from_white_alpha(190), 60.0);
+        kit::text(ui, bar.right_bottom() + vec2(0.0, 14.0), Align2::RIGHT_CENTER, &fmt_duration(now.dur), ds::time(), Color32::from_white_alpha(190), 60.0);
+        y += 50.0;
+        let cx = side.center().x;
+        if IconButton::new(Icon::Prev, t!("simdi.onceki")).fg(ds::text()).glyph(26.0).id("soz-onceki").show(ui, Rect::from_center_size(pos2(cx - 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
+            self.engine.send(Cmd::Prev);
+        }
+        if self.play_button(ui, pos2(cx, y + 26.0), 54.0, "soz", now, true) {
+            self.engine.send(Cmd::TogglePlay);
+        }
+        if IconButton::new(Icon::Next, t!("simdi.sonraki")).fg(ds::text()).glyph(26.0).id("soz-sonraki").show(ui, Rect::from_center_size(pos2(cx + 64.0, y + 26.0), Vec2::splat(40.0))).clicked() {
+            self.engine.send(Cmd::Next);
+        }
+    }
+
+    /// Dar ekranda söz ekranının üst şeridi.
+    fn lyrics_head(&mut self, ui: &mut egui::Ui, head: Rect, t: &Track, now: &Now) {
+        let c = Rect::from_min_size(head.min + vec2(0.0, 4.0), Vec2::splat(56.0));
+        self.image(ui, now.art.as_deref(), c, ds::R_S, ds::well());
+        let tw = head.right() - c.right() - 90.0;
+        kit::marquee(ui, egui::Id::NULL.with("soz-dar-baslik"), pos2(c.right() + 14.0, c.center().y - 2.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, None);
+        kit::text(ui, pos2(c.right() + 14.0, c.center().y + 2.0), Align2::LEFT_TOP, &t.artist, ds::small(), Color32::from_white_alpha(200), tw);
+        if self.play_button(ui, pos2(head.right() - 28.0, c.center().y), 46.0, "soz-dar", now, true) {
+            self.engine.send(Cmd::TogglePlay);
+        }
+    }
+
+    /// Sağda: eşitleme menüsü ve yazı boyu. Solda (SoundCloud'da, ilk kez): "satıra tıkla" ipucu.
+    fn lyrics_toolbar(&mut self, ui: &mut egui::Ui, bar: Rect, t: &Track, now: &Now, l: &Lyrics) {
+        let cy = bar.center().y;
+        let a_plus = Rect::from_center_size(pos2(bar.right() - 16.0, cy), Vec2::splat(30.0));
+        let a_minus = Rect::from_center_size(pos2(a_plus.left() - 21.0, cy), Vec2::splat(30.0));
+        for (r, d, name) in [(a_minus, -1i8, t!("sozler.kucult")), (a_plus, 1, t!("sozler.buyut"))] {
+            let resp = kit::click(ui, r, ("soz-boyu", d), name);
+            let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+            ui.painter().circle_filled(r.center(), 15.0, Color32::from_white_alpha((20.0 + 26.0 * hv) as u8));
+            let label = if d < 0 { "A−" } else { "A+" };
+            kit::text(ui, r.center(), Align2::CENTER_CENTER, label, crate::fonts::bold(if d < 0 { 12.0 } else { 14.0 }), ds::text(), 30.0);
+            if resp.on_hover_text(name).clicked() {
+                self.lv.size = (self.lv.size as i8 + d).clamp(0, 3) as u8;
+                let _ = self.engine.db.set("soz_boyutu", &self.lv.size.to_string());
+            }
+        }
+        // Eşitleme hapı: değiştirilmediyse "Eşitle", değiştirildiyse kayma ve hız.
+        let sync = self.lyric_sync(&t.id).clone();
+        let label = if !l.synced {
+            t!("sozler.zamansiz").to_string()
+        } else if sync.is_default() {
+            if l.approx { t!("sozler.yaklasik").to_string() } else { t!("sozler.esitle").to_string() }
+        } else {
+            sync_label(&sync)
+        };
+        let g = kit::galley(ui, &label, ds::small(), ds::text(), 220.0);
+        let pill = Rect::from_min_max(pos2(a_minus.left() - ds::S3 - g.size().x - 56.0, cy - 15.0), pos2(a_minus.left() - ds::S3, cy + 15.0));
+        let resp = kit::click(ui, pill, "soz-esitle", t!("sozler.esitleme"));
+        let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        let on = !sync.is_default();
+        ui.painter().rect_filled(pill, 15.0, if on { kit::with_alpha(ds::green(), (60.0 + 40.0 * hv) as u8) } else { Color32::from_white_alpha((20.0 + 26.0 * hv) as u8) });
+        icons::paint_at(ui.painter(), pos2(pill.left() + 17.0, cy), 14.0, Icon::Timer, ds::text());
+        ui.painter().galley_with_override_text_color(pos2(pill.left() + 30.0, cy - g.size().y / 2.0), g, ds::text());
+        icons::paint_at(ui.painter(), pos2(pill.right() - 16.0, cy + 1.0), 11.0, Icon::ChevronDown, Color32::from_white_alpha(200));
+        let sc = t.source == Source::SoundCloud;
+        crate::ui::kit::menu::popup_menu(&resp, egui::RectAlign::BOTTOM_END, |ui| {
+            ui.set_min_width(300.0);
+            crate::ui::kit::menu::heading(ui, t!("sozler.esitleme"));
+            if l.synced {
+                let s = &mut self.lsync;
+                let off = format!("{:+.2} sn", s.offset as f32 / 1000.0).replace('.', ",");
+                match step_row(ui, "soz-kayma", t!("sozler.zamanlama"), &off, (t!("sozler.daha_gec"), t!("sozler.daha_erken"))) {
+                    -1 => s.nudge_offset(-250),
+                    1 => s.nudge_offset(250),
+                    _ => {}
+                }
+                let rate = format!("{:.2}×", s.rate).replace('.', ",");
+                match step_row(ui, "soz-hiz", t!("sozler.hiz"), &rate, (t!("sozler.yavaslat"), t!("sozler.hizlandir"))) {
+                    -1 => s.set_rate(s.rate - 0.01, now.pos),
+                    1 => s.set_rate(s.rate + 0.01, now.pos),
+                    _ => {}
+                }
+                let hint = if sc { t!("sozler.esle_ipucu_sc") } else { t!("sozler.esle_ipucu") };
+                let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+                let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+                kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), hint, ds::small(), ds::text2(), r.width() - 24.0, 2);
+                if !self.lsync.is_default() && crate::ui::kit::menu::item(ui, Icon::Refresh, t!("sozler.sifirla")).clicked() {
+                    self.lsync = LyricSync { track: self.lsync.track.clone(), ..Default::default() };
+                    self.save_lyric_sync();
+                    ui.close();
+                } else if self.lsync != sync {
+                    self.save_lyric_sync();
+                }
+                crate::ui::kit::menu::sep(ui);
+            }
+            if crate::ui::kit::menu::item(ui, Icon::Search, &t!("sozler.baska_kaynak_ipucu", ad = l.provider)).clicked() {
+                self.engine.send(Cmd::LyricsElsewhere(t.clone()));
+                ui.close();
+            }
+        });
+        // İlk kez (SoundCloud): sözlerin satıra tıklayarak eşlenebildiğini söyle.
+        if sc && l.synced && sync.is_default() && self.tip_lyric_tap {
+            let w = pill.left() - bar.left() - ds::S3;
+            let g = kit::galley(ui, t!("sozler.esle_ipucu_kisa"), ds::small(), ds::text2(), (w - 64.0).max(1.0));
+            // Satırların sol çizgisinde (yazı alanın 36 px içinden başlar).
+            if g.size().x + 64.0 <= w && !g.elided {
+                icons::paint_at(ui.painter(), pos2(bar.left() + 43.0, cy), 14.0, Icon::Info, ds::text2());
+                ui.painter().galley(pos2(bar.left() + 57.0, cy - g.size().y / 2.0), g, ds::text2());
+            }
+        }
+    }
+
+    /// Satırlar: yaylanarak kayan, çalanı dolan, uzaklaştıkça sönen sözler.
+    #[allow(clippy::too_many_arguments)]
+    fn lyrics_lines(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, l: &Lyrics, now: &Now, wide: bool, t_now: f64) {
+        let reduced = ds::reduced(ui.ctx());
+        let pos = self.lyric_pos(&t.id, now.pos);
+        let px = SIZES[self.lv.size as usize] - if wide { 0.0 } else { 6.0 };
+        let font = crate::fonts::bold(px);
+        let gap = px * 0.62;
+        let cur = if l.synced { current_line(l, pos) } else { None };
+        if cur != self.lv.active {
+            self.lv.prev = self.lv.active;
+            self.lv.active = cur;
+            self.lv.changed_at = t_now;
+        }
+        let tk = if reduced { 1.0 } else { cubic_out(((t_now - self.lv.changed_at) / 0.4) as f32) };
+        // Yerleşim: her satırın üstü (içerik koordinatı).
+        let x = area.left() + 36.0;
+        let w = area.right() - x - 12.0;
+        let lead = area.height() * 0.3;
+        let mut tops = Vec::with_capacity(l.lines.len());
+        let mut galleys = Vec::with_capacity(l.lines.len());
+        let mut y = lead;
+        for (_, words) in &l.lines {
+            let gap_line = words.trim().is_empty() || words.trim() == "♪";
+            let g = if gap_line { None } else { Some(kit::galley_wrapped(ui, words.trim(), font.clone(), Color32::WHITE, w, 8)) };
+            let h = g.as_ref().map_or(px * 0.9, |g| g.size().y);
+            tops.push((y, h));
+            galleys.push(g);
+            y += h + gap;
+        }
+        let total = y + area.height() * 0.55;
+        let max_scroll = (total - area.height()).max(0.0);
+        // Kayma: çalan satır alanın üçte birinde durur; elle kaydırınca takip bir süre durur.
+        let wheel = if ui.rect_contains_pointer(area) { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        if wheel != 0.0 {
+            self.lv.scroll = (self.lv.scroll - wheel).clamp(0.0, max_scroll);
+            self.lv.vel = 0.0;
+            self.lv.touched = t_now;
+        }
+        let following = t_now - self.lv.touched > FOLLOW_AFTER;
+        // Zamanlı değilse sözler şarkının ilerleyişiyle orantılı kayar (giriş ve çıkış için
+        // baştan ve sondan pay bırakılır): okuyan kabaca nerede olduğunu kaybetmez.
+        let est = if l.synced || now.dur == 0 { 0.0 } else { ((now.pos as f32 - now.dur as f32 * 0.07) / (now.dur as f32 * 0.86)).clamp(0.0, 1.0) };
+        let target = match cur {
+            _ if !l.synced => est * max_scroll,
+            Some(i) => tops[i].0 + tops[i].1 / 2.0 - area.height() * 0.32,
+            None if l.lines.first().is_none_or(|f| pos < f.0) => 0.0,
+            None => self.lv.scroll,
+        }
+        .clamp(0.0, max_scroll);
+        let dt = ui.input(|i| i.stable_dt).min(1.0 / 20.0);
+        if self.lv.lines.len() != l.lines.len() {
+            self.lv.lines = vec![(self.lv.scroll, 0.0); l.lines.len()];
+        }
+        let mut moving = false;
+        if following {
+            // Kritik sönümlü yay: taşmadan, Apple Music'teki gibi yumuşak oturur.
+            moving |= spring(&mut self.lv.scroll, &mut self.lv.vel, target, 9.0, dt, reduced);
+            // Satırlar ileri kayarken çalanın altındakiler biraz daha yumuşak yayla (geriden) gelir.
+            let forward = target > self.lv.scroll - 0.5;
+            for (i, (s, v)) in self.lv.lines.iter_mut().enumerate() {
+                let d = match cur {
+                    Some(c) if forward && l.synced && i > c => ((i - c) as f32).min(7.0),
+                    _ => 0.0,
+                };
+                moving |= spring(s, v, target, 9.0 / (1.0 + 0.11 * d), dt, reduced);
+            }
+        } else {
+            for line in &mut self.lv.lines {
+                *line = (self.lv.scroll, 0.0);
+            }
+        }
+        if moving {
+            ui.ctx().request_repaint();
+        }
+        let painter = ui.painter().with_clip_rect(area.expand2(vec2(0.0, 8.0)).intersect(ui.clip_rect()));
+        let fade = 64.0;
+        let edge = |y: f32| ((y - area.top() + 8.0) / fade).clamp(0.0, 1.0) * ((area.bottom() - y) / fade).clamp(0.0, 1.0);
+        let atlas = ui.ctx().fonts(|f| f.font_image_size());
+        let punch = if self.hype_on { self.hype.punch() } else { 0.0 };
+        let tap_mode = t.source == Source::SoundCloud;
+        let mut clicked: Option<(usize, bool)> = None;
+        for (i, (at, _)) in l.lines.iter().enumerate() {
+            let (top, h) = tops[i];
+            let y0 = area.top() + top - self.lv.lines.get(i).map_or(self.lv.scroll, |s| s.0);
+            if y0 + h < area.top() - 8.0 || y0 > area.bottom() + 8.0 {
+                continue;
+            }
+            // Parlaklık: çalan tam; geçmiş ve gelecek uzaklaştıkça söner.
+            let dist = cur.map_or(2, |c| (i as i64 - c as i64).unsigned_abs() as usize);
+            let base = if !l.synced {
+                // Zamansızda okuma çizgisine yakın satırlar parlak.
+                let focus = area.top() + area.height() * 0.32;
+                0.4 + 0.55 * (1.0 - ((y0 + h / 2.0 - focus).abs() / (area.height() * 0.3)).min(1.0))
+            } else {
+                match dist {
+                    0 if cur == Some(i) => 1.0,
+                    0 | 1 => 0.42,
+                    2 => 0.34,
+                    _ => 0.27,
+                }
+            };
+            let a = match (cur, self.lv.prev) {
+                (Some(c), _) if i == c && l.synced => egui::lerp(0.42..=1.0, tk),
+                (_, Some(p)) if i == p && cur != Some(p) => egui::lerp(1.0..=base, tk),
+                _ => base,
+            };
+            let line_rect = Rect::from_min_max(pos2(area.left(), y0 - gap * 0.4), pos2(area.right(), y0 + h + gap * 0.4));
+            let resp = ui.interact(line_rect.intersect(area), ui.make_persistent_id(("soz-satir", i)), if l.synced { Sense::click() } else { Sense::hover() });
+            kit::label(&resp, egui::Role::Button, l.lines[i].1.trim());
+            let hov = ds::anim(ui.ctx(), resp.id.with("h"), l.synced && resp.hovered(), ds::FAST);
+            if hov > 0.0 {
+                painter.rect_filled(line_rect.shrink2(vec2(4.0, 2.0)), ds::R_M, Color32::from_white_alpha((12.0 * hov * edge(y0 + h / 2.0)) as u8));
+                // Sol boşlukta: Spotify'da satırın zamanı, SoundCloud'da "şimdiye eşle" simgesi.
+                let row_c = galleys[i].as_ref().and_then(|g| g.rows.first().map(|r| r.pos.y + r.row.size.y / 2.0)).unwrap_or(h / 2.0);
+                let c = Color32::from_white_alpha((200.0 * hov * edge(y0 + row_c)) as u8);
+                if tap_mode {
+                    icons::paint_at(&painter, pos2(x - 18.0, y0 + row_c), 15.0, Icon::Timer, c);
+                } else {
+                    painter.text(pos2(x - 8.0, y0 + row_c), Align2::RIGHT_CENTER, fmt_duration(*at), ds::time(), c);
+                }
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            // Eşleme onayı: satır kısa bir an yeşilden beyaza döner.
+            let flash = self.lv.tapped.filter(|(k, _)| *k == i).map_or(0.0, |(_, at)| 1.0 - ((t_now - at) / 0.9).clamp(0.0, 1.0) as f32);
+            match &galleys[i] {
+                None => {
+                    // Enstrümantal ara: nefes alan üç nokta (çalan satırsa ilerledikçe dolar).
+                    let active = cur == Some(i);
+                    let prog = if active { gap_progress(l, i, pos) } else { 0.0 };
+                    breathing_dots(&painter, pos2(x + 2.0, y0 + h / 2.0), px * 0.19, a.max(0.27) * edge(y0 + h / 2.0), prog, active && !reduced, t_now);
+                    if active {
+                        ds::tick(ui.ctx());
+                    }
+                }
+                Some(g) => {
+                    let origin = pos2(x, y0);
+                    let sung = if cur == Some(i) && l.synced { sung_chars(l, i, pos) } else { None };
+                    match sung {
+                        // Kelime kelime: söylenen kısım yumuşak kenarla dolar, kelime yükselir, parlar.
+                        Some((chars, word_k, dur)) => {
+                            // Uzun tutulan kelime tutuldukça parlar (kısa kelimeler yanıp sönmesin).
+                            let held = ((dur as f32 - 450.0) / 900.0).clamp(0.0, 1.0) * word_k;
+                            let fill = Fill {
+                                chars,
+                                soft: if reduced { 0.0 } else { px * 0.6 },
+                                lit: a,
+                                dim: 0.42,
+                                lift: if reduced { 0.0 } else { px * 0.06 },
+                                glow: if reduced { 0.0 } else { (0.75 * held + 0.8 * punch).min(1.0) },
+                            };
+                            paint_line(&painter, g, origin, atlas, &fill, &edge);
+                            ui.ctx().request_repaint();
+                        }
+                        // Bütün satır birden (satır zamanlı, ya da çalmayan satır).
+                        None => {
+                            let lit = egui::lerp(a..=1.0, flash);
+                            let fill = Fill { chars: f32::INFINITY, soft: 0.0, lit, dim: lit, lift: 0.0, glow: if cur == Some(i) && l.synced && !reduced { 0.25 * punch } else { 0.0 } };
+                            paint_line(&painter, g, origin, atlas, &fill, &edge);
+                        }
+                    }
+                    if flash > 0.0 {
+                        let r = Rect::from_min_size(origin, g.size()).expand(6.0);
+                        painter.rect_filled(r, ds::R_M, kit::with_alpha(ds::green(), (40.0 * flash) as u8));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            if resp.clicked() {
+                let alt = ui.input(|i| i.modifiers.alt);
+                clicked = Some((i, tap_mode != alt));
+            }
+        }
+        // Başta, ilk satır gelene dek: noktalar.
+        if l.synced
+            && let Some(first) = l.lines.first()
+            && pos < first.0
+            && first.0 > 3000
+        {
+            let y0 = area.top() + lead - self.lv.scroll - px * 1.4;
+            breathing_dots(&painter, pos2(x + 2.0, y0), px * 0.19, 0.9 * edge(y0), pos as f32 / first.0 as f32, !reduced, t_now);
+            ds::tick(ui.ctx());
+        }
+        // Kaynak
+        if !l.provider.is_empty() {
+            let y_end = area.top() + total - area.height() * 0.55 - self.lv.scroll + ds::S4;
+            if y_end < area.bottom() {
+                painter.text(pos2(x, y_end), Align2::LEFT_TOP, t!("sozler.kaynak", ad = l.provider), ds::small(), Color32::from_white_alpha((170.0 * edge(y_end + 8.0)) as u8));
+            }
+        }
+        if !l.synced && following && now.playing {
+            ds::tick(ui.ctx());
+        }
+        match clicked {
+            // "Bu satır şimdi": sözler bu ana eşlenir (ikinci dokunuş hızı da bulur).
+            Some((i, true)) => {
+                let at = l.lines[i].0;
+                self.lyric_sync(&t.id).tap(now.pos, at);
+                self.save_lyric_sync();
+                self.lv.tapped = Some((i, t_now));
+                self.lv.touched = f64::NEG_INFINITY;
+                if std::mem::take(&mut self.tip_lyric_tap) {
+                    let _ = self.engine.db.set("ipucu_soz_esle", "1");
+                }
+            }
+            Some((i, false)) => {
+                let at = self.lyric_sync(&t.id).unmap(l.lines[i].0);
+                self.engine.send(Cmd::Seek(at));
+                self.lv.touched = f64::NEG_INFINITY;
+            }
+            None => {}
+        }
+        if !following {
+            self.back_to_song(ui, area, t_now);
+        }
+    }
+
+    /// Elle kaydırınca altta beliren "Şarkıya dön" düğmesi.
+    fn back_to_song(&mut self, ui: &egui::Ui, area: Rect, t_now: f64) {
+        let k = cubic_out(((t_now - self.lv.touched) / 0.25) as f32);
+        let g = kit::galley(ui, t!("sozler.sarkiya_don"), ds::title_bold(), Color32::BLACK, 200.0);
+        let r = Rect::from_center_size(pos2(area.center().x, area.bottom() - 30.0 + (1.0 - k) * 12.0), vec2(g.size().x + 54.0, 40.0));
+        let resp = kit::click(ui, r, "soz-don", t!("sozler.sarkiya_don"));
+        let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        kit::shadow(ui, r, 20.0, 18, [0, 6], Color32::from_black_alpha((120.0 * k) as u8));
+        ui.painter().rect_filled(r, 20.0, ds::mix(Color32::WHITE, ds::green(), hv).gamma_multiply(k));
+        icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 16.0, Icon::Lyrics, Color32::BLACK.gamma_multiply(k));
+        ui.painter().galley_with_override_text_color(pos2(r.left() + 36.0, r.center().y - g.size().y / 2.0), g, Color32::BLACK.gamma_multiply(k));
+        if resp.clicked() {
+            self.lv.touched = f64::NEG_INFINITY;
+        }
+        if k < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((FOLLOW_AFTER - (t_now - self.lv.touched)).max(0.05)));
+    }
+}
+
+/// Eşitleme hapındaki kısa durum: "+0,75 sn · 1,04×".
+fn sync_label(s: &LyricSync) -> String {
+    let mut parts = Vec::new();
+    if s.offset != 0 {
+        parts.push(format!("{:+.2} sn", s.offset as f32 / 1000.0).replace('.', ","));
+    }
+    if (s.rate - 1.0).abs() >= 0.0005 {
+        parts.push(format!("{:.2}×", s.rate).replace('.', ","));
+    }
+    parts.join(" · ")
+}
+
+/// Menüde "ad   − değer +" satırı. −1/0/+1 döner.
+fn step_row(ui: &mut egui::Ui, id: &str, label: &str, value: &str, names: (&str, &str)) -> i8 {
+    let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+    let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+    kit::text(ui, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, label, ds::body(), ds::text(), 120.0);
+    let plus = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(28.0));
+    let minus = Rect::from_center_size(pos2(plus.left() - 76.0, r.center().y), Vec2::splat(28.0));
+    kit::text(ui, pos2((minus.right() + plus.left()) / 2.0, r.center().y), Align2::CENTER_CENTER, value, crate::fonts::bold(13.0), ds::text(), 70.0);
+    let mut out = 0;
+    for (rect, d, name) in [(minus, -1i8, names.0), (plus, 1, names.1)] {
+        let resp = kit::click(ui, rect, (id, d), name);
+        let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        ui.painter().circle_filled(rect.center(), 14.0, ds::mix(ds::hover(), ds::text3(), 0.35 * hv));
+        icons::paint_at(ui.painter(), rect.center(), 13.0, if d < 0 { Icon::Minus } else { Icon::Plus }, ds::text());
+        if resp.on_hover_text(name).clicked() {
+            out = d;
+        }
+    }
+    out
+}
+
+/// Kritik sönümlü yay adımı; hâlâ hareket ediyorsa true.
+fn spring(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32, instant: bool) -> bool {
+    let d = *x - target;
+    if instant || (d.abs() < 0.3 && v.abs() < 2.0) {
+        *x = target;
+        *v = 0.0;
+        return false;
+    }
+    // Kapalı çözüm (ζ = 1): büyük adımlarda da kararlı.
+    let e = (-omega * dt).exp();
+    let c = *v + omega * d;
+    *x = target + (d + c * dt) * e;
+    *v = (c - omega * (d + c * dt)) * e;
+    true
+}
+
+/// Satırın çizim ayarları: `chars` o ana dek söylenen karakter (kesirli; ∞ = hepsi), `soft`
+/// kesimin yumuşak kenarı (px), `lit`/`dim` parlaklıklar, `lift` söylenen kelimenin yükselişi,
+/// `glow` o an söylenen kelimenin parıltısı (0..1).
+struct Fill {
+    chars: f32,
+    soft: f32,
+    lit: f32,
+    dim: f32,
+    lift: f32,
+    glow: f32,
+}
+
+/// Satırı tek ağ olarak çiz. Her glif yazı atlasındaki karesiyle eklenir; renk köşe başına
+/// (yumuşak kesim, alanın kenarında sönme), yükseliş kelime başına.
+fn paint_line(p: &egui::Painter, g: &egui::Galley, origin: Pos2, atlas: [usize; 2], f: &Fill, edge: &dyn Fn(f32) -> f32) {
+    let ppp = p.pixels_per_point();
+    let origin = pos2((origin.x * ppp).round() / ppp, (origin.y * ppp).round() / ppp);
+    let uv = vec2(1.0 / atlas[0].max(1) as f32, 1.0 / atlas[1].max(1) as f32);
+    let sweep = f.chars.is_finite();
+    // Kelimeler (genel glif sırasıyla [baş, son)) ve kesimin x'i (söylenen karakterin glif konumu).
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut cut: Option<(usize, f32)> = None;
+    let mut gi = 0usize;
+    let mut start: Option<usize> = None;
+    for (ri, row) in g.rows.iter().enumerate() {
+        let n = row.row.glyphs.len();
+        for (k, gl) in row.row.glyphs.iter().enumerate() {
+            match (gl.chr.is_whitespace(), start) {
+                (false, None) => start = Some(gi + k),
+                (true, Some(s0)) => {
+                    words.push((s0, gi + k));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if sweep && cut.is_none() && (f.chars < (gi + n) as f32 || ri + 1 == g.rows.len()) {
+            let local = (f.chars - gi as f32).clamp(0.0, n as f32);
+            let k = local.floor() as usize;
+            let gx = |k: usize| row.row.glyphs.get(k).map_or(row.row.size.x, |gl| gl.pos.x);
+            cut = Some((ri, origin.x + row.pos.x + egui::lerp(gx(k)..=gx(k + 1), local.fract())));
+        }
+        gi += n;
+    }
+    if let Some(s0) = start {
+        words.push((s0, gi));
+    }
+    let shade = |ri: usize, x: f32, y: f32| -> Color32 {
+        let lit = match cut {
+            None => 1.0,
+            Some((cr, _)) if ri < cr => 1.0,
+            Some((cr, _)) if ri > cr => 0.0,
+            Some((_, cx)) if f.soft <= 0.0 => (x <= cx) as u8 as f32,
+            Some((_, cx)) => ((cx - x) / f.soft + 0.5).clamp(0.0, 1.0),
+        };
+        Color32::from_white_alpha((255.0 * egui::lerp(f.dim..=f.lit, lit) * edge(y)).round() as u8)
+    };
+    let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
+    let mut halo = egui::Mesh::with_texture(egui::TextureId::default());
+    let quad_idx = |m: &mut egui::Mesh, i0: u32| m.indices.extend_from_slice(&[i0, i0 + 1, i0 + 2, i0 + 2, i0 + 1, i0 + 3]);
+    let mut gi = 0usize;
+    let mut wi = 0usize;
+    for (ri, row) in g.rows.iter().enumerate() {
+        let verts = &row.row.visuals.mesh.vertices;
+        let base = origin + row.pos.to_vec2();
+        for (k, gl) in row.row.glyphs.iter().enumerate() {
+            let idx = gi + k;
+            while wi < words.len() && words[wi].1 <= idx {
+                wi += 1;
+            }
+            if gl.uv_rect.is_nothing() || gl.chr.is_whitespace() {
+                continue;
+            }
+            let v0 = gl.first_vertex as usize;
+            let Some(quad) = verts.get(v0..v0 + 4) else {
+                continue;
+            };
+            // Kelimenin söylenme oranı: yükseliş kelime söylendikçe, parıltı yalnız çalan kelimede.
+            let (ws, we) = words.get(wi).copied().unwrap_or((idx, idx + 1));
+            let word_k = if sweep { ((f.chars - ws as f32) / (we - ws).max(1) as f32).clamp(0.0, 1.0) } else { 0.0 };
+            let lift = f.lift * cubic_out(word_k);
+            let i0 = mesh.vertices.len() as u32;
+            for v in quad {
+                let pos = base + v.pos.to_vec2() - vec2(0.0, lift);
+                mesh.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: shade(ri, pos.x, pos.y) });
+            }
+            quad_idx(&mut mesh, i0);
+            // Parıltı: glifin merkezinden büyütülmüş iki soluk kopya (bulanık ışık gibi durur).
+            let glowing = if sweep { word_k > 0.0 && word_k < 1.0 } else { true };
+            if f.glow > 0.01 && glowing {
+                let c = (quad[0].pos + quad[3].pos.to_vec2()) / 2.0;
+                for (scale, alpha) in [(1.14f32, 0.17f32), (1.34, 0.07)] {
+                    let a = 255.0 * alpha * f.glow * f.lit;
+                    let h0 = halo.vertices.len() as u32;
+                    for v in quad {
+                        let pos = base + (c + (v.pos - c) * scale).to_vec2() - vec2(0.0, lift);
+                        halo.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: Color32::from_white_alpha((a * edge(pos.y)).round() as u8) });
+                    }
+                    quad_idx(&mut halo, h0);
+                }
+            }
+        }
+        gi += row.row.glyphs.len();
+    }
+    if !halo.is_empty() {
+        p.add(egui::Shape::mesh(halo));
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Şu an çalan satır (zamanlı sözlerde).
+pub(crate) fn current_line(l: &Lyrics, pos: u64) -> Option<usize> {
+    l.lines.iter().rposition(|(at, _)| *at <= pos)
+}
+
+/// Kelime zamanlı satırda o ana dek söylenen karakter sayısı (kesirli), çalan kelimenin
+/// dolma oranı ve süresi (ms). Kelime zamanı yoksa `None` (bütün satır birden yanar).
+fn sung_chars(l: &Lyrics, i: usize, pos: u64) -> Option<(f32, f32, u64)> {
+    let words = l.words.get(i).filter(|w| !w.is_empty())?;
+    let text = l.lines[i].1.trim();
+    // Kelime konumları satırın kırpılmamış metnine göre; baştaki boşluk kadar kaydır.
+    let lead = l.lines[i].1.chars().take_while(|c| c.is_whitespace()).count() as f32;
+    let chars = text.chars().count() as f32;
+    let Some(k) = words.iter().rposition(|(at, _)| *at <= pos) else {
+        return Some((0.0, 0.0, 0));
+    };
+    let (at, c0) = words[k];
+    let line_end = l.lines.get(i + 1).map_or(at + 1500, |x| x.0);
+    let (next_at, c1) = words.get(k + 1).copied().unwrap_or((at.saturating_add(900).min(line_end).max(at + 200), (chars + lead) as u16));
+    let f = ((pos - at) as f32 / next_at.saturating_sub(at).max(1) as f32).clamp(0.0, 1.0);
+    let sung = (c0 as f32 + f * (c1 as f32 - c0 as f32) - lead).clamp(0.0, chars);
+    Some((sung, f, next_at.saturating_sub(at)))
+}
+
+/// Çalan satırın dolma oranı (0..1; önizleme ve mini oynatıcı için). Kelime zamanları varsa
+/// kelimeden kelimeye; yoksa satır hemen (çeyrek saniyede) yanar.
+pub(crate) fn line_progress(l: &Lyrics, i: usize, pos: u64) -> f32 {
+    let chars = l.lines[i].1.trim().chars().count().max(1) as f32;
+    if let Some((sung, _, _)) = sung_chars(l, i, pos) {
+        return (sung / chars).clamp(0.0, 1.0);
+    }
+    ((pos.saturating_sub(l.lines[i].0)) as f32 / 250.0).clamp(0.0, 1.0)
+}
+
+/// Enstrümantal aranın ilerlemesi (noktalar sırayla dolar).
+fn gap_progress(l: &Lyrics, i: usize, pos: u64) -> f32 {
+    let start = l.lines[i].0;
+    let end = l.lines.get(i + 1).map_or(start + 5000, |x| x.0);
+    (pos.saturating_sub(start) as f32 / end.saturating_sub(start).max(1) as f32).clamp(0.0, 1.0)
+}
+
+/// Enstrümantal ara için nefes alan üç nokta: `prog` ilerledikçe sırayla dolar, grup hafifçe
+/// büyüyüp küçülür; ara bitmeden hemen önce noktalar söner (Apple Music'teki gibi).
+fn breathing_dots(p: &egui::Painter, left: Pos2, r: f32, alpha: f32, prog: f32, animate: bool, t: f64) {
+    let out = if prog > 0.9 { 1.0 - (prog - 0.9) / 0.1 } else { 1.0 };
+    let breathe = if animate { 1.0 + 0.1 * (t as f32 * 2.4).sin() } else { 1.0 };
+    let s = breathe * (0.6 + 0.4 * out);
+    for k in 0..3 {
+        let on = ((prog * 3.0) - k as f32).clamp(0.0, 1.0);
+        let c = Color32::from_white_alpha((255.0 * alpha * out.max(0.0) * (0.3 + 0.7 * on)) as u8);
+        p.circle_filled(left + vec2((k as f32 * 3.0 + 1.0) * r * s, 0.0), r * s, c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lyr(lines: &[(u64, &str)]) -> Lyrics {
+        Lyrics { synced: true, lines: lines.iter().map(|(a, s)| (*a, s.to_string())).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn line_synced_lights_whole_line_quickly() {
+        let l = lyr(&[(1000, "kısa satır"), (2500, "sonraki")]);
+        assert_eq!(line_progress(&l, 0, 1000), 0.0);
+        assert_eq!(line_progress(&l, 0, 1300), 1.0, "satır zamanlı sözde süpürme yok, satır hemen yanar");
+        assert_eq!(current_line(&l, 999), None);
+        assert_eq!(current_line(&l, 2600), Some(1));
+    }
+
+    #[test]
+    fn word_timings_drive_progress() {
+        let mut l = lyr(&[(0, "Bir iki üç")]);
+        l.words = vec![vec![(0, 0), (1000, 4), (2000, 8)]];
+        let p = line_progress(&l, 0, 1000);
+        assert!((p - 0.4).abs() < 0.01, "ikinci kelimenin başında %40: {p}");
+        assert!((line_progress(&l, 0, 2900) - 1.0).abs() < 0.01);
+        assert_eq!(sung_chars(&l, 0, 1500).map(|s| s.1), Some(0.5));
+        assert_eq!(sung_chars(&l, 0, 1500).map(|s| s.2), Some(1000));
+    }
+
+    #[test]
+    fn sync_maps_both_ways() {
+        let s = LyricSync { offset: 1500, rate: 1.25, ..Default::default() };
+        assert_eq!(s.map(10_000), 14_375);
+        assert_eq!(s.unmap(14_375), 10_000);
+        assert_eq!(LyricSync::default().map(1234), 1234);
+    }
+
+    #[test]
+    fn one_tap_sets_offset_two_taps_find_tempo() {
+        let mut s = LyricSync::default();
+        // Söz kaydı 1,2 kat hızlı bir yüklemeye ait: söz anı = konum × 1,2 (+ kayma yok).
+        s.tap(10_000 + REACTION_MS, 12_000);
+        assert_eq!(s.map(10_000), 12_000, "ilk dokunuş o anı satıra eşler");
+        s.tap(40_000 + REACTION_MS, 48_000);
+        assert!((s.rate - 1.2).abs() < 0.002, "iki dokunuş hızı bulur: {}", s.rate);
+        assert!(s.map(40_000).abs_diff(48_000) <= 2);
+        assert!(s.map(10_000).abs_diff(12_000) <= 2, "ilk nokta da tutmalı");
+        // Saçma ikinci dokunuş (geri sarılmış) hızı bozmaz.
+        let before = s.rate;
+        s.tap(20_000, 90_000);
+        assert_eq!(s.rate, before);
+    }
+
+    #[test]
+    fn rate_change_keeps_current_line_in_place() {
+        let mut s = LyricSync::default();
+        let at = s.map(60_000);
+        s.set_rate(1.1, 60_000);
+        assert!(s.map(60_000).abs_diff(at) <= 1);
+        assert!((s.rate - 1.1).abs() < 0.001);
+    }
+
+    #[test]
+    fn spring_settles_without_overshoot() {
+        let (mut x, mut v) = (0.0, 0.0);
+        let mut max = 0.0f32;
+        for _ in 0..120 {
+            spring(&mut x, &mut v, 100.0, 9.0, 1.0 / 60.0, false);
+            max = max.max(x);
+        }
+        assert!((x - 100.0).abs() < 0.5, "oturmalı: {x}");
+        assert!(max <= 100.0 + 0.01, "taşmamalı: {max}");
+    }
+}
