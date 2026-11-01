@@ -43,6 +43,12 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse_version(latest), parse_version(current)), (Some(a), Some(b)) if a > b)
 }
 
+/// Çalışan sürüm. Geliştirme: `SOUNDIFY_SURUM=0.1.0` eski bir sürüm gibi davranır (güncellemeyi
+/// uçtan uca denemek için).
+pub fn current_version() -> String {
+    std::env::var("SOUNDIFY_SURUM").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string())
+}
+
 /// Bu platformun dosyasının adı mı.
 fn asset_matches(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -64,7 +70,7 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
     }
     let v: Value = r.error_for_status()?.json().await?;
     let tag = v["tag_name"].as_str().unwrap_or_default();
-    if !is_newer(tag, env!("CARGO_PKG_VERSION")) {
+    if !is_newer(tag, &current_version()) {
         return Ok(None);
     }
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
@@ -141,8 +147,10 @@ pub fn install(file: &Path) -> Result<()> {
         }
         let new_app = std::fs::read_dir(&stage)?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).context(t!("guncelleme.pakette_uygulama_yok"))?;
         let pid = std::process::id();
+        // Ayrı bir ayar klasörüyle açıldıysa yeni sürüm de onunla açılsın.
+        let env = std::env::var_os("SOUNDIFY_CONFIG_DIR").map(|d| format!("--env SOUNDIFY_CONFIG_DIR={} ", shell_quote(Path::new(&d)))).unwrap_or_default();
         let script = format!(
-            "while kill -0 {pid} 2>/dev/null; do sleep 0.3; done; rm -rf {app}; mv {new} {app} && xattr -dr com.apple.quarantine {app} 2>/dev/null; open {app}",
+            "while kill -0 {pid} 2>/dev/null; do sleep 0.3; done; rm -rf {app}; mv {new} {app} && xattr -dr com.apple.quarantine {app} 2>/dev/null; open {env}{app}",
             app = shell_quote(&app),
             new = shell_quote(&new_app),
         );

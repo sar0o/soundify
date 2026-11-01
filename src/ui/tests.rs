@@ -118,6 +118,31 @@ fn sidebar_routes_and_history() {
     assert_eq!(h.state().nav.cur, Route::Artists);
 }
 
+/// Kısa pencerede kenar çubuğunun alt menüleri sığmaz: tekerlekle kaydırılınca görünür ve
+/// tıklanabilir olmalı (yalnız playlist listesi değil, gezinme de kayar).
+#[test]
+fn short_sidebar_scrolls_to_lower_menus() {
+    let mut h = app_with(vec2(1100.0, 560.0), seeded_db());
+    let before = h.query_all_by_label("Sanatçılar").next().expect("Sanatçılar").rect();
+    h.hover_at(egui::pos2(120.0, 300.0));
+    for _ in 0..6 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+    h.run_steps(30);
+    let after = h.query_all_by_label("Sanatçılar").next().expect("Sanatçılar").rect();
+    assert!(after.top() < before.top() - 100.0, "kenar çubuğu kaymadı: {before:?} → {after:?}");
+    assert!(after.bottom() < 560.0, "Sanatçılar kaydırınca pencerede görünmeli: {after:?}");
+    click(&mut h, "Sanatçılar");
+    assert_eq!(h.state().nav.cur, Route::Artists);
+}
+
 #[test]
 fn create_rename_and_delete_playlist() {
     let mut h = app();

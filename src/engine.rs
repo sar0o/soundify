@@ -1399,20 +1399,27 @@ impl Engine {
             Ev::RemoteFailed(device, e) => self.remote_failed(&device, e),
             Ev::Notice(kind, text) => self.st().notify(kind, text),
             Ev::UpdateChecked(manual, r) => {
-                let mut st = self.st();
-                st.update.checking = false;
-                st.update.checked = true;
-                match r {
-                    Ok(Some(rel)) => {
-                        if st.update.available.as_ref().is_none_or(|a| a.version != rel.version) {
-                            st.notify_keyed(ToastKind::Info, "guncelleme", t!("guncelleme.hazir", surum = rel.version));
+                // Geliştirme: `SOUNDIFY_OTO_KUR=1` bulunan sürümü hemen kurar (uçtan uca deneme).
+                let auto = matches!(r, Ok(Some(_))) && std::env::var_os("SOUNDIFY_OTO_KUR").is_some();
+                {
+                    let mut st = self.st();
+                    st.update.checking = false;
+                    st.update.checked = true;
+                    match r {
+                        Ok(Some(rel)) => {
+                            if st.update.available.as_ref().is_none_or(|a| a.version != rel.version) {
+                                st.notify_keyed(ToastKind::Info, "guncelleme", t!("guncelleme.hazir", surum = rel.version));
+                            }
+                            st.update.available = Some(rel);
                         }
-                        st.update.available = Some(rel);
+                        Ok(None) if manual => st.notify(ToastKind::Success, t!("guncelleme.guncel", surum = crate::update::current_version())),
+                        Ok(None) => {}
+                        Err(e) if manual => st.error(t!("guncelleme.denetlenemedi", e = e)),
+                        Err(e) => log::info!("güncelleme denetlenemedi: {e}"),
                     }
-                    Ok(None) if manual => st.notify(ToastKind::Success, t!("guncelleme.guncel", surum = env!("CARGO_PKG_VERSION"))),
-                    Ok(None) => {}
-                    Err(e) if manual => st.error(t!("guncelleme.denetlenemedi", e = e)),
-                    Err(e) => log::info!("güncelleme denetlenemedi: {e}"),
+                }
+                if auto {
+                    self.command(Cmd::InstallUpdate);
                 }
             }
             Ev::UpdateProgress(p) => self.st().update.progress = Some(p),
