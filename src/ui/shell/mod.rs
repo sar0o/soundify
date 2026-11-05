@@ -7,6 +7,7 @@
 
 mod activity;
 mod mini;
+mod mini_hex;
 pub(crate) use mini::Mini;
 mod player;
 pub(crate) use player::PlayerFx;

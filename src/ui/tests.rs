@@ -921,5 +921,39 @@ mod shots {
         let growth = samples.last().unwrap().saturating_sub(samples[2]);
         assert!(growth < 30, "3. turdan sonra {growth} MB büyüdü: {samples:?}");
     }
+
+    /// Hextech mini oynatıcı: küçük, orta, büyük (dikey) ve geniş; 1× ve 2× ölçek.
+    #[test]
+    #[ignore]
+    fn mini_hextech() {
+        let name = std::env::var("SOUNDIFY_MINI_AD").unwrap_or_else(|_| "mini".into());
+        for (size, tag) in [(vec2(400.0, 136.0), "kucuk"), (vec2(330.0, 120.0), "en-kucuk"), (vec2(560.0, 230.0), "orta"), (vec2(340.0, 520.0), "buyuk"), (vec2(720.0, 160.0), "genis")] {
+            for ppp in [2.0f32] {
+                let mut h = smooth_app(size, ppp);
+                let _ = h.state().engine.db.set("mini_boyut", &format!("{},{}", size.x, size.y));
+                let mut t = track(1);
+                t.title = "Sky Fall (feat. Travis Scott)".into();
+                t.artist = "Young Thug, Travis Scott".into();
+                t.artwork = Some(cover_art());
+                playing(&mut h, t, 61_000, Some(demo_lyrics(true)));
+                let ctx = h.ctx.clone();
+                h.state_mut().toggle_mini(&ctx);
+                if let Some(m) = h.state_mut().mini.as_mut() {
+                    m.hex = true;
+                }
+                h.run_steps(60);
+                // Kapak arka planda çözülür (hata ayıklama derlemesinde yavaş): hazır olana dek bekle.
+                for _ in 0..100 {
+                    if h.state().images.values().all(|u| !u.pending) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    h.run_steps(2);
+                }
+                h.run_steps(30);
+                save(&mut h, &format!("{name}-{tag}"));
+            }
+        }
+    }
 }
 

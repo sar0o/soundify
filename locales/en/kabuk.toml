@@ -133,6 +133,7 @@ gecmis_bos = "Tracks you play will collect here."
 
 [mini]
 buyuk_don = "Back to full window"
+buyuk_oynatici = "Open in the big player"
 cift_tikla = "Double-click: full window"
 buyuk_ipucu = "Full window (⌥⌘M)"
 tema = "Look: Classic / Hextech"
