@@ -12,8 +12,10 @@ use crate::icons;
 
 pub const BOLD: &str = "bold";
 
+/// Kalın yazı. Boy yarım noktaya yuvarlanır: pencereyle sürekli değişen boylar yazı atlasında her
+/// biri için yeni glif çizdirip belleği büyütmesin (fark gözle görülmez).
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(BOLD.into()))
+    FontId::new((size * 2.0).round() / 2.0, FontFamily::Name(BOLD.into()))
 }
 
 pub fn install(ctx: &egui::Context) {

@@ -25,7 +25,7 @@ const PARALLEL: usize = 12;
 /// Önden indirme (yalnız diske): ekrandakilerle yarışmasın diye az eşzamanlı.
 const PREFETCH_PARALLEL: usize = 4;
 
-enum Entry {
+pub(crate) enum Entry {
     Pending,
     Ready(Arc<[u8]>, &'static str),
     Failed(String),
@@ -116,6 +116,11 @@ pub fn prefetch<'a>(urls: impl IntoIterator<Item = &'a str>) {
 }
 
 impl CachedHttpLoader {
+    /// Ham bayt önbelleği (görsel yükleyicisi çözdüğünün baytını buradan bırakır).
+    pub(crate) fn bytes_cache(&self) -> BytesCache {
+        self.entries.clone()
+    }
+
     pub fn new(rt: tokio::runtime::Handle) -> Self {
         let _ = PREFETCH.set(Prefetch {
             rt: rt.clone(),
@@ -241,17 +246,25 @@ pub fn cover_color(url: &str) -> Option<egui::Color32> {
 enum Decoded {
     Pending,
     Ready(Arc<ColorImage>),
+    /// Doku yapılsın diye bir kez verildi; çözülmüş pikseller bellekte tutulmaz (doku GPU'da).
+    /// Yeniden istenirse (başka doku ayarıyla) diskteki baytlardan yeniden çözülür.
+    Handed,
     Failed(String),
 }
+
+/// Ham bayt önbelleği (adres → bayt): iki yükleyici paylaşır; çözülen görselin baytları atılır.
+pub(crate) type BytesCache = Arc<Mutex<HashMap<String, Entry>>>;
 
 pub struct ScaledImageLoader {
     rt: tokio::runtime::Handle,
     entries: Arc<Mutex<HashMap<String, Decoded>>>,
+    bytes: BytesCache,
 }
 
 impl ScaledImageLoader {
-    pub fn new(rt: tokio::runtime::Handle) -> Self {
-        Self { rt, entries: Arc::default() }
+    /// `bytes`: `CachedHttpLoader::bytes_cache()` (çözülen görselin ham baytını bırakmak için).
+    pub(crate) fn new(rt: tokio::runtime::Handle, bytes: BytesCache) -> Self {
+        Self { rt, entries: Arc::default(), bytes }
     }
 }
 
@@ -262,11 +275,21 @@ impl ImageLoader for ScaledImageLoader {
 
     fn load(&self, ctx: &egui::Context, uri: &str, _hint: SizeHint) -> ImageLoadResult {
         let Some(max_px) = target_px(uri) else { return Err(LoadError::NotSupported) };
-        match self.entries.lock().unwrap().get(uri) {
-            Some(Decoded::Ready(img)) => return Ok(ImagePoll::Ready { image: img.clone() }),
-            Some(Decoded::Pending) => return Ok(ImagePoll::Pending { size: None }),
-            Some(Decoded::Failed(e)) => return Err(LoadError::Loading(e.clone())),
-            None => {}
+        {
+            let mut entries = self.entries.lock().unwrap();
+            match entries.get(uri) {
+                // Doku yükleyicisi bunu bir kez alıp dokuya çevirir; pikselleri ikinci kez tutmayız.
+                Some(Decoded::Ready(_)) => {
+                    let Some(Decoded::Ready(img)) = entries.insert(uri.to_string(), Decoded::Handed) else { unreachable!() };
+                    return Ok(ImagePoll::Ready { image: img });
+                }
+                Some(Decoded::Pending) => return Ok(ImagePoll::Pending { size: None }),
+                Some(Decoded::Failed(e)) => return Err(LoadError::Loading(e.clone())),
+                Some(Decoded::Handed) => {
+                    entries.remove(uri);
+                }
+                None => {}
+            }
         }
         match ctx.try_load_bytes(uri)? {
             BytesPoll::Pending { size } => Ok(ImagePoll::Pending { size }),
@@ -276,7 +299,7 @@ impl ImageLoader for ScaledImageLoader {
                     Bytes::Static(b) => b.into(),
                 };
                 self.entries.lock().unwrap().insert(uri.to_string(), Decoded::Pending);
-                let (entries, uri, ctx) = (self.entries.clone(), uri.to_string(), ctx.clone());
+                let (entries, uri, ctx, bytes_cache) = (self.entries.clone(), uri.to_string(), ctx.clone(), self.bytes.clone());
                 // Çözmek ve küçültmek birkaç ms sürüyor: arayüz thread'inde değil.
                 let blur = blur_of(&uri);
                 self.rt.spawn_blocking(move || {
@@ -291,12 +314,21 @@ impl ImageLoader for ScaledImageLoader {
                         }
                         Err(e) => Decoded::Failed(e),
                     };
+                    // Çözüldü: ham bayt bellekte kalmasın (gerekirse diskten yeniden okunur).
+                    if matches!(out, Decoded::Ready(_)) {
+                        bytes_cache.lock().unwrap().remove(&uri);
+                    }
                     let mut map = entries.lock().unwrap();
                     // Bu arada unutulduysa (ekrandan çıktı) sonucu yazma.
                     if map.contains_key(&uri) {
                         map.insert(uri, out);
                     }
                     drop(map);
+                    // Çözme ve küçültme bu iş parçacığında onlarca MB geçici bellek açar; mimalloc
+                    // boşalanları iş parçacığının kendi yığınında tutar (arayüzün toplaması buraya
+                    // ulaşmaz). Burada bırak ki ayak izi şişmesin.
+                    // SAFETY: mimalloc'un kendi toplayıcısı; her iş parçacığından çağrılabilir.
+                    unsafe { libmimalloc_sys::mi_collect(false) };
                     ctx.request_repaint();
                 });
                 Ok(ImagePoll::Pending { size: None })

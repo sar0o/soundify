@@ -873,5 +873,53 @@ mod shots {
         h.run_steps(120);
         save(&mut h, "plak-duraklatildi");
     }
+
+    /// Sanatçı sahneleri: Playboi Carti (vamp) ve Young Thug (slime), birkaç anda.
+    #[test]
+    #[ignore]
+    fn artist_scenes() {
+        for (artist, name) in [("Playboi Carti, Pi’erre Bourne", "carti"), ("Young Thug", "thug")] {
+            let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+            let mut t = track(1);
+            t.artist = artist.into();
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, 40_000, None);
+            h.state_mut().surprises = true;
+            h.state_mut().go(Route::NowPlaying);
+            for k in 0..2 {
+                h.run_steps(if k == 0 { 150 } else { 200 });
+                save(&mut h, &format!("sahne-{name}-{k}"));
+            }
+        }
+    }
+
+    /// Bellek ıslatma: bütün sayfalar ve büyük oynatıcının sekmeleri defalarca dolaşılır; ayak izi
+    /// her turda yazılır. Sürekli büyüme sızıntı demektir.
+    #[test]
+    #[ignore]
+    fn memory_soak() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 2.0);
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 30_000, Some(demo_lyrics(true)));
+        h.state_mut().hype_on = true;
+        let routes = [Route::Home, Route::Browse, Route::Radio, Route::Library, Route::Albums, Route::Artists, Route::Queue, Route::Stats, Route::NowPlaying];
+        let mut samples = Vec::new();
+        for round in 0..12 {
+            for r in &routes {
+                h.state_mut().go(r.clone());
+                for tab in [0u8, 1] {
+                    h.state_mut().now_tab = tab;
+                    h.run_steps(20);
+                }
+            }
+            crate::ui::mem::release();
+            let mb = crate::memory_footprint().unwrap_or(0) >> 20;
+            println!("tur {round}: {mb} MB");
+            samples.push(mb);
+        }
+        let growth = samples.last().unwrap().saturating_sub(samples[2]);
+        assert!(growth < 30, "3. turdan sonra {growth} MB büyüdü: {samples:?}");
+    }
 }
 

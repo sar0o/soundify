@@ -121,6 +121,15 @@ impl App {
         let stage_painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
         if self.surprises
             && !reduced
+            && let Some(scene) = crate::ui::scenes::scene_for(&t.artist)
+        {
+            // En çok dinlenen sanatçılara özel ayrıntılı sahne.
+            let punch = if self.hype_on { self.hype.punch() } else { 0.0 };
+            let frame = crate::ui::scenes::Frame { stage, floor: stage.bottom() - ds::bottom_inset(ui.ctx()), t: t_now, energy, punch };
+            self.scenes.draw(ui.ctx(), &stage_painter, scene, &frame);
+            ui.ctx().request_repaint();
+        } else if self.surprises
+            && !reduced
             && let Some(sp) = crate::ui::easter::special_for(&t.artist)
         {
             kit::glow(ui, Rect::from_center_size(stage.center_top() + vec2(0.0, stage.height() * 0.25), vec2(stage.width() * 0.6, stage.height() * 0.3)), 200.0, kit::with_alpha(sp.color, 18), 180.0);

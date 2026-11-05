@@ -24,6 +24,7 @@ mod shell;
 #[cfg(test)]
 mod tests;
 mod vinyl;
+mod scenes;
 
 use std::collections::{HashMap, HashSet};
 
@@ -150,6 +151,7 @@ pub struct App {
     /// Büyük oynatıcıda kapak plak olarak (kv `kapak_stili` = "plak") ve plağın dönüşü.
     pub(crate) cover_vinyl: bool,
     pub(crate) vinyl: vinyl::Vinyl,
+    pub(crate) scenes: scenes::Scenes,
     /// Büyük oynatıcıda son fare/klavye hareketi (odak: bir süre kıpırdamazsa üst denetimler söner).
     pub(crate) np_active_at: f64,
     /// Gizli oyun (Konami kodu).
@@ -267,8 +269,10 @@ impl App {
         crate::fonts::install(ctx);
         ds::apply(ctx);
         // Ağdan görseller: sınırlı eşzamanlılık + disk önbelleği (bkz. images.rs).
-        ctx.add_bytes_loader(std::sync::Arc::new(images::CachedHttpLoader::new(rt.handle().clone())));
-        ctx.add_image_loader(std::sync::Arc::new(images::ScaledImageLoader::new(rt.handle().clone())));
+        let bytes = images::CachedHttpLoader::new(rt.handle().clone());
+        let cache = bytes.bytes_cache();
+        ctx.add_bytes_loader(std::sync::Arc::new(bytes));
+        ctx.add_image_loader(std::sync::Arc::new(images::ScaledImageLoader::new(rt.handle().clone(), cache)));
         // Doku yüklenince görselin bayt ve çözülmüş kopyası bırakılır (gerekirse diskten gelir).
         ctx.options_mut(|o| o.reduce_texture_memory = true);
         let db = engine.db.clone();
@@ -372,6 +376,7 @@ impl App {
             hype: hype::Hype::default(),
             cover_vinyl: kv("kapak_stili").as_deref() == Some("plak"),
             vinyl: vinyl::Vinyl::default(),
+            scenes: scenes::Scenes::default(),
             np_active_at: 0.0,
             konami: easter::Konami::default(),
             game: None,

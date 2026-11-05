@@ -385,9 +385,8 @@ impl App {
                 moving |= spring(s, v, target, 9.0 / (1.0 + 0.11 * d), dt, reduced);
             }
         } else {
-            for line in &mut self.lv.lines {
-                *line = (self.lv.scroll, 0.0);
-            }
+            let at = self.lv.scroll;
+            self.lv.lines.fill((at, 0.0));
         }
         if moving {
             ui.ctx().request_repaint();
