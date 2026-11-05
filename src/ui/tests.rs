@@ -955,5 +955,72 @@ mod shots {
             }
         }
     }
+
+    /// Sayfalar: ana sayfa, liste, ayarlar; çalan kapakla (oynatıcı çubuğu ve ışığı görünsün).
+    #[test]
+    #[ignore]
+    fn pages() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        h.state_mut().player_glass = false;
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 40_000, None);
+        until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+        let id = local_playlists(h.state())[0].0;
+        for (r, name) in [(Route::Home, "ana"), (Route::List(ListId::Local(id)), "liste"), (Route::Settings, "ayarlar")] {
+            h.state_mut().go(r);
+            for k in [6usize, 60] {
+                h.run_steps(k);
+                for _ in 0..40 {
+                    if h.state().images.values().all(|u| !u.pending) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    h.run_steps(1);
+                }
+                save(&mut h, &format!("sayfa-{name}-{k}"));
+            }
+        }
+    }
+
+    /// Kurulum ekranının adımları, iki pencere boyunda.
+    #[test]
+    #[ignore]
+    fn setup_steps() {
+        for (size, tag) in [(vec2(1440.0, 900.0), "buyuk"), (vec2(900.0, 640.0), "kucuk")] {
+            let mut h = smooth_app(size, 1.0);
+            for step in 0..4usize {
+                h.state_mut().setup = Some(crate::ui::pages::setup::Setup::at(step));
+                h.run_steps(40);
+                save(&mut h, &format!("kurulum-{tag}-{step}"));
+            }
+        }
+    }
+
+    /// SoundCloud yorum şeridi ve yorumlar sekmesi.
+    #[test]
+    #[ignore]
+    fn soundcloud_comments() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        let id = t.id.clone();
+        playing(&mut h, t, 41_000, None);
+        {
+            let mut st = h.state().engine.state.lock().unwrap();
+            let c = |user: &str, body: &str, at: u64| crate::model::Comment { user: user.into(), avatar: None, body: body.into(), at_ms: at };
+            st.comments = Some((id.clone(), Ok(vec![c("deniz", "bu drop inanılmaz", 12_000), c("melo", "kim 2026'da dinliyor 🔥", 39_500), c("aras", "ses tasarımı çok temiz", 40_200), c("zeyn", "loop", 90_000)])));
+            st.waveform = Some((id, (0..180).map(|i| 0.3 + 0.6 * ((i as f32 * 0.21).sin().abs())).collect()));
+        }
+        h.state_mut().now_tab = 0;
+        h.state_mut().go(Route::NowPlaying);
+        h.run_steps(30);
+        save(&mut h, "yorum-serit-1");
+        h.run_steps(120);
+        save(&mut h, "yorum-serit-2");
+        h.state_mut().now_tab = 2;
+        h.run_steps(30);
+        save(&mut h, "yorum-liste");
+    }
 }
 

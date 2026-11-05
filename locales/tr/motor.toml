@@ -143,6 +143,12 @@ tur_cihaz = "Cihaz"
 
 [spotify]
 giris_tamam = "Soundify'a bağlandın. Bu sekmeyi kapatabilirsin."
+giris_gerekli = "Spotify oturumunun yenilenmesi gerekiyor: Ayarlar → Hesaplar'dan giriş yap."
+sayfa_rozet = "İzin verildi"
+sayfa_baslik = "Spotify, Soundify'a bağlandı"
+sayfa_aciklama = "Her şey hazır. Bu sekmeyi kapatıp Soundify'a dönebilirsin; müziğin seni bekliyor."
+sayfa_dugme = "Sekmeyi kapat"
+sayfa_elle = "Tarayıcı izin vermedi; sekmeyi ⌘W ya da Ctrl+W ile kapatabilirsin."
 giris_zaman_asimi = "Tarayıcıdaki giriş tamamlanmadı (4 dk). Yeniden deneyebilirsin."
 oturum_acilamadi = "Spotify oturumu açılamadı (Premium gerekli)"
 parca_listede_yok = "parça listede yok"

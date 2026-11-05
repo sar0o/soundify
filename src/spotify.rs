@@ -36,22 +36,59 @@ fn token_path() -> PathBuf {
     crate::config_dir().join("spotify_refresh_token")
 }
 
-/// Daha önce giriş yapılmış mı (kayıtlı refresh token). Yoksa açılışta tarayıcı habersiz açılmaz;
-/// giriş kurulum ekranından ya da Ayarlar'dan başlatılır.
-pub fn has_login() -> bool {
-    fs::read_to_string(token_path()).is_ok_and(|t| !t.trim().is_empty())
+/// Spotify'ın girişten sonra verdiği saklanabilir kimlik (librespot'un "stored credentials"ı):
+/// sonraki açılışlarda bununla bağlanılır; tarayıcı ve refresh token gerekmez.
+fn creds_path() -> PathBuf {
+    crate::config_dir().join("spotify_credentials.json")
 }
 
-/// Çıkış: kayıtlı refresh token silinir (bir dahaki girişte tarayıcı yeniden sorar).
+/// Daha önce giriş yapılmış mı (kayıtlı kimlik ya da refresh token). Yoksa açılışta tarayıcı
+/// habersiz açılmaz; giriş kurulum ekranından ya da Ayarlar'dan başlatılır.
+pub fn has_login() -> bool {
+    creds_path().exists() || fs::read_to_string(token_path()).is_ok_and(|t| !t.trim().is_empty())
+}
+
+/// Çıkış: kayıtlı kimlik ve refresh token silinir (bir dahaki girişte tarayıcı yeniden sorar).
 pub fn forget_login() {
     let _ = fs::remove_file(token_path());
+    let _ = fs::remove_file(creds_path());
 }
 
-/// Kayıtlı refresh token varsa sessizce, yoksa tarayıcıda giriş açarak erişim token'ı alır.
-async fn access_token(client_id: &str) -> Result<String> {
+/// Spotify'da izin verildikten sonra tarayıcıda açılan Soundify sayfası (`assets/giris.html`).
+fn login_page() -> String {
+    include_str!("../assets/giris.html")
+        .replace("{dil}", crate::i18n::lang())
+        .replace("{rozet}", t!("spotify.sayfa_rozet"))
+        .replace("{baslik}", t!("spotify.sayfa_baslik"))
+        .replace("{aciklama}", t!("spotify.sayfa_aciklama"))
+        .replace("{dugme}", t!("spotify.sayfa_dugme"))
+        .replace("{elle}", t!("spotify.sayfa_elle"))
+}
+
+/// Tarayıcıda yeniden giriş gerekiyor (kayıtlı kimlik ve refresh token geçersiz) ama giriş
+/// kullanıcı istemeden açılmaz: arayüz "Giriş yap" düğmesi gösterir.
+#[derive(Debug)]
+pub struct NeedsLogin;
+
+impl std::fmt::Display for NeedsLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("spotify.giris_gerekli"))
+    }
+}
+
+impl std::error::Error for NeedsLogin {}
+
+/// Token yenilemeleri sırayla: Spotify refresh token'ı her yenilemede değiştirebilir; iki istek
+/// aynı eski token'la yarışırsa biri geçersiz sayılıp tarayıcıya düşürüyordu.
+static TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Kayıtlı refresh token varsa sessizce erişim token'ı alır. Yoksa ya da geçersizse: `interactive`
+/// ise tarayıcıda giriş açar, değilse `NeedsLogin` döner.
+async fn access_token(client_id: &str, interactive_ok: bool) -> Result<String> {
+    let _serial = TOKEN_LOCK.lock().await;
     let oauth = OAuthClientBuilder::new(client_id, REDIRECT, SCOPES.to_vec())
         .open_in_browser()
-        .with_custom_message(t!("spotify.giris_tamam"))
+        .with_custom_message(&login_page())
         .build()?;
 
     // Tarayıcıdaki giriş beklenir; sekme kapatılırsa sonsuza dek beklemesin (yeniden denenebilsin).
@@ -64,15 +101,23 @@ async fn access_token(client_id: &str) -> Result<String> {
     let token = match fs::read_to_string(token_path()) {
         Ok(rt) => match oauth.refresh_token_async(rt.trim()).await {
             Ok(t) => t,
-            // Token iptal edilmiş olabilir: bir kez etkileşimli girişe düş.
-            Err(e) => {
+            // Token iptal edilmiş olabilir: kullanıcı istediyse etkileşimli girişe düş.
+            Err(e) if interactive_ok => {
                 log::warn!("refresh başarısız ({e}), tarayıcıda giriş açılıyor");
                 interactive().await?
             }
+            Err(e) => {
+                log::warn!("refresh başarısız ({e}); giriş kullanıcıya soruluyor");
+                return Err(NeedsLogin.into());
+            }
         },
-        Err(_) => interactive().await?,
+        Err(_) if interactive_ok => interactive().await?,
+        Err(_) => return Err(NeedsLogin.into()),
     };
-    crate::write_private(&token_path(), token.refresh_token.as_bytes())?;
+    // Yeni refresh token gelmediyse eskisi geçerli kalır (boşla ezilmesin).
+    if !token.refresh_token.trim().is_empty() {
+        crate::write_private(&token_path(), token.refresh_token.as_bytes())?;
+    }
     Ok(token.access_token)
 }
 
@@ -125,14 +170,40 @@ pub struct Spotify {
 impl Spotify {
     /// `decks` kadar oynatıcı kurar; sesleri `mixer`'a akar (librespot kendi çıkışını açmaz).
     /// `quality`: 0 = 96, 1 = 160, 2 = 320 kbps; `normalize`: Spotify'ın ses dengelemesi.
-    pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize, quality: u8, normalize: bool) -> Result<(Self, Vec<PlayerEventChannel>)> {
+    /// `interactive`: kayıtlı kimlik ve refresh token işe yaramazsa tarayıcıda giriş açılsın mı
+    /// (yalnız kullanıcı "Giriş yap" dediğinde; açılışta ve yeniden bağlanmada hayır).
+    pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize, quality: u8, normalize: bool, interactive: bool) -> Result<(Self, Vec<PlayerEventChannel>)> {
         let config = SessionConfig::default();
-        let token = access_token(&config.client_id).await?;
-        let session = Session::new(config, None);
-        session
-            .connect(Credentials::with_access_token(&token), false)
-            .await
-            .context(t!("spotify.oturum_acilamadi"))?;
+        // Önce saklı kimlik: tarayıcısız, token yenilemesiz.
+        let stored: Option<Credentials> = fs::read(creds_path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let mut session = None;
+        if let Some(creds) = stored {
+            let s = Session::new(config.clone(), None);
+            match s.connect(creds, false).await {
+                Ok(()) => session = Some(s),
+                Err(e) => log::warn!("saklı Spotify kimliği geçmedi ({e}); token ile deneniyor"),
+            }
+        }
+        let session = match session {
+            Some(s) => s,
+            None => {
+                let token = access_token(&config.client_id, interactive).await?;
+                let s = Session::new(config, None);
+                s.connect(Credentials::with_access_token(&token), false).await.context(t!("spotify.oturum_acilamadi"))?;
+                s
+            }
+        };
+        // Sonraki açılışlar için saklı kimliği yaz (Spotify onu zaman zaman yeniler).
+        let creds = Credentials {
+            username: Some(session.username()),
+            auth_type: librespot::protocol::authentication::AuthenticationType::AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS,
+            auth_data: session.auth_data(),
+        };
+        if !creds.auth_data.is_empty()
+            && let Ok(json) = serde_json::to_vec(&creds)
+        {
+            let _ = crate::write_private(&creds_path(), &json);
+        }
 
         let mut lanes = Vec::new();
         let mut events = Vec::new();

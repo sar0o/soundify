@@ -161,12 +161,16 @@ impl App {
         egui::Image::new(uri).uv(uv).corner_radius(cr).paint_at(ui, rect);
         if drift.is_some() {
             // İkinci katman: ters çevrilmiş, ters yönde dönen, yarı saydam; karta kırpılır.
+            // Katman kartın yuvarlak köşeli biçiminde çizilir (dikdörtgen kırpma köşelerden
+            // taşıyordu); dönüş doku koordinatlarında.
             let side = rect.width().max(rect.height()) * 1.5;
-            let big = Rect::from_center_size(rect.center(), Vec2::splat(side));
-            let mut mesh = Mesh::with_texture(tex);
-            mesh.add_rect_with_uv(big, Rect::from_min_max(pos2(1.0, 1.0), pos2(0.0, 0.0)), Color32::from_white_alpha(110));
-            mesh.rotate(egui::emath::Rot2::from_angle((t * 0.012 * tau) as f32), rect.center());
-            ui.painter().with_clip_rect(rect.shrink(radius * 0.3).intersect(ui.clip_rect())).add(mesh);
+            let rot = egui::emath::Rot2::from_angle(-(t * 0.012 * tau) as f32);
+            let c = rect.center();
+            let uv_of = |q: Pos2| {
+                let r = c + rot * (q - c);
+                pos2(1.0 - (r.x - (c.x - side / 2.0)) / side, 1.0 - (r.y - (c.y - side / 2.0)) / side)
+            };
+            ui.painter().add(rounded_textured(rect, radius, tex, &uv_of, Color32::from_white_alpha(110)));
         }
         true
     }
@@ -448,6 +452,27 @@ pub(crate) fn glow(ui: &egui::Ui, rect: Rect, radius: f32, color: Color32, sprea
     ui.painter().add(s.as_shape(rect, CornerRadius::same(radius.clamp(0.0, 255.0) as u8)));
 }
 
+/// Merkezden dışa (elips) sönen yumuşak ışık; tek ağ, dokusuz.
+pub(crate) fn soft_light(p: &egui::Painter, c: Pos2, radii: Vec2, color: Color32) {
+    const N: u32 = 72;
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, color);
+    // Ortada yumuşak: yarı yolda rengin üçte biri, kenarda saydam.
+    for (k, f) in [(0.5f32, 0.38f32), (1.0, 0.0)] {
+        for i in 0..N {
+            let a = i as f32 / N as f32 * std::f32::consts::TAU;
+            m.colored_vertex(c + vec2(a.cos() * radii.x, a.sin() * radii.y) * k, color.gamma_multiply(f));
+        }
+    }
+    for i in 0..N {
+        let j = (i + 1) % N;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + N + i, 1 + j);
+        m.add_triangle(1 + j, 1 + N + i, 1 + N + j);
+    }
+    p.add(m);
+}
+
 /// Yumuşak gölge.
 pub(crate) fn shadow(ui: &egui::Ui, rect: Rect, radius: f32, blur: u8, offset: [i8; 2], color: Color32) {
     let s = Shadow { offset, blur, spread: 0, color };
@@ -591,3 +616,29 @@ mod key_tests {
         assert_eq!(pc_keys("⇧ →"), "Shift+→");
     }
 }
+
+/// Yuvarlak köşeli dikdörtgen biçiminde dokulu ağ; her köşenin doku koordinatı `uv_of`'tan
+/// (döndürülmüş ya da kaydırılmış dokuyu kartın biçiminden taşırmadan çizmek için).
+pub(crate) fn rounded_textured(rect: Rect, radius: f32, tex: egui::TextureId, uv_of: &dyn Fn(Pos2) -> Pos2, color: Color32) -> Mesh {
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let mut outline = Vec::new();
+    let corners = [(rect.right() - r, rect.bottom() - r, 0.0f32), (rect.left() + r, rect.bottom() - r, 90.0), (rect.left() + r, rect.top() + r, 180.0), (rect.right() - r, rect.top() + r, 270.0)];
+    for (cx, cy, start) in corners {
+        for k in 0..=8 {
+            let a = (start + 90.0 * k as f32 / 8.0).to_radians();
+            outline.push(pos2(cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    let mut m = Mesh::with_texture(tex);
+    let c = rect.center();
+    m.vertices.push(egui::epaint::Vertex { pos: c, uv: uv_of(c), color });
+    for q in &outline {
+        m.vertices.push(egui::epaint::Vertex { pos: *q, uv: uv_of(*q), color });
+    }
+    let n = outline.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    m
+}
+

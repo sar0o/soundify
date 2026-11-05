@@ -82,25 +82,35 @@ impl App {
         let card = Rect::from_min_max(pos2(bar.left() + ds::S3, bar.top() + ds::S1), pos2(bar.right() - ds::S3, bar.bottom() - ds::S3));
         let tint = self.player_tint(ui, now.art.as_deref());
 
-        // ---- kart: mat cam (arkasındaki içerik bulanık görünür) ya da düz ----
-        let card_bg = ds::mix(ds::surface(), ds::bg(), 0.2);
+        // ---- zemin: mat cam kartı ya da (düz) kartsız çubuk ----
         // Camda gölge yok: gölge içi dolu bulanık bir kutu, camın arkasını karartıp bulanık
         // içeriği gizliyordu. Cam kendi ince kenarı ve üst ışığıyla ayrılır.
         let glass = self.glass_on() && self.gfx.glass(ui, card, ds::R_XL, if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 96) } else { Color32::from_rgba_unmultiplied(18, 18, 22, 72) }, 0.85);
-        if !glass {
-            kit::shadow(ui, card, ds::R_XL, 28, [0, 4], ds::shadow(120));
+        if glass {
+            let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
+            let r = ds::R_XL as u8;
+            kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, kit::with_alpha(tint, 70), Color32::TRANSPARENT, false);
+            ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(10)), egui::StrokeKind::Inside);
+        } else {
+            // Düz: kutu yok. Çubuk pencerenin zemininde durur; üstündeki içerik ona doğru
+            // yumuşakça söner (sayfa çubuğun arkasına uzanır, keskin bir şerit kalmaz).
+            let bg = ds::bg();
+            let fade = Rect::from_min_max(pos2(bar.left(), bar.top() - 36.0), pos2(bar.right(), bar.top()));
+            let mut m = egui::Mesh::default();
+            m.colored_vertex(fade.left_top(), Color32::TRANSPARENT);
+            m.colored_vertex(fade.right_top(), Color32::TRANSPARENT);
+            m.colored_vertex(fade.right_bottom(), bg);
+            m.colored_vertex(fade.left_bottom(), bg);
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(0, 2, 3);
+            ui.painter().add(m);
+            ui.painter().rect_filled(bar, 0.0, bg);
+            // Kapağın arkasından süzülen, kapağın renginde yumuşak ışık.
+            let light = pos2(card.left() + 40.0, card.center().y);
+            // Işık çubuğun üstüne de biraz taşar; tamamı kırpma alanında kalır (keskin kenar olmasın).
+            let clip = Rect::from_min_max(pos2(bar.left(), bar.top() - 90.0), bar.max);
+            kit::soft_light(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), light, vec2((card.width() * 0.3).clamp(220.0, 400.0), bar.height() * 0.95), kit::with_alpha(tint, if ds::is_light() { 70 } else { 110 }));
         }
-        let base = if glass { Color32::TRANSPARENT } else { card_bg };
-        if !glass {
-            ui.painter().rect_filled(card, ds::R_XL, card_bg);
-        }
-        let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
-        let r = ds::R_XL as u8;
-        let glow_from = kit::with_alpha(tint, if glass { 70 } else { 77 });
-        kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, glow_from, kit::with_alpha(base, 0), false);
-        // Düz kartın ince çizgisi; camda kenar ışığını gölgelendirici çizer, yalnız çok soluk
-        // bir dış hat (açık zeminde camın sınırı kaybolmasın).
-        ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(if glass { 10 } else { 12 })), egui::StrokeKind::Inside);
 
         // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı
         // genişlikte ki denetimler gerçekten ortada dursun. Yer azalınca önce sağ, sonra sol

@@ -149,8 +149,9 @@ impl App {
         let stage_h = if h.banner.is_some() { (w / 3.2).clamp(size + 2.0 * pad, 360.0) } else { size + 2.0 * pad };
         let r = kit::space(ui, vec2(w, stage_h));
         let t_now = ui.input(|i| i.time);
-        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.45) as f32).clamp(0.0, 1.0) };
-        let enter = 1.0 - (1.0 - enter).powi(3);
+        // Giriş: büyüme yok, yalnız yumuşak solma (kapak ve yazılar yerinde belirir).
+        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.32) as f32).clamp(0.0, 1.0) };
+        let enter = enter * enter * (3.0 - 2.0 * enter);
         if enter < 1.0 {
             ui.ctx().request_repaint();
         }
@@ -198,7 +199,7 @@ impl App {
 
         // ---- kapak ----
         let round = matches!(h.cover, Cover::Round(_));
-        let cs = size * (0.95 + 0.05 * enter);
+        let cs = size;
         let cover = Rect::from_center_size(pos2(r.left() + pad + size / 2.0, r.bottom() - pad - size / 2.0), Vec2::splat(cs));
         let radius = if round { cs / 2.0 } else { ds::R_M };
         let mut cover_edit = false;
@@ -206,7 +207,7 @@ impl App {
             // Gölge ve parıltı kartın dışına (sütun başlıklarının üstüne) taşmasın.
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("sahne-kapak", h.salt)).max_rect(cover.expand(80.0)));
             child.set_clip_rect(r.intersect(ui.clip_rect()));
-            child.set_opacity(0.3 + 0.7 * enter);
+            child.set_opacity(enter);
             kit::glow(&child, cover.shrink(cs * 0.08), radius, kit::with_alpha(base, 120), cs * 0.2);
             kit::shadow(&child, cover, radius, 36, [0, 14], ds::shadow(150));
             match &h.cover {
@@ -236,8 +237,8 @@ impl App {
         let x = cover.right() + if compact { 18.0 } else { 28.0 };
         let right = r.right() - pad;
         let tw = (right - x).max(80.0);
-        let fade_in = |c: Color32| c.gamma_multiply(0.25 + 0.75 * enter);
-        let dy = (1.0 - enter) * 10.0;
+        let fade_in = |c: Color32| c.gamma_multiply(enter);
+        let dy = (1.0 - enter) * 4.0;
         let actions_y = cover.bottom() - 26.0;
         let label = crate::i18n::upper(h.kind);
         let label_h = 16.0;

@@ -16,6 +16,17 @@ use serde_json::json;
 use super::*;
 use crate::connect::{self, Cluster};
 
+
+/// Connect oynatıcısına gönderilip yanıtı beklenen denetim.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SpircWait {
+    /// Oynat/duraklat (gönderilirken çalıyor muydu).
+    Toggle(bool),
+    Next,
+    Prev,
+    Seek(u64),
+}
+
 /// Connect cihazına verilen en uzun parça listesi (beğenilenler gibi büyük listelerde başlangıç
 /// çevresinden bir pencere).
 const LOAD_WINDOW: usize = 500;
@@ -227,6 +238,45 @@ impl Engine {
         self.st().error(e);
     }
 
+    fn spirc_sent(&mut self, w: SpircWait) {
+        self.spirc_wait = Some((w, Instant::now(), self.connect_events));
+    }
+
+    /// Connect oynatıcısına gönderilen denetim 1,2 sn içinde hiçbir oynatıcı olayı doğurmadıysa
+    /// (spirc yuttu) doğrudan yerel Connect oynatıcısına uygula; önceki/sonraki ise yerel kuyrukla.
+    pub(super) fn spirc_watchdog(&mut self) {
+        let Some((w, at, seen)) = self.spirc_wait else { return };
+        if self.connect_events != seen {
+            self.spirc_wait = None;
+            return;
+        }
+        if at.elapsed() < Duration::from_millis(1200) {
+            return;
+        }
+        self.spirc_wait = None;
+        let here = self.st().connect.remote.as_ref().is_some_and(|r| r.here);
+        let Some(c) = self.connect.clone().filter(|_| here) else { return };
+        log::warn!("Connect denetimi yanıtsız kaldı ({w:?}); yerelde uygulanıyor");
+        match w {
+            SpircWait::Toggle(was_playing) => {
+                if was_playing { c.lane.pause() } else { c.lane.resume() }
+                let mut st = self.st();
+                let pos = st.position_ms();
+                st.playing = !was_playing;
+                st.set_position(pos);
+            }
+            SpircWait::Seek(ms) => {
+                c.lane.seek(ms as u32);
+                self.st().set_position(ms);
+            }
+            // Bağlam Connect'te yüklenemedi: yerel kuyruğa geç (motor parçayı kendisi çalar).
+            SpircWait::Next | SpircWait::Prev => {
+                self.leave_remote();
+                self.command(if matches!(w, SpircWait::Next) { Cmd::Next } else { Cmd::Prev });
+            }
+        }
+    }
+
     /// Spirc komutunun sonucu: kanal kapandıysa cihaz ölmüştür; true dönerse komut yerelde işlenmeli.
     fn spirc_failed(&mut self, r: std::result::Result<(), librespot::core::Error>) -> bool {
         match r {
@@ -320,6 +370,7 @@ impl Engine {
     /// (Playing) geçilir; yerel çalmaya dönerken susturulan oynatıcının geç gelen olayları
     /// yerel parçayı kesmesin.
     pub(super) fn connect_player_event(&mut self, ev: PlayerEvent) {
+        self.connect_events += 1;
         let here = self.st().connect.remote.as_ref().is_some_and(|r| r.here);
         match ev {
             PlayerEvent::TrackChanged { audio_item } => {
@@ -623,6 +674,7 @@ impl Engine {
                     if self.spirc_failed(c.spirc.play_pause()) {
                         return false;
                     }
+                    self.spirc_sent(SpircWait::Toggle(playing));
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": if playing { "pause" } else { "resume" } }));
                     let mut st = self.st();
@@ -639,6 +691,7 @@ impl Engine {
                     if self.spirc_failed(c.spirc.next()) {
                         return false;
                     }
+                    self.spirc_sent(SpircWait::Next);
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "skip_next" }));
                 }
@@ -658,6 +711,7 @@ impl Engine {
                     if self.spirc_failed(c.spirc.prev()) {
                         return false;
                     }
+                    self.spirc_sent(SpircWait::Prev);
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "skip_prev" }));
                 }
@@ -677,6 +731,7 @@ impl Engine {
                     if self.spirc_failed(c.spirc.set_position_ms(*ms as u32)) {
                         return false;
                     }
+                    self.spirc_sent(SpircWait::Seek(*ms));
                 } else {
                     self.remote_command(&r.device_id, json!({ "endpoint": "seek_to", "value": ms }));
                 }

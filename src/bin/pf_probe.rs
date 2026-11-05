@@ -15,7 +15,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let Some(p) = sp.playlists().await?.into_iter().find(|p| p.editable && p.name.trim() == name.trim()) else {
                 println!("“{name}” adlı düzenlenebilir playlist yok");
                 return anyhow::Ok(());
@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let public: std::collections::HashSet<String> = sp.my_profile().await?.public_playlists.into_iter().map(|p| p.id).collect();
             let mut mine: Vec<_> = sp.playlists().await?.into_iter().filter(|p| p.editable && !public.contains(&p.id) && p.len > 0).collect();
             mine.sort_by_key(|p| p.len);
@@ -70,7 +70,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             match sp.followed_shows().await {
                 Ok(s) => println!("takip edilen: {} şov {:?}", s.len(), s.iter().take(3).map(|s| &s.name).collect::<Vec<_>>()),
                 Err(e) => println!("takip edilen: HATA {e:#}"),
@@ -102,7 +102,7 @@ fn main() -> anyhow::Result<()> {
             use librespot::audio::{AudioDecrypt, AudioFile};
             use librespot::metadata::{Metadata, audio::AudioFileFormat};
             use std::io::Read;
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let id = librespot::core::SpotifyUri::from_uri(&uri)?;
             let t = librespot::metadata::Track::get(&sp.session, &id).await?;
             let mut formats: Vec<String> = t.files.keys().map(|f| format!("{f:?}")).collect();
@@ -133,7 +133,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let id = librespot::core::SpotifyId::from_base62(uri.rsplit(':').next().unwrap_or(""))?;
             match sp.session.spclient().get_lyrics(&id).await {
                 Ok(bytes) => {
@@ -155,7 +155,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let bytes = sp.session.spclient().get_user_profile(&sp.session.username(), Some(5), Some(5)).await?;
             let v: serde_json::Value = serde_json::from_slice(&bytes)?;
             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -168,7 +168,7 @@ fn main() -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         let (mixer, _out) = soundify::audio::master();
         return rt.block_on(async {
-            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+            let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
             let items = sp.collection_items(&set).await?;
             let mut kinds = std::collections::BTreeMap::new();
             for (u, _) in &items {
@@ -187,7 +187,7 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let (mixer, _out) = soundify::audio::master();
     rt.block_on(async {
-        let (sp, _events) = Spotify::connect(&mixer, 1, 1, false).await?;
+        let (sp, _events) = Spotify::connect(&mixer, 1, 1, false, true).await?;
         let v = sp.pf(&q, vars).await?;
         let text = serde_json::to_string_pretty(&v)?;
         match args.get(4) {

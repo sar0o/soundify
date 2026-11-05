@@ -925,6 +925,11 @@ struct Engine {
     /// yerele en son dönüldüğü an.
     connect_track: Option<Track>,
     left_here_at: Option<Instant>,
+    /// Connect oynatıcısına giden son denetim ve gönderildiği an; olay sayacı o andaki değer.
+    /// Spotify durum güncellemelerini kısıtladığında (429) ya da bağlam yüklenemediğinde spirc
+    /// komutu sessizce yutulabiliyor: yanıt gelmezse komut doğrudan yerel oynatıcıya uygulanır.
+    spirc_wait: Option<(remote::SpircWait, Instant, u64)>,
+    connect_events: u64,
     /// Uzak cihaza son komut: iyimser durumu gecikmeli eski cluster iletisi ezmesin.
     remote_cmd_at: Option<Instant>,
     /// Ses en son buradan (çubuk, kısayol) değiştirildiğinde: Connect'in geri yankısı (eski
@@ -1034,6 +1039,8 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         connect_run: Vec::new(),
         connect_track: None,
         left_here_at: None,
+        spirc_wait: None,
+        connect_events: 0,
         connect_gen: 0,
         connect_retry: None,
         last_cluster: None,
@@ -1090,6 +1097,15 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         });
     }
     // Son oturumun kütüphanesi: ağ gelene dek beğeniler ve playlist'ler hemen görünsün.
+    // Son bilinen profil (Spotify adı ve fotoğrafı): selamlama açılışta önce başka bir adla
+    // (SoundCloud kullanıcı adı) gelip sonra değişmesin.
+    if crate::spotify::has_login()
+        && let Ok(Some(v)) = engine.db.get("profil")
+        && let Some((name, img)) = v.split_once('\t')
+        && !name.is_empty()
+    {
+        engine.st().profile = Some((name.to_string(), (!img.is_empty()).then(|| img.to_string())));
+    }
     if engine.restore_snapshot() {
         engine.rebuild_liked();
         engine.compute_top_artists();
@@ -1134,6 +1150,14 @@ impl Engine {
                 self.retry_pending_lists(Source::Spotify);
                 self.resume_awaiting(Source::Spotify);
                 self.start_connect();
+            }
+            // Kayıtlı giriş geçersiz: tarayıcı kendiliğinden açılmaz, kullanıcıya sorulur.
+            Ev::SpotifyReady(Err(e)) if e.downcast_ref::<crate::spotify::NeedsLogin>().is_some() => {
+                let mut st = self.st();
+                st.spotify = Conn::LoggedOut;
+                st.notify(ToastKind::Info, t!("spotify.giris_gerekli"));
+                drop(st);
+                self.fail_awaiting(Source::Spotify);
             }
             Ev::SpotifyReady(Err(e)) => {
                 self.st().spotify = Conn::Failed(format!("{e:#}"));
@@ -1210,6 +1234,8 @@ impl Engine {
                 }
                 let sc = st.sc_user.as_ref().and_then(|u| u.1.clone());
                 let img = img.filter(|u| real_photo(u)).or(sc.filter(|u| real_photo(u)));
+                // Sonraki açılışta selamlama ilk karede doğru adla gelsin (ağ beklemeden).
+                let _ = self.db.set("profil", &format!("{name}\t{}", img.clone().unwrap_or_default()));
                 st.profile = Some((name, img));
             }
             Ev::PlaylistArt(id, url) => {
@@ -1943,7 +1969,7 @@ impl Engine {
                     matches!(if source == Source::Spotify { &st.spotify } else { &st.soundcloud }, Conn::Ready | Conn::Connecting)
                 };
                 if !busy {
-                    self.connect(source);
+                    self.connect_with(source, true);
                 }
             }
             Cmd::SoundCloudLogin(raw) => {
@@ -2626,6 +2652,9 @@ impl Engine {
             } else {
                 st.soundcloud = Conn::LoggedOut;
                 st.sc_user = None;
+            }
+            if source == Source::Spotify {
+                let _ = self.db.delete("profil");
             }
             st.profile = match source {
                 Source::Spotify => st.sc_user.clone(),
@@ -3789,6 +3818,12 @@ impl Engine {
             && deck == self.cur
         {
             self.seek(ms);
+            // Beklerken susturulmuştu: çalıyorsa kaldığı (yeni) yerden sürsün.
+            let playing = self.st().playing;
+            if playing && let Some(s) = &self.decks[deck].sc {
+                s.play();
+            }
+            self.st().buffering = false;
         }
         self.maybe_prefetch();
     }
@@ -4055,8 +4090,13 @@ impl Engine {
                 // atlama bazen başarısız olup sesi takılı bırakıyordu (yoruma tıklayınca parça bir
                 // daha çalmıyordu).
                 if self.decks[i].sc_data.is_none() && self.decks[i].sc_dl.is_some() {
-                    // Hâlâ iniyor (akıştan çalıyor): atlama indirme bitince uygulanır.
+                    // Hâlâ iniyor (akıştan çalıyor): atlama indirme bitince uygulanır. O zamana dek
+                    // eski yerden çalmasın: ses durur, "yükleniyor" görünür.
                     self.decks[i].sc_seek = Some(ms);
+                    if let Some(s) = &self.decks[i].sc {
+                        s.pause();
+                    }
+                    self.st().buffering = true;
                 } else if let Some(data) = self.decks[i].sc_data.clone() {
                     let paused = self.decks[i].sc.as_ref().is_some_and(|s| s.is_paused());
                     match sc_sink(&self.mixer, &data, ms) {
@@ -4135,6 +4175,12 @@ impl Engine {
     /// Servise bağlan (açılışta ve "yeniden bağlan"da). Spotify'da oynatıcılar kayıtlı kalite
     /// ve ses dengeleme ayarıyla kurulur.
     fn connect(&mut self, source: Source) {
+        self.connect_with(source, false);
+    }
+
+    /// `interactive`: Spotify'da kayıtlı giriş geçersizse tarayıcıda giriş açılabilir (yalnız
+    /// kullanıcı "Giriş yap" dediğinde).
+    fn connect_with(&mut self, source: Source, interactive: bool) {
         let tx = self.tx.clone();
         match source {
             Source::Spotify => {
@@ -4144,7 +4190,7 @@ impl Engine {
                     (self.mixer.clone(), st.quality, st.normalize)
                 };
                 tokio::spawn(async move {
-                    let r = Spotify::connect(&mixer, DECKS, quality, normalize).await;
+                    let r = Spotify::connect(&mixer, DECKS, quality, normalize, interactive).await;
                     let r = r.map(|(sp, channels)| {
                         for (deck, mut events) in channels.into_iter().enumerate() {
                             let tx2 = tx.clone();
@@ -4234,6 +4280,7 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        self.spirc_watchdog();
         let dt = self.last_tick.elapsed().as_secs_f32();
         self.last_tick = Instant::now();
         self.sleep_tick();

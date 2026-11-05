@@ -201,9 +201,11 @@ impl App {
             }
             x += w + ds::S2;
         }
-        let go = Rect::from_center_size(pos2(r.center().x, r.bottom() - 52.0), vec2(220.0, 48.0));
+        // Alt satır öbür adımlarla aynı çizgide: solda "Şimdilik atla", sağda "Başlayalım".
+        let y = r.bottom() - 22.0;
+        let go = Rect::from_min_size(pos2(r.right() - 170.0, y - 22.0), vec2(170.0, 44.0));
         let start = button::solid(ui, go, "kurulum-basla", t!("kurulum.basla"), ds::green(), Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
-        let (_, skip) = button::link(ui, pos2(r.center().x, r.bottom() - 8.0), Align2::CENTER_BOTTOM, "kurulum-atla", t!("kurulum.atla"), ds::small(), ds::text3(), 200.0);
+        let (_, skip) = button::link(ui, pos2(r.left(), y), Align2::LEFT_CENTER, "kurulum-atla", t!("kurulum.atla"), ds::body(), ds::text2(), 200.0);
         if start {
             Some(Some(Step::Spotify))
         } else if skip {

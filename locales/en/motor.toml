@@ -143,6 +143,12 @@ tur_cihaz = "Device"
 
 [spotify]
 giris_tamam = "You're connected to Soundify. You can close this tab."
+giris_gerekli = "Your Spotify session needs to be renewed: sign in from Settings → Accounts."
+sayfa_rozet = "Access granted"
+sayfa_baslik = "Spotify is connected to Soundify"
+sayfa_aciklama = "You're all set. Close this tab and head back to Soundify; your music is waiting."
+sayfa_dugme = "Close tab"
+sayfa_elle = "Your browser blocked it; close the tab with ⌘W or Ctrl+W."
 giris_zaman_asimi = "Browser sign-in didn't finish (4 min). You can try again."
 oturum_acilamadi = "Couldn't open a Spotify session (Premium required)"
 parca_listede_yok = "track isn't in the playlist"

@@ -53,13 +53,43 @@ pub fn known(name: &str) -> Option<(String, String)> {
 /// yükleyen hesap.
 pub fn apply(t: &mut crate::model::Track, raw: &str, uploader: (&str, &str), publisher: Option<&str>) {
     let c = attribute(raw, uploader, publisher);
-    t.title = c.title;
-    t.artist = c.artists.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
-    t.artist_id = c.artists.first().map(|(_, id)| id.clone()).unwrap_or_default();
-    t.artists = crate::model::encode_artists(c.artists.iter().map(|(n, id)| (n.as_str(), id.as_str())));
+    fill(t, c.title, &c.artists, c.detected.then_some(uploader));
+}
+
+/// Sanatçısı başlıktan bulunamamış (yükleyende kalmış) kaydı yeniden çözümle. Eski sürüm
+/// SoundCloud'un yükleyen adıyla doldurduğu dağıtımcı bilgisine güvenip başlığa hiç
+/// bakmıyordu ("ThuggerVault" · "Young Thug - Closing Arguments"). Konuklar başlıktan önceden
+/// ayrıldığı için kayıttaki listeden geri eklenir. Değişiklik yoksa `None`.
+pub fn reparse(t: &crate::model::Track) -> Option<crate::model::Track> {
+    if !t.uploader.is_empty() || t.title.is_empty() {
+        return None;
+    }
+    let links = t.artist_links();
+    let (name, id) = *links.first()?;
+    let c = attribute(&t.title, (name, id), None);
+    if !c.detected {
+        return None;
+    }
+    let mut artists = c.artists;
+    for (n, i) in links.iter().skip(1) {
+        if !artists.iter().any(|(a, _)| norm(a) == norm(n)) {
+            artists.push((n.to_string(), i.to_string()));
+        }
+    }
+    let mut out = t.clone();
+    fill(&mut out, c.title, &artists, Some((name, id)));
+    (out.title != t.title || out.artist != t.artist || out.artists != t.artists).then_some(out)
+}
+
+/// Başlık, sanatçılar ve yükleyen (sanatçılardan biri değilse) alanlarını yaz.
+fn fill(t: &mut crate::model::Track, title: String, artists: &[(String, String)], uploader: Option<(&str, &str)>) {
+    t.title = title;
+    t.artist = artists.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+    t.artist_id = artists.first().map(|(_, id)| id.clone()).unwrap_or_default();
+    t.artists = crate::model::encode_artists(artists.iter().map(|(n, id)| (n.as_str(), id.as_str())));
     t.uploader.clear();
-    if c.detected {
-        t.set_uploader(uploader.0, uploader.1);
+    if let Some((name, id)) = uploader.filter(|(n, _)| !artists.iter().any(|(a, _)| norm(a) == norm(n))) {
+        t.set_uploader(name, id);
     }
 }
 
@@ -78,35 +108,53 @@ pub struct Credit {
 /// `publisher` SoundCloud'un dağıtımcı bilgisindeki sanatçı (varsa en güvenilir kaynak).
 pub fn attribute(raw: &str, uploader: (&str, &str), publisher: Option<&str>) -> Credit {
     let mut feats: Vec<String> = Vec::new();
+    // Parantez içinde tek başına bilinen sanatçı: "Yessirski (Young Thug Only)".
+    let mut bracketed: Vec<String> = Vec::new();
     let mut t = clean_raw(raw);
-    t = strip_brackets(&t, &mut feats);
+    t = strip_brackets(&t, &mut feats, &mut bracketed);
     t = strip_tails(&t, &mut feats);
-    let publisher = publisher.map(str::trim).filter(|p| !p.is_empty());
+    // SoundCloud dağıtımcı sanatçısını boş bırakılınca yükleyenin adıyla doldurur; o zaman bilgi
+    // taşımaz, başlık çözümlenmeli.
+    let publisher = publisher.map(str::trim).filter(|p| norm(p).len() >= 2 && norm(p) != norm(uploader.0));
+    let names_publisher = |s: &str| publisher.is_some_and(|p| norm(s) == norm(p) || split_artists(s).iter().any(|a| norm(a) == norm(p)));
 
-    let (artist_part, title_part, detected) = match (publisher, split_once_dash(&t)) {
-        (Some(p), Some((l, r))) if norm(&l) == norm(p) => (p.to_string(), r, true),
-        (Some(p), _) => (p.to_string(), t.clone(), norm(p) != norm(uploader.0)),
-        (None, Some((l, r))) => {
-            // "Parça - feat. X": sol başlık, sanatçı yükleyen.
-            if starts_feat(&r) {
-                feats.extend(split_artists(&strip_feat_word(&r)));
-                (uploader.0.to_string(), l, false)
-            } else {
-                let left_known = all_known(&l);
-                let right_known = all_known(&r);
-                if right_known && !left_known {
-                    (r, l, true)
-                } else {
-                    (l, r, true)
-                }
+    let (artist_part, title_part, detected) = match split_once_dash(&t) {
+        // "Parça - feat. X" ve "ft X & Y - Parça": ana sanatçı başlıkta yazılmamış.
+        Some((l, r)) if starts_feat(&l) || starts_feat(&r) => {
+            let (guests, title) = if starts_feat(&r) { (r, l) } else { (l, r) };
+            feats.extend(split_artists(&strip_feat_word(&guests)));
+            match publisher {
+                Some(p) => (p.to_string(), title, true),
+                None => (uploader.0.to_string(), title, false),
             }
         }
-        (None, None) => match known_prefix(&t) {
+        Some((l, r)) => {
+            let (left_known, right_known) = (all_known(&l), all_known(&r));
+            if names_publisher(&l) || (left_known && !names_publisher(&r)) {
+                (l, r, true)
+            } else if names_publisher(&r) || right_known {
+                (r, l, true)
+            } else if let Some(p) = publisher {
+                // İki taraf da tanınmıyor: dağıtımcı bilgisi daha güvenilir.
+                (p.to_string(), t.clone(), true)
+            } else if is_version_tag(&r) {
+                // "Parça - Sped Up": tire sürüm ayracı, sanatçı yükleyen.
+                (uploader.0.to_string(), t.clone(), false)
+            } else {
+                (l, r, true)
+            }
+        }
+        None => match (publisher, known_prefix(&t), known_suffix(&t)) {
+            (Some(p), _, _) => (p.to_string(), t.clone(), true),
             // "Young Thug There It Go": başta bilinen sanatçı, tire yok.
-            Some((artist, rest)) => (artist, rest, true),
-            None => (uploader.0.to_string(), t.clone(), false),
+            (None, Some((artist, rest)), _) => (artist, rest, true),
+            // "BE WITH YOU YOUNG THUG": sonda.
+            (None, None, Some((rest, artist))) => (artist, rest, true),
+            (None, None, None) if !bracketed.is_empty() => (bracketed.drain(..).collect::<Vec<_>>().join(", "), t.clone(), true),
+            (None, None, None) => (uploader.0.to_string(), t.clone(), false),
         },
     };
+    feats.append(&mut bracketed);
 
     // Sanatçı kısmındaki "ft./x/&" ayrımları ve "(üyeler)" açıklaması.
     let mut artist_part = artist_part;
@@ -176,7 +224,7 @@ fn clean_raw(raw: &str) -> String {
 
 /// Parantez/köşeli parantez içleri: konuk → `feats`, yapımcı ve gürültü atılır, sürüm bilgisi
 /// ve tanınmayanlar kalır (parantez biçimi düzeltilir). Kapanmamış parantez sonuna kadar sayılır.
-fn strip_brackets(t: &str, feats: &mut Vec<String>) -> String {
+fn strip_brackets(t: &str, feats: &mut Vec<String>, artists: &mut Vec<String>) -> String {
     let mut out = String::new();
     let mut rest = t;
     while let Some(i) = rest.find(['(', '[', '{']) {
@@ -197,6 +245,8 @@ fn strip_brackets(t: &str, feats: &mut Vec<String>) -> String {
             feats.extend(split_artists(&strip_feat_word(inner.trim())));
         } else if is_noise(&low) || low.starts_with("prod") {
             // at
+        } else if let Some(a) = bracket_artist(inner) {
+            artists.push(a);
         } else if !inner.trim().is_empty() {
             out.push_str(&format!(" ({})", inner.trim()));
         }
@@ -204,6 +254,23 @@ fn strip_brackets(t: &str, feats: &mut Vec<String>) -> String {
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parantez içi yalnız bilinen sanatçı(lar)dan oluşuyorsa ("Young Thug Only", "Gunna Verse").
+fn bracket_artist(inner: &str) -> Option<String> {
+    let mut words: Vec<&str> = inner.split_whitespace().collect();
+    while words.last().is_some_and(|w| ["only", "solo", "verse", "version", "part"].contains(&w.to_ascii_lowercase().as_str())) {
+        words.pop();
+    }
+    let name = words.join(" ");
+    all_known(&name).then_some(name)
+}
+
+/// Sürüm ayracı mı ("Sped Up", "Remix", "Live", "Instrumental"): tirenin sağında sanatçı yok.
+fn is_version_tag(s: &str) -> bool {
+    const TAGS: [&str; 16] = ["remix", "sped", "slowed", "reverb", "nightcore", "live", "instrumental", "acoustic", "version", "edit", "mix", "remaster", "remastered", "demo", "extended", "intro"];
+    let words: Vec<String> = s.split_whitespace().map(|w| w.to_ascii_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect();
+    words.len() <= 3 && words.iter().any(|w| TAGS.contains(&w.as_str()))
 }
 
 /// Parantezsiz kuyruklar: "… ft TI & Jeremih", "… Prod By X", "#HASHTAG", sonda "Unreleased".
@@ -230,7 +297,13 @@ fn strip_tails(t: &str, feats: &mut Vec<String>) -> String {
             continue;
         }
         // "prod by X" / "prod. X" sonda (tirenin sağında kalsın diye son tireden sonra arar).
-        if let Some(i) = find_word(&low, &["prod. by", "prod by", "prod.", "produced by"]) {
+        if let Some(i) = find_word(&low, &["prod. by", "prod by", "prod.", "produced by", "prod"]).filter(|&i| i > 0) {
+            t.truncate(i);
+            t = t.trim().to_string();
+            continue;
+        }
+        // "NENE PEARLS on IG": yükleyenin sosyal medya notu.
+        if let Some(i) = find_word(&low, &["on ig", "on instagram", "link in bio"]).filter(|&i| i > 0) {
             t.truncate(i);
             t = t.trim().to_string();
             continue;
@@ -295,9 +368,9 @@ fn find_word(low: &str, words: &[&str]) -> Option<usize> {
     best
 }
 
-/// İlk tire ayracının yeri ve uzunluğu (" - ", " – ", " — ", "- ", " -").
+/// İlk tire ayracının yeri ve uzunluğu (" - ", " – ", " — ", "- ", " -", " | ", " ~ ").
 fn dash_pos(t: &str) -> Option<(usize, usize)> {
-    [" - ", " – ", " — ", "- ", " -"].iter().filter_map(|d| t.find(d).map(|i| (i, d.len()))).min_by_key(|(i, _)| *i)
+    [" - ", " – ", " — ", "- ", " -", " | ", " ~ "].iter().filter_map(|d| t.find(d).map(|i| (i, d.len()))).min_by_key(|(i, _)| *i)
 }
 
 fn split_once_dash(t: &str) -> Option<(String, String)> {
@@ -307,9 +380,9 @@ fn split_once_dash(t: &str) -> Option<(String, String)> {
             return Some((l.to_string(), r.to_string()));
         }
     }
-    // Boşluksuz tire ("Rich Homie Quan-Choices", "No Stoppin-lil baby"): yalnız bir taraf
+    // Boşluksuz tire ("Rich Homie Quan-Choices", "No Stoppin-lil baby", "Young Thug~Cry"): yalnız bir taraf
     // bilinen sanatçıysa; adın kendi tiresiyle ("Jay-Z", "Ty Dolla $ign") karışmasın.
-    t.match_indices('-').find_map(|(i, _)| {
+    t.match_indices(['-', '~']).find_map(|(i, _)| {
         let (l, r) = (t[..i].trim(), t[i + 1..].trim());
         let bare = |s: &str| s.split('(').next().unwrap_or(s).trim().to_string();
         (!l.is_empty() && !r.is_empty() && (all_known(&bare(l)) || all_known(&bare(r)))).then(|| (l.to_string(), r.to_string()))
@@ -362,15 +435,24 @@ fn all_known(s: &str) -> bool {
 }
 
 /// Bilinen sanatçı; birebir yoksa birkaç harf ön/son ekle yazılmışı ("Nba Youngboy Never Broke
-/// Again" → "YoungBoy Never Broke Again"). Kısa adlar birebir eşleşmeli ("Future" ≠ "Futurex").
+/// Again" → "YoungBoy Never Broke Again") ya da tek adaylı kısaltması ("Lil Uzi" → "Lil Uzi
+/// Vert"). Kısa adlar birebir eşleşmeli ("Future" ≠ "Futurex").
 fn resolve(name: &str) -> Option<(String, String)> {
     known(name).or_else(|| {
         let n = norm(name);
         let k = KNOWN.read().unwrap();
-        k.iter()
+        let longer = k
+            .iter()
             .filter(|(kn, _)| kn.len() >= 8 && n.len() > kn.len() && n.len() - kn.len() <= 3 && (n.starts_with(kn.as_str()) || n.ends_with(kn.as_str())))
             .max_by_key(|(kn, _)| kn.len())
-            .map(|(_, v)| v.clone())
+            .map(|(_, v)| v.clone());
+        longer.or_else(|| {
+            let mut shorter = k.iter().filter(|(kn, _)| n.len() >= 6 && kn.len() > n.len() && kn.len() - n.len() <= 4 && kn.starts_with(n.as_str()));
+            match (shorter.next(), shorter.next()) {
+                (Some((_, v)), None) => Some(v.clone()),
+                _ => None,
+            }
+        })
     })
 }
 
@@ -380,6 +462,25 @@ fn known_prefix(t: &str) -> Option<(String, String)> {
     (1..words.len().min(5)).rev().find_map(|n| {
         let head = words[..n].join(" ");
         known(&head).map(|_| (head, words[n..].join(" ")))
+    })
+}
+
+/// Sonda tire olmadan bilinen, en az iki sözcüklü sanatçı: "BE WITH YOU YOUNG THUG" →
+/// ("BE WITH YOU", "YOUNG THUG"). Tek sözcüklü adlar ("Bright Future") ve sanatçıya seslenen
+/// başlıklar ("keep it goin at Young Thug") bölünmez; "… by Young Thug" bölünür.
+fn known_suffix(t: &str) -> Option<(String, String)> {
+    const LINK: [&str; 16] = ["at", "to", "for", "on", "about", "like", "vs", "and", "with", "of", "the", "my", "a", "your", "is", "from"];
+    let words: Vec<&str> = t.split_whitespace().collect();
+    (2..words.len().min(5)).rev().find_map(|n| {
+        let cut = words.len() - n;
+        let tail = words[cut..].join(" ");
+        known(&tail)?;
+        let mut head = &words[..cut];
+        if head.last().is_some_and(|w| w.eq_ignore_ascii_case("by")) {
+            head = &head[..head.len() - 1];
+        }
+        let before = head.last()?.to_ascii_lowercase();
+        (!LINK.contains(&before.as_str())).then(|| (head.join(" "), tail))
     })
 }
 
