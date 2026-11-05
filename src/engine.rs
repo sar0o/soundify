@@ -295,6 +295,8 @@ pub struct State {
     /// Çalan parçanın sözleri ve (SoundCloud) yorumları: (parça kimliği, sonuç). Yalnız son
     /// istenen parçanınki tutulur.
     pub lyrics: Option<(String, std::result::Result<Option<crate::model::Lyrics>, String>)>,
+    /// Çalan SoundCloud parçasının sözlerinin sese eşlenmesi: (parça kimliği, sonuç).
+    pub lyric_align: Option<(String, crate::lyralign::Auto)>,
     /// Söz kaynakları listesi: (parça, bulunanlar; `None` = aranıyor).
     pub lyric_options: Option<(String, Option<Vec<crate::model::Lyrics>>)>,
     pub comments: Option<(String, std::result::Result<Vec<crate::model::Comment>, String>)>,
@@ -464,6 +466,11 @@ pub enum Cmd {
     FollowShow(String, bool),
     /// Çalan parçanın sözlerini başka bir kaynaktan iste (şu ankinin sağlayıcısı atlanır).
     LyricsElsewhere(Track),
+    /// Sözleri sese eşle (SoundCloud). `anchor`: kullanıcının dokunduğu (çalma konumu, söz
+    /// zamanı) ms, yalnız hız aranır; yoksa tam otomatik. `force` kayıtlı sonucu yok sayar.
+    AlignLyrics { id: String, anchor: Option<(u64, u64)>, force: bool },
+    /// Beğenileri servislerde yokla (pencere öne gelince): dışarıda beğenilen hemen gelsin.
+    SyncLikes,
     /// Parçanın sözlerini bütün kaynaklardan getir (söz menüsünde liste).
     LyricsOptions(Track),
     /// Listeden seçilen kaynağın sözlerini kullan (parça için hatırlanır).
@@ -644,6 +651,15 @@ enum Ev {
     Me(std::result::Result<crate::model::MyProfile, String>),
     Lyrics(String, std::result::Result<Option<crate::model::Lyrics>, String>),
     LyricOptions(String, Vec<crate::model::Lyrics>),
+    LyricAlign {
+        id: String,
+        fp: u64,
+        anchor: Option<(u64, u64)>,
+        fit: Option<crate::lyralign::Fit>,
+        env: Option<Arc<crate::lyralign::Envelope>>,
+    },
+    /// Servisin en yeni beğenileri (yalnız kimlikler) ve bütün beğenilerin bunlar olup olmadığı.
+    LikesHead(Source, Vec<String>, bool),
     UserName(String, String),
     Comments(String, std::result::Result<Vec<crate::model::Comment>, String>),
     Credits(String, std::result::Result<crate::model::Credits, String>),
@@ -953,6 +969,15 @@ struct Engine {
     health_at: Instant,
     /// "Başka kaynak dene" ile atlanan söz sağlayıcıları (parça kimliğiyle).
     lyrics_skip: (String, Vec<String>),
+    /// Söz eşleme: son parçanın vokal eğrisi (başka kaynaktan sözler ya da dokunuşlu eşleme sesi
+    /// yeniden çözmeden yapılsın) ve sürmekte olan istek (parça, sözlerin parmak izi, dokunuş).
+    lyr_env: Option<(String, Arc<crate::lyralign::Envelope>)>,
+    lyr_aligning: Option<AlignRequest>,
+    /// Beğenilerin dışarıdaki değişiklikleri en son ne zaman yoklandı; kaynağa göre son tam
+    /// yenileme ya da kendi beğeni yazımı (servis o an henüz güncellenmemiş olabilir: yoklama
+    /// iyimser değişikliği geri almasın).
+    likes_checked_at: Instant,
+    likes_quiet: HashMap<Source, Instant>,
     /// Son güncelleme denetimi ve motorun başladığı an (ilk denetim biraz sonra).
     update_checked_at: Option<Instant>,
     started_at: Instant,
@@ -1055,6 +1080,10 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         last_cluster: None,
         health_at: Instant::now(),
         lyrics_skip: (String::new(), Vec::new()),
+        lyr_env: None,
+        lyr_aligning: None,
+        likes_checked_at: Instant::now(),
+        likes_quiet: HashMap::new(),
         update_checked_at: None,
         started_at: Instant::now(),
         online: opts.online,
@@ -1546,7 +1575,10 @@ impl Engine {
                     self.lyrics_cache.pop_front();
                 }
                 self.st().lyrics = Some((id, r));
+                self.align_lyrics_auto();
             }
+            Ev::LyricAlign { id, fp, anchor, fit, env } => self.lyric_aligned(id, fp, anchor, fit, env),
+            Ev::LikesHead(src, ids, complete) => self.likes_head(src, ids, complete),
             Ev::LyricOptions(id, list) => {
                 let mut st = self.st();
                 if st.lyric_options.as_ref().is_some_and(|(i, _)| *i == id) {
@@ -1926,6 +1958,13 @@ impl Engine {
                 self.lyrics_cache.retain(|(i, _)| *i != id);
                 self.lyrics_cache.push_back((id.clone(), r.clone()));
                 self.st().lyrics = Some((id, r));
+                self.align_lyrics_auto();
+            }
+            Cmd::AlignLyrics { id, anchor, force } => self.align_lyrics(&id, anchor, force),
+            Cmd::SyncLikes => {
+                if self.likes_checked_at.elapsed() > Duration::from_secs(10) {
+                    self.check_likes();
+                }
             }
             Cmd::LyricsElsewhere(t) => {
                 let current = self.st().lyrics.as_ref().filter(|(id, _)| *id == t.id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).map(|l| l.provider);
@@ -2758,6 +2797,7 @@ impl Engine {
         }
         let was = self.st().liked.contains(&t.like_key());
         self.set_like_state(&t, !was);
+        self.likes_quiet.insert(t.source, Instant::now());
         let tx = self.tx.clone();
         let (sp, sc) = (self.spotify.clone(), self.soundcloud.clone());
         tokio::spawn(async move {
@@ -3110,6 +3150,120 @@ impl Engine {
         });
     }
 
+    /// Çalan SoundCloud parçasının zamanlı sözleri ve sesi hazırsa sözleri sese eşle (sonuç
+    /// sözlerin parmak iziyle kaydedilir; aynı sözler için bir kez).
+    fn align_lyrics_auto(&mut self) {
+        let id = match self.st().lyrics.as_ref() {
+            Some((id, Ok(Some(l)))) if l.synced => id.clone(),
+            _ => return,
+        };
+        self.align_lyrics(&id, None, false);
+    }
+
+    fn align_lyrics(&mut self, id: &str, anchor: Option<(u64, u64)>, force: bool) {
+        use crate::lyralign::{Auto, AutoState};
+        let Some(l) = self.st().lyrics.as_ref().filter(|(i, _)| i == id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).filter(|l| l.synced) else { return };
+        let fp = crate::lyralign::fingerprint(&l.lines);
+        if self.lyr_aligning.as_ref().is_some_and(|(i, f, a)| i == id && *f == fp && *a == anchor) {
+            return;
+        }
+        if anchor.is_none() && !force {
+            if self.st().lyric_align.as_ref().is_some_and(|(i, a)| i == id && a.fp == fp && a.anchor.is_none()) {
+                return;
+            }
+            if let Some(saved) = self.db.get(&format!("soz_oto:{id}")).ok().flatten().and_then(|v| Auto::decode(&v)).filter(|a| a.fp == fp) {
+                self.st().lyric_align = Some((id.to_string(), saved));
+                return;
+            }
+        }
+        let env = self.lyr_env.as_ref().filter(|(i, _)| i == id).map(|(_, e)| e.clone());
+        let data = match env {
+            Some(_) => None,
+            None => {
+                let deck = &self.decks[self.cur];
+                let mine = deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud);
+                // Ses henüz inmediyse inince yeniden denenir.
+                let Some(d) = deck.sc_data.clone().filter(|_| mine) else { return };
+                Some(d)
+            }
+        };
+        self.lyr_aligning = Some((id.to_string(), fp, anchor));
+        self.st().lyric_align = Some((id.to_string(), Auto { fp, anchor, state: AutoState::Working }));
+        let (tx, id, lines, span) = (self.tx.clone(), id.to_string(), l.lines, l.span_ms);
+        tokio::task::spawn_blocking(move || {
+            let env = env.or_else(|| data.and_then(crate::lyralign::analyze).map(Arc::new));
+            let fit = env.as_ref().and_then(|e| match anchor {
+                Some(a) => crate::lyralign::fit_anchored(e, &lines, span, a),
+                None => crate::lyralign::fit(e, &lines, span),
+            });
+            let _ = tx.send(Ev::LyricAlign { id, fp, anchor, fit, env });
+        });
+    }
+
+    fn lyric_aligned(&mut self, id: String, fp: u64, anchor: Option<(u64, u64)>, fit: Option<crate::lyralign::Fit>, env: Option<Arc<crate::lyralign::Envelope>>) {
+        use crate::lyralign::{Auto, AutoState};
+        if self.lyr_aligning.as_ref().is_some_and(|(i, f, a)| *i == id && *f == fp && *a == anchor) {
+            self.lyr_aligning = None;
+        }
+        if let Some(e) = env {
+            self.lyr_env = Some((id.clone(), e));
+        }
+        let state = match fit {
+            Some(f) if if anchor.is_some() { f.reliable_anchored() } else { f.reliable() } => AutoState::Done(f),
+            Some(f) => AutoState::Unsure(f),
+            None => AutoState::Failed,
+        };
+        log::info!("söz eşleme {id} ({}): {state:?}", if anchor.is_some() { "dokunuşlu" } else { "otomatik" });
+        let auto = Auto { fp, anchor, state };
+        if let Some(v) = auto.encode() {
+            let _ = self.db.set(&format!("soz_oto:{id}"), &v);
+        }
+        let mut st = self.st();
+        let current = st.lyrics.as_ref().is_some_and(|(i, r)| *i == id && r.as_ref().ok().and_then(|l| l.as_ref()).is_some_and(|l| crate::lyralign::fingerprint(&l.lines) == fp));
+        if current {
+            st.lyric_align = Some((id, auto));
+        }
+    }
+
+    /// Dışarıda (servisin kendi uygulamasında) yapılan beğeni değişikliklerini yakala: iki
+    /// servisin en yeni beğenileri ucuzca yoklanır, listenin başı tutmazsa liste baştan yüklenir.
+    fn check_likes(&mut self) {
+        self.likes_checked_at = Instant::now();
+        if !self.online {
+            return;
+        }
+        let busy = |s: &Self, src| s.st().lists.get(&ListId::Liked(src)).is_none_or(|l| l.loading);
+        if let Some(sp) = self.spotify.clone().filter(|_| !busy(self, Source::Spotify)) {
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                match sp.liked_head(LIKES_PAGE).await {
+                    Ok((ids, all)) => drop(tx.send(Ev::LikesHead(Source::Spotify, ids, all))),
+                    Err(e) => log::debug!("Spotify beğeni yoklaması: {e:#}"),
+                }
+            });
+        }
+        if let Some(sc) = self.soundcloud.clone().filter(|_| !busy(self, Source::SoundCloud)) {
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                match sc.liked_head(LIKES_PAGE).await {
+                    Ok((ids, all)) => drop(tx.send(Ev::LikesHead(Source::SoundCloud, ids, all))),
+                    Err(e) => log::debug!("SoundCloud beğeni yoklaması: {e:#}"),
+                }
+            });
+        }
+    }
+
+    fn likes_head(&mut self, src: Source, head: Vec<String>, complete: bool) {
+        let id = ListId::Liked(src);
+        let changed = self.st().lists.get(&id).is_some_and(|l| !l.loading && likes_head_changed(&l.tracks, &head, complete));
+        let quiet = self.likes_quiet.get(&src).is_some_and(|t| t.elapsed() < Duration::from_secs(90));
+        if changed && !quiet {
+            log::info!("{} beğenileri dışarıda değişmiş: liste yenileniyor", src.label());
+            self.likes_quiet.insert(src, Instant::now());
+            self.load_list(id);
+        }
+    }
+
     /// Beğeni kümesini ve beğenilenler listesini (iyimser olarak) günceller.
     fn set_like_state(&mut self, t: &Track, liked: bool) {
         {
@@ -3125,8 +3279,8 @@ impl Engine {
         self.rebuild_liked();
     }
 
-    /// Beğeni listelerini ve playlist'leri son oturumdaki haliyle yükler (`loading` açık kalır;
-    /// servisten taze liste gelince yerine geçer). Bir şey yüklendiyse true.
+    /// Beğeni listelerini ve playlist'leri son oturumdaki haliyle yükler; servis bağlanınca taze
+    /// liste istenir ve yerine geçer. Bir şey yüklendiyse true.
     fn restore_snapshot(&mut self) -> bool {
         let mut any = false;
         let sc_meta = self.db.tracks_of(Source::SoundCloud).unwrap_or_default();
@@ -3143,7 +3297,9 @@ impl Engine {
                 })
                 .collect();
             let mut st = self.st();
-            st.lists.insert(ListId::Liked(source), ListState { tracks: Arc::new(tracks), loading: true, error: None });
+            // `loading` kapalı: açık kalırsa `load_list` istek sürüyor sanıp taze listeyi hiç
+            // istemiyordu (dışarıda yapılan beğeniler hiç gelmiyordu).
+            st.lists.insert(ListId::Liked(source), ListState { tracks: Arc::new(tracks), loading: false, error: None });
             any = true;
         }
         if let Some(pls) = self.db.get("liste:playlistler").ok().flatten().and_then(|j| serde_json::from_str::<Vec<PlaylistInfo>>(&j).ok()) {
@@ -3875,6 +4031,9 @@ impl Engine {
         }
         let data = Arc::new(data);
         self.decks[deck].sc_data = Some(data);
+        if deck == self.cur {
+            self.align_lyrics_auto();
+        }
         if let Some(ms) = self.decks[deck].sc_seek.take()
             && deck == self.cur
         {
@@ -3914,6 +4073,9 @@ impl Engine {
         self.decks[deck].sc = Some(sink);
         self.decks[deck].sc_data = Some(data);
         self.apply_gain(deck);
+        if deck == self.cur {
+            self.align_lyrics_auto();
+        }
         if deck == self.cur {
             let mut st = self.st();
             st.playing = true;
@@ -4342,6 +4504,9 @@ impl Engine {
 
     fn tick(&mut self) {
         self.spirc_watchdog();
+        if self.likes_checked_at.elapsed() > Duration::from_secs(60) {
+            self.check_likes();
+        }
         let dt = self.last_tick.elapsed().as_secs_f32();
         self.last_tick = Instant::now();
         self.sleep_tick();
@@ -4530,6 +4695,25 @@ async fn new_releases(sp: &Spotify) -> anyhow::Result<Vec<crate::model::NewRelea
         seen.insert(r.card.id.clone()) && seen.insert(format!("{}|{}", r.card.artist.to_lowercase(), name))
     });
     Ok(all)
+}
+
+/// Sürmekte olan söz eşleme isteği: (parça, sözlerin parmak izi, dokunuş).
+type AlignRequest = (String, u64, Option<(u64, u64)>);
+
+/// Beğeni yoklamasında istenen en yeni beğeni sayısı.
+const LIKES_PAGE: usize = 30;
+
+/// Servisin en yeni beğenileri (`head`) listenin başıyla aynı mı. Sıra önemsiz (aynı anda
+/// eklenenler farklı sıralanabilir). `complete`: servisteki bütün beğeniler bunlar.
+fn likes_head_changed(ours: &[Track], head: &[String], complete: bool) -> bool {
+    if complete && ours.len() != head.len() {
+        return true;
+    }
+    if head.is_empty() {
+        return false;
+    }
+    let mine: HashSet<&str> = ours.iter().take(head.len()).map(|t| t.id.as_str()).collect();
+    mine.len() != head.len() || head.iter().any(|h| !mine.contains(h.as_str()))
 }
 
 /// Parçaların sanatçı adlarını SoundCloud başlık çözümleyicisine öğret (adı birleşik eski
@@ -4848,6 +5032,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_like_changes_are_noticed() {
+        let list = |ids: &[&str]| ids.iter().map(|i| Track::stub(Source::SoundCloud, i.to_string())).collect::<Vec<_>>();
+        let head = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        let ours = list(&["5", "4", "3", "2", "1"]);
+        assert!(!likes_head_changed(&ours, &head(&["5", "4", "3"]), false), "aynı baş");
+        assert!(!likes_head_changed(&ours, &head(&["4", "5", "3"]), false), "sıra önemsiz");
+        assert!(likes_head_changed(&ours, &head(&["6", "5", "4"]), false), "dışarıda beğenildi");
+        assert!(likes_head_changed(&ours, &head(&["5", "3", "2"]), false), "dışarıda beğeni kaldırıldı");
+        assert!(likes_head_changed(&ours, &head(&["5", "4", "3", "2"]), true), "hepsi sığdı, biri eksik");
+        assert!(!likes_head_changed(&ours, &head(&["5", "4"]), false), "kısa sayfa (kayıp parçalar atılmış) yenilemez");
+        assert!(!likes_head_changed(&ours, &[], false), "boş yanıt");
+        assert!(likes_head_changed(&ours, &[], true), "servisteki son beğeni de kaldırıldı");
+        assert!(likes_head_changed(&[], &head(&["1"]), true), "boş listeye ilk beğeni");
+    }
 
     #[test]
     fn legacy_soundcloud_rows_get_real_artists_once() {

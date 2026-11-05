@@ -261,6 +261,38 @@ impl Spotify {
         Ok(out.into_iter().filter(|(u, _)| u.starts_with("spotify:track:")).collect())
     }
 
+    /// Beğenilerin ilk sayfası (yalnız adresler): Spotify uygulamasında yapılan beğenileri fark
+    /// etmek için ucuz yoklama (değişmişse liste baştan yüklenir).
+    /// İkincisi: bütün beğeniler bu sayfalardaydı.
+    pub async fn liked_head(&self, n: usize) -> Result<(Vec<String>, bool)> {
+        let uri = format!("spotify:user:{}:collection", self.session.username());
+        let ctx = self.session.spclient().get_context(&uri).await?;
+        let tracks = |list: &[librespot::protocol::context_track::ContextTrack]| list.iter().map(|t| t.uri().to_string()).filter(|u| u.starts_with("spotify:track:")).collect::<Vec<_>>();
+        let mut out: Vec<String> = Vec::new();
+        let mut more = false;
+        for page in &ctx.pages {
+            out.extend(tracks(&page.tracks));
+            // Sayfa yalnız adres olarak gelebilir: istenen sayıya ulaşana dek takip et.
+            let mut next = page.next_page_url.clone().filter(|u| !u.is_empty());
+            while out.len() < n
+                && let Some(url) = next.take()
+            {
+                let bytes = self.session.spclient().get_next_page(&url).await?;
+                let p: librespot::protocol::context_page::ContextPage = protobuf_json_mapping::parse_from_str(std::str::from_utf8(&bytes)?)?;
+                out.extend(tracks(&p.tracks));
+                next = p.next_page_url.clone().filter(|u| !u.is_empty());
+            }
+            more |= next.is_some();
+            if out.len() >= n {
+                more = true;
+                break;
+            }
+        }
+        let complete = !more && out.len() < n;
+        out.truncate(n);
+        Ok((out, complete))
+    }
+
     pub async fn playlists(&self) -> Result<Vec<PlaylistInfo>> {
         let bytes = self.session.spclient().get_rootlist(0, Some(1000)).await?;
         let list = SelectedListContent::parse_from_bytes(&bytes)?;
@@ -712,6 +744,7 @@ impl Spotify {
             lines,
             words,
             approx: false,
+            span_ms: 0,
             provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string(),
             color,
         }))

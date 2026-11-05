@@ -169,6 +169,7 @@ fn lrclib_choose(list: &[Value], want: &Want, loose: bool) -> Option<Lyrics> {
         if tempo.is_some() {
             l.lines.iter_mut().for_each(|(t, _)| *t = (*t as f64 * ratio) as u64);
             l.words.iter_mut().flatten().for_each(|(t, _)| *t = (*t as f64 * ratio) as u64);
+            l.span_ms = (l.span_ms as f64 * ratio) as u64;
         }
         l.approx = true;
         return Some(l);
@@ -315,7 +316,7 @@ pub async fn netease(http: &reqwest::Client, artist: &str, title: &str, duration
         words.iter_mut().flatten().for_each(|(t, _)| *t = (*t as f64 * k) as u64);
     }
     let lines = if synced { lines } else { lines.into_iter().map(|(_, l)| (0, l)).collect() };
-    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None, approx: synced && !close }))
+    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None, approx: synced && !close, span_ms: (rec * scale.unwrap_or(1.0)) as u64 }))
 }
 
 /// Genius: arama ve şarkı sayfasındaki söz bölümleri (zamansız).
@@ -347,7 +348,7 @@ pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result
     if lines.iter().filter(|l| !l.is_empty()).count() < 3 {
         return Ok(None);
     }
-    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false }))
+    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false, span_ms: 0 }))
 }
 
 /// Genius sayfasındaki `data-lyrics-container` bölümlerinin metni: satır sonları korunur,
@@ -412,12 +413,13 @@ fn from_record(v: &Value) -> Option<Lyrics> {
     if let Some(s) = v["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
         let (lines, words) = parse_lrc(s);
         if !lines.is_empty() {
-            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None, approx: false });
+            let span_ms = (v["duration"].as_f64().unwrap_or(0.0) * 1000.0) as u64;
+            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None, approx: false, span_ms });
         }
     }
     let plain = v["plainLyrics"].as_str().filter(|s| !s.trim().is_empty())?;
     let lines = plain.lines().map(|l| (0, l.trim().to_string())).collect();
-    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None, approx: false })
+    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None, approx: false, span_ms: 0 })
 }
 
 /// Bir satırın kelime zamanları: (kelimenin başladığı an, satırdaki karakter konumu).

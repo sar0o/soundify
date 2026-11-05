@@ -395,6 +395,9 @@ pub struct Lyrics {
     /// Zamanlama başka bir kayıttan uyarlandı (süresi farklı yükleme, hızlandırılmış/yavaşlatılmış
     /// sürüm): kabaca doğru, kullanıcı kaydırabilir.
     pub approx: bool,
+    /// Zamanların ait olduğu kaydın süresi (ölçeklendiyse ölçekli, ms); bilinmiyorsa 0. Sesle
+    /// eşlemede hız ipucu: süreler oranı hızlandırılmış/yavaşlatılmış yüklemeyi ele verir.
+    pub span_ms: u64,
 }
 
 /// Podcast (Spotify "show").

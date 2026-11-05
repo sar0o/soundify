@@ -443,6 +443,15 @@ impl SoundCloud {
             .collect())
     }
 
+    /// En yeni beğenilerin kimlikleri: SoundCloud sitesinde/uygulamasında yapılan beğenileri fark
+    /// etmek için ucuz yoklama (değişmişse liste baştan yüklenir).
+    /// İkincisi: bütün beğeniler bu sayfadaydı (sonraki sayfa yok).
+    pub async fn liked_head(&self, n: usize) -> Result<(Vec<String>, bool)> {
+        let v = self.get(&format!("{API}/users/{}/track_likes?limit={n}&linked_partitioning=1", self.user_id)).await?;
+        let ids = v["collection"].as_array().map(|a| a.iter().filter_map(|i| i["track"]["id"].as_u64().map(|id| id.to_string())).collect()).unwrap_or_default();
+        Ok((ids, v["next_href"].as_str().is_none_or(str::is_empty)))
+    }
+
     /// Ana sayfadaki "senin için" rafı: Daily Drops, Weekly Wave, Your Mix'ler.
     pub async fn made_for_you(&self) -> Result<Vec<PlaylistInfo>> {
         let v = self.get(&format!("{API}/mixed-selections?limit=20")).await?;

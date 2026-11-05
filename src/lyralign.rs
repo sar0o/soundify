@@ -20,6 +20,8 @@ const N: usize = 512;
 const HOP: usize = 256;
 /// Vokal bandı (Hz): bas ve 808'in altı, zil ve hi-hat'in üstü dışarıda.
 const BAND: (f64, f64) = (180.0, 4_000.0);
+/// Bant profilindeki bant sayısı.
+const BANDS: usize = 20;
 /// Sesin dışına düşen satır anlarının değeri (z puanı cinsinden): eşleme parçanın dışına kaçmasın.
 const OUTSIDE: f64 = -1.5;
 
@@ -29,6 +31,9 @@ pub struct Envelope {
     /// Kare adımı (sn).
     pub hop: f64,
     pub v: Vec<f32>,
+    /// Kare başına ön plan bant profili (`BANDS` değer, ortalaması çıkarılmış, birim uzunlukta):
+    /// aynı sözlü satırların (nakarat) sesi birbirine benzemeli.
+    pub feat: Vec<f32>,
 }
 
 /// Bulunan eşleme: söz zamanı = (konum + `offset_ms`) × `rate`.
@@ -44,14 +49,72 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// Kullanıcıya sormadan uygulanacak kadar güvenilir mi.
+    /// Kendiliğinden (sormadan) uygulanacak kadar güvenilir mi. Eşikler gerçek SoundCloud
+    /// kayıtlarında (özgün, %7 hızlı + boşluklu, %5 yavaş + kırpık sürümler) ölçüldü: bu eşiğin
+    /// üstünde yanlış eşleme çıkmadı; kayma belirsiz kaldığında eşik altı kalır.
     pub fn reliable(&self) -> bool {
-        self.z >= 6.0 && self.margin >= 1.0
+        self.z >= 4.0 && self.margin >= 1.4
+    }
+
+    /// Dokunuşlu eşleme (kayma kullanıcıdan) güvenilir mi: yalnız hız aranır, eşik daha düşük.
+    pub fn reliable_anchored(&self) -> bool {
+        self.z >= 3.0 && self.margin >= 0.75
     }
 
     /// Eşleme fark edilir bir değişiklik mi (değilse sözler zaten yerinde).
     pub fn is_identity(&self) -> bool {
         (self.rate - 1.0).abs() < 0.002 && self.offset_ms.abs() < 120
+    }
+}
+
+/// Otomatik eşlemenin durumu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AutoState {
+    Working,
+    /// Güvenilir: uygulanır.
+    Done(Fit),
+    /// Bir eşleme bulundu ama emin değil: yalnız kullanıcı isterse.
+    Unsure(Fit),
+    /// Ses çözülemedi ya da zamanlı satır az.
+    Failed,
+}
+
+/// Bir parçanın sözleri için eşleme sonucu: hangi sözlere (parmak izi), hangi dokunuşla.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Auto {
+    pub fp: u64,
+    /// Dokunuşlu istek: (çalma konumu, söz zamanı) ms.
+    pub anchor: Option<(u64, u64)>,
+    pub state: AutoState,
+}
+
+impl Auto {
+    /// kv kaydı (yalnız dokunuşsuz, biten sonuçlar): "<fp>;<durum>;<hız>;<kayma>;<z>;<fark>".
+    pub fn encode(&self) -> Option<String> {
+        if self.anchor.is_some() {
+            return None;
+        }
+        let (kind, f) = match self.state {
+            AutoState::Done(f) => ("ok", Some(f)),
+            AutoState::Unsure(f) => ("belirsiz", Some(f)),
+            AutoState::Failed => ("yok", None),
+            AutoState::Working => return None,
+        };
+        let f = f.unwrap_or(Fit { rate: 1.0, offset_ms: 0, z: 0.0, margin: 0.0 });
+        Some(format!("{:x};{kind};{};{};{:.2};{:.2}", self.fp, f.rate, f.offset_ms, f.z, f.margin))
+    }
+
+    pub fn decode(s: &str) -> Option<Self> {
+        let p: Vec<&str> = s.split(';').collect();
+        let [fp, kind, rate, off, z, margin] = p[..] else { return None };
+        let f = Fit { rate: rate.parse().ok()?, offset_ms: off.parse().ok()?, z: z.parse().ok()?, margin: margin.parse().ok()? };
+        let state = match kind {
+            "ok" => AutoState::Done(f),
+            "belirsiz" => AutoState::Unsure(f),
+            "yok" => AutoState::Failed,
+            _ => return None,
+        };
+        Some(Self { fp: u64::from_str_radix(fp, 16).ok()?, anchor: None, state })
     }
 }
 
@@ -122,8 +185,12 @@ pub fn envelope_from_pcm(samples: impl Iterator<Item = f32>, rate: u32, channels
     if (frames as f64) * hop < 20.0 {
         return None;
     }
-    let fg = foreground(&stft.spec, frames, stft.bins(), hop);
-    Some(Envelope { hop, v: normalize(&fg) })
+    let (fg, total, feat) = foreground(&stft.spec, frames, stft.bins(), hop);
+    // Ses yüksekliğinden bağımsız: tekrar etmeyen kısmın payı (yumuşak sözlü giriş de vokal
+    // sayılsın, davulun girişi sayılmasın). Sessizlikte pay anlamsız: taban eklenir.
+    let floor = 0.1 * median(&total).max(1e-9);
+    let share: Vec<f32> = fg.iter().zip(&total).map(|(f, t)| f / (t + floor)).collect();
+    Some(Envelope { hop, v: normalize(&share, false), feat })
 }
 
 /// Basit karmaşık FFT (radix-2, yerinde).
@@ -264,33 +331,72 @@ impl Stft {
 
 /// Tekrar eden altyapının üstünde kalan enerji (kare başına). Altyapının tekrar boyu
 /// (ölçü) başlangıç eğrisinin özilintisinden bulunur.
-fn foreground(spec: &[f32], frames: usize, bins: usize, hop: f64) -> Vec<f32> {
+fn foreground(spec: &[f32], frames: usize, bins: usize, hop: f64) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let at = |t: usize, f: usize| spec[t * bins + f];
     let period = repeat_period(spec, frames, bins, hop);
+    let total: Vec<f32> = (0..frames).map(|t| (0..bins).map(|f| at(t, f)).sum()).collect();
+    // Bantlar: logaritmik aralıklı (insan kulağı gibi), her bant en az bir kutu.
+    let band_of: Vec<usize> = (0..bins).map(|f| ((((f + 1) as f64).ln() / (bins as f64).ln()) * BANDS as f64).min(BANDS as f64 - 1.0) as usize).collect();
     let mut out = vec![0f32; frames];
+    let mut feat = vec![0f32; frames * BANDS];
     let mut vals: Vec<f32> = Vec::with_capacity(16);
     let mut idx: Vec<usize> = Vec::with_capacity(16);
     for (t, o) in out.iter_mut().enumerate() {
-        let Some(p) = period else {
-            *o = (0..bins).map(|f| at(t, f)).sum();
-            continue;
-        };
         idx.clear();
-        for k in -5i64..=5 {
-            let j = t as f64 + k as f64 * p;
-            if j >= 0.0 && (j.round() as usize) < frames {
-                idx.push(j.round() as usize);
+        if let Some(p) = period {
+            for k in -5i64..=5 {
+                let j = t as f64 + k as f64 * p;
+                if j >= 0.0 && (j.round() as usize) < frames {
+                    idx.push(j.round() as usize);
+                }
             }
         }
         let mut sum = 0.0;
         for f in 0..bins {
-            vals.clear();
-            vals.extend(idx.iter().map(|&j| at(j, f)));
-            let mid = vals.len() / 2;
-            let (_, med, _) = vals.select_nth_unstable_by(mid, f32::total_cmp);
-            sum += (at(t, f) - *med).max(0.0);
+            let x = if idx.is_empty() {
+                at(t, f)
+            } else {
+                vals.clear();
+                vals.extend(idx.iter().map(|&j| at(j, f)));
+                let mid = vals.len() / 2;
+                let (_, med, _) = vals.select_nth_unstable_by(mid, f32::total_cmp);
+                (at(t, f) - *med).max(0.0)
+            };
+            sum += x;
+            feat[t * BANDS + band_of[f]] += x;
         }
         *o = sum;
+    }
+    (out, total, band_profiles(feat, frames))
+}
+
+/// Bant enerjilerini karşılaştırılabilir profillere çevir: zamanda yumuşat (küçük zamanlama
+/// sapmaları benzerliği bozmasın), logaritmik sıkıştır, kare başına ortalamayı çıkar ve birim
+/// uzunluğa getir. Sessiz kareler sıfır kalır.
+fn band_profiles(raw: Vec<f32>, frames: usize) -> Vec<f32> {
+    let nz: Vec<f32> = raw.iter().copied().filter(|x| *x > 0.0).collect();
+    let scale = median(&nz).max(1e-9);
+    let mut out = vec![0f32; raw.len()];
+    let loud: Vec<f32> = (0..frames).map(|t| raw[t * BANDS..(t + 1) * BANDS].iter().sum()).collect();
+    let quiet = 0.05 * median(&loud);
+    for t in 0..frames {
+        let (a, b) = (t.saturating_sub(2), (t + 3).min(frames));
+        let mut v = [0f32; BANDS];
+        for (k, x) in v.iter_mut().enumerate() {
+            let m = (a..b).map(|j| raw[j * BANDS + k]).sum::<f32>() / (b - a) as f32;
+            *x = (1.0 + m / scale).ln();
+        }
+        if loud[t] <= quiet {
+            continue;
+        }
+        let mean = v.iter().sum::<f32>() / BANDS as f32;
+        v.iter_mut().for_each(|x| *x -= mean);
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 1e-6 {
+            for (k, x) in v.iter().enumerate() {
+                out[t * BANDS + k] = x / norm;
+            }
+        }
     }
     out
 }
@@ -324,10 +430,10 @@ fn repeat_period(spec: &[f32], frames: usize, bins: usize, hop: f64) -> Option<f
     Some((lo + i) as f64 + shift)
 }
 
-/// Ön plan enerjisini logaritmik, yumuşatılmış ve sağlam z puanlı eğriye çevir.
-fn normalize(fg: &[f32]) -> Vec<f32> {
+/// Eğriyi (istenirse logaritmik) yumuşatılmış ve sağlam z puanlı hâle getir.
+fn normalize(fg: &[f32], log: bool) -> Vec<f32> {
     let med = median(fg).max(1e-9);
-    let v: Vec<f32> = fg.iter().map(|x| (1.0 + x / med).ln()).collect();
+    let v: Vec<f32> = if log { fg.iter().map(|x| (1.0 + x / med).ln()).collect() } else { fg.to_vec() };
     // ~160 ms hareketli ortalama: hece aralarını doldur.
     let w = 3usize;
     let smooth: Vec<f32> = (0..v.len())
@@ -354,6 +460,8 @@ fn median(v: &[f32]) -> f32 {
 /// Sözlerde bir satırın söylendiği aralık (söz zamanı, sn).
 #[derive(Clone, Copy, Debug)]
 struct Span {
+    /// Satırın sözlerdeki sırası.
+    line: usize,
     start: f64,
     end: f64,
     /// Önünde duraklama var (vokal girişi): başlangıçta enerji artışı beklenir.
@@ -377,14 +485,54 @@ fn spans(lines: &[(u64, String)]) -> Vec<Span> {
         let next = lines.get(i + 1).map(|(n, _)| *n as f64 / 1000.0);
         let end = next.map_or(start + est, |n| (start + est).min(n - 0.05)).max(start + 0.2);
         let entry = out.last().is_none_or(|p| start - p.end >= 1.0);
-        out.push(Span { start, end, entry });
+        out.push(Span { line: i, start, end, entry });
     }
+    out
+}
+
+/// Aynı sözlü satır çifti (nakarat tekrarı).
+#[derive(Clone, Copy, Debug)]
+struct Pair {
+    a: Span,
+    b: Span,
+    /// Karşılaştırma süresi (sn).
+    len: f64,
+    /// Önceki / sonraki satırlar farklı: tekrarın sınırı; sınırın öte yanındaki ses benzememeli.
+    pre: bool,
+    post: bool,
+}
+
+/// Aynı sözlü satır çiftleri. Kısa ünlemler ("Yeah", "Oh-oh") atlanır: her seferinde başka
+/// söylenir. Hızı aralarında çok zaman olan çiftler, kaymayı sınır çiftleri belirler; en fazla 32.
+fn repeat_pairs(lines: &[(u64, String)], spans: &[Span]) -> Vec<Pair> {
+    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let keys: Vec<String> = spans.iter().map(|s| key(&lines[s.line].1)).collect();
+    let mut out = Vec::new();
+    for i in 0..spans.len() {
+        if keys[i].chars().count() < 12 {
+            continue;
+        }
+        for j in i + 1..spans.len() {
+            let (a, b) = (spans[i], spans[j]);
+            if keys[j] != keys[i] || b.start - a.start < 8.0 {
+                continue;
+            }
+            let pre = i == 0 || keys[i - 1] != keys[j - 1];
+            let post = j + 1 == spans.len() || keys[i + 1] != keys[j + 1];
+            out.push(Pair { a, b, len: (a.end - a.start).min(b.end - b.start).min(3.5), pre, post });
+        }
+    }
+    // Sınır çiftleri önce, sonra en uzak çiftler.
+    out.sort_by(|x, y| (y.pre || y.post).cmp(&(x.pre || x.post)).then((y.b.start - y.a.start).total_cmp(&(x.b.start - x.a.start))));
+    out.truncate(32);
     out
 }
 
 /// Bir eşlemenin puanı için önceden toplanmış eğri.
 struct Scorer<'a> {
     v: &'a [f32],
+    feat: &'a [f32],
+    pairs: Vec<Pair>,
     /// Önek toplamları (p[i] = v[0..i] toplamı).
     p: Vec<f64>,
     hop: f64,
@@ -408,6 +556,47 @@ impl Scorer<'_> {
     /// Yalnız sesin içindeki kısım.
     fn c_in(&self, x: f64) -> f64 {
         self.c(x.clamp(0.0, self.v.len() as f64))
+    }
+
+    /// İki konumdan başlayan `w` karelik pencerelerin ortalama benzerliği (kosinüs).
+    fn sim(&self, ia: i64, ib: i64, w: i64) -> Option<f32> {
+        let t = self.v.len() as i64;
+        if ia < 0 || ib < 0 || ia + w >= t || ib + w >= t || w <= 0 {
+            return None;
+        }
+        let (mut dot, mut n) = (0.0f32, 0);
+        for k in (0..w).step_by(3) {
+            let (fa, fb) = (((ia + k) as usize) * BANDS, ((ib + k) as usize) * BANDS);
+            dot += self.feat[fa..fa + BANDS].iter().zip(&self.feat[fb..fb + BANDS]).map(|(x, y)| x * y).sum::<f32>();
+            n += 1;
+        }
+        Some(dot / n.max(1) as f32)
+    }
+
+    /// Nakarat tekrarlarının sesi benzer olmalı; tekrarın sınırının öte yanı benzememeli
+    /// (kayma yanlışsa pencere sınırı aşar).
+    fn repeat(&self, rate: f64, off: f64) -> f64 {
+        if self.pairs.is_empty() {
+            return 0.0;
+        }
+        let frame = |x: f64| ((x / rate - off) / self.hop).round() as i64;
+        let edge = (1.5 / self.hop) as i64;
+        let mut sum = 0.0;
+        for p in &self.pairs {
+            let (ia, ib) = (frame(p.a.start), frame(p.b.start));
+            let w = (p.len / self.hop) as i64;
+            let Some(inside) = self.sim(ia, ib, w) else { continue };
+            let mut v = inside as f64;
+            if p.pre {
+                v -= 0.5 * self.sim(ia - edge, ib - edge, edge).unwrap_or(0.0) as f64;
+            }
+            if p.post {
+                let (ea, eb) = (frame(p.a.end), frame(p.b.end));
+                v -= 0.5 * self.sim(ea, eb, edge).unwrap_or(0.0) as f64;
+            }
+            sum += v;
+        }
+        sum / self.pairs.len() as f64
     }
 
     /// Satırların içindeki ortalama ile dışındaki ortalamanın farkı, vokal girişlerinde artış
@@ -436,8 +625,25 @@ impl Scorer<'_> {
     }
 }
 
-/// Sözleri vokal eğrisine eşle. Zamanlı satır azsa `None`; güvenilirlik `Fit::reliable`.
-pub fn fit(env: &Envelope, lines: &[(u64, String)]) -> Option<Fit> {
+/// Verilen eşlemenin puanı (`fit` ile aynı ölçek, z'siz): mevcut eşlemeyi en iyiyle kıyaslamak için.
+pub fn score(env: &Envelope, lines: &[(u64, String)], rate: f32, offset_ms: i64) -> Option<f64> {
+    let spans = spans(lines);
+    if spans.is_empty() || env.v.is_empty() {
+        return None;
+    }
+    let mut p = Vec::with_capacity(env.v.len() + 1);
+    p.push(0.0);
+    for x in &env.v {
+        p.push(p.last().unwrap() + *x as f64);
+    }
+    let sc = Scorer { v: &env.v, feat: &env.feat, pairs: Vec::new(), p, hop: env.hop, spans: &spans };
+    Some(sc.score(rate as f64, offset_ms as f64 / 1000.0))
+}
+
+/// Kullanıcı bir satırın ne zaman söylendiğini gösterdi (`anchor` = (çalma konumu, söz zamanı),
+/// ms): kayma o noktadan geçmeli, yalnız hız (ve dokunuş gecikmesi kadar kayma) aranır. Tek
+/// dokunuşla bütün parçanın kayması düzelsin diye.
+pub fn fit_anchored(env: &Envelope, lines: &[(u64, String)], span_ms: u64, anchor: (u64, u64)) -> Option<Fit> {
     let spans = spans(lines);
     if spans.len() < 6 || env.v.len() < 100 {
         return None;
@@ -447,31 +653,108 @@ pub fn fit(env: &Envelope, lines: &[(u64, String)]) -> Option<Fit> {
     for x in &env.v {
         p.push(p.last().unwrap() + *x as f64);
     }
-    let sc = Scorer { v: &env.v, p, hop: env.hop, spans: &spans };
-
-    // Kaba ızgara: hız %80–125, kayma ±40 sn.
-    let rates: Vec<f64> = (0..=90).map(|i| 0.80 + i as f64 * 0.005).collect();
-    let off_step = 2.0 * env.hop;
-    let offs: Vec<f64> = (-((40.0 / off_step) as i64)..=(40.0 / off_step) as i64).map(|i| i as f64 * off_step).collect();
-    let mut grid: Vec<(f64, f64, f64)> = Vec::with_capacity(rates.len() * offs.len());
+    let pairs = if env.feat.len() == env.v.len() * BANDS { repeat_pairs(lines, &spans) } else { Vec::new() };
+    let sc = Scorer { v: &env.v, feat: &env.feat, pairs, p, hop: env.hop, spans: &spans };
+    let audio = env.v.len() as f64 * env.hop;
+    let span = span_ms as f64 / 1000.0;
+    let (pa, la) = (anchor.0 as f64 / 1000.0, anchor.1 as f64 / 1000.0);
+    // Geniş hız aralığı (dokunuş kaymayı sabitlediği için yanlış tepe az): %80–125, süre oranı
+    // biliniyorsa onun çevresi sık.
+    let mut rates: Vec<f64> = (0..=450).map(|i| 0.80 + i as f64 * 0.001).collect();
+    if let Some(r) = (span > 30.0).then(|| span / audio).filter(|r| (0.62..1.6).contains(r) && !(0.80..=1.25).contains(r)) {
+        rates.extend((-25..=25).map(|i| r + i as f64 * 0.001));
+    }
+    let mut grid: Vec<(f64, f64, f64, f64)> = Vec::new();
     for &r in &rates {
-        for &o in &offs {
-            grid.push((sc.score(r, o), r, o));
+        for j in -6..=6 {
+            // söz = (konum + kayma) × hız → kayma = söz / hız − konum (± dokunuş belirsizliği).
+            let o = la / r - pa + j as f64 * 0.05;
+            grid.push((sc.score(r, o), sc.repeat(r, o), r, o));
         }
     }
-    let scores: Vec<f32> = grid.iter().map(|g| g.0 as f32).collect();
-    let med = median(&scores) as f64;
-    let dev: Vec<f32> = scores.iter().map(|s| (*s as f64 - med).abs() as f32).collect();
-    let sigma = (median(&dev) as f64 * 1.4826).max(1e-6);
+    let robust = |v: Vec<f32>| {
+        let m = median(&v) as f64;
+        let dev: Vec<f32> = v.iter().map(|x| (*x as f64 - m).abs() as f32).collect();
+        (m, (median(&dev) as f64 * 1.4826).max(1e-6))
+    };
+    let (ma, sa) = robust(grid.iter().map(|g| g.0 as f32).collect());
+    let (mr, sr) = robust(grid.iter().map(|g| g.1 as f32).collect());
+    let use_rep = sc.pairs.len() >= 2;
+    let total = |act: f64, rep: f64| (act - ma) / sa + if use_rep { (rep - mr) / sr } else { 0.0 };
+    let cand: Vec<(f64, f64, f64)> = grid.iter().map(|g| (total(g.0, g.1), g.2, g.3)).collect();
+    let (med, sigma) = robust(cand.iter().map(|c| c.0 as f32).collect());
+    let best = *cand.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    // Belirgin farklı (hızı %1'den fazla ayrı) en iyi ikinci.
+    let second = cand.iter().filter(|c| (c.1 - best.1).abs() > 0.01).map(|c| c.0).fold(med, f64::max);
+    Some(Fit {
+        rate: ((best.1 * 10_000.0).round() / 10_000.0) as f32,
+        offset_ms: (best.2 * 1000.0).round() as i64,
+        z: ((best.0 - med) / sigma) as f32,
+        margin: ((best.0 - second) / sigma) as f32,
+    })
+}
+
+/// Sözleri vokal eğrisine eşle. `span_ms` sözlerin ait olduğu kaydın süresi (0: bilinmiyor):
+/// biliniyorsa hız iki varsayımla sınırlanır: aynı hız (giriş/bitiş farklı) ya da süreler oranı
+/// (hızlandırılmış/yavaşlatılmış yükleme). Zamanlı satır azsa `None`; güvenilirlik `Fit::reliable`.
+pub fn fit(env: &Envelope, lines: &[(u64, String)], span_ms: u64) -> Option<Fit> {
+    let spans = spans(lines);
+    if spans.len() < 6 || env.v.len() < 100 {
+        return None;
+    }
+    let mut p = Vec::with_capacity(env.v.len() + 1);
+    p.push(0.0);
+    for x in &env.v {
+        p.push(p.last().unwrap() + *x as f64);
+    }
+    let pairs = if env.feat.len() == env.v.len() * BANDS { repeat_pairs(lines, &spans) } else { Vec::new() };
+    let sc = Scorer { v: &env.v, feat: &env.feat, pairs, p, hop: env.hop, spans: &spans };
+
+    let audio = env.v.len() as f64 * env.hop;
+    let span = span_ms as f64 / 1000.0;
+    let by_len = (span > 30.0).then(|| span / audio).filter(|r| (0.62..1.6).contains(r));
+    let (rates, off_lim): (Vec<f64>, f64) = match by_len {
+        Some(r) => {
+            // Aynı hız: ±%1,2. Süre oranı: ±%2,5 (baştaki/sondaki birkaç saniyelik fark oranı kaydırır).
+            let mut rates: Vec<f64> = (-12..=12).map(|i| 1.0 + i as f64 * 0.001).collect();
+            if (r - 1.0).abs() > 0.012 {
+                rates.extend((-25..=25).map(|i| r + i as f64 * 0.001).filter(|x| (x - 1.0).abs() > 0.0125));
+            }
+            (rates, (8.0 + (span - audio).abs()).min(40.0))
+        }
+        // Süre bilinmiyor: geniş arama (hız %80–125, kayma ±40 sn).
+        None => ((0..=90).map(|i| 0.80 + i as f64 * 0.005).collect(), 40.0),
+    };
+    let off_step = 4.0 * env.hop;
+    let offs: Vec<f64> = (-((off_lim / off_step) as i64)..=(off_lim / off_step) as i64).map(|i| i as f64 * off_step).collect();
+    // (etkinlik, tekrar, hız, kayma)
+    let mut grid: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(rates.len() * offs.len());
+    for &r in &rates {
+        for &o in &offs {
+            grid.push((sc.score(r, o), sc.repeat(r, o), r, o));
+        }
+    }
+    // İki ölçü kendi dağılımlarına göre ölçeklenip toplanır.
+    let robust = |v: Vec<f32>| {
+        let m = median(&v) as f64;
+        let dev: Vec<f32> = v.iter().map(|x| (*x as f64 - m).abs() as f32).collect();
+        (m, (median(&dev) as f64 * 1.4826).max(1e-6))
+    };
+    let (ma, sa) = robust(grid.iter().map(|g| g.0 as f32).collect());
+    let (mr, sr) = robust(grid.iter().map(|g| g.1 as f32).collect());
+    let use_rep = sc.pairs.len() >= 2;
+    let total = |act: f64, rep: f64| (act - ma) / sa + if use_rep { (rep - mr) / sr } else { 0.0 };
+    let mut cand: Vec<(f64, f64, f64)> = grid.iter().map(|g| (total(g.0, g.1), g.2, g.3)).collect();
+    let (med, sigma) = robust(cand.iter().map(|c| c.0 as f32).collect());
 
     // En iyi adaylar; birbirinden belirgin farklı olanlar (satırların konumu 1 sn'den fazla
     // değişiyor) ayrı tepe sayılır.
-    grid.sort_by(|a, b| b.0.total_cmp(&a.0));
+    cand.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (first, last) = (spans[0].start, spans[spans.len() - 1].end);
     let mid = (first + last) / 2.0;
     let differs = |a: (f64, f64), b: (f64, f64)| [first, mid, last].iter().any(|l| ((l / a.0 - a.1) - (l / b.0 - b.1)).abs() > 1.0);
     let mut peaks: Vec<(f64, f64, f64)> = Vec::new();
-    for g in &grid {
+    for g in &cand {
         if peaks.iter().all(|p| differs((p.1, p.2), (g.1, g.2))) {
             peaks.push(*g);
             if peaks.len() == 4 {
@@ -479,14 +762,14 @@ pub fn fit(env: &Envelope, lines: &[(u64, String)]) -> Option<Fit> {
             }
         }
     }
-    // İnce arama: hız 0,0005, kayma bir kare adımı.
+    // İnce arama: hız 0,0002, kayma bir kare adımı.
     let refine = |(_, r0, o0): (f64, f64, f64)| {
         let mut best = (f64::MIN, r0, o0);
-        for i in -12..=12 {
-            let r = r0 + i as f64 * 0.0005;
-            for j in -4..=4 {
+        for i in -6..=6 {
+            let r = r0 + i as f64 * 0.0002;
+            for j in -3..=3 {
                 let o = o0 + j as f64 * env.hop;
-                let s = sc.score(r, o);
+                let s = total(sc.score(r, o), sc.repeat(r, o));
                 if s > best.0 {
                     best = (s, r, o);
                 }
@@ -551,15 +834,15 @@ mod tests {
         let mut v = vec![0f32; frames];
         for sp in spans(lines) {
             let (s, e) = ((sp.start / rate - off) / hop, (sp.end / rate - off) / hop);
-            for i in s.max(0.0) as usize..(e.max(0.0) as usize).min(frames) {
-                v[i] += 1.2;
+            for x in v.iter_mut().take((e.max(0.0) as usize).min(frames)).skip(s.max(0.0) as usize) {
+                *x += 1.2;
             }
         }
         for (i, x) in v.iter_mut().enumerate() {
             let beat = if (i as f64 * hop * 2.0).fract() < 0.1 { 0.8 } else { 0.0 };
             *x += (noise * rng.gauss() + beat) as f32;
         }
-        Envelope { hop, v: normalize_plain(&v) }
+        Envelope { hop, v: normalize_plain(&v), feat: Vec::new() }
     }
 
     fn normalize_plain(v: &[f32]) -> Vec<f32> {
@@ -587,11 +870,45 @@ mod tests {
         let lines = song(&mut rng);
         for (rate, off) in [(1.06, -2.4), (0.95, 3.1), (1.0, 0.0), (1.08, 6.0)] {
             let env = synth_envelope(&lines, rate, off, 0.9, &mut rng);
-            let f = fit(&env, &lines).unwrap();
+            let f = fit(&env, &lines, 0).unwrap();
             assert!((f.rate as f64 - rate).abs() < 0.004, "hız {rate}: bulunan {f:?}");
             assert!((f.offset_ms as f64 / 1000.0 - off).abs() < 0.2, "kayma {off}: bulunan {f:?}");
             assert!(f.reliable(), "belirgin eşleme güvenilir sayılmalı: {f:?}");
         }
+    }
+
+    #[test]
+    fn one_tap_finds_rate() {
+        let mut rng = Rng(21);
+        let lines = song(&mut rng);
+        let (rate, off) = (1.065, -1.8);
+        let env = synth_envelope(&lines, rate, off, 1.1, &mut rng);
+        // 6. satırın gerçek anında (220 ms gecikmeyle) dokunuldu.
+        let la = lines[5].0;
+        let pa = ((la as f64 / 1000.0 / rate - off) * 1000.0) as u64 + 220;
+        let f = fit_anchored(&env, &lines, 0, (pa, la)).unwrap();
+        assert!((f.rate as f64 - rate).abs() < 0.004, "{f:?}");
+        assert!((f.offset_ms as f64 / 1000.0 - off).abs() < 0.35, "{f:?}");
+        assert!(f.reliable_anchored(), "{f:?}");
+    }
+
+    #[test]
+    fn auto_result_roundtrips() {
+        let f = Fit { rate: 1.062, offset_ms: -2410, z: 5.5, margin: 2.25 };
+        for state in [AutoState::Done(f), AutoState::Unsure(f), AutoState::Failed] {
+            let a = Auto { fp: 0xdead_beef_1234, anchor: None, state };
+            let back = Auto::decode(&a.encode().unwrap()).unwrap();
+            assert_eq!(back.fp, a.fp);
+            match (back.state, state) {
+                (AutoState::Done(b), AutoState::Done(f)) | (AutoState::Unsure(b), AutoState::Unsure(f)) => {
+                    assert_eq!((b.rate, b.offset_ms), (f.rate, f.offset_ms));
+                }
+                (AutoState::Failed, AutoState::Failed) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(Auto { fp: 1, anchor: Some((1, 2)), state: AutoState::Done(f) }.encode().is_none(), "dokunuşlu sonuç kaydedilmez");
+        assert!(Auto::decode("bozuk").is_none());
     }
 
     #[test]
@@ -602,17 +919,17 @@ mod tests {
             let mut r = Rng(100 + seed);
             let hop = HOP as f64 / TARGET_RATE;
             let v: Vec<f32> = (0..(200.0 / hop) as usize).map(|_| r.gauss() as f32).collect();
-            let env = Envelope { hop, v: normalize_plain(&v) };
-            let f = fit(&env, &lines).unwrap();
+            let env = Envelope { hop, v: normalize_plain(&v), feat: Vec::new() };
+            let f = fit(&env, &lines, 0).unwrap();
             assert!(!f.reliable(), "gürültüde eşleme uydurulmamalı: {f:?}");
         }
     }
 
     #[test]
     fn short_or_unsynced_lyrics_are_skipped() {
-        let env = Envelope { hop: 0.023, v: vec![0.0; 5000] };
+        let env = Envelope { hop: 0.023, v: vec![0.0; 5000], feat: Vec::new() };
         let lines: Vec<(u64, String)> = (0..4).map(|i| (i * 3000, "satır".to_string())).collect();
-        assert!(fit(&env, &lines).is_none());
+        assert!(fit(&env, &lines, 0).is_none());
     }
 
     /// Tekrarlayan altyapı (2 sn'lik döngü) silinir; tekrarlamayan "vokal" (değişen perdeli

@@ -704,6 +704,51 @@ fn clicking_lyric_line_syncs_soundcloud_lyrics() {
     assert_eq!(saved, Some(s.offset.to_string()), "eşitleme parça için kaydedilmeli");
 }
 
+/// Sesten eşleme: güvenilir otomatik sonuç kullanıcının ayarı yokken kendiliğinden uygulanır
+/// (kaydedilmez: sözler değişince yeniden bulunur) ve hapta görünür. Satıra dokununca hız sese
+/// sorulur; o dokunuşun sonucu bir kez uygulanıp kaydedilir, eski bir dokunuşunki uygulanmaz.
+#[test]
+fn audio_alignment_drives_lyric_sync() {
+    use crate::lyralign::{Auto, AutoState, Fit, fingerprint};
+    let mut h = app();
+    let lyr = shots::demo_lyrics(false);
+    let t = track(1);
+    let fp = fingerprint(&lyr.lines);
+    shots::playing(&mut h, t.clone(), 30_000, Some(lyr.clone()));
+    h.state_mut().now_tab = 1;
+    h.state_mut().go(Route::NowPlaying);
+    let set = |h: &mut Harness<'static, App>, anchor, state| {
+        h.state().engine.state.lock().unwrap().lyric_align = Some((t.id.clone(), Auto { fp, anchor, state }));
+        h.run_steps(3);
+    };
+    let fit = |rate, offset_ms| Fit { rate, offset_ms, z: 6.0, margin: 2.0 };
+    let saved = |h: &Harness<'static, App>| h.state().engine.db.get(&format!("soz_hiz:{}", t.id)).unwrap();
+
+    // Emin olunmayan sonuç kendiliğinden uygulanmaz.
+    set(&mut h, None, AutoState::Unsure(fit(1.05, -900)));
+    assert_eq!(h.state().lsync.rate, 1.0);
+    set(&mut h, None, AutoState::Done(fit(1.07, -2400)));
+    let s = h.state().lsync.clone();
+    assert_eq!((s.rate, s.offset, s.manual, s.from_audio), (1.07, -2400, false, Some(fp)), "güvenilir sonuç uygulanmalı");
+    assert_eq!(saved(&h), None, "otomatik sonuç kullanıcı ayarı olarak yazılmaz");
+    assert!(drawn_texts(h.output()).iter().any(|(x, _)| x.starts_with("Otomatik eşlendi")), "hap otomatik eşlendiğini söylemeli");
+
+    // Dokunuş: kayma oturur, hız sese sorulur.
+    click(&mut h, "Uyanırım yine seninle");
+    let pending = h.state().lsync.pending.expect("ilk dokunuş hızı sese sormalı");
+    assert!(h.state().lsync.manual && h.state().lsync.from_audio.is_none());
+    // Başka (eski) bir dokunuşun sonucu uygulanmaz.
+    set(&mut h, Some((pending.0 + 5_000, pending.1)), AutoState::Done(fit(0.95, 100)));
+    assert_ne!(h.state().lsync.rate, 0.95);
+    set(&mut h, Some(pending), AutoState::Done(fit(1.062, -2100)));
+    let s = h.state().lsync.clone();
+    assert_eq!((s.rate, s.offset, s.from_audio, s.pending), (1.062, -2100, Some(fp), None), "dokunuşun sonucu uygulanmalı");
+    assert_eq!(saved(&h), Some("1.062".into()), "dokunuşlu sonuç kaydedilir");
+    // Kullanıcı ayarı varken yeni otomatik sonuç ezmez.
+    set(&mut h, None, AutoState::Done(fit(1.2, 0)));
+    assert_eq!(h.state().lsync.rate, 1.062);
+}
+
 /// Hextech mini oynatıcı her boyda: düğmeler birbirine, yazılar düğmelere ve birbirine binmez;
 /// hiçbir şey pencereden taşmaz (büyütüp küçültürken hizanın bozulmaması).
 #[test]

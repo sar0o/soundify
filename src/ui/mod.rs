@@ -226,6 +226,8 @@ pub struct App {
     pub(crate) lsync: pages::lyrics::LyricSync,
     /// SoundCloud sözlerinde "satıra tıklayarak eşle" ipucu henüz gösterilmeli mi.
     pub(crate) tip_lyric_tap: bool,
+    /// Pencere son karede öndeydi (öne gelişte beğeniler yoklanır).
+    was_focused: bool,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
     pub(crate) find: String,
     pub(crate) find_edit_at: Option<f64>,
@@ -421,6 +423,7 @@ impl App {
             },
             lsync: Default::default(),
             tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
+            was_focused: true,
             lv: pages::lyrics::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
             find: String::new(),
             find_edit_at: None,
@@ -1048,6 +1051,12 @@ impl eframe::App for App {
         }
         self.follow_theme(&ctx);
         self.memory_watch(&ctx);
+        // Pencere öne gelince beğenileri yokla: telefonda beğenilen şarkı hemen gelsin.
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.was_focused {
+            self.engine.send(crate::engine::Cmd::SyncLikes);
+        }
+        self.was_focused = focused;
         // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
         if !self.quitting && self.engine.state.lock().unwrap().update.restart {
             self.quitting = true;

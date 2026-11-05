@@ -8,9 +8,11 @@
 //! - Yazı tek ağ (mesh) olarak çizilir: renk köşe başına (yumuşak kesim, kenarlarda sönme),
 //!   glifler atlastakilerin aynısı (yeni yazı boyu yok, bellek büyümez).
 //! - Eşitleme parça başına ve kalıcı: sözlerin zamanı = (çalma konumu + kayma) × hız.
-//!   SoundCloud'da satıra tıklamak "bu satır şimdi" demektir; iki ayrı satıra tıklanınca hız da
-//!   bulunur (hızlandırılmış/yavaşlatılmış yüklemeler). Spotify'da satıra tıklayınca o ana atlar;
-//!   ⌥ ile tıklamak öbürünü yapar.
+//!   SoundCloud'da sözler ses inince sese kendiliğinden eşlenir (`lyralign`, emin olunca).
+//!   Satıra tıklamak "bu satır şimdi" demektir: kayma o ana oturur, hız sesten bulunur; olmazsa
+//!   ikinci bir satıra tıklamak hızı da belirler ya da hız kaydırılır (hızlandırılmış/
+//!   yavaşlatılmış yüklemeler). Spotify'da satıra tıklayınca o ana atlar; ⌥ ile tıklamak
+//!   öbürünü yapar.
 //! - Elle kaydırınca takip birkaç saniye durur; "Şarkıya dön" hemen döner.
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Vec2, epaint::Vertex, pos2, vec2};
@@ -19,6 +21,7 @@ use super::now::cubic_out;
 use crate::{
     engine::Cmd,
     icons::{self, Icon},
+    lyralign::{Auto, AutoState},
     model::{Lyrics, Source, Track, fmt_duration},
     ui::{
         App, Route,
@@ -59,8 +62,12 @@ const FOLLOW_AFTER: f64 = 4.0;
 /// "Bu satır şimdi" dokunuşunda tepki payı: insan satırı duyduktan biraz sonra tıklar.
 const REACTION_MS: u64 = 220;
 
+/// Hız kaydıracının aralığı.
+const RATE_RANGE: std::ops::RangeInclusive<f32> = 0.80..=1.25;
+
 /// Parça başına söz eşitlemesi: sözlerin zamanı = (çalma konumu + `offset`) × `rate`.
-/// kv: `soz_kayma:<parça>` (ms) ve `soz_hiz:<parça>`; varsayılanlar yazılmaz.
+/// kv: `soz_kayma:<parça>` (ms) ve `soz_hiz:<parça>`: yalnız kullanıcının ayarı yazılır; yokken
+/// sesten bulunan otomatik eşleme (varsa) kullanılır.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LyricSync {
     pub track: String,
@@ -68,11 +75,17 @@ pub(crate) struct LyricSync {
     pub rate: f32,
     /// Son "bu satır şimdi" dokunuşu (çalma konumu, söz zamanı): sonraki dokunuş hızı bulur.
     anchor: Option<(u64, u64)>,
+    /// Kullanıcının ayarı (kayıtlı): varken otomatik eşleme uygulanmaz.
+    pub manual: bool,
+    /// Değerler sesten bulundu (otomatik ya da dokunuşlu eşleme): sözlerin parmak izi.
+    pub from_audio: Option<u64>,
+    /// Sese eşlenmesi istenen dokunuş: sonuç gelince bir kez uygulanır.
+    pub(crate) pending: Option<(u64, u64)>,
 }
 
 impl Default for LyricSync {
     fn default() -> Self {
-        Self { track: String::new(), offset: 0, rate: 1.0, anchor: None }
+        Self { track: String::new(), offset: 0, rate: 1.0, anchor: None, manual: false, from_audio: None, pending: None }
     }
 }
 
@@ -106,19 +119,51 @@ impl LyricSync {
         }
         self.offset = (line_at as f64 / self.rate as f64).round() as i64 - p as i64;
         self.anchor = Some((p, line_at));
+        self.touched();
     }
 
     pub fn nudge_offset(&mut self, ms: i64) {
         self.offset += ms;
         self.anchor = None;
+        self.touched();
     }
 
     /// Hızı değiştir; o anda söylenen yer kaymasın diye kayma da düzeltilir.
     pub fn set_rate(&mut self, rate: f32, pos: u64) {
         let at = self.map(pos);
-        self.rate = (rate.clamp(0.5, 2.0) * 100.0).round() / 100.0;
+        self.rate = (rate.clamp(0.5, 2.0) * 1000.0).round() / 1000.0;
         self.offset = (at as f64 / self.rate as f64).round() as i64 - pos as i64;
         self.anchor = None;
+        self.touched();
+    }
+
+    /// Kullanıcı elle değiştirdi: kayıtlı ayar olur, otomatik sonuç ve bekleyen istek bırakılır.
+    fn touched(&mut self) {
+        self.manual = true;
+        self.from_audio = None;
+        self.pending = None;
+    }
+
+    /// Motorun eşleme sonucunu uygula: dokunuşlu sonuç yalnız son dokunuşa aitse ve bir kez;
+    /// otomatik sonuç kullanıcının ayarı yokken. Kaydedilmesi gerekiyorsa true.
+    fn apply_auto(&mut self, a: &Auto) -> bool {
+        match (a.anchor, a.state) {
+            (Some(anc), AutoState::Done(f)) if self.pending == Some(anc) => {
+                (self.rate, self.offset) = (f.rate, f.offset_ms);
+                (self.manual, self.from_audio, self.pending) = (true, Some(a.fp), None);
+                true
+            }
+            (Some(anc), AutoState::Unsure(_) | AutoState::Failed) if self.pending == Some(anc) => {
+                self.pending = None;
+                false
+            }
+            (None, AutoState::Done(f)) if !self.manual && self.from_audio != Some(a.fp) => {
+                (self.rate, self.offset) = (f.rate, f.offset_ms);
+                (self.from_audio, self.anchor) = (Some(a.fp), None);
+                false
+            }
+            _ => false,
+        }
     }
 }
 
@@ -127,14 +172,26 @@ impl App {
     pub(crate) fn lyric_sync(&mut self, track: &str) -> &mut LyricSync {
         if self.lsync.track != track {
             let get = |k: &str| self.engine.db.get(&format!("{k}:{track}")).ok().flatten();
+            let (offset, rate) = (get("soz_kayma"), get("soz_hiz"));
             self.lsync = LyricSync {
                 track: track.to_string(),
-                offset: get("soz_kayma").and_then(|v| v.parse().ok()).unwrap_or(0),
-                rate: get("soz_hiz").and_then(|v| v.parse::<f32>().ok()).filter(|r| (0.5..=2.0).contains(r)).unwrap_or(1.0),
-                anchor: None,
+                manual: offset.is_some() || rate.is_some(),
+                offset: offset.and_then(|v| v.parse().ok()).unwrap_or(0),
+                rate: rate.and_then(|v| v.parse::<f32>().ok()).filter(|r| (0.5..=2.0).contains(r)).unwrap_or(1.0),
+                ..Default::default()
             };
         }
+        if let Some(a) = self.lyric_auto(track)
+            && self.lsync.apply_auto(&a)
+        {
+            self.save_lyric_sync();
+        }
         &mut self.lsync
+    }
+
+    /// Motorun bu parça için son eşleme sonucu.
+    fn lyric_auto(&self, track: &str) -> Option<Auto> {
+        self.engine.state.lock().unwrap().lyric_align.as_ref().filter(|(i, _)| i == track).map(|(_, a)| *a)
     }
 
     /// Çalma konumunun sözlerdeki karşılığı (eşitleme uygulanmış).
@@ -142,11 +199,14 @@ impl App {
         self.lyric_sync(track).map(pos)
     }
 
+    /// Kullanıcının ayarını yaz (varsayılan değerler de: otomatik eşlemenin önüne geçer); ayar
+    /// yoksa kayıtlar silinir.
     fn save_lyric_sync(&self) {
         let s = &self.lsync;
         let db = &self.engine.db;
-        let _ = if s.offset == 0 { db.delete(&format!("soz_kayma:{}", s.track)) } else { db.set(&format!("soz_kayma:{}", s.track), &s.offset.to_string()) };
-        let _ = if (s.rate - 1.0).abs() < 0.0005 { db.delete(&format!("soz_hiz:{}", s.track)) } else { db.set(&format!("soz_hiz:{}", s.track), &format!("{:.3}", s.rate)) };
+        let (k_off, k_rate) = (format!("soz_kayma:{}", s.track), format!("soz_hiz:{}", s.track));
+        let _ = if s.manual { db.set(&k_off, &s.offset.to_string()) } else { db.delete(&k_off) };
+        let _ = if s.manual { db.set(&k_rate, &format!("{:.3}", s.rate)) } else { db.delete(&k_rate) };
     }
 
     pub(super) fn now_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now, lyrics: Option<Result<Option<Lyrics>, String>>, t_now: f64) {
@@ -251,10 +311,17 @@ impl App {
                 let _ = self.engine.db.set("soz_boyutu", &self.lv.size.to_string());
             }
         }
-        // Eşitleme hapı: değiştirilmediyse "Eşitle", değiştirildiyse kayma ve hız.
+        // Eşitleme hapı: değiştirilmediyse "Eşitle", değiştirildiyse kayma ve hız; sesten
+        // bulunduysa "Otomatik eşlendi".
         let sync = self.lyric_sync(&t.id).clone();
+        let auto = self.lyric_auto(&t.id);
+        let working = auto.is_some_and(|a| a.state == AutoState::Working);
         let label = if !l.synced {
             t!("sozler.zamansiz").to_string()
+        } else if sync.from_audio.is_some() {
+            if sync.is_default() { t!("sozler.oto_eslendi").to_string() } else { format!("{} · {}", t!("sozler.oto_eslendi"), sync_label(&sync)) }
+        } else if working && (sync.is_default() || sync.pending.is_some()) {
+            t!("sozler.esleniyor").to_string()
         } else if sync.is_default() {
             if l.approx { t!("sozler.yaklasik").to_string() } else { t!("sozler.esitle").to_string() }
         } else {
@@ -264,7 +331,7 @@ impl App {
         let pill = Rect::from_min_max(pos2(a_minus.left() - ds::S3 - g.size().x - 56.0, cy - 15.0), pos2(a_minus.left() - ds::S3, cy + 15.0));
         let resp = kit::click(ui, pill, "soz-esitle", t!("sozler.esitleme"));
         let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        let on = !sync.is_default();
+        let on = !sync.is_default() || sync.from_audio.is_some();
         ui.painter().rect_filled(pill, 15.0, if on { kit::with_alpha(ds::green(), (60.0 + 40.0 * hv) as u8) } else { Color32::from_white_alpha((20.0 + 26.0 * hv) as u8) });
         icons::paint_at(ui.painter(), pos2(pill.left() + 17.0, cy), 14.0, Icon::Timer, ds::text());
         ui.painter().galley_with_override_text_color(pos2(pill.left() + 30.0, cy - g.size().y / 2.0), g, ds::text());
@@ -281,18 +348,25 @@ impl App {
                     1 => s.nudge_offset(250),
                     _ => {}
                 }
-                let rate = format!("{:.2}×", s.rate).replace('.', ",");
+                let rate = format!("{:.3}×", s.rate).replace('.', ",");
                 match step_row(ui, "soz-hiz", t!("sozler.hiz"), &rate, (t!("sozler.yavaslat"), t!("sozler.hizlandir"))) {
-                    -1 => s.set_rate(s.rate - 0.01, now.pos),
-                    1 => s.set_rate(s.rate + 0.01, now.pos),
+                    -1 => s.set_rate(s.rate - 0.005, now.pos),
+                    1 => s.set_rate(s.rate + 0.005, now.pos),
                     _ => {}
+                }
+                if let Some(r) = rate_slider(ui, "soz-hiz-kaydirac", s.rate) {
+                    s.set_rate(r, now.pos);
                 }
                 let hint = if sc { t!("sozler.esle_ipucu_sc") } else { t!("sozler.esle_ipucu") };
                 let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
                 let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
                 kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), hint, ds::small(), ds::text2(), r.width() - 24.0, 2);
-                if !self.lsync.is_default() && crate::ui::kit::menu::item(ui, Icon::Refresh, t!("sozler.sifirla")).clicked() {
-                    self.lsync = LyricSync { track: self.lsync.track.clone(), ..Default::default() };
+                if sc {
+                    self.auto_sync_item(ui, t, auto);
+                }
+                if (!self.lsync.is_default() || self.lsync.from_audio.is_some()) && crate::ui::kit::menu::item(ui, Icon::Refresh, t!("sozler.sifirla")).clicked() {
+                    // Özgün zamanlar: otomatik eşleme de uygulanmasın diye kayıtlı ayar olarak.
+                    self.lsync = LyricSync { track: self.lsync.track.clone(), manual: true, ..Default::default() };
                     self.save_lyric_sync();
                     ui.close();
                 } else if self.lsync != sync {
@@ -542,7 +616,17 @@ impl App {
             // "Bu satır şimdi": sözler bu ana eşlenir (ikinci dokunuş hızı da bulur).
             Some((i, true)) => {
                 let at = l.lines[i].0;
-                self.lyric_sync(&t.id).tap(now.pos, at);
+                let first = self.lyric_sync(&t.id).anchor.is_none();
+                self.lsync.tap(now.pos, at);
+                // İlk dokunuş kaymayı sabitler; hızı ses bulsun (SoundCloud, ses inmişse).
+                if first
+                    && l.synced
+                    && t.source == Source::SoundCloud
+                    && let Some(anchor) = self.lsync.anchor
+                {
+                    self.lsync.pending = Some(anchor);
+                    self.engine.send(Cmd::AlignLyrics { id: t.id.clone(), anchor: Some(anchor), force: false });
+                }
                 self.save_lyric_sync();
                 self.lv.tapped = Some((i, t_now));
                 self.lv.touched = f64::NEG_INFINITY;
@@ -584,13 +668,80 @@ impl App {
 }
 
 /// Eşitleme hapındaki kısa durum: "+0,75 sn · 1,04×".
+impl App {
+    /// Söz menüsünde "Sese otomatik eşle" ve durumu.
+    fn auto_sync_item(&mut self, ui: &mut egui::Ui, t: &Track, auto: Option<Auto>) {
+        let plain = auto.filter(|a| a.anchor.is_none());
+        let fmt = |f: &crate::lyralign::Fit| format!("{:.3}× · {:+.2} sn", f.rate, f.offset_ms as f32 / 1000.0).replace('.', ",");
+        let status = match plain.map(|a| a.state) {
+            Some(AutoState::Working) => Some(t!("sozler.esleniyor").to_string()),
+            Some(AutoState::Done(f)) => Some(t!("sozler.oto_sonuc", deger = fmt(&f)).to_string()),
+            Some(AutoState::Unsure(f)) => Some(t!("sozler.oto_belirsiz", deger = fmt(&f)).to_string()),
+            Some(AutoState::Failed) => Some(t!("sozler.oto_yok").to_string()),
+            None => None,
+        };
+        let working = plain.is_some_and(|a| a.state == AutoState::Working);
+        let active = self.lsync.from_audio.is_some() && !self.lsync.manual;
+        if !working && !active && crate::ui::kit::menu::item(ui, Icon::Sparkle, t!("sozler.oto_esle")).clicked() {
+            match plain.map(|a| (a.fp, a.state)) {
+                // Bulunmuş: kullanıcının ayarı kalkınca kendiliğinden uygulanır.
+                Some((_, AutoState::Done(_))) => {
+                    self.lsync = LyricSync { track: self.lsync.track.clone(), ..Default::default() };
+                    self.save_lyric_sync();
+                }
+                // Emin değil ama kullanıcı istedi: kayıtlı ayar olarak dene.
+                Some((fp, AutoState::Unsure(f))) => {
+                    self.lsync = LyricSync { track: self.lsync.track.clone(), offset: f.offset_ms, rate: f.rate, manual: true, from_audio: Some(fp), ..Default::default() };
+                    self.save_lyric_sync();
+                }
+                other => {
+                    self.lsync = LyricSync { track: self.lsync.track.clone(), ..Default::default() };
+                    self.save_lyric_sync();
+                    let force = matches!(other, Some((_, AutoState::Failed)));
+                    self.engine.send(Cmd::AlignLyrics { id: t.id.clone(), anchor: None, force });
+                }
+            }
+            ui.close();
+        }
+        if let Some(text) = status {
+            let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+            let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+            kit::text(ui, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, &text, ds::small(), ds::text2(), r.width() - 24.0);
+        }
+    }
+}
+
+/// Hız kaydıracı (0,80–1,25×): sürükleyince ya da tıklayınca yeni hız; 1× işaretli.
+fn rate_slider(ui: &mut egui::Ui, id: &str, rate: f32) -> Option<f32> {
+    let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    let track = Rect::from_min_max(pos2(r.left() + 16.0, r.center().y - 2.0), pos2(r.right() - 16.0, r.center().y + 2.0));
+    let resp = ui.interact(track.expand2(vec2(8.0, 11.0)), ui.scope_id().with(id), Sense::click_and_drag()).on_hover_text(t!("sozler.hiz_kaydir"));
+    let (lo, hi) = (*RATE_RANGE.start(), *RATE_RANGE.end());
+    let x_of = |v: f32| track.left() + (v.clamp(lo, hi) - lo) / (hi - lo) * track.width();
+    let p = ui.painter();
+    p.rect_filled(track, 2.0, ds::hover());
+    let one = x_of(1.0);
+    p.line_segment([pos2(one, track.top() - 5.0), pos2(one, track.bottom() + 5.0)], egui::Stroke::new(1.5, ds::text3()));
+    let (a, b) = if rate >= 1.0 { (one, x_of(rate)) } else { (x_of(rate), one) };
+    p.rect_filled(Rect::from_min_max(pos2(a, track.top()), pos2(b, track.bottom())), 2.0, ds::green());
+    let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), ds::FAST);
+    p.circle_filled(pos2(x_of(rate), track.center().y), 6.0 + 2.0 * hv, ds::text());
+    let pointer = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked())?;
+    let v = lo + ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0) * (hi - lo);
+    // 1×'e yakınsa oraya yapışır.
+    let v = if (v - 1.0).abs() < 0.004 { 1.0 } else { (v * 1000.0).round() / 1000.0 };
+    ((v - rate).abs() >= 0.0005).then_some(v)
+}
+
 fn sync_label(s: &LyricSync) -> String {
     let mut parts = Vec::new();
     if s.offset != 0 {
         parts.push(format!("{:+.2} sn", s.offset as f32 / 1000.0).replace('.', ","));
     }
     if (s.rate - 1.0).abs() >= 0.0005 {
-        parts.push(format!("{:.2}×", s.rate).replace('.', ","));
+        let r = format!("{:.3}", s.rate);
+        parts.push(format!("{}×", r.trim_end_matches('0').trim_end_matches('.')).replace('.', ","));
     }
     parts.join(" · ")
 }

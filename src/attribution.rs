@@ -150,7 +150,7 @@ pub fn attribute(raw: &str, uploader: (&str, &str), publisher: Option<&str>) -> 
             (None, Some((artist, rest)), _) => (artist, rest, true),
             // "BE WITH YOU YOUNG THUG": sonda.
             (None, None, Some((rest, artist))) => (artist, rest, true),
-            (None, None, None) if !bracketed.is_empty() => (bracketed.drain(..).collect::<Vec<_>>().join(", "), t.clone(), true),
+            (None, None, None) if !bracketed.is_empty() => (std::mem::take(&mut bracketed).join(", "), t.clone(), true),
             (None, None, None) => (uploader.0.to_string(), t.clone(), false),
         },
     };
