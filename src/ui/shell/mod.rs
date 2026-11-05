@@ -3,11 +3,14 @@
 //! içerik hiçbir zaman oynatıcının ya da panelin altına girmez.
 //!
 //! Kırılımlar: geniş pencerede panel sağda sabit sütun; içerik için yer kalmazsa panel
-//! çekmeceye döner (üstte, karartmalı); çok dar pencerede kenar çubuğu ikon rayına iner.
+//! çekmeceye döner (üstte, karartmalı); dar pencerede kenar çubuğu ikon rayına iner; telefon
+//! genişliğinde (`COMPACT_BELOW`) kenar çubuğu kalkar: altta sekme çubuğu ve üstünde kart
+//! biçimli mini oynatıcı (`mobile.rs`).
 
 mod activity;
 mod mini;
 mod mini_hex;
+mod mobile;
 pub(crate) use mini::Mini;
 mod player;
 pub(crate) use player::PlayerFx;
@@ -20,6 +23,11 @@ use super::{App, Route, ds};
 
 /// İçerik alanı bu genişliğin altına düşecekse panel sütun olmaz, çekmece olur.
 const MIN_CONTENT: f32 = 600.0;
+/// Bu genişliğin altında telefon düzeni: kenar çubuğu yok, altta sekmeler.
+pub(crate) const COMPACT_BELOW: f32 = 600.0;
+/// Telefon düzeninde alt sekme çubuğu ve kart oynatıcının yüksekliği.
+const TABS_H: f32 = 64.0;
+const MOBILE_PLAYER_H: f32 = 64.0;
 /// Bu pencere genişliğinin altında kenar çubuğu ray olur.
 const RAIL_BELOW: f32 = 1000.0;
 /// Kenar çubuğu sürüklenerek bu aralıkta genişler; bu genişliğin altına itilince raya iner.
@@ -57,6 +65,8 @@ pub(crate) struct Shell {
     /// Bu pencerede panel sütun olarak sığar mı (üst çubuktaki düğme neyi açacağını bilsin).
     pub dockable: bool,
     pub player: Rect,
+    /// Telefon düzeni: alt sekme çubuğu (yoksa `None`; kenar çubuğu çizilir).
+    pub tabs: Option<Rect>,
     /// İçeriğin altında oynatıcının kapladığı pay: kaydırılan
     /// sayfalar sona bu kadar boşluk ekler ki son satır çubuğun altında kalmasın.
     pub inset: f32,
@@ -64,6 +74,9 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub fn compute(screen: Rect, p: Prefs) -> Shell {
+        if screen.width() < COMPACT_BELOW {
+            return Self::compact(screen);
+        }
         let side_w = if p.rail || screen.width() < RAIL_BELOW {
             ds::RAIL_W
         } else if p.side_w > 0.0 {
@@ -93,7 +106,18 @@ impl Shell {
         };
         let content = Rect::from_min_max(pos2(body.left() + ds::GUTTER, body.top()), pos2(content_right, body.bottom()));
         let inset = bottom - player.top();
-        Shell { side, rail, main, topbar, content, activity, drawer, dockable, player, inset }
+        Shell { side, rail, main, topbar, content, activity, drawer, dockable, player, inset, tabs: None }
+    }
+
+    /// Telefon düzeni: üst çubuk, tam genişlik içerik, altta sekmeler ve üstünde kart oynatıcı.
+    fn compact(screen: Rect) -> Shell {
+        let side = Rect::from_min_max(screen.min, pos2(screen.left(), screen.bottom()));
+        let tabs = Rect::from_min_max(pos2(screen.left(), screen.bottom() - TABS_H), screen.max);
+        let player = Rect::from_min_max(pos2(screen.left(), tabs.top() - MOBILE_PLAYER_H), pos2(screen.right(), tabs.top()));
+        let main = Rect::from_min_max(screen.min, screen.max);
+        let topbar = Rect::from_min_size(main.min, vec2(main.width(), 64.0));
+        let content = Rect::from_min_max(pos2(main.left() + ds::S4, topbar.bottom()), pos2(main.right() - ds::S4, main.bottom()));
+        Shell { side, rail: false, main, topbar, content, activity: None, drawer: None, dockable: false, player, inset: screen.bottom() - player.top(), tabs: Some(tabs) }
     }
 }
 
@@ -218,8 +242,10 @@ impl App {
 
         let now = self.now();
         self.player_track_change(&now, ui.input(|i| i.time));
-        self.sidebar(ui, shell.side, shell.rail);
-        if screen.width() >= RAIL_BELOW {
+        if shell.tabs.is_none() {
+            self.sidebar(ui, shell.side, shell.rail);
+        }
+        if shell.tabs.is_none() && screen.width() >= RAIL_BELOW {
             self.side_handle(ui, shell.side, screen);
         }
         // Sayfa zemini için yer (ana sayfanın renk yıkaması üst çubuğun da arkasına uzansın diye
@@ -234,7 +260,16 @@ impl App {
         if let Some(d) = shell.drawer {
             self.activity(ui, d, true, t_drawer);
         }
-        self.player(ui, shell.player);
+        match shell.tabs {
+            Some(tabs) => {
+                // Büyük oynatıcıda kart gereksiz (sahnenin kendi denetimleri var).
+                if self.nav.cur != Route::NowPlaying {
+                    self.mobile_player(ui, shell.player);
+                }
+                self.mobile_tabs(ui, tabs);
+            }
+            None => self.player(ui, shell.player),
+        }
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
         self.window_buttons(ui, screen.right_top(), ds::text2());
         self.dialog(ui);

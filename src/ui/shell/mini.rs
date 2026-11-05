@@ -68,7 +68,7 @@ impl App {
                     let _ = self.engine.db.set("mini_boyut", &format!("{},{}", r.width().round(), r.height().round()));
                 }
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
-                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(760.0, 560.0)));
+                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(360.0, 560.0)));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(m.prev));
             }
             None => {

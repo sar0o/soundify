@@ -48,7 +48,16 @@ impl App {
             let sort_id = ui.make_persistent_id("kutuphane-sira");
             let sort: u8 = ui.data(|d| d.get_temp(sort_id)).unwrap_or_else(|| self.engine.db.get("kutuphane_sira").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0));
             let labels = [t!("sayfalar.ozel_sira"), t!("kutuphane.alfabetik"), t!("kutuphane.parca_sayisi")];
-            let (_, sresp) = button::pill(ui, pos2(row.right(), row.center().y), Align2::RIGHT_CENTER, "kutuphane-sirala", labels[sort as usize % 3], Some(Icon::SortDown));
+            // Çiplerin yanına sığmıyorsa (dar ekran) bir alt satırda, sola yaslı.
+            let pill_w = kit::galley(ui, labels[sort as usize % 3], ds::title_bold(), ds::text(), 260.0).size().x + 54.0;
+            let at = if x + ds::S2 + pill_w <= row.right() {
+                (pos2(row.right(), row.center().y), Align2::RIGHT_CENTER)
+            } else {
+                ui.add_space(ds::S2);
+                let r2 = kit::space(ui, vec2(w, 36.0));
+                (r2.left_center(), Align2::LEFT_CENTER)
+            };
+            let (_, sresp) = button::pill(ui, at.0, at.1, "kutuphane-sirala", labels[sort as usize % 3], Some(Icon::SortDown));
             kit::menu::popup_menu(&sresp, egui::RectAlign::BOTTOM_END, |ui| {
                 for (i, l) in labels.iter().enumerate() {
                     if kit::menu::item(ui, if i as u8 == sort { Icon::Check } else { Icon::SortDown }, l).clicked() {

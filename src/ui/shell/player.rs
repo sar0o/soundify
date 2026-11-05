@@ -129,7 +129,7 @@ impl App {
     }
 
     /// Kapağın rengine yumuşakça geç (renk kapak çözülünce bilinir).
-    fn player_tint(&mut self, ui: &egui::Ui, art: Option<&str>) -> Color32 {
+    pub(super) fn player_tint(&mut self, ui: &egui::Ui, art: Option<&str>) -> Color32 {
         let target = art.and_then(images::cover_color).map(ds::ambient).unwrap_or(NEUTRAL);
         let cur = self.fx.tint;
         if cur != target {

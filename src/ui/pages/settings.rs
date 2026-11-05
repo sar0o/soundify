@@ -1067,7 +1067,9 @@ fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, 
     if searching {
         ui.add_space(ds::S1);
     }
-    let r = kit::space(ui, vec2(w, h));
+    // Dar ekranda (telefon) denetim başlığın altına iner: satır iki katlı.
+    let narrow = w < 520.0;
+    let r = kit::space(ui, vec2(w, if narrow { h + 40.0 } else { h }));
     // Grubun satırları bitişik (tek kart): aradaki boşluk geri alınır.
     if matches!(pos, Pos::First | Pos::Middle) {
         ui.add_space(-ui.spacing().item_spacing.y);
@@ -1083,15 +1085,20 @@ fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, 
     if matches!(pos, Pos::Middle | Pos::Last) {
         ui.painter().line_segment([r.left_top() + vec2(18.0, 0.0), r.right_top() - vec2(18.0, 0.0)], egui::Stroke::new(1.0, ds::divider()));
     }
-    let ctrl = Rect::from_min_max(pos2(r.right() - (w * 0.46).clamp(240.0, 340.0), r.top()), pos2(r.right() - 18.0, r.bottom()));
-    let tw = ctrl.left() - r.left() - 36.0;
+    let (ctrl, text_area) = if narrow {
+        let c = Rect::from_min_max(pos2(r.left() + 18.0, r.bottom() - 48.0), pos2(r.right() - 18.0, r.bottom() - 8.0));
+        (c, Rect::from_min_max(r.min, pos2(r.right(), c.top())))
+    } else {
+        (Rect::from_min_max(pos2(r.right() - (w * 0.46).clamp(240.0, 340.0), r.top()), pos2(r.right() - 18.0, r.bottom())), r)
+    };
+    let tw = if narrow { r.width() - 36.0 } else { ctrl.left() - r.left() - 36.0 };
     if desc.is_empty() {
-        kit::text(ui, pos2(r.left() + 18.0, r.center().y), Align2::LEFT_CENTER, title, ds::title(), ds::text(), tw);
+        kit::text(ui, pos2(r.left() + 18.0, text_area.center().y), Align2::LEFT_CENTER, title, ds::title(), ds::text(), tw);
     } else {
         // Başlık + açıklama bloğu satırda dikey ortalanır (açıklama iki satıra taşsa da).
         let dg = kit::galley_wrapped(ui, desc, ds::small(), ds::text2(), tw, 2);
         let block = 20.0 + 3.0 + dg.size().y;
-        let top = r.center().y - block / 2.0;
+        let top = text_area.center().y - block / 2.0 + if narrow { 4.0 } else { 0.0 };
         kit::text(ui, pos2(r.left() + 18.0, top), Align2::LEFT_TOP, title, ds::title(), ds::text(), tw);
         ui.painter().galley_with_override_text_color(pos2(r.left() + 18.0, top + 23.0), dg, ds::text2());
     }

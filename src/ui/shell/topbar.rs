@@ -16,17 +16,21 @@ impl App {
     pub(crate) fn topbar(&mut self, ui: &mut egui::Ui, bar: Rect) {
         let d = ds::CIRCLE_D;
         let y = bar.center().y - 2.0;
-        let back = Rect::from_center_size(pos2(bar.left() + ds::GUTTER + d / 2.0, y), Vec2::splat(d));
+        // Telefon düzeni: yalnız geri ve profil (ayarlar alttaki sekmede; panel ve gizli oturum
+        // menüden). Kenar boşluğu daha dar.
+        let compact = self.shell.tabs.is_some();
+        let gutter = if compact { ds::S4 } else { ds::GUTTER };
+        let back = Rect::from_center_size(pos2(bar.left() + gutter + d / 2.0, y), Vec2::splat(d));
         let fwd = Rect::from_center_size(pos2(back.right() + ds::S2 + d / 2.0, y), Vec2::splat(d));
         if IconButton::new(Icon::Back, t!("ust.geri")).tip(t!("ust.geri_ipucu")).circle(ds::circle()).enabled(self.nav.can_back()).glyph(20.0).show(ui, back).clicked() {
             self.back();
         }
-        if IconButton::new(Icon::Forward, t!("ust.ileri")).tip(t!("ust.ileri_ipucu")).circle(ds::circle()).enabled(self.nav.can_forward()).glyph(20.0).show(ui, fwd).clicked() {
+        if !compact && IconButton::new(Icon::Forward, t!("ust.ileri")).tip(t!("ust.ileri_ipucu")).circle(ds::circle()).enabled(self.nav.can_forward()).glyph(20.0).show(ui, fwd).clicked() {
             self.forward();
         }
 
         // Windows/Linux'ta sağ üstte pencere düğmeleri var; onlara yer bırak.
-        let right = bar.right() - if cfg!(target_os = "macos") { ds::GUTTER } else { 150.0 };
+        let right = bar.right() - if compact { ds::S4 } else if cfg!(target_os = "macos") { ds::GUTTER } else { 150.0 };
         let avatar = Rect::from_center_size(pos2(right - d / 2.0, y), Vec2::splat(d));
         let gear = Rect::from_center_size(pos2(avatar.left() - ds::S3 - d / 2.0, y), Vec2::splat(d));
         let panel = Rect::from_center_size(pos2(gear.left() - ds::S3 - d / 2.0, y), Vec2::splat(d));
@@ -44,6 +48,10 @@ impl App {
             if resp.on_hover_text(t!("ust.guncelle_ipucu", surum = rel.version)).clicked() && up.progress.is_none() {
                 self.engine.send(Cmd::InstallUpdate);
             }
+        }
+        if compact {
+            self.topbar_avatar(ui, avatar, d);
+            return;
         }
         let private = self.engine.state.lock().unwrap().private_session;
         let tip = if private { t!("ust.gizli_acik") } else { t!("ust.gizli_ac") };
@@ -79,7 +87,7 @@ impl App {
         }
 
         // Ayarlar: dişli; tıklayınca ayarlar, istatistikler, kısayollar ve hesap durumu.
-        let (name, img) = self.profile();
+        let (name, _) = self.profile();
         let on_settings = matches!(self.nav.cur, Route::Settings | Route::Stats);
         let gresp = IconButton::new(Icon::Gear, t!("ust.ayarlar_istatistik"))
             .tip(t!("ust.ayarlar_istatistik"))
@@ -90,7 +98,12 @@ impl App {
             .show(ui, gear);
         crate::ui::kit::menu::animated(egui::Popup::menu(&gresp).align(egui::RectAlign::BOTTOM_END).gap(ds::S2), &gresp, |ui| self.account_menu(ui, &name));
 
-        // Profil: fotoğraf; tıklayınca profil sayfası.
+        self.topbar_avatar(ui, avatar, d);
+    }
+
+    /// Profil: fotoğraf; tıklayınca profil sayfası.
+    fn topbar_avatar(&mut self, ui: &mut egui::Ui, avatar: Rect, d: f32) {
+        let (name, img) = self.profile();
         let resp = kit::click(ui, avatar, "profil", t!("ust.profilim")).on_hover_text(&name);
         if resp.clicked() {
             self.go(Route::Profile);

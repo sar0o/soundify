@@ -1146,5 +1146,33 @@ mod shots {
             save(&mut h, &format!("zemin-{name}"));
         }
     }
+
+    /// Telefon düzeni (390×844, 2×): ana sayfa, ara, kitaplık, liste, büyük oynatıcı, sözler, ayarlar.
+    #[test]
+    #[ignore]
+    fn mobile_pages() {
+        let mut h = smooth_app(vec2(390.0, 844.0), 2.0);
+        h.state_mut().player_glass = false;
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 30_000, Some(demo_lyrics(true)));
+        until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+        let id = local_playlists(h.state())[0].0;
+        let pages = [(Route::Home, "ana", 0u8), (Route::Search, "ara", 0), (Route::Library, "kitaplik", 0), (Route::List(ListId::Local(id)), "liste", 0), (Route::NowPlaying, "oynatici", 0), (Route::NowPlaying, "sozler", 1), (Route::Settings, "ayarlar", 0)];
+        for (r, name, tab) in pages {
+            h.state_mut().now_tab = tab;
+            h.state_mut().go(r);
+            h.run_steps(40);
+            for _ in 0..40 {
+                if h.state().images.values().all(|u| !u.pending) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+                h.run_steps(1);
+            }
+            h.run_steps(10);
+            save(&mut h, &format!("mobil-{name}"));
+        }
+    }
 }
 

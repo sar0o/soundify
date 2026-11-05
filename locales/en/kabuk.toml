@@ -320,3 +320,11 @@ mini = "Miniplayer"
 one_getir = "Bring All to Front"
 yardim = "Help"
 kisayollar = "Keyboard Shortcuts"
+
+[mobil]
+ana_sayfa = "Home"
+ara = "Search"
+kutuphane = "Your Library"
+ayarlar = "Settings"
+calmiyor = "Nothing playing"
+oynaticiyi_ac = "Open the big player"

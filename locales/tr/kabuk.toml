@@ -320,3 +320,11 @@ mini = "Mini Oynatıcı"
 one_getir = "Tümünü Öne Getir"
 yardim = "Yardım"
 kisayollar = "Klavye Kısayolları"
+
+[mobil]
+ana_sayfa = "Ana sayfa"
+ara = "Ara"
+kutuphane = "Kitaplığın"
+ayarlar = "Ayarlar"
+calmiyor = "Bir şey çalmıyor"
+oynaticiyi_ac = "Büyük oynatıcıyı aç"
