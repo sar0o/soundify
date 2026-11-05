@@ -92,24 +92,17 @@ impl App {
             kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, kit::with_alpha(tint, 70), Color32::TRANSPARENT, false);
             ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(10)), egui::StrokeKind::Inside);
         } else {
-            // Düz: kutu yok. Çubuk pencerenin zemininde durur; üstündeki içerik ona doğru
-            // yumuşakça söner (sayfa çubuğun arkasına uzanır, keskin bir şerit kalmaz).
-            let bg = ds::bg();
-            let fade = Rect::from_min_max(pos2(bar.left(), bar.top() - 36.0), pos2(bar.right(), bar.top()));
-            let mut m = egui::Mesh::default();
-            m.colored_vertex(fade.left_top(), Color32::TRANSPARENT);
-            m.colored_vertex(fade.right_top(), Color32::TRANSPARENT);
-            m.colored_vertex(fade.right_bottom(), bg);
-            m.colored_vertex(fade.left_bottom(), bg);
-            m.add_triangle(0, 1, 2);
-            m.add_triangle(0, 2, 3);
-            ui.painter().add(m);
-            ui.painter().rect_filled(bar, 0.0, bg);
-            // Kapağın arkasından süzülen, kapağın renginde yumuşak ışık.
-            let light = pos2(card.left() + 40.0, card.center().y);
-            // Işık çubuğun üstüne de biraz taşar; tamamı kırpma alanında kalır (keskin kenar olmasın).
-            let clip = Rect::from_min_max(pos2(bar.left(), bar.top() - 90.0), bar.max);
-            kit::soft_light(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), light, vec2((card.width() * 0.3).clamp(220.0, 400.0), bar.height() * 0.95), kit::with_alpha(tint, if ds::is_light() { 70 } else { 110 }));
+            // Düz: yalnız hap biçimli kart. Çevresine hiçbir şey çizilmez (sayfa kartın etrafında
+            // görünmeye devam eder); gölge küçük ve yumuşak ki kartın çevresinde koyu bir kutu
+            // gibi durmasın.
+            kit::shadow(ui, card, ds::R_XL, 12, [0, 3], ds::shadow(46));
+            let card_bg = ds::mix(ds::surface(), ds::bg(), 0.2);
+            ui.painter().rect_filled(card, ds::R_XL, card_bg);
+            // Kapağın tarafında, kapağın renginde süzülen ışık (kartın içinde).
+            let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
+            let r = ds::R_XL as u8;
+            kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, kit::with_alpha(tint, if ds::is_light() { 70 } else { 110 }), kit::with_alpha(card_bg, 0), false);
+            ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
         }
 
         // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı

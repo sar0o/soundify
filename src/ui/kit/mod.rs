@@ -453,6 +453,7 @@ pub(crate) fn glow(ui: &egui::Ui, rect: Rect, radius: f32, color: Color32, sprea
 }
 
 /// Merkezden dışa (elips) sönen yumuşak ışık; tek ağ, dokusuz.
+#[allow(dead_code)]
 pub(crate) fn soft_light(p: &egui::Painter, c: Pos2, radii: Vec2, color: Color32) {
     const N: u32 = 72;
     let mut m = egui::Mesh::default();
