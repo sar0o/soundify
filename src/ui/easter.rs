@@ -1,5 +1,5 @@
-//! Sürprizler: Konami kodu (↑↑↓↓←→←→BA) ile açılan "Notaları yakala" oyunu ve bazı
-//! sanatçılara özel küçük dokunuşlar (büyük oynatıcıda süzülen simgeler, renkli ışık, kısa söz).
+//! Sürpriz: Konami kodu (↑↑↓↓←→←→BA) ile açılan "Notaları yakala" oyunu. (Sanatçılara özel
+//! sahneler `scenes.rs`'de.)
 //!
 //! Oyun: çalan parçanın temposunda yukarıdan notalar düşer; fareyle kaydırılan kapakla yakalanır.
 //! Altın notalar iki puan, kırmızı kafatası can götürür. Rekor kv `oyun_rekor`'da.
@@ -28,57 +28,6 @@ impl Konami {
             self.at = usize::from(key == KONAMI[0]);
         }
         false
-    }
-}
-
-/// Sanatçıya özel dokunuş.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Special {
-    /// Süzülen simge (Noto Emoji ile çizilir).
-    pub glyph: &'static str,
-    pub color: Color32,
-    /// Bağlam satırının yanında kısa söz (çevrilmez: sanatçının kendi ifadesi).
-    pub tag: &'static str,
-}
-
-/// Bilinen sanatçılar (ad küçük harfle, boşluksuz karşılaştırılır).
-pub(crate) fn special_for(artist: &str) -> Option<Special> {
-    let n: String = artist.split(", ").next().unwrap_or(artist).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
-    let s = |glyph, rgb: [u8; 3], tag| Some(Special { glyph, color: Color32::from_rgb(rgb[0], rgb[1], rgb[2]), tag });
-    match n.as_str() {
-        "youngthug" | "thugger" => s("🐍", [111, 220, 60], "SLIME SEASON"),
-        "travisscott" => s("🔥", [255, 140, 40], "IT'S LIT"),
-        "playboicarti" => s("🦇", [200, 20, 50], "SLATT"),
-        "drake" => s("🦉", [214, 170, 80], "OVO"),
-        "kanyewest" | "ye" => s("🐻", [190, 150, 110], "YEEZY"),
-        "future" => s("💧", [150, 90, 230], "FREEBANDZ"),
-        "youngboyneverbrokeagain" | "nbayoungboy" => s("🖤", [90, 200, 120], "NEVER BROKE AGAIN"),
-        "lildurk" => s("👑", [230, 190, 60], "SMURK"),
-        "theweeknd" => s("🌙", [230, 40, 60], "XO"),
-        "21savage" => s("🔪", [180, 180, 190], "SAVAGE MODE"),
-        "metroboomin" => s("🎛", [120, 160, 255], "METRO BOOMIN WANT SOME MORE"),
-        "kendricklamar" => s("👑", [210, 60, 50], "PGLANG"),
-        "ezhel" => s("🌿", [120, 210, 120], "ÇEKMECE"),
-        "sezenaksu" => s("🐦", [240, 200, 160], "MİNİK SERÇE"),
-        "daftpunk" => s("🤖", [255, 210, 80], "AROUND THE WORLD"),
-        "lanadelrey" => s("🌹", [230, 120, 140], "SUMMERTIME SADNESS"),
-        "taylorswift" => s("✨", [230, 180, 220], "SWIFTIE"),
-        _ => None,
-    }
-}
-
-/// Büyük oynatıcıda süzülen simgeler: zamanla yukarı süzülür, yanlara salınır, söner.
-pub(crate) fn float_glyphs(p: &egui::Painter, area: Rect, sp: Special, t: f64, energy: f32) {
-    let font = egui::FontId::new(26.0, egui::FontFamily::Proportional);
-    for i in 0..9u32 {
-        let seed = i as f64 * 1.618;
-        let period = 11.0 + (i % 4) as f64 * 2.3;
-        let ph = ((t + seed * 7.0) / period).fract() as f32;
-        let x = area.left() + area.width() * (((seed * 0.371).fract() as f32) * 0.9 + 0.05) + (ph * 6.0 + i as f32).sin() * 18.0;
-        let y = area.bottom() - ph * (area.height() + 60.0);
-        let fade = (ph * 4.0).min(1.0) * ((1.0 - ph) * 3.0).min(1.0);
-        let a = (0.22 + 0.25 * energy) * fade;
-        p.text(pos2(x, y), Align2::CENTER_CENTER, sp.glyph, font.clone(), Color32::from_white_alpha((a * 255.0) as u8));
     }
 }
 
@@ -281,12 +230,5 @@ mod tests {
         }
         assert!(k.feed(Key::A));
         assert!(!k.feed(Key::A));
-    }
-
-    #[test]
-    fn known_artists_have_specials() {
-        assert!(special_for("Young Thug").is_some());
-        assert!(special_for("Travis Scott, Drake").is_some());
-        assert!(special_for("Bilinmeyen Biri").is_none());
     }
 }

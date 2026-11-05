@@ -1,29 +1,15 @@
 //! Coşku modu (büyük oynatıcı, açılıp kapatılabilir): ses iş parçacığının yakaladığı vuruşlara
-//! (`audio::Meter::beats`) sahne tepki verir.
+//! (`audio::Meter::beats`) sahne ışıkla tepki verir; oyun efekti değil, sahne ışığı gibi:
 //!
-//! - Bas vuruşu (davul, 808): kapak hoparlör zarı gibi bir an büyür, kenarından ışık halkası
-//!   yayılır, kıvılcımlar saçılır, zemin nabız gibi parlar.
-//! - Hafif vuruş (trampet, hi-hat): yalnız küçük nabız ve birkaç kıvılcım.
-//! - Patlama (sessiz girişten nakarata): büyük halka, kıvılcım yağmuru, çok kısa sarsıntı.
+//! - Vuruşta kapağın arkasındaki kendi renginde ışık kabarır ve yavaşça söner (hızlı yükseliş,
+//!   yumuşak sönüş); kapak çok hafif öne gelir.
+//! - Işığın içinde projektör hüzmesindeki gibi toz zerreleri süzülür; vuruşta parlarlar.
+//! - Patlamada (sessiz girişten nakarata) geniş, sıcak bir ışık kapaktan sahneye yayılır.
 //! - Söz satırının parıltısı vuruşla güçlenir (`punch`).
 //!
 //! Vuruş sesin kendisinden yakalanır: yalnız bu cihazda çalan ses için çalışır.
 
-use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, vec2};
-
-struct Spark {
-    pos: Pos2,
-    vel: Vec2,
-    born: f64,
-    life: f32,
-    size: f32,
-}
-
-/// Kapaktan yayılan ışık halkası.
-struct Ring {
-    born: f64,
-    strength: f32,
-}
+use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Vec2, vec2};
 
 #[derive(Default)]
 pub(crate) struct Hype {
@@ -36,9 +22,10 @@ pub(crate) struct Hype {
     seen_drops: u32,
     /// Sayaçlar ilk kez okundu mu (açılışta eski vuruşlar patlamasın).
     primed: bool,
-    sparks: Vec<Spark>,
-    rings: Vec<Ring>,
-    rng: u64,
+    /// Işığın ekrandaki hâli: vuruşa hızlı yükselir, `punch` ile söner.
+    glow: f32,
+    /// Son patlamanın anı (geniş ışık dalgası).
+    drop_at: f64,
 }
 
 /// Bir karede gelen vuruş: gücü (0..1) ve patlama mı.
@@ -87,112 +74,91 @@ impl Hype {
         self.punch.max(self.drop * 0.6)
     }
 
-    /// Kapağın vuruşla büyümesi (çarpan): yalnız güçlü vuruşlarda belirgin.
+    /// Kapağın vuruşla öne gelmesi (çarpan): yalnız güçlü vuruşlarda, çok hafif.
     pub(crate) fn pump(&self) -> f32 {
-        let k = (self.punch - 0.35).max(0.0) / 0.65;
-        1.0 + 0.028 * k * k + 0.02 * self.drop
+        let k = (self.punch - 0.4).max(0.0) / 0.6;
+        1.0 + 0.012 * k * k + 0.01 * self.drop
     }
 
-    /// Sahne sarsıntısı (piksel): yalnız patlamada, çok kısa.
+    /// Eski sarsıntı kaldırıldı (oyun hissi veriyordu): her zaman sıfır.
     pub(crate) fn shake(&mut self) -> Vec2 {
-        let k = self.drop * self.drop * 3.0;
-        if k < 0.1 {
-            return Vec2::ZERO;
-        }
-        vec2(self.rand() - 0.5, self.rand() - 0.5) * k
+        Vec2::ZERO
     }
 
-    fn rand(&mut self) -> f32 {
-        if self.rng == 0 {
-            self.rng = 0x9E37_79B9_7F4A_7C15;
-        }
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 7;
-        self.rng ^= self.rng << 17;
-        (self.rng % 10_000) as f32 / 10_000.0
-    }
-
-    /// Vuruşta kapağın kenarından dışa kıvılcım saç; güçlüyse halka da yay.
-    pub(crate) fn burst(&mut self, from: Rect, beat: Beat, now: f64) {
-        let n = if beat.drop { 60 } else { (2.0 + 22.0 * beat.strength * beat.strength) as usize };
-        for _ in 0..n {
-            let a = self.rand() * std::f32::consts::TAU;
-            let dir = vec2(a.cos(), a.sin());
-            // Kare kapağın kenarına: yöne göre en yakın kenar noktası.
-            let half = from.size() / 2.0;
-            let t = (half.x / dir.x.abs().max(1e-3)).min(half.y / dir.y.abs().max(1e-3));
-            let start = from.center() + dir * t;
-            let speed = 110.0 + 280.0 * self.rand() * (0.5 + beat.strength) * if beat.drop { 1.5 } else { 1.0 };
-            let life = 0.55 + 0.6 * self.rand();
-            let size = 1.2 + 2.4 * self.rand();
-            self.sparks.push(Spark { pos: start, vel: dir * speed, born: now, life, size });
-        }
-        if self.sparks.len() > 360 {
-            let extra = self.sparks.len() - 360;
-            self.sparks.drain(..extra);
-        }
-        if beat.strength > 0.45 || beat.drop {
-            self.rings.push(Ring { born: now, strength: if beat.drop { 1.6 } else { beat.strength } });
-            if self.rings.len() > 6 {
-                self.rings.remove(0);
-            }
+    /// Vuruş geldi: patlamaysa geniş ışık dalgası başlar.
+    pub(crate) fn burst(&mut self, _from: Rect, beat: Beat, now: f64) {
+        if beat.drop {
+            self.drop_at = now;
         }
     }
 
-    /// Zemin nabzı, halkalar ve kıvılcımlar. `cover`: kapak (halkalar onun kenarından), `tint`:
-    /// kapağın rengi.
+    /// Sahne ışığı ve toz zerreleri. `cover`: kapak (ışık onun arkasından), `tint`: kapağın rengi.
     pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32) {
+        // Hızlı yükseliş (~60 ms), sönüş `punch` ile.
+        let target = self.punch();
+        self.glow = if target > self.glow { self.glow + (target - self.glow) * (1.0 - (-dt / 0.06).exp()) } else { target };
         let focus = if cover.is_positive() { cover.center() } else { stage.center() };
-        let k = self.punch();
-        if k > 0.02 {
-            let r = stage.width().max(stage.height()) * (0.35 + 0.15 * k);
-            for i in 0..10 {
-                let f = 1.0 - i as f32 / 10.0;
-                p.circle_filled(focus, r * f, Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), (k * 16.0 * (1.0 - f) + 1.0) as u8));
-            }
+        let base = if cover.is_positive() { cover.width() * 0.5 } else { stage.height() * 0.3 };
+        let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), 0.35);
+        // Kapağın arkasında kabaran ışık.
+        if self.glow > 0.01 {
+            light(p, focus, base * (1.35 + 0.35 * self.glow), alpha(warm, 0.22 * self.glow));
+            light(p, focus, base * (2.2 + 0.6 * self.glow), alpha(tint, 0.10 * self.glow));
         }
-        // Halkalar: kapağın kenarından dışa yayılan ışık; ince parlak çizgi ve çevresinde yumuşak
-        // hale. Kapağa yakın kalır (yandaki yazılara binmez), büyüdükçe incelir ve söner.
-        let light = crate::ui::ds::mix(Color32::WHITE, tint, 0.3);
-        let rgba = |a: f32| Color32::from_rgba_unmultiplied(light.r(), light.g(), light.b(), (255.0 * a.clamp(0.0, 1.0)) as u8);
-        self.rings.retain(|ring| {
-            let age = (now - ring.born) as f32;
-            let life = 0.6 + 0.25 * ring.strength;
-            if age > life || !cover.is_positive() {
-                return false;
+        // Patlama: kapaktan sahneye açılan geniş ışık (1,6 sn).
+        let k = ((now - self.drop_at) / 1.6) as f32;
+        if (0.0..1.0).contains(&k) {
+            let e = 1.0 - (1.0 - k).powi(3);
+            light(p, focus, base * (1.5 + 4.0 * e), alpha(warm, 0.18 * (1.0 - k)));
+        }
+        // Toz zerreleri: ışığın çevresinde yavaşça süzülür; vuruşta parlar.
+        let t = now as f32;
+        for i in 0..36 {
+            let fi = i as f32;
+            let h = |x: f32| ((x * 12.9898).sin() * 43_758.547).fract().abs();
+            let ang = h(fi * 1.3) * std::f32::consts::TAU + t * (0.02 + 0.03 * h(fi * 2.1));
+            let dist = base * (0.7 + 1.6 * h(fi * 3.7));
+            let drift = vec2((t * 0.17 + fi).sin(), (t * 0.11 + fi * 1.7).cos()) * 10.0;
+            let at = focus + vec2(ang.cos(), ang.sin() * 0.8) * dist + drift;
+            if !stage.contains(at) {
+                continue;
             }
-            let e = 1.0 - (1.0 - age / life).powi(3);
-            let grow = 4.0 + 46.0 * e * ring.strength.min(1.3);
-            let rect = cover.expand(grow);
-            let fade = (1.0 - age / life).powi(2) * ring.strength.min(1.0);
-            let r = crate::ui::ds::R_L + grow * 0.5;
-            for (w, a) in [(14.0, 0.035), (7.0, 0.06), (1.4, 0.42)] {
-                p.rect_stroke(rect, r, Stroke::new(w * (1.0 - 0.5 * e), rgba(a * fade)), egui::StrokeKind::Middle);
+            let twinkle = 0.5 + 0.5 * (t * (0.6 + h(fi * 5.3)) + fi).sin();
+            let a = (0.08 + 0.5 * self.glow) * twinkle * (1.0 - (dist / (base * 2.4)).min(1.0) * 0.6);
+            if a < 0.02 {
+                continue;
             }
-            true
-        });
-        // Kıvılcımlar: hızları yönünde kısa çizgi (ışık izi); sürtünmeyle yavaşlar, söner.
-        let drag = (-dt * 2.2).exp();
-        let c = crate::ui::ds::mix(Color32::WHITE, tint, 0.35);
-        self.sparks.retain_mut(|s| {
-            let age = (now - s.born) as f32;
-            if age > s.life {
-                return false;
-            }
-            s.vel *= drag;
-            s.pos += s.vel * dt;
-            let f = 1.0 - age / s.life;
-            let col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (235.0 * f) as u8);
-            let tail = s.pos - s.vel * 0.035;
-            p.line_segment([tail, s.pos], Stroke::new(s.size * (0.5 + 0.5 * f), col.gamma_multiply(0.55)));
-            p.circle_filled(s.pos, s.size * (0.45 + 0.35 * f), col);
-            true
-        });
+            p.circle_filled(at, 0.7 + 1.1 * h(fi * 7.7), alpha(warm, a));
+        }
     }
 
     pub(crate) fn busy(&self) -> bool {
-        !self.sparks.is_empty() || !self.rings.is_empty() || self.punch > 0.01 || self.drop > 0.01
+        self.glow > 0.01 || self.punch > 0.01 || self.drop > 0.01
     }
+}
+
+fn alpha(c: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// Merkezden dışa sönen yumuşak ışık (tek ağ).
+fn light(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
+    const N: u32 = 64;
+    let mut m = Mesh::default();
+    m.colored_vertex(c, color);
+    for (k, f) in [(0.45f32, 0.55f32), (1.0, 0.0)] {
+        for i in 0..N {
+            let a = i as f32 / N as f32 * std::f32::consts::TAU;
+            m.colored_vertex(c + vec2(a.cos(), a.sin()) * r * k, color.gamma_multiply(f));
+        }
+    }
+    for i in 0..N {
+        let j = (i + 1) % N;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + N + i, 1 + j);
+        m.add_triangle(1 + j, 1 + N + i, 1 + N + j);
+    }
+    p.add(m);
 }
 
 #[cfg(test)]
@@ -208,7 +174,7 @@ mod tests {
         assert_eq!(h.update((40, 0.9), 2, dt), None);
         let b = h.update((41, 0.8), 2, dt).expect("yeni vuruş");
         assert!(!b.drop && (b.strength - 0.8).abs() < 1e-6);
-        assert!(h.pump() > 1.01, "güçlü vuruşta kapak büyür");
+        assert!(h.pump() > 1.003, "güçlü vuruşta kapak hafifçe öne gelir");
         let b = h.update((42, 1.0), 3, dt).expect("patlama");
         assert!(b.drop);
         // Söner.
