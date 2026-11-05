@@ -704,6 +704,64 @@ fn clicking_lyric_line_syncs_soundcloud_lyrics() {
     assert_eq!(saved, Some(s.offset.to_string()), "eşitleme parça için kaydedilmeli");
 }
 
+/// Hextech mini oynatıcı her boyda: düğmeler birbirine, yazılar düğmelere ve birbirine binmez;
+/// hiçbir şey pencereden taşmaz (büyütüp küçültürken hizanın bozulmaması).
+#[test]
+fn mini_hextech_layout_never_overlaps() {
+    let mut h = shots::smooth_app(vec2(400.0, 136.0), 1.0);
+    let mut t = track(1);
+    t.title = "Sky Fall (feat. Travis Scott)".into();
+    t.artist = "Young Thug, Travis Scott".into();
+    shots::playing(&mut h, t, 61_000, Some(shots::demo_lyrics(true)));
+    let ctx = h.ctx.clone();
+    h.state_mut().toggle_mini(&ctx);
+    if let Some(m) = h.state_mut().mini.as_mut() {
+        m.hex = true;
+    }
+    // Mini oynatıcı açılırken kendi pencere boyunu ister; o uygulandıktan sonra boyları dene.
+    h.run_steps(6);
+    let mut problems = Vec::new();
+    for w in [300.0f32, 340.0, 400.0, 480.0, 560.0, 680.0, 820.0] {
+        for hh in [120.0f32, 150.0, 190.0, 240.0, 300.0, 380.0, 480.0, 640.0] {
+            h.set_size(vec2(w, hh));
+            h.run_steps(4);
+            let win = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, hh)).expand(0.5);
+            let buttons: Vec<(String, egui::Rect)> = h
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .filter_map(|n| Some((n.accesskit_node().label()?.to_string(), n.rect())))
+                .filter(|(l, _)| l != "Büyük pencereye dön")
+                .collect();
+            let texts = drawn_texts(h.output());
+            for (l, r) in buttons.iter().chain(texts.iter()) {
+                if !win.contains_rect(*r) {
+                    problems.push(format!("{w}×{hh}: “{l}” pencereden taşıyor {r:?}"));
+                }
+            }
+            for (i, (a, ra)) in buttons.iter().enumerate() {
+                for (b, rb) in &buttons[i + 1..] {
+                    let x = ra.intersect(*rb);
+                    if x.width() > 0.5 && x.height() > 0.5 {
+                        problems.push(format!("{w}×{hh}: düğmeler çakışıyor “{a}” ↔ “{b}”"));
+                    }
+                }
+            }
+            for (tx, tr) in &texts {
+                for (b, br) in &buttons {
+                    let x = tr.intersect(*br);
+                    if x.width() > 0.5 && x.height() > 0.5 && !br.expand(1.0).contains_rect(*tr) {
+                        problems.push(format!("{w}×{hh}: yazı düğmeye biniyor “{tx}” ↔ “{b}”"));
+                    }
+                }
+            }
+            for o in overlaps(&texts, egui::Rect::NOTHING) {
+                problems.push(format!("{w}×{hh}: {o}"));
+            }
+        }
+    }
+    problems.dedup();
+    assert!(problems.is_empty(), "mini oynatıcı yerleşim sorunları ({}):\n{}", problems.len(), problems.join("\n"));
+}
+
 /// Görsel inceleme: `SOUNDIFY_TEST_SHOTS=<klasör>` verilirse sahneleri GPU'da (wgpu, ekransız)
 /// çizip PNG kaydeder. `cargo test --lib shots -- --ignored` ile çalışır; ekran kilitliyken de olur.
 mod shots {

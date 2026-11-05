@@ -134,6 +134,7 @@ gecmis_bos = "Dinlediğin parçalar burada birikir."
 [mini]
 buyuk_don = "Büyük pencereye dön"
 buyuk_oynatici = "Büyük oynatıcıda aç"
+siradaki_baslik = "Sıradaki"
 cift_tikla = "Çift tıkla: büyük pencere"
 buyuk_ipucu = "Büyük pencere (⌥⌘M)"
 tema = "Görünüm: Klasik / Hextech"
