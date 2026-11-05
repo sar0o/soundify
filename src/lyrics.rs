@@ -204,6 +204,15 @@ pub async fn find(http: &reqwest::Client, artist: &str, title: &str, album: &str
     find_except(http, artist, title, album, duration_ms, &[]).await
 }
 
+/// Bütün yedek kaynaklara aynı anda bak; bulunanların hepsi (listeden seçilsin diye): zamanlılar
+/// önce.
+pub async fn all(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64) -> Vec<Lyrics> {
+    let (a, b, c) = tokio::join!(lrclib(http, artist, title, album, duration_ms), netease(http, artist, title, duration_ms), genius(http, artist, title));
+    let mut out: Vec<Lyrics> = [a, b, c].into_iter().filter_map(|r| r.ok().flatten()).collect();
+    out.sort_by_key(|l| (!l.synced, l.words.is_empty()));
+    out
+}
+
 /// `find` gibi, ama adı `skip`'te olan sağlayıcılara bakmadan ("Başka kaynak dene").
 pub async fn find_except(http: &reqwest::Client, artist: &str, title: &str, album: &str, duration_ms: u64, skip: &[String]) -> Result<Option<Lyrics>> {
     let skipped = |p: &str| skip.iter().any(|s| s == p);

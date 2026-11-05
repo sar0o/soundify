@@ -74,6 +74,9 @@ impl App {
             Backdrop::Fluid if !self.mem.effects() => Backdrop::Cover,
             m => m,
         };
+        if !matches!(mode, Backdrop::Stars | Backdrop::Aurora) {
+            self.sky.release();
+        }
         match mode {
             Backdrop::Cover => {
                 self.backdrop(ui, now.art.as_deref(), stage, ds::R_XL, live.then_some(t_now));
@@ -93,10 +96,10 @@ impl App {
                     self.backdrop(ui, now.art.as_deref(), stage, ds::R_XL, live.then_some(t_now));
                 }
             }
-            Backdrop::Aurora => aurora(ui, stage, tint, if live { t_now } else { 0.0 }),
+            Backdrop::Aurora => self.sky.paint(ui, stage, ds::R_XL, crate::ui::sky::Photo::Aurora, if live { t_now } else { 0.0 }, self.energy()),
             Backdrop::Mesh => mesh(ui, stage, tint, if live { t_now } else { 0.0 }),
             Backdrop::Waves => waves(ui, stage, tint, t_now, self.energy(), live),
-            Backdrop::Stars => stars(ui, stage, tint, t_now, self.energy(), live),
+            Backdrop::Stars => self.sky.paint(ui, stage, ds::R_XL, crate::ui::sky::Photo::Stars, if live { t_now } else { 0.0 }, self.energy()),
             Backdrop::Plain => {}
         }
         if let Some(c) = lyric_tint {
@@ -251,6 +254,9 @@ impl App {
                 for (vinyl, icon, label) in [(false, Icon::Image, t!("simdi.kapak_kare")), (true, Icon::Vinyl, t!("simdi.kapak_plak"))] {
                     if crate::ui::kit::menu::item(ui, if vinyl == self.cover_vinyl { Icon::Check } else { icon }, label).clicked() {
                         self.cover_vinyl = vinyl;
+                        if !vinyl {
+                            self.vinyl.release();
+                        }
                         let _ = self.engine.db.set("kapak_stili", if vinyl { "plak" } else { "kare" });
                         ui.close();
                     }
@@ -345,8 +351,8 @@ impl App {
             if self.vinyl.update(now.playing, dt, ds::reduced(ui.ctx())) {
                 ui.ctx().request_repaint();
             }
-            let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.4);
-            crate::ui::vinyl::paint(ui.painter(), cover, tex, tint_of(now), &self.vinyl);
+            let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.36);
+            crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl);
         } else {
             // Kapağın arkasında kendi renginde yumuşak parıltı, altında gölge.
             kit::glow(ui, cover.shrink(size * 0.06), ds::R_L, kit::with_alpha(tint_of(now), (110.0 * enter) as u8), size * 0.22);
@@ -1052,47 +1058,6 @@ fn waves(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64, energy: f32, live: b
     }
     if live {
         ui.ctx().request_repaint();
-    }
-}
-
-/// Yıldızlar: merkezden dışa akan yıldız alanı; müzik güçlendikçe hızlanır, parlar.
-fn stars(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64, energy: f32, live: bool) {
-    ui.painter().rect_filled(stage, ds::R_XL, ds::mix(Color32::from_rgb(3, 3, 8), tint, 0.08));
-    let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
-    let center = stage.center();
-    let speed = 0.08 + 0.35 * energy;
-    // Yıldızın derinliği zamanla azalır (yakınlaşır); sürekli yenilenmesi için kesirli kısım.
-    let time = if live { t as f32 } else { 0.0 };
-    for i in 0..220u32 {
-        let h = (i.wrapping_mul(2_654_435_761)) as f32 / u32::MAX as f32;
-        let h2 = (i.wrapping_mul(40_503).wrapping_add(17)) as f32 / u32::MAX as f32 * 4096.0 % 1.0;
-        let angle = h * std::f32::consts::TAU;
-        let depth = 1.0 - ((h2 + time * speed * (0.6 + 0.8 * h)) % 1.0);
-        let dist = (1.0 - depth).powf(2.2) * stage.width().max(stage.height()) * 0.75;
-        let p = center + vec2(angle.cos(), angle.sin()) * dist;
-        let size = 0.6 + 2.4 * (1.0 - depth);
-        let a = ((1.0 - depth) * 255.0 * (0.6 + 0.4 * energy)) as u8;
-        let c = if i % 7 == 0 { kit::with_alpha(ds::mix(tint, Color32::WHITE, 0.5), a) } else { Color32::from_white_alpha(a) };
-        painter.circle_filled(p, size, c);
-    }
-    if live {
-        ui.ctx().request_repaint();
-    }
-}
-
-/// Kutup ışıkları: kapağın renginden üç yumuşak ışık lekesi koyu zeminde yavaşça dolaşır.
-fn aurora(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64) {
-    ui.painter().rect_filled(stage, ds::R_XL, ds::mix(Color32::from_rgb(6, 6, 9), tint, 0.08));
-    let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
-    let cols = [tint, hue_shift(tint, 0.14), hue_shift(tint, -0.12)];
-    for (i, c) in cols.iter().enumerate() {
-        let a = t as f32 * (0.05 + 0.017 * i as f32) + i as f32 * 2.1;
-        let center = stage.center() + vec2(a.cos() * stage.width() * 0.28, (a * 1.3).sin() * stage.height() * 0.22);
-        let r = stage.height() * (0.55 - 0.08 * i as f32);
-        for k in 0..18 {
-            let f = 1.0 - k as f32 / 18.0;
-            painter.circle_filled(center, r * f, kit::with_alpha(*c, (7.0 + 3.0 * (1.0 - f)) as u8));
-        }
     }
 }
 

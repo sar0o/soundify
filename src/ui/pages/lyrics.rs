@@ -300,9 +300,36 @@ impl App {
                 }
                 crate::ui::kit::menu::sep(ui);
             }
-            if crate::ui::kit::menu::item(ui, Icon::Search, &t!("sozler.baska_kaynak_ipucu", ad = l.provider)).clicked() {
-                self.engine.send(Cmd::LyricsElsewhere(t.clone()));
-                ui.close();
+            // Kaynaklar: bütün sağlayıcılardan gelenler; seçilen parça için hatırlanır, geri dönülebilir.
+            crate::ui::kit::menu::heading(ui, t!("sozler.kaynaklar"));
+            let options = self.engine.state.lock().unwrap().lyric_options.clone().filter(|(id, _)| *id == t.id);
+            match options {
+                None => {
+                    self.engine.send(Cmd::LyricsOptions(t.clone()));
+                    source_loading(ui);
+                }
+                Some((_, None)) => source_loading(ui),
+                Some((_, Some(list))) if list.is_empty() => {
+                    let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+                    kit::text(ui, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, t!("sozler.kaynak_yok"), ds::small(), ds::text2(), r.width() - 24.0);
+                }
+                Some((_, Some(list))) => {
+                    for (k, cand) in list.iter().enumerate() {
+                        let kind = if !cand.synced {
+                            t!("sozler.tur_zamansiz")
+                        } else if cand.words.iter().any(|w| !w.is_empty()) {
+                            t!("sozler.tur_kelime")
+                        } else {
+                            t!("sozler.tur_satir")
+                        };
+                        let current = cand.provider == l.provider && cand.synced == l.synced && cand.lines.len() == l.lines.len();
+                        if source_row(ui, ("soz-kaynak", k), &cand.provider, kind, current).clicked() && !current {
+                            self.engine.send(Cmd::UseLyrics(t.id.clone(), Box::new(cand.clone())));
+                            ui.close();
+                        }
+                    }
+                }
             }
         });
         // İlk kez (SoundCloud): sözlerin satıra tıklayarak eşlenebildiğini söyle.
@@ -566,6 +593,30 @@ fn sync_label(s: &LyricSync) -> String {
         parts.push(format!("{:.2}×", s.rate).replace('.', ","));
     }
     parts.join(" · ")
+}
+
+/// Söz kaynakları aranırken menüdeki satır.
+fn source_loading(ui: &mut egui::Ui) {
+    let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+    let (r, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
+    states::arc_spinner(ui, pos2(r.left() + 22.0, r.center().y), 8.0, ds::text2());
+    kit::text(ui, pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, t!("sozler.kaynaklar_araniyor"), ds::small(), ds::text2(), r.width() - 52.0);
+    ui.ctx().request_repaint();
+}
+
+/// Kaynak satırı: sağlayıcı adı, altında türü (zamanlı, kelime kelime, zamansız); seçili olanda tik.
+fn source_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, name: &str, kind: &str, current: bool) -> egui::Response {
+    let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+    let (r, _) = ui.allocate_exact_size(vec2(w, 44.0), Sense::hover());
+    let resp = kit::click(ui, r, id, name);
+    let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    if hv > 0.0 {
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover().gamma_multiply(hv));
+    }
+    icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 16.0, if current { Icon::Check } else { Icon::Lyrics }, if current { ds::green() } else { ds::text2() });
+    kit::text(ui, pos2(r.left() + 40.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, ds::body(), ds::text(), r.width() - 52.0);
+    kit::text(ui, pos2(r.left() + 40.0, r.center().y + 10.0), Align2::LEFT_CENTER, kind, ds::small(), ds::text2(), r.width() - 52.0);
+    resp
 }
 
 /// Menüde "ad   − değer +" satırı. −1/0/+1 döner.

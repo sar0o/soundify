@@ -13,6 +13,7 @@ pub mod fonts;
 pub mod history;
 pub mod icons;
 pub mod local;
+pub mod lyralign;
 pub mod lyrics;
 pub mod model;
 pub mod pathfinder;

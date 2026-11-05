@@ -295,6 +295,8 @@ pub struct State {
     /// Çalan parçanın sözleri ve (SoundCloud) yorumları: (parça kimliği, sonuç). Yalnız son
     /// istenen parçanınki tutulur.
     pub lyrics: Option<(String, std::result::Result<Option<crate::model::Lyrics>, String>)>,
+    /// Söz kaynakları listesi: (parça, bulunanlar; `None` = aranıyor).
+    pub lyric_options: Option<(String, Option<Vec<crate::model::Lyrics>>)>,
     pub comments: Option<(String, std::result::Result<Vec<crate::model::Comment>, String>)>,
     /// Çalan parçanın künyesi (Spotify).
     pub credits: Option<(String, std::result::Result<crate::model::Credits, String>)>,
@@ -462,6 +464,10 @@ pub enum Cmd {
     FollowShow(String, bool),
     /// Çalan parçanın sözlerini başka bir kaynaktan iste (şu ankinin sağlayıcısı atlanır).
     LyricsElsewhere(Track),
+    /// Parçanın sözlerini bütün kaynaklardan getir (söz menüsünde liste).
+    LyricsOptions(Track),
+    /// Listeden seçilen kaynağın sözlerini kullan (parça için hatırlanır).
+    UseLyrics(String, Box<crate::model::Lyrics>),
     /// Sanatçının adına göre ek fotoğraflar (TheAudioDB, Deezer).
     LoadArtistPhotos(String),
     /// Yalnız parça araması (iki servis), `ListId::Find(sorgu)` listesine.
@@ -635,6 +641,7 @@ enum Ev {
     SavedAlbums(std::result::Result<Vec<AlbumCard>, String>),
     Me(std::result::Result<crate::model::MyProfile, String>),
     Lyrics(String, std::result::Result<Option<crate::model::Lyrics>, String>),
+    LyricOptions(String, Vec<crate::model::Lyrics>),
     UserName(String, String),
     Comments(String, std::result::Result<Vec<crate::model::Comment>, String>),
     Credits(String, std::result::Result<crate::model::Credits, String>),
@@ -1538,6 +1545,12 @@ impl Engine {
                 }
                 self.st().lyrics = Some((id, r));
             }
+            Ev::LyricOptions(id, list) => {
+                let mut st = self.st();
+                if st.lyric_options.as_ref().is_some_and(|(i, _)| *i == id) {
+                    st.lyric_options = Some((id, Some(list)));
+                }
+            }
             Ev::UserName(id, name) => {
                 self.st().user_names.insert(id, name);
             }
@@ -1887,6 +1900,31 @@ impl Engine {
                     }
                 });
             }
+            Cmd::LyricsOptions(t) => {
+                if self.st().lyric_options.as_ref().is_some_and(|(id, _)| *id == t.id) {
+                    return;
+                }
+                self.st().lyric_options = Some((t.id.clone(), None));
+                let sp = if t.source == Source::Spotify { self.spotify.clone() } else { None };
+                let (tx, http) = (self.tx.clone(), self.http.clone());
+                tokio::spawn(async move {
+                    let mut list = Vec::new();
+                    if let Some(sp) = sp
+                        && let Ok(Some(l)) = sp.lyrics(&t.id).await
+                    {
+                        list.push(l);
+                    }
+                    list.extend(crate::lyrics::all(&http, &t.artist, &t.title, &t.album, t.duration_ms).await);
+                    let _ = tx.send(Ev::LyricOptions(t.id, list));
+                });
+            }
+            Cmd::UseLyrics(id, l) => {
+                let _ = self.db.set(&format!("soz_kaynak:{id}"), &l.provider);
+                let r = Ok(Some(*l));
+                self.lyrics_cache.retain(|(i, _)| *i != id);
+                self.lyrics_cache.push_back((id.clone(), r.clone()));
+                self.st().lyrics = Some((id, r));
+            }
             Cmd::LyricsElsewhere(t) => {
                 let current = self.st().lyrics.as_ref().filter(|(id, _)| *id == t.id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).map(|l| l.provider);
                 if self.lyrics_skip.0 != t.id {
@@ -2084,11 +2122,19 @@ impl Engine {
                 self.st().lyrics = None;
                 let tx = self.tx.clone();
                 let http = self.http.clone();
+                let preferred = self.db.get(&format!("soz_kaynak:{}", t.id)).ok().flatten();
                 tokio::spawn(async move {
                     let mut r = match sp {
                         Some(sp) => sp.lyrics(&t.id).await.map_err(|e| format!("{e:#}")),
                         None => Ok(None),
                     };
+                    // Kullanıcı bu parça için başka bir kaynak seçtiyse o.
+                    if let Some(want) = &preferred
+                        && !matches!(&r, Ok(Some(l)) if l.provider == *want)
+                        && let Some(l) = crate::lyrics::all(&http, &t.artist, &t.title, &t.album, t.duration_ms).await.into_iter().find(|l| l.provider == *want)
+                    {
+                        r = Ok(Some(l));
+                    }
                     // Spotify'da söz yoksa (ya da parça SoundCloud'daysa) LRCLIB, NetEase, Genius.
                     if !matches!(r, Ok(Some(_))) {
                         match crate::lyrics::find(&http, &t.artist, &t.title, &t.album, t.duration_ms).await {
@@ -4485,6 +4531,7 @@ fn learn_artists<'a>(tracks: impl Iterator<Item = &'a Track>) {
 /// hesap) bir kez yeniden çözümlenir; listeler, istatistikler ve öneriler doğru sanatçıyı
 /// görür. Yalnız bir kez: çözümlenmiş başlık yeniden ayrıştırılmaya uygun değil.
 fn reattribute_soundcloud(db: &Db) {
+    reattribute_stuck_soundcloud(db);
     const DONE: &str = "sc_sanatci_tespiti";
     if db.get(DONE).ok().flatten().is_some() {
         return;
@@ -4503,6 +4550,21 @@ fn reattribute_soundcloud(db: &Db) {
     match db.upsert_tracks(&fixed).and_then(|()| db.set(DONE, "1")) {
         Ok(()) => log::info!("SoundCloud sanatçı tespiti: {} kayıt düzeltildi, {moved} parça asıl sanatçısına taşındı", fixed.len()),
         Err(e) => log::warn!("SoundCloud sanatçı tespiti kaydedilemedi: {e}"),
+    }
+}
+
+/// Sanatçısı yükleyende kalmış kayıtlar (eski sürüm dağıtımcı bilgisi yükleyen adıyla dolu
+/// olunca başlığa bakmıyordu) bir kez yeniden çözümlenir.
+fn reattribute_stuck_soundcloud(db: &Db) {
+    const DONE: &str = "sc_sanatci_tespiti_2";
+    if db.get(DONE).ok().flatten().is_some() {
+        return;
+    }
+    let Ok(all) = db.tracks_of(Source::SoundCloud) else { return };
+    let fixed: Vec<Track> = all.values().filter_map(crate::attribution::reparse).collect();
+    match db.upsert_tracks(&fixed).and_then(|()| db.set(DONE, "1")) {
+        Ok(()) => log::info!("SoundCloud sanatçı tespiti (2): {} kayıt düzeltildi", fixed.len()),
+        Err(e) => log::warn!("SoundCloud sanatçı tespiti (2) kaydedilemedi: {e}"),
     }
 }
 

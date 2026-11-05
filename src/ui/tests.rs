@@ -587,7 +587,7 @@ fn pages_keep_text_apart_at_every_size_and_scale() {
     let mut problems = Vec::new();
     for size in [vec2(900.0, 640.0), vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
         let mut h = app_with(size, seeded_db());
-        // Düz oynatıcı: içerik çubuğun üstünde biter (mat camda altından kayması tasarım gereği).
+        // İçerik çubuğun arkasına uzanır (çubuk onu örter): çubuğun bölgesindeki sayfa yazıları sayılmaz.
         h.state_mut().player_glass = false;
         until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
         let id = local_playlists(h.state())[0].0;
@@ -599,7 +599,9 @@ fn pages_keep_text_apart_at_every_size_and_scale() {
                     h.state_mut().go(page.clone());
                     h.run_steps(4);
                     let player = h.state().shell.player;
-                    for o in overlaps(&drawn_texts(h.output()), player) {
+                    let covered = player.expand2(vec2(0.0, 2.0)).with_min_y(player.top() - 36.0);
+                    let texts: Vec<(String, egui::Rect)> = drawn_texts(h.output()).into_iter().filter(|(_, r)| !r.intersects(covered)).collect();
+                    for o in overlaps(&texts, player) {
                         problems.push(format!("{page:?} {}×{} ölçek {zoom} {}: {o}", size.x, size.y, if light { "açık" } else { "koyu" }));
                     }
                 }
@@ -1021,6 +1023,70 @@ mod shots {
         h.state_mut().now_tab = 2;
         h.run_steps(30);
         save(&mut h, "yorum-liste");
+    }
+
+    /// Sanatçı fotoğrafı zemini, fotoğraflar gelmeden (kapak zeminine düşer): köşeler kartın
+    /// yuvarlak biçiminde kalmalı.
+    #[test]
+    #[ignore]
+    fn artist_backdrop_loading() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 2.0);
+        let mut t = track(1);
+        t.artwork = Some(cover_art());
+        playing(&mut h, t, 41_000, None);
+        let _ = h.state().engine.db.set("simdi_zemin", "sanatci");
+        h.state_mut().go(Route::NowPlaying);
+        h.run_steps(60);
+        for _ in 0..60 {
+            if h.state().images.values().all(|u| !u.pending) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            h.run_steps(2);
+        }
+        h.run_steps(20);
+        save(&mut h, "sanatci-zemin-yukleniyor");
+    }
+
+    /// Oynatıcı çubuğu: hap biçimli kart, çevresinde koyu kutu yok (ana sayfa ve liste).
+    #[test]
+    #[ignore]
+    fn player_bar_pill() {
+        for (route, name) in [(Route::Home, "cubuk-ana"), (Route::Library, "cubuk-kitaplik")] {
+            let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+            let mut t = track(1);
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, 41_000, None);
+            let _ = h.state().engine.db.set("oynatici_zemin", "duz");
+            h.state_mut().player_glass = false;
+            h.state_mut().go(route);
+            h.run_steps(40);
+            for _ in 0..60 {
+                if h.state().images.values().all(|u| !u.pending) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                h.run_steps(2);
+            }
+            h.run_steps(20);
+            save(&mut h, name);
+        }
+    }
+
+    /// Fotoğraflı zeminler: yıldızlar ve kutup ışığı.
+    #[test]
+    #[ignore]
+    fn photo_backdrops() {
+        for (key, name) in [("yildiz", "yildiz"), ("aurora", "kutup")] {
+            let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+            let _ = h.state().engine.db.set("simdi_zemin", key);
+            let mut t = track(1);
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, 40_000, None);
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(90);
+            save(&mut h, &format!("zemin-{name}"));
+        }
     }
 }
 

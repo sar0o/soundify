@@ -256,14 +256,16 @@ fn strip_brackets(t: &str, feats: &mut Vec<String>, artists: &mut Vec<String>) -
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Parantez içi yalnız bilinen sanatçı(lar)dan oluşuyorsa ("Young Thug Only", "Gunna Verse").
+/// Parantez içi bilinen sanatçı(lar) ve "only/solo/verse" ise ("Young Thug Only", "Gunna
+/// Verse"). Yalnız ad yetmez: "(UNFOONK)" gibi sürüm adları sanatçı adıyla çakışabiliyor.
 fn bracket_artist(inner: &str) -> Option<String> {
     let mut words: Vec<&str> = inner.split_whitespace().collect();
+    let len = words.len();
     while words.last().is_some_and(|w| ["only", "solo", "verse", "version", "part"].contains(&w.to_ascii_lowercase().as_str())) {
         words.pop();
     }
     let name = words.join(" ");
-    all_known(&name).then_some(name)
+    (words.len() < len && all_known(&name)).then_some(name)
 }
 
 /// Sürüm ayracı mı ("Sped Up", "Remix", "Live", "Instrumental"): tirenin sağında sanatçı yok.
@@ -470,7 +472,10 @@ fn known_prefix(t: &str) -> Option<(String, String)> {
 /// başlıklar ("keep it goin at Young Thug") bölünmez; "… by Young Thug" bölünür.
 fn known_suffix(t: &str) -> Option<(String, String)> {
     const LINK: [&str; 16] = ["at", "to", "for", "on", "about", "like", "vs", "and", "with", "of", "the", "my", "a", "your", "is", "from"];
-    let words: Vec<&str> = t.split_whitespace().collect();
+    // Parantez içine bakılmaz ("Basically Fr (ad-libs by Young Thug)"); sürüm eki başlıkta kalır.
+    let base_len = t.find(['(', '[']).unwrap_or(t.len());
+    let (base, version) = (&t[..base_len], t[base_len..].trim());
+    let words: Vec<&str> = base.split_whitespace().collect();
     (2..words.len().min(5)).rev().find_map(|n| {
         let cut = words.len() - n;
         let tail = words[cut..].join(" ");
@@ -480,7 +485,8 @@ fn known_suffix(t: &str) -> Option<(String, String)> {
             head = &head[..head.len() - 1];
         }
         let before = head.last()?.to_ascii_lowercase();
-        (!LINK.contains(&before.as_str())).then(|| (head.join(" "), tail))
+        let title = if version.is_empty() { head.join(" ") } else { format!("{} {version}", head.join(" ")) };
+        (!LINK.contains(&before.as_str())).then_some((title, tail))
     })
 }
 
@@ -545,6 +551,7 @@ mod tests {
             ("Tyler, The Creator", "spotify:artist:tyler"),
             ("Gunna", "spotify:artist:gunna"),
             ("YoungBoy Never Broke Again", "spotify:artist:nba"),
+            ("Lil Uzi Vert", "spotify:artist:uzi"),
         ]);
     }
 
@@ -651,5 +658,65 @@ mod tests {
         assert_eq!((c.title.as_str(), names(&c)), ("Tyh", vec!["Nipsey Hussle", "Young Thug"]));
         let c = attribute("Bagets", ("Faisal", "sc-user:4"), Some("Gunna"));
         assert_eq!(names(&c), vec!["Gunna"], "dağıtımcı bilgisi en güvenilir");
+    }
+    #[test]
+    fn uploader_named_as_publisher_does_not_hide_title_artist() {
+        setup();
+        // SoundCloud dağıtımcı sanatçısını yükleyenin adıyla doldurmuş: başlık çözümlenmeli.
+        let up = ("ThuggerVault ひ", "sc-user:11");
+        let c = attribute("Young Thug - Closing Arguments", up, Some("ThuggerVault ひ"));
+        assert_eq!((c.title.as_str(), names(&c), c.detected), ("Closing Arguments", vec!["Young Thug"], true));
+        let c = attribute("LIL DURK-LET'S THROW A PARTY FT. YOUNG THUG", ("Young Chop", "sc-user:12"), Some("Young Chop"));
+        assert_eq!((c.title.as_str(), names(&c)), ("LET'S THROW A PARTY", vec!["Lil Durk", "Young Thug"]));
+        // Farklı dağıtımcı ama başlıkta bilinen sanatçı: başlık kazanır.
+        let c = attribute("Young Thug - Money Shot", UP, Some("Super Slimey : Future, Young Thug"));
+        assert_eq!((c.title.as_str(), names(&c)), ("Money Shot", vec!["Young Thug"]));
+        let c = attribute("Lil Durk featuring Meek Mill - Young Niggas", ("Lil Durk", "sc-user:13"), Some("Lil Durk"));
+        assert_eq!((c.title.as_str(), names(&c)), ("Young Niggas", vec!["Lil Durk", "Meek Mill"]));
+        let c = attribute("ft Rich Homie Quan & Lloyd - Feel It", ("Jacquees", "sc-user:14"), Some("Jacquees"));
+        assert_eq!((c.title.as_str(), names(&c)), ("Feel It", vec!["Jacquees", "Rich Homie Quan", "Lloyd"]));
+    }
+
+    #[test]
+    fn separators_suffixes_and_bracketed_artists() {
+        setup();
+        let c = attribute("Young Thug~Cry Like This", ("J.G.S.", "sc-user:15"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Cry Like This", vec!["Young Thug"]));
+        let c = attribute("BE WITH YOU YOUNG THUG PROD LONDON", ("1111111", "sc-user:16"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("BE WITH YOU", vec!["Young Thug"]), "sonda sanatçı, tiresiz yapımcı");
+        let c = attribute("Hold Me Down by Lil Durk", ("Fan", "sc-user:2"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Hold Me Down", vec!["Lil Durk"]));
+        let c = attribute("keep it goin at Young Thug", ("Reece Lane", "sc-user:17"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("keep it goin at Young Thug", vec!["Reece Lane"]), "sanatçıya seslenen başlık");
+        let c = attribute("Bright Future", ("Band", "sc-user:20"), None);
+        assert_eq!(names(&c), vec!["Band"], "tek sözcüklü ad sonda bölünmez");
+        let c = attribute("Yessirski (Young Thug Only)", ("pierre", "sc-user:18"), None);
+        assert_eq!((c.title.as_str(), names(&c)), ("Yessirski", vec!["Young Thug"]));
+        let c = attribute("Basically Fr (ad-libs by Young Thug)", ("Lil Durk", "sc-user:21"), None);
+        assert_eq!(names(&c), vec!["Lil Durk"], "parantez içi sonek sayılmaz");
+        let c = attribute("2 DOOR (UNFOONK)", UP, None);
+        assert_eq!(c.title, "2 DOOR (UNFOONK)", "yalnız ad içeren parantez sürüm adı olabilir");
+        let c = attribute("NENE PEARLS on IG", UP, None);
+        assert_eq!(c.title, "NENE PEARLS");
+        let c = attribute("At The Gates - Lil Uzi", UP, None);
+        assert_eq!((c.title.as_str(), names(&c)), ("At The Gates", vec!["Lil Uzi Vert"]), "kısaltılmış ad");
+        let c = attribute("Toosie Slide - Sped Up", ("Fan", "sc-user:19"), None);
+        assert_eq!((c.title.as_str(), names(&c), c.detected), ("Toosie Slide - Sped Up", vec!["Fan"], false), "sürüm ayracı");
+    }
+
+    #[test]
+    fn reparse_fixes_rows_stuck_on_uploader() {
+        use crate::model::{Source, Track};
+        setup();
+        let mut t = Track::stub(Source::SoundCloud, "1".into());
+        fill(&mut t, "Young Thug - Birthday Boy".into(), &[("ThuggerVault ひ".into(), "sc-user:11".into()), ("Mariah the Scientist".into(), String::new())], None);
+        let n = reparse(&t).unwrap();
+        assert_eq!(n.title, "Birthday Boy");
+        assert_eq!(n.artist_links().iter().map(|(a, _)| *a).collect::<Vec<_>>(), ["Young Thug", "Mariah the Scientist"], "konuk korunur");
+        assert_eq!(n.uploader(), Some(("ThuggerVault ひ", "sc-user:11")));
+        assert!(reparse(&n).is_none(), "çözülmüş kayıt yeniden ayrıştırılmaz");
+        let mut own = Track::stub(Source::SoundCloud, "2".into());
+        fill(&mut own, "Kendi Parçam".into(), &[("Sanatçı".into(), "sc-user:8".into())], None);
+        assert!(reparse(&own).is_none());
     }
 }
