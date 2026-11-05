@@ -44,6 +44,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Güncelleme dosyalarının doğrulanması.
 sha2 = "0.10"
+# SoundCloud'a tek tıkla bağlanma: tarayıcının kendi oturum çerezini okumak (Chromium şifresi).
+aes = "0.8"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
 # Sistemin dili (ayarlarda "Sistem" seçiliyken).
 sys-locale = "0.3"
 souvlaki = "0.8.3"

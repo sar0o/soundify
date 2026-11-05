@@ -978,6 +978,29 @@ impl App {
                 }
             }
         });
+        // Günlük dosyası (sorun bildirirken gönderilir): klasörde göster.
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.gunluk"), t!("ayarlar.gunluk_aciklama"), |_, ui, ctrl| {
+            let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gunluk", t!("ayarlar.klasorde_goster"), Some(Icon::FolderOpen));
+            if b.clicked() && !cfg!(test) {
+                open_folder(&crate::config_dir());
+            }
+        });
+        // Lisanslar ve teşekkürler: kullanılan açık kaynak parçalar, yazı tipleri ve fotoğraflar.
+        let open_id = ui.make_persistent_id("ayar-lisanslar-acik");
+        let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.lisanslar"), t!("ayarlar.lisanslar_aciklama"), |_, ui, ctrl| {
+            let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-lisanslar", if open { t!("ayarlar.gizle") } else { t!("ayarlar.goster") }, Some(Icon::Info));
+            if b.clicked() {
+                ui.data_mut(|d| d.insert_temp(open_id, !open));
+            }
+        });
+        if open {
+            let text = CREDITS.join("\n");
+            let g = kit::galley_wrapped(ui, &text, ds::small(), ds::text2(), w - 36.0, 60);
+            let r = kit::space(ui, vec2(w, g.size().y + 28.0));
+            ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 0.0, ds::item());
+            ui.painter().galley(pos2(r.left() + 18.0, r.top() + 14.0), g, ds::text2());
+        }
         // Bellek: işletim sisteminin gördüğü ayak izi (Etkinlik Monitörü'ndeki değer).
         let id = ui.make_persistent_id("ayar-bellek");
         let now = ui.input(|i| i.time);
@@ -1074,6 +1097,22 @@ fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, 
     }
     control(app, ui, ctrl);
 }
+
+/// Teşekkürler ve lisanslar (Ayarlar → Hakkında). Adlar ve lisans kısaltmaları çevrilmez.
+const CREDITS: &[&str] = &[
+    "Inter — Rasmus Andersson (SIL OFL 1.1)",
+    "Marcellus — Brian J. Bonislawsky, Astigmatic (SIL OFL 1.1)",
+    "Noto Emoji — Google (SIL OFL 1.1)",
+    "Phosphor Icons — Helena Zhang, Tobias Fried (MIT)",
+    "librespot — librespot-org (MIT)",
+    "egui / eframe — Emil Ernerfeldt (MIT / Apache-2.0)",
+    "rodio, symphonia, tokio, reqwest, rusqlite ve diğer Rust kütüphaneleri (MIT / Apache-2.0)",
+    "Samanyolu fotoğrafı — ESO/S. Brunier (CC BY 4.0)",
+    "Kutup ışığı fotoğrafı — ABD Hava Kuvvetleri, Kd. Hv. Er Joshua Strang (kamu malı)",
+    "Şarkı sözleri — LRCLIB, NetEase Cloud Music, Genius, Spotify (Musixmatch)",
+    "Sanatçı fotoğrafları — TheAudioDB, Deezer",
+    "Spotify ve SoundCloud, sahiplerinin ticari markalarıdır; Soundify onlarla bağlantılı değildir.",
+];
 
 pub(crate) fn open_folder(dir: &std::path::Path) {
     let cmd = if cfg!(target_os = "macos") {

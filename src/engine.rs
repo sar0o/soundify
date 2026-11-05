@@ -570,6 +570,8 @@ pub enum Cmd {
     /// `oauth_token` doğrulanıp kaydedilir.
     Login(Source),
     SoundCloudLogin(String),
+    /// SoundCloud oturumunu kullanıcının kendi tarayıcısından al (tek tık) ve bağlan.
+    SoundCloudFromBrowser,
     /// Çıkış: kayıtlı giriş silinir, o servisin kütüphanesi bu cihazdan kalkar.
     Logout(Source),
     /// Spotify Connect: çalmayı bu cihaza aktar / başka cihazdakini buraya al.
@@ -2016,6 +2018,19 @@ impl Engine {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let _ = tx.send(Ev::SoundCloudReady(SoundCloud::login(&raw).await));
+                });
+            }
+            Cmd::SoundCloudFromBrowser => {
+                self.st().soundcloud = Conn::Connecting;
+                let tx = self.tx.clone();
+                tokio::task::spawn_blocking(move || match crate::browser_cookies::soundcloud_token() {
+                    Ok(f) => {
+                        let _ = tx.send(Ev::Notice(ToastKind::Success, t!("kurulum.tarayicidan_alindi", ad = f.browser)));
+                        let _ = tx.send(Ev::Cmd(Cmd::SoundCloudLogin(f.token)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Ev::SoundCloudReady(Err(anyhow::anyhow!(e))));
+                    }
                 });
             }
             Cmd::Logout(source) => self.logout(source),

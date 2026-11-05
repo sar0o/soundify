@@ -105,6 +105,13 @@ esle_ipucu = "Satıra tıklayınca o ana atlar. ⌥ ile tıklarsan söylenen sat
 esle_ipucu_kisa = "Sözler kaymışsa söylenen satıra tıkla"
 
 [ayarlar]
+gunluk = "Günlük dosyası"
+gunluk_aciklama = "Bir sorun olursa soundify.log dosyasını gönderebilirsin (token içermez)."
+klasorde_goster = "Klasörde göster"
+lisanslar = "Lisanslar ve teşekkürler"
+lisanslar_aciklama = "Kullanılan açık kaynak yazılımlar, yazı tipleri ve fotoğraflar."
+goster = "Göster"
+gizle = "Gizle"
 baslik = "Ayarlar"
 ara = "Ayarlarda ara"
 eslesme_yok = "“{sorgu}” ile eşleşen ayar yok"
@@ -295,6 +302,12 @@ simdi_denetle = "Şimdi denetle"
 bilinmiyor = "bilinmiyor"
 
 [kurulum]
+tarayicidan_bagla = "Tarayıcımdan bağla"
+tarayicidan_ipucu = "Tarayıcında SoundCloud'a giriş yaptıysan tek tık yeter. Yalnız soundcloud.com'un oturum çerezi bu bilgisayarda okunur; macOS Chrome/Brave/Edge için izin ister."
+tarayicidan_alindi = "SoundCloud oturumu {ad}'tan alındı"
+tarayici_yok = "Bu bilgisayarda desteklenen bir tarayıcı bulunamadı; aşağıdaki elle yolu kullan."
+tarayicida_yok = "{liste} içinde açık bir SoundCloud oturumu bulunamadı. Önce soundcloud.com'da giriş yap, sonra yeniden dene."
+ya_da_elle = "ya da elle"
 hosgeldin = "Soundify'a hoş geldin"
 hosgeldin_aciklama = "Spotify ve SoundCloud tek pencerede, tek kuyrukta. Birkaç adımda hesaplarını bağlayalım."
 madde_kutuphane = "İki servisin beğenileri ve listeleri tek kütüphanede"

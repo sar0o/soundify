@@ -265,7 +265,25 @@ impl App {
             done_line(ui, Rect::from_min_size(pos2(r.left(), y + ds::S6), vec2(r.width(), 40.0)), &t!("kurulum.baglandi", ad = user.as_deref().unwrap_or(t!("kurulum.soundcloud_hesabin"))));
             return footer(ui, r, true, "kurulum-sc", Step::Spotify, Step::Done, self.setup.as_ref().is_some_and(|s| s.single));
         }
+        // Tek tık: tarayıcıdaki SoundCloud oturumunu al.
         y += ds::S4;
+        let busy_now = matches!(conn, Conn::Connecting);
+        let big = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 46.0));
+        if button::solid(ui, big, "kurulum-sc-tarayici", t!("kurulum.tarayicidan_bagla"), ds::soundcloud(), Color32::WHITE, !busy_now).clicked() {
+            self.engine.send(Cmd::SoundCloudFromBrowser);
+        }
+        if busy_now {
+            states::arc_spinner(ui, pos2(big.right() - 24.0, big.center().y), 9.0, Color32::WHITE);
+        }
+        y = big.bottom() + 6.0;
+        y += kit::text_wrapped(ui, pos2(r.left(), y), t!("kurulum.tarayicidan_ipucu"), ds::small(), ds::text2(), r.width(), 3) + ds::S3;
+        // "ya da elle" ayırıcı.
+        let lw = kit::galley(ui, t!("kurulum.ya_da_elle"), ds::small(), ds::text3(), 200.0).size().x;
+        let cy = y + 8.0;
+        ui.painter().line_segment([pos2(r.left(), cy), pos2(r.center().x - lw / 2.0 - 10.0, cy)], egui::Stroke::new(1.0, ds::border()));
+        ui.painter().line_segment([pos2(r.center().x + lw / 2.0 + 10.0, cy), pos2(r.right(), cy)], egui::Stroke::new(1.0, ds::border()));
+        kit::text(ui, pos2(r.center().x, cy), Align2::CENTER_CENTER, t!("kurulum.ya_da_elle"), ds::small(), ds::text3(), 200.0);
+        y += 16.0 + ds::S3;
         let steps: [(&str, Option<&str>); 3] = [
             (t!("kurulum.adim_ac"), Some(t!("kurulum.adim_ac_dugme"))),
             (t!("kurulum.adim_komut"), Some(t!("kurulum.adim_komut_dugme"))),

@@ -55,8 +55,37 @@ fn pick_lang() {
     soundify::i18n::set_lang(if pref == "sistem" { soundify::i18n::system_lang() } else { &pref });
 }
 
+/// Tek örnek: aynı ayar klasörüyle ikinci kez açılınca (Dock, kısayol, çift tık) yeni pencere
+/// açılmaz; çalışan Soundify öne gelir. İki örnek aynı veritabanını ve Spotify Connect cihazını
+/// paylaşıp birbirini bozuyordu. Ayar klasörüne göre seçilen yerel bir kapı (127.0.0.1) tutulur;
+/// karşıdaki gerçekten Soundify değilse (kapı başka bir uygulamada) normal açılır.
+fn single_instance() -> Option<std::net::TcpListener> {
+    use std::hash::{Hash, Hasher};
+    use std::io::{Read, Write};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    soundify::config_dir().hash(&mut h);
+    let port = 47_000 + (h.finish() % 2_000) as u16;
+    match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => Some(l),
+        Err(_) => {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            if let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)) {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(800)));
+                let _ = s.write_all(b"goster\n");
+                let mut buf = [0u8; 8];
+                if s.read_exact(&mut buf).is_ok() && &buf == b"soundify" {
+                    log::info!("Soundify zaten açık; o pencere öne getirildi");
+                    std::process::exit(0);
+                }
+            }
+            None
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     init_logging();
+    let instance = single_instance();
     log::info!("Soundify {} başlıyor ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
 
     // İki çalışan thread yeterli: işlerin neredeyse tamamı ağ beklemesi.
@@ -107,6 +136,23 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
+            // İkinci açılış isteği: bu pencere öne gelir (gizliyse görünür, küçültülmüşse açılır).
+            if let Some(l) = instance {
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    for mut s in l.incoming().flatten() {
+                        let mut buf = [0u8; 7];
+                        if s.read_exact(&mut buf).is_ok() && &buf == b"goster\n" {
+                            let _ = s.write_all(b"soundify");
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                            ctx.request_repaint();
+                        }
+                    }
+                });
+            }
             let ctx = cc.egui_ctx.clone();
             let opts = engine::Options { audio_active: Some(output.active.clone()), ..Default::default() };
             let handle = engine::start_with(&rt, mixer, Box::new(move || ctx.request_repaint()), opts);

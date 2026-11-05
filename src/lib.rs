@@ -4,6 +4,7 @@
 #[macro_use]
 pub mod i18n;
 pub mod attribution;
+pub mod browser_cookies;
 pub mod connect;
 pub mod audio;
 pub mod db;

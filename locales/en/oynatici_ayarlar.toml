@@ -105,6 +105,13 @@ esle_ipucu = "Click a line to jump there. ⌥-click to snap lyrics to the line b
 esle_ipucu_kisa = "Lyrics off? Click the line being sung"
 
 [ayarlar]
+gunluk = "Log file"
+gunluk_aciklama = "If something goes wrong, you can send soundify.log (it contains no tokens)."
+klasorde_goster = "Show in folder"
+lisanslar = "Licenses and credits"
+lisanslar_aciklama = "Open-source software, fonts and photos used."
+goster = "Show"
+gizle = "Hide"
 baslik = "Settings"
 ara = "Search settings"
 eslesme_yok = "No settings match “{sorgu}”"
@@ -295,6 +302,12 @@ simdi_denetle = "Check now"
 bilinmiyor = "unknown"
 
 [kurulum]
+tarayicidan_bagla = "Connect from my browser"
+tarayicidan_ipucu = "If you're signed in to SoundCloud in your browser, one click does it. Only soundcloud.com's session cookie is read, on this computer; macOS asks permission for Chrome/Brave/Edge."
+tarayicidan_alindi = "Got the SoundCloud session from {ad}"
+tarayici_yok = "No supported browser found on this computer; use the manual steps below."
+tarayicida_yok = "No signed-in SoundCloud session found in {liste}. Sign in at soundcloud.com first, then try again."
+ya_da_elle = "or manually"
 hosgeldin = "Welcome to Soundify"
 hosgeldin_aciklama = "Spotify and SoundCloud in one window, one queue. Let's connect your accounts in a few steps."
 madde_kutuphane = "Likes and playlists from both services in one library"

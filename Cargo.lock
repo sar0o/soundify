@@ -5156,6 +5156,7 @@ dependencies = [
 name = "soundify"
 version = "0.2.2"
 dependencies = [
+ "aes",
  "anyhow",
  "arboard",
  "chrono",
@@ -5176,6 +5177,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "pbkdf2",
  "protobuf",
  "protobuf-json-mapping",
  "rand 0.10.3",
@@ -5188,6 +5190,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "souvlaki",
  "symphonia",
