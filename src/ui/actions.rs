@@ -338,7 +338,7 @@ impl App {
 fn clipboard_text() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
-        arboard::Clipboard::new().ok()?.get_text().ok()
+        crate::dialogs::clipboard_text()
     }
     #[cfg(not(target_os = "macos"))]
     {

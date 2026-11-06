@@ -14,7 +14,6 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["alloc", "clock"] }
 dirs = "7.0.0"
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "glow", "default_fonts", "clipboard", "links", "wayland", "x11"] }
 egui_extras = { version = "0.37", default-features = false, features = ["image"] }
 env_logger = "0.11.11"
 futures = "0.3.34"
@@ -30,10 +29,6 @@ protobuf = "3.7.2"
 protobuf-json-mapping = "3.7.2"
 rand = "0.10.3"
 regex = "1.13.1"
-# Dosya seçme penceresi (playlist kapağı): macOS'ta NSOpenPanel, Windows'ta sistem penceresi.
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
-# Kurulumda panodaki SoundCloud token'ını tanımak için (egui'nin de kullandığı).
-arboard = { version = "3", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls"] }
 ringbuf = "0.5.3"
 rodio = { version = "0.21.1", default-features = false, features = ["playback", "mp4", "flac", "mp3", "vorbis", "wav", "symphonia-aiff", "symphonia-alac"] }
@@ -44,6 +39,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Güncelleme dosyalarının doğrulanması.
 sha2 = "0.10"
+# Güncelleme özet listesinin imzası (Ed25519): yalnız bizim anahtarımızla imzalanan sürüm kurulur.
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 # SoundCloud'a tek tıkla bağlanma: tarayıcının kendi oturum çerezini okumak (Chromium şifresi).
 aes = "0.8"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
@@ -60,6 +57,19 @@ winresource = "0.1.34"
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+# Masaüstü (macOS/Windows/Linux): OpenGL çizim, dosya seçici, pano.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "glow", "default_fonts", "clipboard", "links", "wayland", "x11"] }
+# Dosya seçme penceresi (playlist kapağı): macOS'ta NSOpenPanel, Windows'ta sistem penceresi.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+# Kurulumda panodaki SoundCloud token'ını tanımak için (egui'nin de kullandığı).
+arboard = { version = "3", default-features = false }
+
+# iPhone: Metal (wgpu) ile çizim; Wayland/X11/pano yok; sysinfo kum havuzu (sandbox) kipinde.
+[target.'cfg(target_os = "ios")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "wgpu", "default_fonts", "links"] }
+sysinfo = { version = "0.36", default-features = false, features = ["apple-sandbox"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }
@@ -79,3 +89,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# iOS: sysinfo 0.36.1 `proc_pidinfo` ister, libc iOS'ta sunmuyor; yerel kopyada o fonksiyon iOS için boş.
+[patch.crates-io]
+sysinfo = { path = "vendor/sysinfo" }

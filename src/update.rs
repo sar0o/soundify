@@ -3,7 +3,9 @@
 //!
 //! 1. Açılışta ve altı saatte bir son Release'in etiketi (`v0.2.0`) bu sürümle karşılaştırılır.
 //! 2. Kullanıcı "Güncelle" deyince bu platformun dosyası indirilir ve Release'teki
-//!    `SHA256SUMS.txt` ile doğrulanır (bozuk ya da değiştirilmiş dosya kurulmaz).
+//!    `SHA256SUMS.txt` ile doğrulanır. Özet listesinin kendisi de `SHA256SUMS.txt.sig` ile
+//!    imzalıdır (Ed25519, `UPDATE_KEY`): GitHub hesabı ele geçirilse bile bizim gizli
+//!    anahtarımızla imzalanmamış dosya kurulmaz (`src/bin/imzala.rs`).
 //! 3. Kurulum:
 //!    - Windows: NSIS kurulum programı sessiz (`/S`) çalışır, bitince Soundify yeniden açılır.
 //!    - macOS: zip açılır, küçük bir betik uygulama kapanınca eski `.app`'in yerine yenisini
@@ -17,6 +19,44 @@ use serde_json::Value;
 /// Sürümlerin yayınlandığı herkese açık depo.
 pub const REPO: &str = "sar0o/soundify-releases";
 
+/// Sürüm imzasının açık anahtarı (Ed25519). Gizli eşi yalnız yayın yapan Mac'te
+/// (`~/.config/soundify-release/imza.key`).
+const UPDATE_KEY: [u8; 32] = hex32("149cb3e23a99e865a54ec43c803da03d2935ab39272abfba4003dc0bc37a2ca2");
+
+/// İndirilecek güncellemenin üst sınırı (sunucunun bildirdiği boya güvenilmez).
+const MAX_UPDATE_BYTES: usize = 400 * 1024 * 1024;
+
+const fn hex32(s: &str) -> [u8; 32] {
+    const fn nib(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("onaltılık değil"),
+        }
+    }
+    let b = s.as_bytes();
+    assert!(b.len() == 64);
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = nib(b[2 * i]) << 4 | nib(b[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+/// Özet listesi bizim anahtarımızla mı imzalanmış (`sig`: 64 baytın onaltılığı).
+pub fn signature_ok(sums: &[u8], sig: &str, key: &[u8; 32]) -> bool {
+    let sig = sig.trim();
+    if sig.len() != 128 {
+        return false;
+    }
+    let Some(bytes) = (0..64).map(|i| u8::from_str_radix(&sig[2 * i..2 * i + 2], 16).ok()).collect::<Option<Vec<u8>>>() else { return false };
+    let Ok(sig) = ed25519_dalek::Signature::from_slice(&bytes) else { return false };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(key) else { return false };
+    key.verify_strict(sums, &sig).is_ok()
+}
+
 /// Bulunan yeni sürüm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -28,6 +68,8 @@ pub struct Release {
     pub asset: (String, String),
     /// `SHA256SUMS.txt` adresi.
     pub sums: Option<String>,
+    /// `SHA256SUMS.txt.sig` adresi.
+    pub sig: Option<String>,
 }
 
 /// "v0.10.2" → (0, 10, 2); sayı olmayan ekler ("-beta") yok sayılır.
@@ -82,24 +124,37 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
     };
     let Some(asset) = find(&asset_matches) else { return Ok(None) };
     let sums = find(&|n: &str| n == "SHA256SUMS.txt").map(|(_, u)| u);
-    Ok(Some(Release { version: tag.trim_start_matches('v').to_string(), notes: v["body"].as_str().unwrap_or_default().to_string(), asset, sums }))
+    let sig = find(&|n: &str| n == "SHA256SUMS.txt.sig").map(|(_, u)| u);
+    Ok(Some(Release { version: tag.trim_start_matches('v').to_string(), notes: v["body"].as_str().unwrap_or_default().to_string(), asset, sums, sig }))
 }
 
 /// İndir ve doğrula; indirilen dosyanın yolu. `progress`: 0..1.
 pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f32)) -> Result<PathBuf> {
     let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("soundify").join("guncelleme");
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(&rel.asset.0);
+    // Dosya adı sunucudan gelmez (mutlak yol ya da "../" olamasın): yalnız uzantı korunur.
+    let path = dir.join(if rel.asset.0.to_lowercase().ends_with(".exe") { "guncelleme.exe" } else { "guncelleme.zip" });
+    // Önce imzalı özet listesi: imza tutmazsa büyük dosya hiç indirilmez.
+    let (Some(sums), Some(sig)) = (&rel.sums, &rel.sig) else { bail!(t!("guncelleme.ozet_dosyasi_yok")) };
+    let text = http.get(sums).send().await?.error_for_status()?.text().await?;
+    let sig = http.get(sig).send().await?.error_for_status()?.text().await?;
+    if !signature_ok(text.as_bytes(), &sig, &UPDATE_KEY) {
+        bail!(t!("guncelleme.dogrulanamadi"));
+    }
     let mut r = http.get(&rel.asset.1).timeout(std::time::Duration::from_secs(600)).send().await?.error_for_status()?;
     let total = r.content_length().unwrap_or(0).max(1);
-    let mut data = Vec::with_capacity(total as usize);
+    if total as usize > MAX_UPDATE_BYTES {
+        bail!(t!("guncelleme.dogrulanamadi"));
+    }
+    let mut data = Vec::new();
     while let Some(chunk) = r.chunk().await? {
         data.extend_from_slice(&chunk);
+        if data.len() > MAX_UPDATE_BYTES {
+            bail!(t!("guncelleme.dogrulanamadi"));
+        }
         progress((data.len() as f32 / total as f32).min(1.0));
     }
-    // Doğrulama: Release'teki özet listesinde bu dosyanın satırı olmalı ve tutmalı.
-    let Some(sums) = &rel.sums else { bail!(t!("guncelleme.ozet_dosyasi_yok")) };
-    let text = http.get(sums).send().await?.error_for_status()?.text().await?;
+    // Doğrulama: imzalı özet listesinde bu dosyanın satırı olmalı ve tutmalı.
     let want = text
         .lines()
         .find_map(|l| {
@@ -129,9 +184,12 @@ pub fn install(file: &Path) -> Result<()> {
         use std::os::windows::process::CommandExt;
         // Sessiz kurulum (eski Soundify'ı kendisi kapatır), bitince yeniden aç.
         let installed = exe.clone();
-        let script = format!("\"{}\" /S & start \"\" \"{}\"", file.display(), installed.display());
+        // cmd.exe, Rust'ın `\"` kaçışını anlamaz: komut satırı olduğu gibi (raw_arg) verilir.
+        // Dış tırnak çiftini cmd /C soyar; içteki tırnaklar boşluklu yolları korur.
+        let script = format!("\"\"{}\" /S & start \"\" \"{}\"\"", file.display(), installed.display());
         const DETACHED: u32 = 0x0000_0008 | 0x0800_0000; // DETACHED_PROCESS | CREATE_NO_WINDOW
-        std::process::Command::new("cmd").args(["/C", &script]).creation_flags(DETACHED).spawn()?;
+        let cmd = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("cmd.exe")).unwrap_or_else(|| PathBuf::from("cmd.exe"));
+        std::process::Command::new(cmd).raw_arg("/C").raw_arg(&script).creation_flags(DETACHED).spawn()?;
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -146,6 +204,11 @@ pub fn install(file: &Path) -> Result<()> {
             bail!(t!("guncelleme.paket_acilamadi"));
         }
         let new_app = std::fs::read_dir(&stage)?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).context(t!("guncelleme.pakette_uygulama_yok"))?;
+        // Paketin imzası bütün mü (içine sonradan dosya eklenmemiş, ikili değişmemiş).
+        let sealed = std::process::Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&new_app).status()?.success();
+        if !sealed {
+            bail!(t!("guncelleme.dogrulanamadi"));
+        }
         let pid = std::process::id();
         // Ayrı bir ayar klasörüyle açıldıysa yeni sürüm de onunla açılsın.
         let env = std::env::var_os("SOUNDIFY_CONFIG_DIR").map(|d| format!("--env SOUNDIFY_CONFIG_DIR={} ", shell_quote(Path::new(&d)))).unwrap_or_default();
@@ -181,6 +244,21 @@ mod tests {
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert_eq!(parse_version("v1.2"), Some((1, 2, 0)));
         assert_eq!(parse_version("x"), None);
+    }
+
+    #[test]
+    fn update_signature_rejects_tampering() {
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let public = key.verifying_key().to_bytes();
+        let sums = b"abc  Soundify-macos.zip\n";
+        let sig: String = key.sign(sums).to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(signature_ok(sums, &sig, &public));
+        assert!(signature_ok(sums, &format!("{sig}\n"), &public));
+        assert!(!signature_ok(b"abd  Soundify-macos.zip\n", &sig, &public), "değişen liste");
+        assert!(!signature_ok(sums, &sig, &UPDATE_KEY), "başka anahtar");
+        assert!(!signature_ok(sums, "zz", &public));
+        assert!(!signature_ok(sums, &"g".repeat(128), &public));
     }
 
     #[test]

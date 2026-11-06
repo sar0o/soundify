@@ -4,6 +4,7 @@
 #[macro_use]
 pub mod i18n;
 pub mod attribution;
+pub mod dialogs;
 pub mod browser_cookies;
 pub mod connect;
 pub mod audio;
@@ -37,6 +38,10 @@ pub fn config_dir() -> PathBuf {
         let _ = std::fs::create_dir_all(&dir);
         return dir;
     }
+    // iOS'ta `dirs` ayar dizinini bilmez: uygulamanın kendi kum havuzundaki Library/Application Support.
+    #[cfg(target_os = "ios")]
+    let base = PathBuf::from(std::env::var_os("HOME").expect("HOME yok")).join("Library").join("Application Support");
+    #[cfg(not(target_os = "ios"))]
     let base = dirs::config_dir().expect("config dizini yok");
     let dir = base.join("soundify");
     // Uygulamanın eski adı "ikiz"di; token ve önbellek kaybolmasın diye bir kez taşı.
@@ -50,7 +55,14 @@ pub fn config_dir() -> PathBuf {
 
 /// Token gibi gizli dosyaları sadece kullanıcının okuyabileceği izinle yazar.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)?;
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    // Dosya oluşturulduğu anda yalnız kullanıcıya açık (önce 0644 yazıp sonra kısmak arada açık bırakıyordu).
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)?.write_all(bytes)?;
+    // Önceden geniş izinle oluşmuş dosya da daraltılır.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

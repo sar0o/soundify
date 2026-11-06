@@ -3140,7 +3140,8 @@ impl Engine {
         tokio::spawn(async move {
             if let Ok((name, mut img)) = sp.profile().await {
                 if let Some(url) = &img {
-                    let bytes = async { reqwest::get(url).await.ok()?.bytes().await.ok() }.await;
+                    let get = async { reqwest::get(url).await.ok()?.bytes().await.ok() };
+                    let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), get).await.ok().flatten();
                     if bytes.is_some_and(|b| blank_image(&b)) {
                         img = None;
                     }

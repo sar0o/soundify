@@ -652,7 +652,7 @@ impl App {
             let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "yerel-ekle", t!("yerel.klasor_ekle"), Some(Icon::Folder));
             if resp.clicked()
                 && !cfg!(test)
-                && let Some(dir) = rfd::FileDialog::new().set_title(t!("yerel.klasor_ekle")).pick_folder()
+                && let Some(dir) = crate::dialogs::pick_folder(t!("yerel.klasor_ekle"))
             {
                 let mut list = folders2.clone();
                 let d = dir.to_string_lossy().into_owned();

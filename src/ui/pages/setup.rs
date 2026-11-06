@@ -425,7 +425,7 @@ fn clipboard_text() -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    arboard::Clipboard::new().ok()?.get_text().ok()
+    crate::dialogs::clipboard_text()
 }
 
 /// Adım başlığı: servis simgesi, başlık, açıklama. Altındaki ilk boş y'yi döner.

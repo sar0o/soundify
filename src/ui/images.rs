@@ -374,6 +374,14 @@ impl BytesLoader for CachedHttpLoader {
             if let Some(Entry::Ready(bytes, mime)) = entries.get(uri) {
                 return Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(bytes.clone()), mime: Some((*mime).to_string()) });
             }
+            // Yalnız görsel dosyası (sunucudan gelen `file:///dev/zero` gibi bir adres uygulamayı
+            // kilitlemesin, başka dosyalar okunmasın) ve makul boyutta.
+            let lower = path.to_ascii_lowercase();
+            let image_file = [".jpg", ".jpeg", ".png"].iter().any(|e| lower.ends_with(e));
+            let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 25 * 1024 * 1024);
+            if !image_file || !small {
+                return Err(LoadError::NotSupported);
+            }
             return match std::fs::read(path) {
                 Ok(data) => {
                     let bytes: Arc<[u8]> = data.into();
@@ -383,7 +391,11 @@ impl BytesLoader for CachedHttpLoader {
                 Err(e) => Err(LoadError::Loading(e.to_string())),
             };
         }
-        if !(uri.starts_with("https://") || uri.starts_with("http://")) {
+        // Düz http görseli ağdaki biri görebilir ya da değiştirebilir: https'e çevrilir.
+        if let Some(rest) = uri.strip_prefix("http://") {
+            return self.load(ctx, &format!("https://{rest}"));
+        }
+        if !uri.starts_with("https://") {
             return Err(LoadError::NotSupported);
         }
         let mut entries = self.entries.lock().unwrap();

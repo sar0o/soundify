@@ -213,7 +213,11 @@ fn slide(ctx: &egui::Context, id: &str, open: bool) -> f32 {
 impl App {
     /// Tüm pencere: kabuk + geçerli sayfa + bildirimler + diyalog.
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui) {
+        // Telefonda çentik/Dynamic Island ve ana ekran çubuğunun payı: yerleşim bu alanın içinde
+        // kalır (zemin tüm ekranı kaplar). Masaüstünde paylar sıfır.
+        let safe = ui.input(|i| i.safe_area_insets()).0;
         let screen = ui.max_rect();
+        let screen = Rect::from_min_max(pos2(screen.left() + safe.left, screen.top() + safe.top), pos2(screen.right() - safe.right, screen.bottom() - safe.bottom));
         // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
         let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
         let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };

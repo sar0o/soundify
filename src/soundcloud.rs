@@ -14,6 +14,16 @@ use crate::model::{AlbumCard, ArtistPage, ArtistRef, PlaylistInfo, Shelf, Source
 
 const API: &str = "https://api-v2.soundcloud.com";
 
+/// Oturum token'ı yalnız SoundCloud'un kendi API'sine gider: sunucunun verdiği adresler
+/// (`next_href`, akış adresi) başka bir sunucuyu gösterse bile token oraya gönderilmez.
+fn ensure_api(url: &str) -> Result<()> {
+    let ok = reqwest::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && matches!(u.host_str(), Some("api-v2.soundcloud.com" | "api.soundcloud.com")));
+    if !ok {
+        bail!("SoundCloud API dışı adres reddedildi");
+    }
+    Ok(())
+}
+
 /// SoundCloud listelerinin (charts) türleri: (tür kimliği, görünen ad).
 pub const GENRES: &[(&str, &str)] = &[
     ("soundcloud:genres:all-music", "Tüm müzik"),
@@ -221,6 +231,7 @@ impl SoundCloud {
     /// Yazma isteği (PUT/DELETE). Yalnızca beğenme gibi kullanıcının kendi hesabındaki işlemler.
     /// `get` gibi: 401/403'te önce bayat client_id'yi tazeleyip bir kez daha dener.
     async fn write(&self, method: reqwest::Method, url: &str) -> Result<()> {
+        ensure_api(url)?;
         for attempt in 0..2 {
             let cid = self.client_id.read().unwrap().clone();
             let resp = self
@@ -388,6 +399,7 @@ impl SoundCloud {
     /// Tek GET. 401/403'te önce client_id'yi tazeleyip bir kez daha dener:
     /// bayat client_id de aynı kodları üretiyor, token'ı suçlamadan önce onu ele.
     async fn get(&self, url: &str) -> Result<Value> {
+        ensure_api(url)?;
         for attempt in 0..2 {
             let cid = self.client_id.read().unwrap().clone();
             let sep = if url.contains('?') { '&' } else { '?' };
@@ -641,6 +653,15 @@ fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn token_only_goes_to_soundcloud_api() {
+        assert!(super::ensure_api("https://api-v2.soundcloud.com/tracks/1").is_ok());
+        assert!(super::ensure_api("https://api.soundcloud.com/me").is_ok());
+        for bad in ["http://api-v2.soundcloud.com/x", "https://api-v2.soundcloud.com.evil.net/x", "https://evil.net/?u=api-v2.soundcloud.com", "https://user@evil.net/", "file:///etc/passwd", ""] {
+            assert!(super::ensure_api(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn pasted_token_is_cleaned() {
         let t = "2-312345-123456789-AbCdEfGhIjKl";

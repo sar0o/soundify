@@ -142,6 +142,7 @@ fn main() -> eframe::Result {
                 std::thread::spawn(move || {
                     use std::io::{Read, Write};
                     for mut s in l.incoming().flatten() {
+                        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
                         let mut buf = [0u8; 7];
                         if s.read_exact(&mut buf).is_ok() && &buf == b"goster\n" {
                             let _ = s.write_all(b"soundify");

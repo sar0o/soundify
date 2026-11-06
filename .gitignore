@@ -3,3 +3,5 @@
 *.svg.png
 /dist
 /.claude
+/ios/build
+/ios/Soundify.xcodeproj

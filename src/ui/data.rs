@@ -260,7 +260,7 @@ impl App {
         if cfg!(test) {
             return;
         }
-        let Some(path) = rfd::FileDialog::new().set_title(t!("uygulama.kapak_sec")).add_filter(t!("uygulama.gorsel"), &["jpg", "jpeg", "png"]).pick_file() else { return };
+        let Some(path) = crate::dialogs::pick_image(t!("uygulama.kapak_sec"), t!("uygulama.gorsel")) else { return };
         let jobs = self.cover_jobs.clone();
         let ctx_dir = crate::config_dir().join("kapaklar");
         std::thread::spawn(move || {

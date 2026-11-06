@@ -38,6 +38,8 @@ else
   cp "$OUT"/win/Soundify-Kurulum-*.exe "$OUT/pub/"
 fi
 (cd "$OUT/pub" && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+# Özet listesini imzala (Ed25519): uygulama imzası tutmayan güncellemeyi kurmaz.
+cargo run -q --release --bin imzala -- "$OUT/pub/SHA256SUMS.txt"
 
 if ! gh repo view "$REPO_PUB" >/dev/null 2>&1; then
   gh repo create "$REPO_PUB" --public --description "Soundify sürümleri (kurulum dosyaları; uygulama buradan güncellenir)"

@@ -8,6 +8,10 @@ mod actions;
 mod chrome;
 mod data;
 mod easter;
+#[cfg(not(target_os = "ios"))]
+mod gfx;
+#[cfg(target_os = "ios")]
+#[path = "gfx_stub.rs"]
 mod gfx;
 mod hype;
 pub(crate) mod lol;
@@ -1108,6 +1112,9 @@ impl eframe::App for App {
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
         }
+        // Dış bağlantılar yalnız http(s): sanatçı profillerindeki bağlantıları herkes yazabiliyor;
+        // `file:`, `smb:` ya da özel şemalı bir adres tarayıcıya/sisteme verilmez.
+        ctx.output_mut(|o| o.commands.retain(|c| !matches!(c, egui::OutputCommand::OpenUrl(u) if !safe_link(&u.url))));
         // Çalarken ilerleme akıcı kalsın; dururken hiç yeniden çizme (CPU ~0).
         if self.engine.state.lock().unwrap().playing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1125,8 +1132,20 @@ impl eframe::App for App {
         raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(2048).min(self.mem.texture_side()));
     }
 
+    #[cfg(not(target_os = "ios"))]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Uyku zamanlayıcısı ve benzeri geçici durumlar kapanışta bırakılır.
         self.engine.shutdown(std::time::Duration::from_millis(800));
     }
+
+    #[cfg(target_os = "ios")]
+    fn on_exit(&mut self) {
+        self.engine.shutdown(std::time::Duration::from_millis(800));
+    }
+}
+
+/// Tarayıcıda açılabilecek bağlantı: yalnız http ve https.
+pub(crate) fn safe_link(url: &str) -> bool {
+    let u = url.trim_start().to_ascii_lowercase();
+    u.starts_with("https://") || u.starts_with("http://")
 }

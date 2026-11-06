@@ -82,21 +82,39 @@ impl std::error::Error for NeedsLogin {}
 /// aynı eski token'la yarışırsa biri geçersiz sayılıp tarayıcıya düşürüyordu.
 static TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Süresi dolan girişin dinleyicisini bırak: kapıya boş bir istek gönderilir, dinleyici onu
+/// okuyup (kod yok) kapanır.
+fn release_login_port() {
+    use std::io::Write;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 5588));
+    if let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500)) {
+        let _ = s.write_all(b"GET /iptal HTTP/1.0\r\n\r\n");
+    }
+}
+
 /// Kayıtlı refresh token varsa sessizce erişim token'ı alır. Yoksa ya da geçersizse: `interactive`
 /// ise tarayıcıda giriş açar, değilse `NeedsLogin` döner.
 async fn access_token(client_id: &str, interactive_ok: bool) -> Result<String> {
     let _serial = TOKEN_LOCK.lock().await;
-    let oauth = OAuthClientBuilder::new(client_id, REDIRECT, SCOPES.to_vec())
-        .open_in_browser()
-        .with_custom_message(&login_page())
-        .build()?;
+    let oauth = OAuthClientBuilder::new(client_id, REDIRECT, SCOPES.to_vec()).build()?;
 
     // Tarayıcıdaki giriş beklenir; sekme kapatılırsa sonsuza dek beklemesin (yeniden denenebilsin).
+    // librespot'un yerel dinleyicisi engelleyici: async'te çalışırsa zaman aşımı hiç dolmaz ve
+    // iki motor iş parçacığından biri kilitlenir. Ayrı iş parçacığında bekletilir; süre dolunca
+    // kapıya biz bağlanıp dinleyiciyi bırakırız ki sonraki deneme kapıyı açabilsin.
     let interactive = || async {
-        tokio::time::timeout(std::time::Duration::from_secs(240), oauth.get_access_token_async())
-            .await
-            .map_err(|_| anyhow::anyhow!(t!("spotify.giris_zaman_asimi")))?
-            .map_err(anyhow::Error::from)
+        let cid = client_id.to_string();
+        let job = tokio::task::spawn_blocking(move || -> Result<librespot::oauth::OAuthToken> {
+            let oauth = OAuthClientBuilder::new(&cid, REDIRECT, SCOPES.to_vec()).open_in_browser().with_custom_message(&login_page()).build()?;
+            Ok(oauth.get_access_token()?)
+        });
+        match tokio::time::timeout(std::time::Duration::from_secs(240), job).await {
+            Ok(r) => r.map_err(anyhow::Error::from)?,
+            Err(_) => {
+                release_login_port();
+                Err(anyhow::anyhow!(t!("spotify.giris_zaman_asimi")))
+            }
+        }
     };
     let token = match fs::read_to_string(token_path()) {
         Ok(rt) => match oauth.refresh_token_async(rt.trim()).await {
@@ -1145,7 +1163,10 @@ fn image_url(s: &str) -> Option<String> {
     if let Some(id) = s.strip_prefix("spotify:image:") {
         return Some(format!("https://i.scdn.co/image/{id}"));
     }
-    (s.starts_with("https://") || s.starts_with("http://")).then(|| s.to_string())
+    if let Some(rest) = s.strip_prefix("http://") {
+        return Some(format!("https://{rest}"));
+    }
+    s.starts_with("https://").then(|| s.to_string())
 }
 
 /// Pathfinder parçası → ortak model.

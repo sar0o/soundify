@@ -137,11 +137,17 @@ fn firefox_profile_dirs() -> Vec<(&'static str, PathBuf)> {
     out
 }
 
+/// Çerez SoundCloud'un kendisinin mi: `evilsoundcloud.com` gibi benzer adlar sayılmaz.
+fn is_soundcloud_host(domain: &str) -> bool {
+    let d = domain.trim_start_matches('.');
+    d == "soundcloud.com" || d.ends_with(".soundcloud.com")
+}
+
 fn firefox(profile: &Path) -> Option<String> {
     let tmp = copy_db(&profile.join("cookies.sqlite"))?;
     let db = rusqlite::Connection::open_with_flags(&tmp.0, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     let v: String = db
-        .query_row("SELECT value FROM moz_cookies WHERE host LIKE '%soundcloud.com' AND name = 'oauth_token' ORDER BY lastAccessed DESC LIMIT 1", [], |r| r.get(0))
+        .query_row("SELECT value FROM moz_cookies WHERE host IN ('soundcloud.com', '.soundcloud.com') AND name = 'oauth_token' ORDER BY lastAccessed DESC LIMIT 1", [], |r| r.get(0))
         .ok()?;
     looks_like_token(&v).then_some(v)
 }
@@ -187,7 +193,7 @@ fn chromium(db_path: &Path, service: &str) -> Result<Option<String>, String> {
     let Some(tmp) = copy_db(db_path) else { return Ok(None) };
     let db = rusqlite::Connection::open_with_flags(&tmp.0, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
     let row: Option<(Vec<u8>, String)> = db
-        .query_row("SELECT encrypted_value, value FROM cookies WHERE host_key LIKE '%soundcloud.com' AND name = 'oauth_token' ORDER BY last_access_utc DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row("SELECT encrypted_value, value FROM cookies WHERE host_key IN ('soundcloud.com', '.soundcloud.com') AND name = 'oauth_token' ORDER BY last_access_utc DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .ok();
     let Some((enc, plain)) = row else { return Ok(None) };
     if looks_like_token(&plain) {
@@ -263,7 +269,7 @@ fn safari(b: &[u8]) -> Option<String> {
                 String::from_utf8(s[..end].to_vec()).ok()
             };
             let (domain, name, value) = (cstr(rle(16)?)?, cstr(rle(20)?)?, cstr(rle(28)?)?);
-            if domain.ends_with("soundcloud.com") && name == "oauth_token" && looks_like_token(&value) {
+            if is_soundcloud_host(&domain) && name == "oauth_token" && looks_like_token(&value) {
                 best = Some(value);
             }
         }
@@ -273,6 +279,16 @@ fn safari(b: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn soundcloud_cookie_host_is_exact() {
+        for ok in ["soundcloud.com", ".soundcloud.com", "api-v2.soundcloud.com"] {
+            assert!(is_soundcloud_host(ok), "{ok}");
+        }
+        for bad in ["evilsoundcloud.com", ".evilsoundcloud.com", "soundcloud.com.evil.net", ""] {
+            assert!(!is_soundcloud_host(bad), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

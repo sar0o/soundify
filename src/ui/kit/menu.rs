@@ -177,6 +177,13 @@ pub(crate) fn sep(ui: &mut egui::Ui) {
     ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::divider()));
 }
 
+/// Elektronik tablo formülü gibi başlayan alan (`=`, `+`, `-`, `@`, sekme, satır başı) metin
+/// olarak kalsın: SoundCloud'da başlığı herkes yazabiliyor, Excel/LibreOffice `=HYPERLINK(...)`
+/// gibi bir başlığı formül diye çalıştırırdı.
+pub(crate) fn csv_safe(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}").into() } else { s.into() }
+}
+
 /// Listeyi CSV olarak kaydet (dosya penceresiyle): başlık, sanatçı, albüm, süre, servis, adres.
 /// Başka uygulamalara (Excel, TuneMyMusic, Soundiiz) taşımak için.
 fn export_csv(name: &str, tracks: &[Track], engine: &crate::engine::Handle) {
@@ -184,8 +191,8 @@ fn export_csv(name: &str, tracks: &[Track], engine: &crate::engine::Handle) {
         return;
     }
     let file = format!("{}.csv", name.replace(['/', '\\', ':'], "-"));
-    let Some(path) = rfd::FileDialog::new().set_title(t!("menu.disa_aktar_baslik")).set_file_name(&file).add_filter("CSV", &["csv"]).save_file() else { return };
-    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let Some(path) = crate::dialogs::save_csv(t!("menu.disa_aktar_baslik"), &file) else { return };
+    let q = |s: &str| format!("\"{}\"", csv_safe(s).replace('"', "\"\""));
     let mut out = format!("{}\n", t!("menu.csv_baslik"));
     for t in tracks.iter().filter(|t| t.is_loaded()) {
         let url = share_url(t).unwrap_or_else(|| t.id.clone());
@@ -498,5 +505,23 @@ impl App {
     pub(crate) fn playlist_card_menu(&mut self, resp: &Response, p: &PlaylistInfo) {
         let id = ListId::Playlist(p.source, p.id.clone());
         self.list_menu(resp, &id);
+    }
+}
+
+#[cfg(test)]
+mod guvenlik_tests {
+    use super::*;
+
+    #[test]
+    fn csv_fields_never_start_a_formula() {
+        assert_eq!(csv_safe("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")");
+        assert_eq!(csv_safe("+1"), "'+1");
+        assert_eq!(csv_safe("@SUM(A1)"), "'@SUM(A1)");
+        assert_eq!(csv_safe("Parça"), "Parça");
+        assert_eq!(csv_safe(""), "");
+        assert!(crate::ui::safe_link("https://soundcloud.com/x") && crate::ui::safe_link("HTTP://a.b"));
+        for bad in ["file:///etc/passwd", "smb://host/share", "javascript:alert(1)", "spotify:track:1", "  file:///x"] {
+            assert!(!crate::ui::safe_link(bad), "{bad}");
+        }
     }
 }
