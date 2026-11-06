@@ -26,7 +26,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Testler yalnız macOS'ta: arayüz testlerinin çektiği wgpu Windows'ta DirectX bağlamalarında
+      # derlenemiyor (uygulama Windows'ta OpenGL kullanır, etkilenmez).
       - name: Birim testler
+        if: runner.os == 'macOS'
         run: cargo test --release --lib
       - name: NSIS kur (Windows; imajda artık hazır gelmiyor)
         if: runner.os == 'Windows'
