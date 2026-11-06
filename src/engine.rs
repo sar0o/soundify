@@ -297,6 +297,8 @@ pub struct State {
     pub lyrics: Option<(String, std::result::Result<Option<crate::model::Lyrics>, String>)>,
     /// Çalan SoundCloud parçasının sözlerinin sese eşlenmesi: (parça kimliği, sonuç).
     pub lyric_align: Option<(String, crate::lyralign::Auto)>,
+    /// Sesten söz: model, çalan parçanın dinlenmesi, kendiliğinden dinleme ayarı.
+    pub listen: crate::transcribe::Listen,
     /// Söz kaynakları listesi: (parça, bulunanlar; `None` = aranıyor).
     pub lyric_options: Option<(String, Option<Vec<crate::model::Lyrics>>)>,
     pub comments: Option<(String, std::result::Result<Vec<crate::model::Comment>, String>)>,
@@ -471,6 +473,13 @@ pub enum Cmd {
     AlignLyrics { id: String, anchor: Option<(u64, u64)>, force: bool },
     /// Beğenileri servislerde yokla (pencere öne gelince): dışarıda beğenilen hemen gelsin.
     SyncLikes,
+    /// Sesten söz: modeli indir (bir kez, ~575 MB) ya da inişi durdur.
+    DownloadWhisper,
+    CancelWhisper,
+    /// Parçayı dinle: sözleri sesten yaz, sese eşle, başka şarkınınkiyse değiştir.
+    Listen(String),
+    /// SoundCloud parçaları kendiliğinden dinlensin mi.
+    SetListenAuto(bool),
     /// Parçanın sözlerini bütün kaynaklardan getir (söz menüsünde liste).
     LyricsOptions(Track),
     /// Listeden seçilen kaynağın sözlerini kullan (parça için hatırlanır).
@@ -625,9 +634,10 @@ enum Ev {
     Playlists(Vec<PlaylistInfo>),
     List(ListId, anyhow::Result<Vec<Track>>),
     Meta(Vec<Track>),
-    Audio { deck: usize, seq: u64, id: String, data: anyhow::Result<Vec<u8>> },
     /// İlk ses parçası indi: akıştan çalmaya hazır kaynak (ya da hata).
-    AudioStream { deck: usize, seq: u64, id: String, src: Result<crate::scstream::Streamed, String> },
+    AudioStream { deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String> },
+    /// İndirme sürerken atlandı: o andan çalan yeni akış.
+    AudioSeek { deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String> },
     /// Akışla çalınan parçanın indirmesi bitti.
     AudioDone { deck: usize, seq: u64, id: String, result: anyhow::Result<()> },
     LocalScanned(Vec<(Track, crate::local::Quality)>),
@@ -660,6 +670,12 @@ enum Ev {
     },
     /// Servisin en yeni beğenileri (yalnız kimlikler) ve bütün beğenilerin bunlar olup olmadığı.
     LikesHead(Source, Vec<String>, bool),
+    WhisperProgress(f32),
+    WhisperDownloaded(std::result::Result<(), String>),
+    ListenProgress(String, i32),
+    Listened { id: String, result: std::result::Result<crate::transcribe::Transcript, String> },
+    /// SoundCloud parçalarının asıl sanatçısı bulundu (Spotify kataloğu).
+    Retagged(Vec<Track>),
     UserName(String, String),
     Comments(String, std::result::Result<Vec<crate::model::Comment>, String>),
     Credits(String, std::result::Result<crate::model::Credits, String>),
@@ -741,6 +757,9 @@ struct Deck {
     /// İndirme sürerken akıştan çalınıyor: inen veri ve indirme bitince uygulanacak atlama.
     sc_dl: Option<Arc<crate::scstream::Download>>,
     sc_seek: Option<u64>,
+    /// Çalan SoundCloud/yerel sesin başladığı an (ms): rodio konumu kaynağın eklendiği andan
+    /// sayar, atlamadan sonra gerçek konum = bu + `get_pos`.
+    sc_base: u64,
     start_ms: u64,
     /// SoundCloud indirmesinin hangi çalma isteğine ait olduğu.
     seq: u64,
@@ -973,6 +992,11 @@ struct Engine {
     /// yeniden çözmeden yapılsın) ve sürmekte olan istek (parça, sözlerin parmak izi, dokunuş).
     lyr_env: Option<(String, Arc<crate::lyralign::Envelope>)>,
     lyr_aligning: Option<AlignRequest>,
+    /// Sesten söz: dinlenen parça (aynı anda bir tane) ve iptal bayrağı, sıradaki istek, model
+    /// inişinin iptal bayrağı.
+    listening: Option<(String, Arc<std::sync::atomic::AtomicBool>)>,
+    listen_next: Option<String>,
+    whisper_dl: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Beğenilerin dışarıdaki değişiklikleri en son ne zaman yoklandı; kaynağa göre son tam
     /// yenileme ya da kendi beğeni yazımı (servis o an henüz güncellenmemiş olabilir: yoklama
     /// iyimser değişikliği geri almasın).
@@ -1027,6 +1051,11 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
     st.local_playlists = db.playlists().unwrap_or_default();
     st.hidden = db.get("gizli_oneriler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     st.hidden_artists = db.get("gizli_sanatcilar").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    st.listen = crate::transcribe::Listen {
+        model: if crate::transcribe::available() && crate::transcribe::model_ready() { crate::transcribe::ModelState::Ready } else { crate::transcribe::ModelState::Missing },
+        job: None,
+        auto: db.get("sesten_soz").ok().flatten().as_deref() != Some("0"),
+    };
     // Bugünün karışımları hazırsa hemen göster (ana sayfa beklemesin).
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if let Some((day, mixes)) = db.get("karisimlar").ok().flatten().and_then(|j| serde_json::from_str::<(String, Vec<crate::model::Mix>)>(&j).ok())
@@ -1084,6 +1113,9 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         lyrics_skip: (String::new(), Vec::new()),
         lyr_env: None,
         lyr_aligning: None,
+        listening: None,
+        listen_next: None,
+        whisper_dl: None,
         likes_checked_at: Instant::now(),
         likes_quiet: HashMap::new(),
         update_checked_at: None,
@@ -1384,6 +1416,11 @@ impl Engine {
                 }
             }
             Ev::List(id, res) => {
+                // SoundCloud sanatçıları: hayran hesabının sanatçısı, Spotify kataloğunda bulunanlar.
+                let res = res.map(|mut v| {
+                    self.fix_sc_artists(&mut v);
+                    v
+                });
                 let liked_list = matches!(id, ListId::Liked(_));
                 // SoundCloud parçaları tam meta veriyle geliyor: karışık listeler için önbelleğe yaz.
                 if let Ok(tracks) = &res {
@@ -1527,8 +1564,8 @@ impl Engine {
                 }
                 st.artist_photos.insert(name, photos);
             }
-            Ev::Audio { deck, seq, id, data } => self.sc_audio_ready(deck, seq, id, data),
-            Ev::AudioStream { deck, seq, id, src } => self.sc_stream_ready(deck, seq, id, src),
+            Ev::AudioStream { deck, seq, id, at, src } => self.sc_stream_ready(deck, seq, id, at, src),
+            Ev::AudioSeek { deck, seq, id, at, src } => self.sc_seek_ready(deck, seq, id, at, src),
             Ev::AudioDone { deck, seq, id, result } => self.sc_stream_done(deck, seq, id, result),
             Ev::LocalScanned(found) => {
                 let mut tracks: Vec<Track> = found.iter().map(|(t, _)| t.clone()).collect();
@@ -1583,6 +1620,23 @@ impl Engine {
             }
             Ev::LyricAlign { id, fp, anchor, fit, env } => self.lyric_aligned(id, fp, anchor, fit, env),
             Ev::LikesHead(src, ids, complete) => self.likes_head(src, ids, complete),
+            Ev::WhisperProgress(p) => {
+                let mut st = self.st();
+                if matches!(st.listen.model, crate::transcribe::ModelState::Downloading(_)) {
+                    st.listen.model = crate::transcribe::ModelState::Downloading(p);
+                }
+            }
+            Ev::WhisperDownloaded(r) => self.whisper_downloaded(r),
+            Ev::ListenProgress(id, p) => {
+                let mut st = self.st();
+                if let Some((i, j)) = st.listen.job.as_mut()
+                    && *i == id
+                {
+                    *j = crate::transcribe::Job::Working(p);
+                }
+            }
+            Ev::Listened { id, result } => self.listened(id, result, true),
+            Ev::Retagged(tracks) => self.retag(tracks),
             Ev::LyricOptions(id, list) => {
                 let mut st = self.st();
                 if st.lyric_options.as_ref().is_some_and(|(i, _)| *i == id) {
@@ -1970,6 +2024,21 @@ impl Engine {
                     self.check_likes();
                 }
             }
+            Cmd::DownloadWhisper => self.download_whisper(),
+            Cmd::CancelWhisper => {
+                if let Some(c) = self.whisper_dl.take() {
+                    c.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.st().listen.model = crate::transcribe::ModelState::Missing;
+            }
+            Cmd::Listen(id) => self.listen(&id, true),
+            Cmd::SetListenAuto(on) => {
+                let _ = self.db.set("sesten_soz", if on { "1" } else { "0" });
+                self.st().listen.auto = on;
+                if on {
+                    self.listen_auto();
+                }
+            }
             Cmd::LyricsElsewhere(t) => {
                 let current = self.st().lyrics.as_ref().filter(|(id, _)| *id == t.id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).map(|l| l.provider);
                 if self.lyrics_skip.0 != t.id {
@@ -2181,11 +2250,24 @@ impl Engine {
                 let tx = self.tx.clone();
                 let http = self.http.clone();
                 let preferred = self.db.get(&format!("soz_kaynak:{}", t.id)).ok().flatten();
+                // SoundCloud parçası Spotify kataloğunda varsa onun sözleri (ve asıl sanatçısı).
+                let catalog = self.spotify.clone().filter(|_| t.source == Source::SoundCloud);
+                let db = self.db.clone();
                 tokio::spawn(async move {
                     let mut r = match sp {
                         Some(sp) => sp.lyrics(&t.id).await.map_err(|e| format!("{e:#}")),
                         None => Ok(None),
                     };
+                    if let Some(csp) = catalog
+                        && let Some(m) = crate::catalog::lookup(&csp, &db, &t).await
+                    {
+                        if let Some(fixed) = crate::catalog::corrected(&t, &m) {
+                            let _ = tx.send(Ev::Retagged(vec![fixed]));
+                        }
+                        if let Ok(Some(l)) = csp.lyrics(&m.uri).await {
+                            r = Ok(Some(crate::catalog::fit_lyrics(l, &m, t.duration_ms)));
+                        }
+                    }
                     // Kullanıcı bu parça için başka bir kaynak seçtiyse o.
                     if let Some(want) = &preferred
                         && !matches!(&r, Ok(Some(l)) if l.provider == *want)
@@ -3158,6 +3240,7 @@ impl Engine {
     /// Çalan SoundCloud parçasının zamanlı sözleri ve sesi hazırsa sözleri sese eşle (sonuç
     /// sözlerin parmak iziyle kaydedilir; aynı sözler için bir kez).
     fn align_lyrics_auto(&mut self) {
+        self.listen_auto();
         let id = match self.st().lyrics.as_ref() {
             Some((id, Ok(Some(l)))) if l.synced => id.clone(),
             _ => return,
@@ -3266,6 +3349,226 @@ impl Engine {
             log::info!("{} beğenileri dışarıda değişmiş: liste yenileniyor", src.label());
             self.likes_quiet.insert(src, Instant::now());
             self.load_list(id);
+        }
+    }
+
+    /// Sesten söz: model hazırsa ve ayar açıksa çalan SoundCloud parçasını dinle (döküm
+    /// kayıtlıysa yalnız uygulanır).
+    fn listen_auto(&mut self) {
+        let (id, go) = {
+            let st = self.st();
+            let Some((id, _)) = st.lyrics.as_ref() else { return };
+            (id.clone(), st.listen.model == crate::transcribe::ModelState::Ready && st.listen.auto)
+        };
+        if go {
+            self.listen(&id, false);
+        }
+    }
+
+    /// Çalan SoundCloud parçasını dinle. Döküm kayıtlıysa yeniden hesaplanmaz, sözlere uygulanır.
+    /// Ses henüz inmediyse inince (`align_lyrics_auto` üzerinden) sürer. `asked`: kullanıcı istedi.
+    fn listen(&mut self, id: &str, asked: bool) {
+        use crate::transcribe::{Job, Transcript};
+        let deck = &self.decks[self.cur];
+        if !deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud) {
+            return;
+        }
+        if let Some(tr) = self.db.get(&format!("dokum:{id}")).ok().flatten().and_then(|v| serde_json::from_str::<Transcript>(&v).ok()) {
+            return self.listened(id.to_string(), Ok(tr), false);
+        }
+        if self.st().listen.model != crate::transcribe::ModelState::Ready {
+            return;
+        }
+        match &self.listening {
+            Some((i, _)) if i == id => return,
+            // Başka parça dinleniyor (geçildi): o durur, bu sıraya girer.
+            Some((_, cancel)) => {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.listen_next = Some(id.to_string());
+                return;
+            }
+            None => {}
+        }
+        // Daha önce denendi ve olmadı: kullanıcı istemedikçe yeniden uğraşma.
+        if !asked && self.st().listen.job.as_ref().is_some_and(|(i, j)| i == id && matches!(j, Job::Failed(_))) {
+            return;
+        }
+        let Some(data) = deck.sc_data.clone() else {
+            self.st().listen.job = Some((id.to_string(), Job::Waiting));
+            return;
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.listening = Some((id.to_string(), cancel.clone()));
+        self.st().listen.job = Some((id.to_string(), Job::Working(0)));
+        let (tx, id) = (self.tx.clone(), id.to_string());
+        log::info!("sesten söz: {id} dinleniyor");
+        let spawned = std::thread::Builder::new().name("sesten-soz".into()).spawn(move || {
+            let t0 = Instant::now();
+            let progress = {
+                let (tx, id) = (tx.clone(), id.clone());
+                move |p: i32| drop(tx.send(Ev::ListenProgress(id.clone(), p)))
+            };
+            let result = match crate::transcribe::pcm16k(&data) {
+                Some(pcm) => crate::transcribe::transcribe(&pcm, "", progress, cancel).map_err(|e| format!("{e:#}")),
+                None => Err("ses çözülemedi".into()),
+            };
+            log::info!("sesten söz: {id} {:.1} sn", t0.elapsed().as_secs_f32());
+            let _ = tx.send(Ev::Listened { id, result });
+        });
+        if let Err(e) = spawned {
+            self.listening = None;
+            self.st().listen.job = Some((self.decks[self.cur].track.as_ref().map(|t| t.id.clone()).unwrap_or_default(), Job::Failed(e.to_string())));
+        }
+    }
+
+    /// Döküm geldi (ya da kayıttan): sözlere uygula — sese eşle, yoksa yaz, yanlışsa değiştir.
+    fn listened(&mut self, id: String, result: std::result::Result<crate::transcribe::Transcript, String>, fresh: bool) {
+        use crate::transcribe::Job;
+        if fresh && self.listening.as_ref().is_some_and(|(i, _)| *i == id) {
+            self.listening = None;
+        }
+        let tr = match result {
+            Ok(tr) => tr,
+            Err(e) => {
+                if e.contains("iptal") {
+                    // Parça geçildi: sıradaki istek varsa o dinlensin.
+                    self.st().listen.job = None;
+                } else {
+                    log::warn!("sesten söz ({id}): {e}");
+                    self.st().listen.job = Some((id, Job::Failed(e)));
+                }
+                if let Some(next) = self.listen_next.take() {
+                    self.listen(&next, false);
+                }
+                return;
+            }
+        };
+        if fresh && let Ok(v) = serde_json::to_string(&tr) {
+            let _ = self.db.set(&format!("dokum:{id}"), &v);
+        }
+        let chosen = self.db.get(&format!("soz_kaynak:{id}")).ok().flatten();
+        let mut st = self.st();
+        // Sözler başka parçaya geçtiyse döküm kayıtta kalır, sonra uygulanır.
+        let Some(current) = st.lyrics.as_ref().filter(|(i, _)| *i == id).map(|(_, r)| r.as_ref().ok().cloned().flatten()) else {
+            drop(st);
+            if let Some(next) = self.listen_next.take() {
+                self.listen(&next, false);
+            }
+            return;
+        };
+        let user_chose = current.as_ref().is_some_and(|l| chosen.as_deref() == Some(l.provider.as_str()));
+        let (effect, new) = crate::transcribe::merge(current.as_ref(), &tr, user_chose);
+        if fresh || new.is_some() {
+            log::info!("sesten söz {id}: {effect:?} ({} kelime, dil {})", tr.words.len(), tr.lang);
+        }
+        st.listen.job = Some((id.clone(), Job::Done(effect)));
+        if let Some(n) = new {
+            let r = Ok(Some(n));
+            st.lyrics = Some((id.clone(), r.clone()));
+            drop(st);
+            self.lyrics_cache.retain(|(i, _)| *i != id);
+            self.lyrics_cache.push_back((id, r));
+            if self.lyrics_cache.len() > 12 {
+                self.lyrics_cache.pop_front();
+            }
+        } else {
+            drop(st);
+        }
+        if let Some(next) = self.listen_next.take() {
+            self.listen(&next, false);
+        }
+    }
+
+    fn download_whisper(&mut self) {
+        use crate::transcribe::ModelState;
+        if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_) | ModelState::Ready) {
+            return;
+        }
+        if crate::transcribe::model_ready() {
+            return self.whisper_downloaded(Ok(()));
+        }
+        self.st().listen.model = ModelState::Downloading(0.0);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.whisper_dl = Some(cancel.clone());
+        let (tx, http) = (self.tx.clone(), self.http.clone());
+        tokio::spawn(async move {
+            let mut last = -1i32;
+            let progress = {
+                let tx = tx.clone();
+                move |got: u64, total: u64| {
+                    let pct = (got * 100 / total.max(1)) as i32;
+                    if pct != last {
+                        last = pct;
+                        let _ = tx.send(Ev::WhisperProgress(got as f32 / total.max(1) as f32));
+                    }
+                }
+            };
+            let r = crate::transcribe::download_model(&http, progress, cancel).await.map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Ev::WhisperDownloaded(r));
+        });
+    }
+
+    fn whisper_downloaded(&mut self, r: std::result::Result<(), String>) {
+        use crate::transcribe::ModelState;
+        self.whisper_dl = None;
+        match r {
+            Ok(()) => {
+                log::info!("sesten söz modeli indi");
+                self.st().listen.model = ModelState::Ready;
+                self.listen_auto();
+            }
+            Err(e) if e.contains("iptal") => self.st().listen.model = ModelState::Missing,
+            Err(e) => {
+                log::warn!("sesten söz modeli inemedi: {e}");
+                self.st().listen.model = ModelState::Failed(e);
+            }
+        }
+    }
+
+    /// SoundCloud parçalarının düzelen sanatçısı: kayıt, listeler, kuyruk ve desteler.
+    fn retag(&mut self, fixed: Vec<Track>) {
+        if fixed.is_empty() {
+            return;
+        }
+        if let Err(e) = self.db.upsert_tracks(&fixed) {
+            log::warn!("sanatçı düzeltmesi kaydedilemedi: {e:#}");
+        }
+        let by_id: HashMap<&str, &Track> = fixed.iter().map(|t| (t.id.as_str(), t)).collect();
+        let hit = |t: &Track| t.source == Source::SoundCloud && by_id.contains_key(t.id.as_str());
+        let mut st = self.st();
+        for list in st.lists.values_mut() {
+            if !list.tracks.iter().any(hit) {
+                continue;
+            }
+            for slot in Arc::make_mut(&mut list.tracks).iter_mut().filter(|s| hit(s)) {
+                let added = slot.added_at;
+                *slot = (*by_id[slot.id.as_str()]).clone();
+                slot.added_at = added;
+            }
+        }
+        for t in &fixed {
+            st.queue.fill_meta(t);
+        }
+        drop(st);
+        for d in self.decks.iter_mut() {
+            if let Some(slot) = d.track.as_mut().filter(|s| hit(s)) {
+                *slot = (*by_id[slot.id.as_str()]).clone();
+            }
+        }
+    }
+
+    /// Yeni gelen SoundCloud listesinde sanatçıları düzelt: hayran hesabının sanatçısı ve
+    /// Spotify kataloğunda (daha önce) bulunanlar.
+    fn fix_sc_artists(&self, tracks: &mut [Track]) {
+        for t in tracks.iter_mut().filter(|t| t.source == Source::SoundCloud) {
+            if let Some(n) = crate::attribution::fix_by_uploader(t) {
+                *t = n;
+            }
+            if let Some(Some(m)) = crate::catalog::cached(&self.db, &t.id)
+                && let Some(n) = crate::catalog::corrected(t, &m)
+            {
+                *t = n;
+            }
         }
     }
 
@@ -3952,16 +4255,10 @@ impl Engine {
                     return self.unplayable(t!("motor.sc_bagli_degil"));
                 };
                 let tx = self.tx.clone();
-                if start_ms > 0 {
-                    // Ortasından başlayan (geri yüklenen) parça: atlama için önce hepsi iner.
-                    tokio::spawn(async move {
-                        let data = sc.fetch_audio(&track.id).await;
-                        let _ = tx.send(Ev::Audio { deck: new, seq, id: track.id, data });
-                    });
-                    return;
-                }
-                // Baştan: ilk ses parçası iner inmez çalmaya başla, gerisi çalarken iner.
+                // İlk (ortasından başlayan parçada o anın) ses parçası iner inmez çalmaya başla,
+                // gerisi çalarken iner.
                 let dl = crate::scstream::Download::new();
+                dl.want(start_ms);
                 self.decks[new].sc_dl = Some(dl.clone());
                 let (tx2, dl2, id2) = (tx.clone(), dl.clone(), track.id.clone());
                 tokio::spawn(async move {
@@ -3978,15 +4275,15 @@ impl Engine {
                     if !dl.started() {
                         return;
                     }
-                    let src = tokio::task::spawn_blocking(move || crate::scstream::Streamed::start(dl)).await.unwrap_or_else(|e| Err(e.to_string()));
-                    let _ = tx.send(Ev::AudioStream { deck: new, seq, id: track.id, src });
+                    let src = tokio::task::spawn_blocking(move || crate::scstream::Streamed::start_at(dl, start_ms)).await.unwrap_or_else(|e| Err(e.to_string()));
+                    let _ = tx.send(Ev::AudioStream { deck: new, seq, id: track.id, at: start_ms, src });
                 });
             }
         }
     }
 
     /// Akış hazır: indirme sürerken çalmaya başla.
-    fn sc_stream_ready(&mut self, deck: usize, seq: u64, id: String, src: Result<crate::scstream::Streamed, String>) {
+    fn sc_stream_ready(&mut self, deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String>) {
         if self.decks[deck].seq != seq || self.decks[deck].track.as_ref().is_none_or(|t| t.id != id) || self.decks[deck].sc.is_some() {
             return;
         }
@@ -3995,10 +4292,11 @@ impl Engine {
             // Akıştan çözülemedi: indirme bitince bütün veriden denenir (`sc_stream_done`).
             Err(e) => return log::warn!("SoundCloud akışı: {e}"),
         };
-        log::info!("SoundCloud akıştan başladı ({id})");
+        log::info!("SoundCloud akıştan başladı ({id}, {at} ms)");
         let sink = Sink::connect_new(&self.mixer);
         sink.append(src);
         self.decks[deck].sc = Some(sink);
+        self.decks[deck].sc_base = at;
         self.apply_gain(deck);
         if deck == self.cur {
             let mut st = self.st();
@@ -4007,6 +4305,37 @@ impl Engine {
             drop(st);
             self.fail_streak = 0;
             self.buffering_since = None;
+        }
+    }
+
+    /// İndirme sürerken yapılan atlamanın akışı hazır: eski ses yerine o andan çalar. Bu arada
+    /// yine atlandıysa (yalnız son istek geçerli) ya da parça değiştiyse bırakılır.
+    fn sc_seek_ready(&mut self, deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String>) {
+        let mine = self.decks[deck].seq == seq && self.decks[deck].track.as_ref().is_some_and(|t| t.id == id);
+        if !mine || self.decks[deck].sc_seek != Some(at) {
+            return;
+        }
+        let src = match src {
+            Ok(s) => s,
+            // Akış kurulamadı: atlama indirme bitince bütün veriden yapılır (`sc_stream_done`).
+            Err(e) => return log::warn!("SoundCloud atlama akışı: {e}"),
+        };
+        let sink = Sink::connect_new(&self.mixer);
+        sink.append(src);
+        let playing = self.st().playing;
+        if !playing {
+            sink.pause();
+        }
+        if let Some(old) = self.decks[deck].sc.replace(sink) {
+            old.stop();
+        }
+        self.decks[deck].sc_base = at;
+        self.decks[deck].sc_seek = None;
+        self.apply_gain(deck);
+        if deck == self.cur {
+            let mut st = self.st();
+            st.buffering = false;
+            st.set_position(at);
         }
     }
 
@@ -4021,7 +4350,15 @@ impl Engine {
                 if self.decks[deck].sc.is_none() {
                     return self.sc_audio_ready(deck, seq, id, Err(e));
                 }
-                // Çalıyor ama sonu inmedi: inen kadarı çalar.
+                // Çalıyor ama sonu inmedi: inen kadarı çalar. Bekleyen atlama artık olamaz: susturulan
+                // ses kaldığı yerden sürsün (eskiden takılı kalıyordu).
+                if self.decks[deck].sc_seek.take().is_some() && deck == self.cur {
+                    let playing = self.st().playing;
+                    if playing && let Some(s) = &self.decks[deck].sc {
+                        s.play();
+                    }
+                    self.st().buffering = false;
+                }
                 return log::warn!("SoundCloud indirmesi yarıda kaldı: {e:#}");
             }
         };
@@ -4076,6 +4413,7 @@ impl Engine {
             }
         };
         self.decks[deck].sc = Some(sink);
+        self.decks[deck].sc_base = start;
         self.decks[deck].sc_data = Some(data);
         self.apply_gain(deck);
         if deck == self.cur {
@@ -4308,6 +4646,7 @@ impl Engine {
                         if let Some(old) = self.decks[i].sc.replace(sink) {
                             old.stop();
                         }
+                        self.decks[i].sc_base = ms;
                         self.apply_gain(i);
                     }
                     Err(e) => log::warn!("yerel atlama: {e}"),
@@ -4317,14 +4656,22 @@ impl Engine {
                 // Çözücü indirilmiş veriden o noktada yeniden kurulur: parçalı MP4'te yerinde
                 // atlama bazen başarısız olup sesi takılı bırakıyordu (yoruma tıklayınca parça bir
                 // daha çalmıyordu).
-                if self.decks[i].sc_data.is_none() && self.decks[i].sc_dl.is_some() {
-                    // Hâlâ iniyor (akıştan çalıyor): atlama indirme bitince uygulanır. O zamana dek
-                    // eski yerden çalmasın: ses durur, "yükleniyor" görünür.
+                if self.decks[i].sc_data.is_none()
+                    && let Some(dl) = self.decks[i].sc_dl.clone()
+                {
+                    // Hâlâ iniyor: o anın düştüğü HLS parçasından yeni akış kurulur (indirme oradan
+                    // sürer). Hazır olana dek eski yerden çalmasın: ses durur, "yükleniyor" görünür.
                     self.decks[i].sc_seek = Some(ms);
                     if let Some(s) = &self.decks[i].sc {
                         s.pause();
                     }
                     self.st().buffering = true;
+                    let (tx, seq) = (self.tx.clone(), self.decks[i].seq);
+                    let id = self.decks[i].track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+                    tokio::task::spawn_blocking(move || {
+                        let src = crate::scstream::Streamed::start_at(dl, ms);
+                        let _ = tx.send(Ev::AudioSeek { deck: i, seq, id, at: ms, src });
+                    });
                 } else if let Some(data) = self.decks[i].sc_data.clone() {
                     let paused = self.decks[i].sc.as_ref().is_some_and(|s| s.is_paused());
                     match sc_sink(&self.mixer, &data, ms) {
@@ -4335,6 +4682,8 @@ impl Engine {
                             if let Some(old) = self.decks[i].sc.replace(sink) {
                                 old.stop();
                             }
+                            self.decks[i].sc_base = ms;
+                            self.decks[i].sc_seek = None;
                             self.apply_gain(i);
                         }
                         Err(e) => log::warn!("SoundCloud atlama: {e}"),
@@ -4596,7 +4945,7 @@ impl Engine {
                 && self.decks[cur].sc_seek.is_none()
             {
                 // (İndirme bitince uygulanacak atlama beklerken çubuk istenen yerde dursun.)
-                let pos = s.get_pos().as_millis() as u64;
+                let pos = self.decks[cur].sc_base + s.get_pos().as_millis() as u64;
                 self.st().set_position(pos);
             }
         }
@@ -4749,6 +5098,7 @@ fn learn_artists<'a>(tracks: impl Iterator<Item = &'a Track>) {
 /// görür. Yalnız bir kez: çözümlenmiş başlık yeniden ayrıştırılmaya uygun değil.
 fn reattribute_soundcloud(db: &Db) {
     reattribute_stuck_soundcloud(db);
+    reattribute_by_uploader(db);
     const DONE: &str = "sc_sanatci_tespiti";
     if db.get(DONE).ok().flatten().is_some() {
         return;
@@ -4767,6 +5117,22 @@ fn reattribute_soundcloud(db: &Db) {
     match db.upsert_tracks(&fixed).and_then(|()| db.set(DONE, "1")) {
         Ok(()) => log::info!("SoundCloud sanatçı tespiti: {} kayıt düzeltildi, {moved} parça asıl sanatçısına taşındı", fixed.len()),
         Err(e) => log::warn!("SoundCloud sanatçı tespiti kaydedilemedi: {e}"),
+    }
+}
+
+/// Hayran hesaplarının asıl sanatçısı kütüphaneden öğrenilir; sanatçısı yükleyende kalmış ya da
+/// başlıktan bozuk okunmuş ("THUG") kayıtlar her açılışta düzeltilir (sonradan gelenler de).
+fn reattribute_by_uploader(db: &Db) {
+    let Ok(all) = db.tracks_of(Source::SoundCloud) else { return };
+    let all: Vec<Track> = all.into_values().collect();
+    crate::attribution::learn_uploaders(&all);
+    let fixed: Vec<Track> = all.iter().filter_map(crate::attribution::fix_by_uploader).collect();
+    if fixed.is_empty() {
+        return;
+    }
+    match db.upsert_tracks(&fixed) {
+        Ok(()) => log::info!("SoundCloud sanatçı tespiti (yükleyen hesap): {} kayıt düzeltildi", fixed.len()),
+        Err(e) => log::warn!("SoundCloud sanatçı tespiti (yükleyen hesap) kaydedilemedi: {e}"),
     }
 }
 

@@ -8,6 +8,7 @@ pub mod dialogs;
 #[cfg(target_os = "ios")]
 pub mod ios;
 pub mod browser_cookies;
+pub mod catalog;
 pub mod connect;
 pub mod audio;
 pub mod db;
@@ -27,6 +28,7 @@ pub mod recommend;
 pub mod scstream;
 pub mod soundcloud;
 pub mod spotify;
+pub mod transcribe;
 pub mod ui;
 pub mod update;
 

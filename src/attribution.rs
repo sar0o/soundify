@@ -17,6 +17,21 @@ use std::{
 /// Bilinen sanatçılar: sadeleştirilmiş ad → (asıl yazılışı, Spotify kimliği).
 static KNOWN: LazyLock<RwLock<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
 
+/// Hayran hesaplarının asıl sanatçısı (kütüphaneden öğrenilir, bkz. `uploader_artists`):
+/// yükleyen kimliği → (ad, kimlik).
+static UPLOADERS: LazyLock<RwLock<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
+
+/// Kütüphanedeki SoundCloud parçalarından hayran hesaplarının sanatçılarını öğren; sonradan
+/// gelen yüklemeleri de `apply` bununla düzeltir.
+pub fn learn_uploaders(tracks: &[crate::model::Track]) {
+    *UPLOADERS.write().unwrap() = uploader_artists(tracks);
+}
+
+/// Öğrenilmiş hayran hesaplarına göre düzeltme (bkz. `by_uploader`).
+pub fn fix_by_uploader(t: &crate::model::Track) -> Option<crate::model::Track> {
+    by_uploader(t, &UPLOADERS.read().unwrap())
+}
+
 /// Adı karşılaştırma için sadeleştir: küçük harf, yalnız harf ve rakam ("Young Thug" ve
 /// "YOUNGTHUG" aynı).
 pub fn norm(s: &str) -> String {
@@ -54,6 +69,10 @@ pub fn known(name: &str) -> Option<(String, String)> {
 pub fn apply(t: &mut crate::model::Track, raw: &str, uploader: (&str, &str), publisher: Option<&str>) {
     let c = attribute(raw, uploader, publisher);
     fill(t, c.title, &c.artists, c.detected.then_some(uploader));
+    // Başlıkta sanatçı yok ama yükleyen bilinen bir hayran hesabı ("THUGGERSHARDDRIVE").
+    if let Some(n) = fix_by_uploader(t) {
+        *t = n;
+    }
 }
 
 /// Sanatçısı başlıktan bulunamamış (yükleyende kalmış) kaydı yeniden çözümle. Eski sürüm
@@ -79,6 +98,75 @@ pub fn reparse(t: &crate::model::Track) -> Option<crate::model::Track> {
     let mut out = t.clone();
     fill(&mut out, c.title, &artists, Some((name, id)));
     (out.title != t.title || out.artist != t.artist || out.artists != t.artists).then_some(out)
+}
+
+/// Yükleyen hesabın asıl sanatçısı: hayran hesapları ("THUGGERSHARDDRIVE", "ThuggerVault") hep
+/// aynı sanatçıyı yükler. Hesabın sanatçısı bulunmuş yüklemelerinin en az 3'ü ve %70'i aynı
+/// sanatçıysa o sanatçı. Kimlik → (ad, kimlik).
+pub fn uploader_artists(tracks: &[crate::model::Track]) -> HashMap<String, (String, String)> {
+    // Yükleyen → sanatçı (sade ad) → (kaç kez, (ad, kimlik)).
+    type Counts = HashMap<String, (usize, (String, String))>;
+    let mut by: HashMap<&str, Counts> = HashMap::new();
+    for t in tracks {
+        let Some((_, up_id)) = t.uploader() else { continue };
+        let Some((name, id)) = t.artist_links().first().copied() else { continue };
+        let e = by.entry(up_id).or_default().entry(norm(name)).or_insert((0, (name.to_string(), id.to_string())));
+        e.0 += 1;
+        // Spotify'a bağlı yazılışı tercih et.
+        if !e.1.1.starts_with("spotify:") && id.starts_with("spotify:") {
+            e.1 = (name.to_string(), id.to_string());
+        }
+    }
+    by.into_iter()
+        .filter_map(|(up, counts)| {
+            let total: usize = counts.values().map(|c| c.0).sum();
+            let (n, best) = counts.into_values().max_by_key(|c| c.0)?;
+            (n >= 3 && n * 10 >= total * 7).then(|| (up.to_string(), best))
+        })
+        .collect()
+}
+
+/// Yükleyen hesabın asıl sanatçısına göre düzelt: sanatçısı yükleyende kalmış parça ya da
+/// başlıktan bozuk okunmuş sanatçı ("THUG" → Young Thug: bilinmeyen ad, asıl sanatçının adında
+/// geçiyor). Değişiklik yoksa `None`.
+pub fn by_uploader(t: &crate::model::Track, profiles: &HashMap<String, (String, String)>) -> Option<crate::model::Track> {
+    match t.uploader() {
+        // Sanatçı yükleyende kalmış: kimliği yükleyenin kimliği.
+        None => {
+            let (name, id) = profiles.get(&t.artist_id)?;
+            if !t.artist_id.starts_with("sc-user:") || norm(name) == norm(&t.artist) {
+                return None;
+            }
+            // Konuklar (başlıktan) korunur; yalnız ana sanatçı değişir.
+            let links = t.artist_links();
+            let (up_name, up_id) = (links[0].0.to_string(), t.artist_id.clone());
+            let mut artists: Vec<(String, String)> = links.iter().map(|(a, i)| (a.to_string(), i.to_string())).collect();
+            artists[0] = (name.clone(), id.clone());
+            artists.dedup_by(|a, b| norm(&a.0) == norm(&b.0));
+            let mut n = t.clone();
+            n.artist = artists.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>().join(", ");
+            n.artist_id = id.clone();
+            n.artists = crate::model::encode_artists(artists.iter().map(|(a, i)| (a.as_str(), i.as_str())));
+            n.set_uploader(&up_name, &up_id);
+            Some(n)
+        }
+        Some((_, up_id)) => {
+            let (name, id) = profiles.get(up_id)?;
+            let links = t.artist_links();
+            let (first, _) = *links.first()?;
+            let (f, full) = (norm(first), norm(name));
+            if f == full || f.len() < 4 || !full.contains(&f) || known(first).is_some() {
+                return None;
+            }
+            let mut artists: Vec<(String, String)> = links.iter().map(|(a, i)| (a.to_string(), i.to_string())).collect();
+            artists[0] = (name.clone(), id.clone());
+            let mut n = t.clone();
+            n.artist = artists.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>().join(", ");
+            n.artist_id = id.clone();
+            n.artists = crate::model::encode_artists(artists.iter().map(|(a, i)| (a.as_str(), i.as_str())));
+            Some(n)
+        }
+    }
 }
 
 /// Başlık, sanatçılar ve yükleyen (sanatçılardan biri değilse) alanlarını yaz.
@@ -538,6 +626,39 @@ fn fix_case(n: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fan_account_uploads_get_the_accounts_artist() {
+        use crate::model::{Source, Track};
+        let mk = |title: &str, artist: Option<(&str, &str)>| {
+            let mut t = Track::stub(Source::SoundCloud, title.into());
+            t.title = title.into();
+            match artist {
+                Some((a, id)) => {
+                    t.artist = a.into();
+                    t.artist_id = id.into();
+                    t.set_uploader("THUGGERSHARDDRIVE", "sc-user:7");
+                }
+                None => {
+                    t.artist = "THUGGERSHARDDRIVE".into();
+                    t.artist_id = "sc-user:7".into();
+                }
+            }
+            t
+        };
+        let yt = Some(("Young Thug", "spotify:artist:yt"));
+        let lib = vec![mk("A", yt), mk("B", yt), mk("C", yt), mk("D", Some(("THUG", ""))), mk("WONDER SPEAR", None)];
+        let p = uploader_artists(&lib);
+        assert_eq!(p.get("sc-user:7").map(|a| a.0.as_str()), Some("Young Thug"));
+        let fixed = by_uploader(&lib[4], &p).unwrap();
+        assert_eq!((fixed.artist.as_str(), fixed.artist_id.as_str()), ("Young Thug", "spotify:artist:yt"));
+        assert_eq!(fixed.uploader().map(|u| u.0), Some("THUGGERSHARDDRIVE"));
+        assert_eq!(by_uploader(&lib[3], &p).map(|t| t.artist), Some("Young Thug".into()), "bozuk okunmuş ad");
+        assert!(by_uploader(&lib[0], &p).is_none());
+        // Karışık hesap: baskın sanatçı yok.
+        let mixed = vec![mk("A", yt), mk("B", yt), mk("C", Some(("Future", "spotify:artist:f"))), mk("D", Some(("Gunna", ""))), mk("E", None)];
+        assert!(uploader_artists(&mixed).is_empty());
+    }
+
     use super::*;
 
     fn setup() {

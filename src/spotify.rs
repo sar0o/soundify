@@ -882,6 +882,7 @@ impl Spotify {
             words,
             approx: false,
             span_ms: 0,
+            heard: false,
             provider: l["providerDisplayName"].as_str().or(l["provider"].as_str()).unwrap_or("").to_string(),
             color,
         }))

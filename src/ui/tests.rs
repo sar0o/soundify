@@ -749,6 +749,31 @@ fn audio_alignment_drives_lyric_sync() {
     assert_eq!(h.state().lsync.rate, 1.062);
 }
 
+/// Sesten söz: sözü bulunamayan SoundCloud parçasında "sesten yaz" önerisi görünür; sesle eşlenmiş
+/// sözlerde hap bunu söyler ve eşitleme ayarı o sürüm için ayrıdır (eski sözler için kaydedilmiş
+/// kayma yeni zamanlara binmez).
+#[test]
+fn heard_lyrics_and_transcribe_offer() {
+    let mut h = app();
+    let t = track(1);
+    shots::playing(&mut h, t.clone(), 30_000, None);
+    h.state().engine.state.lock().unwrap().lyrics = Some((t.id.clone(), Ok(None)));
+    h.state_mut().now_tab = 1;
+    h.state_mut().go(Route::NowPlaying);
+    h.run_steps(10);
+    if crate::transcribe::available() {
+        assert!(h.query_all_by_label("Sözleri sesten yaz").next().is_some(), "öneri görünmeli");
+    }
+    h.state().engine.db.set(&format!("soz_kayma:{}", t.id), "4000").unwrap();
+    let mut l = shots::demo_lyrics(false);
+    l.heard = true;
+    h.state().engine.state.lock().unwrap().lyrics = Some((t.id.clone(), Ok(Some(l))));
+    h.run_steps(5);
+    assert!(drawn_texts(h.output()).iter().any(|(x, _)| x.starts_with("Sesle eşlendi")), "hap sesle eşlendiğini söylemeli");
+    let s = h.state().lsync.clone();
+    assert_eq!((s.track.as_str(), s.offset), (format!("{}#ses", t.id).as_str(), 0));
+}
+
 /// Hextech mini oynatıcı her boyda: düğmeler birbirine, yazılar düğmelere ve birbirine binmez;
 /// hiçbir şey pencereden taşmaz (büyütüp küçültürken hizanın bozulmaması).
 #[test]

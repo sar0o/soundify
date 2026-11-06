@@ -398,6 +398,9 @@ pub struct Lyrics {
     /// Zamanların ait olduğu kaydın süresi (ölçeklendiyse ölçekli, ms); bilinmiyorsa 0. Sesle
     /// eşlemede hız ipucu: süreler oranı hızlandırılmış/yavaşlatılmış yüklemeyi ele verir.
     pub span_ms: u64,
+    /// Zamanlar bu sesin dinlenmesinden (`transcribe`): sesten yazıldı ya da duyulan kelimelerle
+    /// eşlendi. Eşitleme ayarları bu sürüm için ayrı tutulur.
+    pub heard: bool,
 }
 
 /// Podcast (Spotify "show").

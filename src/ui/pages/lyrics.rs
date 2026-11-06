@@ -196,7 +196,22 @@ impl App {
 
     /// Çalma konumunun sözlerdeki karşılığı (eşitleme uygulanmış).
     pub(crate) fn lyric_pos(&mut self, track: &str, pos: u64) -> u64 {
-        self.lyric_sync(track).map(pos)
+        let key = self.sync_key(track);
+        self.lyric_sync(&key).map(pos)
+    }
+
+    /// Eşitleme ayarlarının anahtarı: sözler sesten (yazıldı ya da duyulanla eşlendi) ise o sürümün
+    /// ayarı ayrı tutulur ("<parça>#ses"): eski sözler için yapılan kaydırma yeni zamanlara binmez.
+    pub(crate) fn sync_key(&self, track: &str) -> String {
+        let heard = self.engine.state.lock().unwrap().lyrics.as_ref().is_some_and(|(id, r)| id == track && matches!(r, Ok(Some(l)) if l.heard));
+        if heard { format!("{track}#ses") } else { track.to_string() }
+    }
+
+    /// Çalan parçanın sesten söz durumu: (model, bu parçanın dinlenmesi, kendiliğinden).
+    fn listen_state(&self, track: &str) -> (crate::transcribe::ModelState, Option<crate::transcribe::Job>, bool) {
+        let st = self.engine.state.lock().unwrap();
+        let l = &st.listen;
+        (l.model.clone(), l.job.as_ref().filter(|(i, _)| i == track).map(|(_, j)| j.clone()), l.auto)
     }
 
     /// Kullanıcının ayarını yaz (varsayılan değerler de: otomatik eşlemenin önüne geçer); ayar
@@ -234,9 +249,14 @@ impl App {
                 return;
             }
             Some(Ok(None)) => {
-                kit::text(ui, lyr.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, t!("sozler.bulunamadi"), crate::fonts::bold(26.0), ds::text(), lyr.width());
+                let listen = t.source == Source::SoundCloud && crate::transcribe::available();
+                let c = lyr.center() - vec2(0.0, if listen { 50.0 } else { 0.0 });
+                kit::text(ui, c - vec2(0.0, 14.0), Align2::CENTER_CENTER, t!("sozler.bulunamadi"), crate::fonts::bold(26.0), ds::text(), lyr.width());
                 let hint = if t.source == Source::Spotify { t!("sozler.yok_spotify") } else { t!("sozler.yok_lrclib") };
-                kit::text(ui, lyr.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, hint, ds::body(), Color32::from_white_alpha(200), lyr.width());
+                kit::text(ui, c + vec2(0.0, 20.0), Align2::CENTER_CENTER, hint, ds::body(), Color32::from_white_alpha(200), lyr.width());
+                if listen {
+                    self.listen_offer(ui, pos2(lyr.center().x, c.y + 64.0), lyr.width().min(520.0), t);
+                }
                 return;
             }
             Some(Ok(Some(l))) => l,
@@ -313,10 +333,21 @@ impl App {
         }
         // Eşitleme hapı: değiştirilmediyse "Eşitle", değiştirildiyse kayma ve hız; sesten
         // bulunduysa "Otomatik eşlendi".
-        let sync = self.lyric_sync(&t.id).clone();
-        let auto = self.lyric_auto(&t.id);
+        let key = self.sync_key(&t.id);
+        let sync = self.lyric_sync(&key).clone();
+        let auto = self.lyric_auto(&key);
         let working = auto.is_some_and(|a| a.state == AutoState::Working);
-        let label = if !l.synced {
+        let (_, job, _) = self.listen_state(&t.id);
+        let listening = match job {
+            Some(crate::transcribe::Job::Working(p)) if !l.heard => Some(p),
+            _ => None,
+        };
+        let label = if let Some(p) = listening {
+            t!("sozler.dinleniyor", n = p).to_string()
+        } else if l.heard {
+            let base = if l.provider == crate::transcribe::PROVIDER { t!("sozler.sesten_yazildi") } else { t!("sozler.sesle_eslendi") };
+            if sync.is_default() { base.to_string() } else { format!("{base} · {}", sync_label(&sync)) }
+        } else if !l.synced {
             t!("sozler.zamansiz").to_string()
         } else if sync.from_audio.is_some() {
             if sync.is_default() { t!("sozler.oto_eslendi").to_string() } else { format!("{} · {}", t!("sozler.oto_eslendi"), sync_label(&sync)) }
@@ -331,7 +362,7 @@ impl App {
         let pill = Rect::from_min_max(pos2(a_minus.left() - ds::S3 - g.size().x - 56.0, cy - 15.0), pos2(a_minus.left() - ds::S3, cy + 15.0));
         let resp = kit::click(ui, pill, "soz-esitle", t!("sozler.esitleme"));
         let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        let on = !sync.is_default() || sync.from_audio.is_some();
+        let on = !sync.is_default() || sync.from_audio.is_some() || l.heard;
         ui.painter().rect_filled(pill, 15.0, if on { kit::with_alpha(ds::green(), (60.0 + 40.0 * hv) as u8) } else { Color32::from_white_alpha((20.0 + 26.0 * hv) as u8) });
         icons::paint_at(ui.painter(), pos2(pill.left() + 17.0, cy), 14.0, Icon::Timer, ds::text());
         ui.painter().galley_with_override_text_color(pos2(pill.left() + 30.0, cy - g.size().y / 2.0), g, ds::text());
@@ -361,7 +392,7 @@ impl App {
                 let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
                 let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
                 kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), hint, ds::small(), ds::text2(), r.width() - 24.0, 2);
-                if sc {
+                if sc && !l.heard {
                     self.auto_sync_item(ui, t, auto);
                 }
                 if (!self.lsync.is_default() || self.lsync.from_audio.is_some()) && crate::ui::kit::menu::item(ui, Icon::Refresh, t!("sozler.sifirla")).clicked() {
@@ -372,6 +403,10 @@ impl App {
                 } else if self.lsync != sync {
                     self.save_lyric_sync();
                 }
+                crate::ui::kit::menu::sep(ui);
+            }
+            if sc && crate::transcribe::available() {
+                self.listen_menu(ui, t);
                 crate::ui::kit::menu::sep(ui);
             }
             // Kaynaklar: bütün sağlayıcılardan gelenler; seçilen parça için hatırlanır, geri dönülebilir.
@@ -606,7 +641,15 @@ impl App {
         if !l.provider.is_empty() {
             let y_end = area.top() + total - area.height() * 0.55 - self.lv.scroll + ds::S4;
             if y_end < area.bottom() {
-                painter.text(pos2(x, y_end), Align2::LEFT_TOP, t!("sozler.kaynak", ad = l.provider), ds::small(), Color32::from_white_alpha((170.0 * edge(y_end + 8.0)) as u8));
+                let replaced = matches!(self.listen_state(&t.id).1, Some(crate::transcribe::Job::Done(crate::transcribe::Effect::Replaced)));
+                let text = if l.provider == crate::transcribe::PROVIDER {
+                    if replaced { t!("sozler.yanlis_degisti").to_string() } else { t!("sozler.sesten_kaynak").to_string() }
+                } else if l.heard {
+                    t!("sozler.kaynak_eslendi", ad = l.provider).to_string()
+                } else {
+                    t!("sozler.kaynak", ad = l.provider).to_string()
+                };
+                painter.text(pos2(x, y_end), Align2::LEFT_TOP, text, ds::small(), Color32::from_white_alpha((170.0 * edge(y_end + 8.0)) as u8));
             }
         }
         if !l.synced && following && now.playing {
@@ -616,11 +659,14 @@ impl App {
             // "Bu satır şimdi": sözler bu ana eşlenir (ikinci dokunuş hızı da bulur).
             Some((i, true)) => {
                 let at = l.lines[i].0;
-                let first = self.lyric_sync(&t.id).anchor.is_none();
+                let key = self.sync_key(&t.id);
+                let first = self.lyric_sync(&key).anchor.is_none();
                 self.lsync.tap(now.pos, at);
-                // İlk dokunuş kaymayı sabitler; hızı ses bulsun (SoundCloud, ses inmişse).
+                // İlk dokunuş kaymayı sabitler; hızı ses bulsun (SoundCloud, ses inmişse; sözler
+                // zaten sesten zamanlandıysa gerek yok).
                 if first
                     && l.synced
+                    && !l.heard
                     && t.source == Source::SoundCloud
                     && let Some(anchor) = self.lsync.anchor
                 {
@@ -635,7 +681,8 @@ impl App {
                 }
             }
             Some((i, false)) => {
-                let at = self.lyric_sync(&t.id).unmap(l.lines[i].0);
+                let key = self.sync_key(&t.id);
+                let at = self.lyric_sync(&key).unmap(l.lines[i].0);
                 self.engine.send(Cmd::Seek(at));
                 self.lv.touched = f64::NEG_INFINITY;
             }
@@ -669,6 +716,119 @@ impl App {
 
 /// Eşitleme hapındaki kısa durum: "+0,75 sn · 1,04×".
 impl App {
+    /// Sözü bulunamayan SoundCloud parçasında: sesten yazma önerisi ya da durumu.
+    fn listen_offer(&mut self, ui: &mut egui::Ui, top: Pos2, width: f32, t: &Track) {
+        use crate::transcribe::{Job, ModelState};
+        let (model, job, auto) = self.listen_state(&t.id);
+        let line = |ui: &mut egui::Ui, y: f32, text: &str| {
+            kit::text_wrapped_centered(ui, pos2(top.x, y), text, ds::small(), ds::text2(), width, 3);
+        };
+        match (model, job) {
+            (ModelState::Downloading(f), _) => {
+                kit::text(ui, top, Align2::CENTER_CENTER, &t!("sozler.model_iniyor", n = (f * 100.0) as i32), ds::body(), ds::text(), width);
+                let bar = Rect::from_center_size(top + vec2(0.0, 24.0), vec2(width.min(280.0), 4.0));
+                ui.painter().rect_filled(bar, 2.0, Color32::from_white_alpha(40));
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f.clamp(0.0, 1.0), bar.height())), 2.0, ds::green());
+                let (_, r) = button::pill(ui, top + vec2(0.0, 52.0), Align2::CENTER_TOP, "sesten-dur", t!("sozler.durdur"), None);
+                if r.clicked() {
+                    self.engine.send(Cmd::CancelWhisper);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            (ModelState::Ready, Some(Job::Working(p))) => {
+                states::arc_spinner(ui, top - vec2(0.0, 2.0), 10.0, ds::text());
+                kit::text(ui, top + vec2(0.0, 26.0), Align2::CENTER_CENTER, &t!("sozler.dinleniyor", n = p), ds::body(), ds::text(), width);
+                line(ui, top.y + 50.0, t!("sozler.dinleme_aciklama"));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            (ModelState::Ready, Some(Job::Waiting)) => {
+                states::arc_spinner(ui, top - vec2(0.0, 2.0), 10.0, ds::text());
+                kit::text(ui, top + vec2(0.0, 26.0), Align2::CENTER_CENTER, t!("sozler.ses_bekleniyor"), ds::body(), ds::text(), width);
+            }
+            (ModelState::Ready, Some(Job::Done(crate::transcribe::Effect::Silent))) => {
+                kit::text(ui, top, Align2::CENTER_CENTER, t!("sozler.duyulmadi"), ds::body(), ds::text2(), width);
+            }
+            (ModelState::Ready, Some(Job::Failed(e))) => {
+                line(ui, top.y, &t!("sozler.dinlenemedi", hata = e));
+                let (_, r) = button::pill(ui, top + vec2(0.0, 40.0), Align2::CENTER_TOP, "sesten-yeniden", t!("sozler.simdi_dinle"), Some(Icon::Microphone));
+                if r.clicked() {
+                    self.engine.send(Cmd::Listen(t.id.clone()));
+                }
+            }
+            (ModelState::Ready, _) => {
+                // Hazır ama kendiliğinden dinleme kapalı (ya da henüz başlamadı).
+                let (_, r) = button::pill(ui, top, Align2::CENTER_TOP, "sesten-dinle", t!("sozler.sesten_yaz"), Some(Icon::Microphone));
+                if r.clicked() {
+                    self.engine.send(Cmd::Listen(t.id.clone()));
+                }
+                if !auto {
+                    line(ui, top.y + 56.0, t!("sozler.kendiliginden_kapali"));
+                }
+            }
+            (model, _) => {
+                let (_, r) = button::pill(ui, top, Align2::CENTER_TOP, "sesten-indir", t!("sozler.sesten_yaz"), Some(Icon::Microphone));
+                if r.clicked() {
+                    self.engine.send(Cmd::DownloadWhisper);
+                }
+                let note = match model {
+                    ModelState::Failed(e) => t!("sozler.model_hata", hata = e).to_string(),
+                    _ => t!("sozler.sesten_aciklama").to_string(),
+                };
+                line(ui, top.y + 56.0, &note);
+            }
+        }
+    }
+
+    /// Söz menüsünde "Sesten söz": durum, şimdi dinle / modeli indir, kendiliğinden anahtarı.
+    fn listen_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+        use crate::transcribe::{Effect, Job, ModelState};
+        crate::ui::kit::menu::heading(ui, t!("sozler.sesten_baslik"));
+        let (model, job, auto) = self.listen_state(&t.id);
+        let status = match (&model, &job) {
+            (ModelState::Downloading(f), _) => Some(t!("sozler.model_iniyor", n = (f * 100.0) as i32).to_string()),
+            (ModelState::Failed(e), _) => Some(t!("sozler.model_hata", hata = e).to_string()),
+            (_, Some(Job::Working(p))) => Some(t!("sozler.dinleniyor", n = p).to_string()),
+            (_, Some(Job::Waiting)) => Some(t!("sozler.ses_bekleniyor").to_string()),
+            (_, Some(Job::Failed(e))) => Some(t!("sozler.dinlenemedi", hata = e).to_string()),
+            (_, Some(Job::Done(Effect::Synced))) => Some(t!("sozler.sesle_eslendi").to_string()),
+            (_, Some(Job::Done(Effect::Written))) => Some(t!("sozler.sesten_yazildi").to_string()),
+            (_, Some(Job::Done(Effect::Replaced))) => Some(t!("sozler.yanlis_degisti").to_string()),
+            (_, Some(Job::Done(Effect::Silent))) => Some(t!("sozler.duyulmadi").to_string()),
+            (_, Some(Job::Done(Effect::Kept))) => Some(t!("sozler.dinlendi_dokunulmadi").to_string()),
+            _ => None,
+        };
+        if let Some(text) = status {
+            let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+            let (r, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
+            kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 2.0), &text, ds::small(), ds::text2(), r.width() - 24.0, 2);
+        }
+        match model {
+            ModelState::Ready => {
+                let busy = matches!(job, Some(Job::Working(_) | Job::Waiting));
+                if !busy && crate::ui::kit::menu::item(ui, Icon::Microphone, t!("sozler.simdi_dinle")).clicked() {
+                    self.engine.send(Cmd::Listen(t.id.clone()));
+                    ui.close();
+                }
+            }
+            ModelState::Downloading(_) => {
+                if crate::ui::kit::menu::item(ui, Icon::Close, t!("sozler.durdur")).clicked() {
+                    self.engine.send(Cmd::CancelWhisper);
+                }
+            }
+            _ => {
+                if crate::ui::kit::menu::item(ui, Icon::Download, t!("sozler.model_indir")).clicked() {
+                    self.engine.send(Cmd::DownloadWhisper);
+                }
+            }
+        }
+        let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
+        let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+        kit::text_wrapped(ui, pos2(r.left() + 12.0, r.center().y - 8.0), t!("sozler.kendiliginden"), ds::small(), ds::text(), r.width() - 80.0, 2);
+        if button::toggle(ui, r.shrink2(vec2(12.0, 0.0)), "sesten-kendiliginden", auto) {
+            self.engine.send(Cmd::SetListenAuto(!auto));
+        }
+    }
+
     /// Söz menüsünde "Sese otomatik eşle" ve durumu.
     fn auto_sync_item(&mut self, ui: &mut egui::Ui, t: &Track, auto: Option<Auto>) {
         let plain = auto.filter(|a| a.anchor.is_none());

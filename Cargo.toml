@@ -85,6 +85,8 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "NSUserDefaults"] }
 raw-window-handle = "0.6"
+# Sesten söz çıkarma ve sözleri sese eşleme (whisper.cpp, Metal). Model ilk kullanımda iner.
+whisper-rs = { version = "0.16", features = ["metal"] }
 
 # Derleme klasörü küçük kalsın (disk dar): bağımlılıklarda hata ayıklama bilgisi yok, kendi
 # kodumuzda yalnız satır tablosu (geri izlemede dosya:satır yeter).
@@ -94,6 +96,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# whisper.cpp hata ayıklama derlemesinde de iyileştirilmiş (yoksa sesten söz dakikalar sürer).
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
 
 # iOS: sysinfo 0.36.1 `proc_pidinfo` ister, libc iOS'ta sunmuyor; yerel kopyada o fonksiyon iOS için boş.
 [patch.crates-io]

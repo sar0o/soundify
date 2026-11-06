@@ -1,0 +1,634 @@
+//! Sesten söz: whisper.cpp ile şarkının sesinden kelime zamanlı yazı.
+//!
+//! İki iş için:
+//!
+//! 1. Sözü hiçbir kaynakta olmayan parçalar (SoundCloud'daki sızıntıların çoğu): sözler sesten
+//!    yazılır, kelime kelime zamanlı (`transcript_lyrics`). Yaklaşık: rap ve efektli vokalde
+//!    hatalar olur, arayüz bunu söyler.
+//! 2. Sözleri sese eşleme: bulunan sözlerin kelimeleri duyulan kelimelerle hizalanır (`align`).
+//!    Ses yüksekliği desenine bakan eşlemeden (`lyralign`) çok daha güvenilir; zamansız sözler
+//!    de zamanlanır.
+//!
+//! Model (`large-v3-turbo`, 5 bit, 574 MB) ilk kullanımda iner, özeti (SHA-256) denetlenir.
+//! Yalnız macOS'ta (Metal); diğer sistemlerde `available()` yanlış.
+
+use std::{
+    io::Cursor,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use anyhow::{Result, anyhow, bail};
+
+use crate::lyrics::tokens;
+
+/// Kullanılan model: whisper.cpp'nin Hugging Face deposundaki dosya, boyu ve SHA-256 özeti.
+pub struct Model {
+    pub file: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+pub const MODEL: Model = Model { file: "ggml-large-v3-turbo-q5_0.bin", size: 574_041_195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" };
+
+const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+
+/// Bu sistemde sesten söz çıkarılabilir mi.
+pub const fn available() -> bool {
+    cfg!(target_os = "macos")
+}
+
+pub fn model_path() -> PathBuf {
+    let base = std::env::var_os("SOUNDIFY_WHISPER_DIR").map(PathBuf::from).or_else(|| dirs::cache_dir().map(|d| d.join("soundify").join("whisper"))).unwrap_or_else(|| crate::config_dir().join("whisper"));
+    base.join(MODEL.file)
+}
+
+/// Model inmiş mi (boyu tutuyor mu; özet indirmede denetlendi).
+pub fn model_ready() -> bool {
+    std::fs::metadata(model_path()).is_ok_and(|m| m.len() == MODEL.size)
+}
+
+/// Modeli indir: `.part` dosyasına, sonunda özet tutarsa yerine taşınır. `progress(inen, toplam)`.
+pub async fn download_model(http: &reqwest::Client, mut progress: impl FnMut(u64, u64) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
+    use sha2::Digest;
+    use std::io::Write;
+    let path = model_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let part = path.with_extension("bin.part");
+    let mut resp = http.get(format!("{MODEL_URL}{}", MODEL.file)).timeout(std::time::Duration::from_secs(3600)).send().await?.error_for_status()?;
+    let mut file = std::fs::File::create(&part)?;
+    let mut hash = sha2::Sha256::new();
+    let mut got = 0u64;
+    while let Some(chunk) = resp.chunk().await? {
+        if cancel.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            bail!("iptal");
+        }
+        file.write_all(&chunk)?;
+        hash.update(&chunk);
+        got += chunk.len() as u64;
+        progress(got, MODEL.size);
+    }
+    file.flush()?;
+    drop(file);
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if digest != MODEL.sha256 || got != MODEL.size {
+        let _ = std::fs::remove_file(&part);
+        bail!("model dosyası bozuk indi (özet tutmuyor)");
+    }
+    std::fs::rename(&part, &path)?;
+    Ok(())
+}
+
+/// Whisper'ın istediği ses: 16 kHz tek kanal.
+pub const RATE: u32 = 16_000;
+
+/// SoundCloud verisini (HLS parçalı MP4/AAC) çözüp 16 kHz tek kanala indir.
+pub fn pcm16k(data: &[u8]) -> Option<Vec<f32>> {
+    use rodio::Source;
+    let dec = rodio::Decoder::builder().with_data(Cursor::new(data.to_vec())).with_byte_len(data.len() as u64).with_hint("mp4").with_seekable(false).build().ok()?;
+    let (rate, ch) = (dec.sample_rate(), dec.channels().max(1) as usize);
+    let mut mono = Vec::new();
+    let mut acc = 0f32;
+    for (i, s) in dec.enumerate() {
+        acc += s;
+        if i % ch == ch - 1 {
+            mono.push(acc / ch as f32);
+            acc = 0.0;
+        }
+    }
+    (!mono.is_empty()).then(|| resample(&mono, rate, RATE))
+}
+
+/// Pencereli sinc ile örnek hızı dönüştürme (aşağı örneklemede kesim yeni hızın yarısının biraz
+/// altında: katlanma olmasın).
+pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to {
+        return x.to_vec();
+    }
+    const TAPS: i64 = 24;
+    let step = from as f64 / to as f64;
+    let fc = 0.92 * (to as f64 / from as f64).min(1.0);
+    let n = (x.len() as f64 / step) as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f64 * step;
+        let c = t.floor() as i64;
+        let mut acc = 0f64;
+        let mut wsum = 0f64;
+        for k in (c - TAPS + 1)..=(c + TAPS) {
+            let Some(&v) = usize::try_from(k).ok().and_then(|k| x.get(k)) else { continue };
+            let d = t - k as f64;
+            let sinc = if d.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * fc * d).sin() / (std::f64::consts::PI * fc * d) };
+            let w = 0.5 + 0.5 * (std::f64::consts::PI * d / TAPS as f64).cos();
+            let h = fc * sinc * w;
+            acc += v as f64 * h;
+            wsum += h;
+        }
+        out.push(if wsum.abs() > 1e-9 { (acc / wsum) as f32 } else { 0.0 });
+    }
+    out
+}
+
+/// Duyulan bir kelime.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Word {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    /// Modelin kelimeden emin olma ortalaması (0..1).
+    pub p: f32,
+}
+
+/// Bir parçanın yazıya dökümü.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Transcript {
+    pub lang: String,
+    pub words: Vec<Word>,
+}
+
+/// Whisper'ın şarkı arasında uydurduğu bilinen kalıplar (altyazı imzaları, "izlediğiniz için").
+const HALLUCINATIONS: &[&str] = &["thank you for watching", "thanks for watching", "subtitles by", "altyazı", "abone ol", "amara.org", "please subscribe", "transcribed by", "copyright", "www."];
+
+/// Sesi yazıya dök (uzun sürer: ayrı iş parçacığında çağır). `progress` 0..100.
+#[cfg(target_os = "macos")]
+pub fn transcribe(pcm: &[f32], prompt: &str, progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
+    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+    let path = model_path();
+    if !model_ready() {
+        bail!("model inmemiş");
+    }
+    // whisper.cpp'nin kendi günlüğü uygulamanın günlüğüne düşmesin.
+    whisper_rs::install_logging_hooks();
+    let ctx = WhisperContext::new_with_params(path.to_str().ok_or_else(|| anyhow!("model yolu"))?, WhisperContextParameters::default()).map_err(|e| anyhow!("model açılamadı: {e}"))?;
+    let mut state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
+    // Açgözlü kod çözme: ışın aramasıyla (5) aynı isabet (ölçüldü: sözlerle örtüşme %85/%80 her
+    // ikisinde), yarı sürede (~45 sn / 3,5 dk şarkı, M2).
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some("auto"));
+    params.set_token_timestamps(true);
+    params.set_split_on_word(true);
+    params.set_suppress_blank(true);
+    params.set_suppress_nst(true);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    // Hesabın çoğu GPU'da; işlemcide 4 iş parçacığı (verimlilik çekirdekleri yavaşlatıyor).
+    params.set_n_threads(4);
+    if !prompt.is_empty() {
+        params.set_initial_prompt(prompt);
+    }
+    params.set_progress_callback_safe(progress);
+    // İptal: whisper-rs 0.16'nın `set_abort_callback_safe`'i kapamayı yanlış türle çağırıyor (her
+    // seferinde rastgele "iptal" → "failed to encode"); bayrağı doğrudan okuyan kendi geri çağrımız.
+    unsafe extern "C" fn aborted(flag: *mut std::ffi::c_void) -> bool {
+        // SAFETY: `flag`, `state.full` sürdükçe yaşayan `cancel`'ın AtomicBool'u.
+        unsafe { (*(flag as *const AtomicBool)).load(Ordering::Relaxed) }
+    }
+    // SAFETY: işaretçi `cancel` (Arc) bu işlevin sonuna dek yaşar; geri çağrı yalnız okur.
+    unsafe {
+        params.set_abort_callback(Some(aborted));
+        params.set_abort_callback_user_data(Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
+    }
+    state.full(params, pcm).map_err(|e| anyhow!("çözümlenemedi: {e}"))?;
+    if cancel.load(Ordering::Relaxed) {
+        bail!("iptal");
+    }
+    let lang = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
+    let eot = ctx.token_eot();
+    let mut words: Vec<Word> = Vec::new();
+    let mut ps: Vec<f32> = Vec::new();
+    for seg in state.as_iter() {
+        let text = seg.to_str_lossy().map(|s| s.to_lowercase()).unwrap_or_default();
+        if HALLUCINATIONS.iter().any(|h| text.contains(h)) {
+            continue;
+        }
+        for k in 0..seg.n_tokens() {
+            let Some(tok) = seg.get_token(k) else { continue };
+            if tok.token_id() >= eot {
+                continue;
+            }
+            let d = tok.token_data();
+            let piece = tok.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default();
+            if piece.is_empty() {
+                continue;
+            }
+            let (t0, t1) = ((d.t0.max(0) as u64) * 10, (d.t1.max(0) as u64) * 10);
+            // Boşlukla başlayan parça yeni kelime; değilse öncekinin devamı.
+            match words.last_mut().filter(|_| !piece.starts_with(' ')) {
+                Some(w) => {
+                    w.text.push_str(&piece);
+                    w.end_ms = w.end_ms.max(t1);
+                    ps.push(d.p);
+                }
+                None => {
+                    if let Some(w) = words.last_mut()
+                        && !ps.is_empty()
+                    {
+                        w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+                    }
+                    ps = vec![d.p];
+                    words.push(Word { start_ms: t0, end_ms: t1.max(t0), text: piece.trim_start().to_string(), p: d.p });
+                }
+            }
+        }
+    }
+    if let Some(w) = words.last_mut()
+        && !ps.is_empty()
+    {
+        w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+    }
+    words.retain(|w| !tokens(&w.text).is_empty());
+    Ok(Transcript { lang, words })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn transcribe(_pcm: &[f32], _prompt: &str, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
+    bail!("bu sistemde sesten söz yok")
+}
+
+/// Dökümden söz: kelimeler duraklarda, cümle sonlarında ve yeni cümleye başlayan büyük harfte
+/// satıra bölünür (en çok ~60 harf); satır zamanı ilk kelimenin, kelime zamanları dolum için.
+pub fn transcript_lyrics(t: &Transcript) -> Option<crate::model::Lyrics> {
+    const GAP_MS: u64 = 600;
+    const MAX_CHARS: usize = 60;
+    let capital = |w: &str| {
+        let core = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+        // Tek harf ("G", "A") cümle başı sayılmaz.
+        core.chars().count() >= 2 && core.chars().next().is_some_and(char::is_uppercase) && !matches!(core, "I'm" | "I'ma" | "I'll" | "I've" | "I'd")
+    };
+    let mut lines: Vec<(u64, String)> = Vec::new();
+    let mut words: Vec<Vec<(u64, u16)>> = Vec::new();
+    let (mut prev_end, mut prev_text, mut in_line) = (0u64, String::new(), 0usize);
+    for w in &t.words {
+        let text = w.text.trim();
+        let gap = w.start_ms.saturating_sub(prev_end);
+        let new_line = match lines.last() {
+            None => true,
+            Some((start, l)) => {
+                // Rap dökümünde noktalama az: satır bir ölçü kadar (~3,5 sn) sürünce ilk küçük
+                // duraksamada, en çok 5 sn'de bölünür.
+                let long = w.start_ms.saturating_sub(*start);
+                gap > GAP_MS
+                    || prev_text.ends_with(['.', '?', '!'])
+                    // Virgülde yalnız duraksama varsa ("bless me, shawty" bir arada kalsın).
+                    || (prev_text.ends_with([',', ';', ':']) && in_line >= 4 && gap > 150)
+                    || (capital(text) && in_line >= 3)
+                    // Dizeler çoğu zaman "I" ile başlar ("I put a… / I put a…").
+                    || (matches!(text, "I" | "I'm" | "I'ma") && in_line >= 5 && long > 1_200)
+                    || (long > 3_500 && gap > 120 && in_line >= 4)
+                    || long > 5_000
+                    || l.chars().count() + 1 + text.chars().count() > MAX_CHARS
+            }
+        };
+        if new_line {
+            // Uzun sessizlik: arada boş satır (bölüm arası gibi görünsün).
+            if !lines.is_empty() && gap > 6_000 {
+                lines.push((prev_end + 500, String::new()));
+                words.push(Vec::new());
+            }
+            lines.push((w.start_ms, text.to_string()));
+            words.push(vec![(w.start_ms, 0)]);
+            in_line = 1;
+        } else if let (Some((_, l)), Some(ws)) = (lines.last_mut(), words.last_mut()) {
+            l.push(' ');
+            ws.push((w.start_ms, l.chars().count() as u16));
+            l.push_str(text);
+            in_line += 1;
+        }
+        prev_end = w.end_ms;
+        prev_text = text.to_string();
+    }
+    if lines.iter().filter(|l| !l.1.is_empty()).count() < 3 {
+        return None;
+    }
+    for (_, l) in &mut lines {
+        // Söz satırları noktasız biter; baş harf büyük.
+        let trimmed = l.trim_end_matches([',', '.', ';', ':']).to_string();
+        let mut c = trimmed.chars();
+        *l = match c.next() {
+            Some(f) => f.to_uppercase().chain(c).collect(),
+            None => trimmed,
+        };
+    }
+    Some(crate::model::Lyrics { synced: true, lines, words, provider: PROVIDER.into(), color: None, approx: true, span_ms: 0, heard: true })
+}
+
+/// Modelin durumu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ModelState {
+    #[default]
+    Missing,
+    /// İniyor (0..1).
+    Downloading(f32),
+    Ready,
+    Failed(String),
+}
+
+/// Bir parçanın dinlenmesi.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Job {
+    /// Sesin inmesi bekleniyor.
+    Waiting,
+    /// Dinleniyor (0..100).
+    Working(i32),
+    Done(Effect),
+    Failed(String),
+}
+
+/// Sesten söz: model, çalan parçanın dinlenmesi ve kendiliğinden dinleme ayarı.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listen {
+    pub model: ModelState,
+    pub job: Option<(String, Job)>,
+    /// SoundCloud parçaları kendiliğinden dinlensin (kv `sesten_soz`, varsayılan açık).
+    pub auto: bool,
+}
+
+/// Dökümün sözlere etkisi.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Effect {
+    /// Sözler kısmen tutuyor: dokunulmadı.
+    Kept,
+    /// Sözler duyulan kelimelerle eşlendi (zamanlar sesten).
+    Synced,
+    /// Sözler bu şarkının değildi: sesten yazılanla değişti.
+    Replaced,
+    /// Söz yoktu: sesten yazıldı.
+    Written,
+    /// Seste söz duyulmadı (enstrümantal).
+    Silent,
+}
+
+/// Dökümü mevcut sözlere uygula. `user_chose`: kullanıcı bu kaynağı kendisi seçti (yanlış
+/// sanılsa da değiştirilmez). Değişen sözler (varsa) ikinci değer.
+pub fn merge(current: Option<&crate::model::Lyrics>, t: &Transcript, user_chose: bool) -> (Effect, Option<crate::model::Lyrics>) {
+    let Some(l) = current.filter(|l| !l.lines.is_empty()) else {
+        return match transcript_lyrics(t) {
+            Some(n) => (Effect::Written, Some(n)),
+            None => (Effect::Silent, None),
+        };
+    };
+    if l.heard {
+        return (Effect::Kept, None);
+    }
+    let (hits, ratio) = align(&l.lines, t);
+    if ratio >= 0.35
+        && let Some(times) = retime(&l.lines, &hits, l.synced)
+    {
+        let mut n = l.clone();
+        // Kelime zamanları satırla birlikte kayar; satırın süresi değiştiyse orantılı.
+        if l.synced && !l.words.is_empty() {
+            for (i, ws) in n.words.iter_mut().enumerate() {
+                let (old0, new0) = (l.lines[i].0, times[i]);
+                let old_span = l.lines.get(i + 1).map_or(0, |x| x.0.saturating_sub(old0));
+                let new_span = times.get(i + 1).map_or(0, |x| x.saturating_sub(new0));
+                let k = if old_span > 0 && new_span > 0 { (new_span as f64 / old_span as f64).clamp(0.6, 1.6) } else { 1.0 };
+                for (at, _) in ws.iter_mut() {
+                    *at = new0 + ((at.saturating_sub(old0)) as f64 * k) as u64;
+                }
+            }
+        } else {
+            n.words.clear();
+        }
+        for (line, at) in n.lines.iter_mut().zip(times) {
+            line.0 = at;
+        }
+        (n.synced, n.approx, n.heard, n.span_ms) = (true, false, true, 0);
+        return (Effect::Synced, Some(n));
+    }
+    // Duyulanla neredeyse hiç örtüşmüyor: başka şarkının sözleri (ölçüldü: doğru sözler %70–85,
+    // yanlış eşleşmiş kayıtlar %8–11 örtüşüyor).
+    if ratio < 0.2
+        && t.words.len() >= 60
+        && !user_chose
+        && let Some(n) = transcript_lyrics(t)
+    {
+        return (Effect::Replaced, Some(n));
+    }
+    (Effect::Kept, None)
+}
+
+/// Sesten yazılan sözlerin kaynak adı.
+pub const PROVIDER: &str = "Sesten (Whisper)";
+
+/// Sözleri dökümle hizala: her söz satırının duyulduğu an (bulunamayan satır `None`) ve sözlerin
+/// duyulan kelimelerle örtüşme oranı (0..1). Sözcükler sırayla, yazım farklarına toleranslı
+/// eşlenir (iki dizinin en iyi hizalanması).
+pub fn align(lines: &[(u64, String)], t: &Transcript) -> (Vec<Option<u64>>, f32) {
+    // Söz sözcükleri: (satır, sözcük).
+    let lw: Vec<(usize, String)> = lines.iter().enumerate().flat_map(|(i, (_, l))| tokens(l).into_iter().map(move |w| (i, w))).collect();
+    // Döküm sözcükleri: (an, sözcük). Bir döküm kelimesi birden çok sözcük olabilir ("don't" → "dont").
+    let tw: Vec<(u64, String)> = t.words.iter().flat_map(|w| tokens(&w.text).into_iter().map(move |x| (w.start_ms, x))).collect();
+    let (n, m) = (lw.len(), tw.len());
+    let mut out = vec![None; lines.len()];
+    if n == 0 || m == 0 {
+        return (out, 0.0);
+    }
+    // Uzun parçalarda bellek: n×m bayt (≈ 600×700 = 0,4 MB) sorun değil.
+    let sim = |a: &str, b: &str| -> i32 {
+        if a == b {
+            3
+        } else if crate::lyrics::word_like(a, b) {
+            2
+        } else {
+            -1
+        }
+    };
+    const GAP: i32 = -1;
+    let mut score = vec![0i32; (n + 1) * (m + 1)];
+    let mut from = vec![0u8; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in 1..=n {
+        score[at(i, 0)] = score[at(i - 1, 0)] + GAP;
+        from[at(i, 0)] = 1;
+    }
+    // Döküm başındaki/sonundaki fazlalık (giriş konuşması, ad-lib) cezasız atlanır.
+    for j in 1..=m {
+        from[at(0, j)] = 2;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let diag = score[at(i - 1, j - 1)] + sim(&lw[i - 1].1, &tw[j - 1].1);
+            let up = score[at(i - 1, j)] + GAP;
+            let left = score[at(i, j - 1)] + if i == n { 0 } else { GAP };
+            let (s, f) = if diag >= up && diag >= left { (diag, 0) } else if up >= left { (up, 1) } else { (left, 2) };
+            score[at(i, j)] = s;
+            from[at(i, j)] = f;
+        }
+    }
+    let (mut i, mut j) = (n, m);
+    let mut matched = 0usize;
+    while i > 0 && j > 0 {
+        match from[at(i, j)] {
+            0 => {
+                if sim(&lw[i - 1].1, &tw[j - 1].1) > 0 {
+                    matched += 1;
+                    let line = lw[i - 1].0;
+                    // Geriye yürünüyor: satırın en erken eşlenen sözcüğü kalır.
+                    out[line] = Some(tw[j - 1].0);
+                }
+                i -= 1;
+                j -= 1;
+            }
+            1 => i -= 1,
+            _ => j -= 1,
+        }
+    }
+    (out, matched as f32 / n as f32)
+}
+
+/// Hizalamadan sözlerin yeni satır zamanları: eşlenmeyen satırlar komşularının arasına (zamanlı
+/// sözlerde özgün aralık oranıyla, zamansızda eşit aralıkla) yerleşir. Satırların yarısından azı
+/// eşlendiyse `None`.
+pub fn retime(lines: &[(u64, String)], hits: &[Option<u64>], synced: bool) -> Option<Vec<u64>> {
+    let text_lines: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].1.trim().is_empty()).collect();
+    let found = text_lines.iter().filter(|&&i| hits[i].is_some()).count();
+    if text_lines.is_empty() || found * 2 < text_lines.len() {
+        return None;
+    }
+    // Sıra bozan (geri giden) eşlemeler atılır: en uzun artan dizi.
+    let pts: Vec<(usize, u64)> = (0..lines.len()).filter_map(|i| hits[i].map(|t| (i, t))).collect();
+    let keep = increasing(&pts);
+    let anchors: Vec<(usize, u64)> = keep.iter().map(|&k| pts[k]).collect();
+    if anchors.len() * 2 < text_lines.len() {
+        return None;
+    }
+    let mut out = vec![0u64; lines.len()];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let after = anchors.partition_point(|a| a.0 < i);
+        *slot = match (after.checked_sub(1).map(|k| anchors[k]), anchors.get(after).copied()) {
+            (_, Some((ai, at))) if ai == i => at,
+            (Some((pi, pt)), Some((ni, nt))) => {
+                let f = if synced && lines[ni].0 > lines[pi].0 { (lines[i].0.saturating_sub(lines[pi].0)) as f64 / (lines[ni].0 - lines[pi].0) as f64 } else { (i - pi) as f64 / (ni - pi) as f64 };
+                pt + ((nt - pt) as f64 * f.clamp(0.0, 1.0)) as u64
+            }
+            (Some((pi, pt)), None) => pt + if synced { lines[i].0.saturating_sub(lines[pi].0) } else { (i - pi) as u64 * 3_000 },
+            (None, Some((ni, nt))) => nt.saturating_sub(if synced { lines[ni].0.saturating_sub(lines[i].0) } else { (ni - i) as u64 * 3_000 }),
+            (None, None) => 0,
+        };
+    }
+    Some(out)
+}
+
+/// En uzun artan (zamanı ileri giden) alt dizinin sıraları.
+fn increasing(pts: &[(usize, u64)]) -> Vec<usize> {
+    let n = pts.len();
+    let mut len = vec![1usize; n];
+    let mut prev = vec![usize::MAX; n];
+    for i in 0..n {
+        for j in 0..i {
+            if pts[j].1 < pts[i].1 && len[j] + 1 > len[i] {
+                len[i] = len[j] + 1;
+                prev[i] = j;
+            }
+        }
+    }
+    let Some(mut k) = (0..n).max_by_key(|&i| len[i]) else { return Vec::new() };
+    let mut out = vec![k];
+    while prev[k] != usize::MAX {
+        k = prev[k];
+        out.push(k);
+    }
+    out.reverse();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(ms: u64, text: &str) -> Word {
+        Word { start_ms: ms, end_ms: ms + 300, text: text.into(), p: 0.9 }
+    }
+
+    #[test]
+    fn resample_keeps_a_low_tone() {
+        let x: Vec<f32> = (0..44_100).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 44_100.0).sin()).collect();
+        let y = resample(&x, 44_100, 16_000);
+        assert!((y.len() as i64 - 16_000).abs() <= 1);
+        // 440 Hz: genlik korunmalı.
+        let peak = y[1000..15_000].iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 1.0).abs() < 0.05, "{peak}");
+    }
+
+    #[test]
+    fn transcript_becomes_lines_at_pauses() {
+        let t = Transcript { lang: "en".into(), words: vec![w(1000, "i"), w(1300, "got"), w(1600, "money"), w(4000, "on"), w(4300, "my"), w(4600, "mind"), w(4900, "today")] };
+        let l = transcript_lyrics(&t).map(|l| l.lines);
+        assert!(l.is_none(), "üç satırdan az");
+        let mut words = t.words.clone();
+        words.extend([w(8000, "all"), w(8300, "night")]);
+        let l = transcript_lyrics(&Transcript { lang: "en".into(), words }).unwrap();
+        assert_eq!(l.lines.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["I got money", "On my mind today", "All night"]);
+        assert_eq!(l.lines[1].0, 4000);
+        assert_eq!(l.words[1], vec![(4000, 0), (4300, 3), (4600, 6), (4900, 11)]);
+        assert!(l.heard && l.approx);
+    }
+
+    #[test]
+    fn transcript_lines_break_at_sentences_not_mid_phrase() {
+        // Gerçek döküm parçası: "You know I'm livin' like a G These little Niggas ain't…"
+        let text = "You know I'm livin' like a G These little niggas ain't gonna take nothing from me, You know we do it like a G";
+        let words: Vec<Word> = text.split(' ').enumerate().map(|(i, x)| w(1000 + i as u64 * 250, x)).collect();
+        let l = transcript_lyrics(&Transcript { lang: "en".into(), words }).unwrap();
+        assert_eq!(l.lines.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["You know I'm livin' like a G", "These little niggas ain't gonna take nothing from me", "You know we do it like a G"]);
+    }
+
+    #[test]
+    fn merge_syncs_good_lyrics_and_replaces_wrong_ones() {
+        let lyr = |lines: &[&str]| crate::model::Lyrics { synced: true, lines: lines.iter().enumerate().map(|(i, l)| (i as u64 * 4000, l.to_string())).collect(), provider: "LRCLIB".into(), ..Default::default() };
+        let heard: Vec<Word> = "baby girl you know i want you now tonight we ride till the morning light"
+            .split(' ')
+            .enumerate()
+            .map(|(i, x)| w(30_000 + i as u64 * 400, x))
+            .chain((0..60).map(|i| w(40_000 + i * 300, "yeah")))
+            .collect();
+        let t = Transcript { lang: "en".into(), words: heard };
+        let good = lyr(&["Baby girl you know", "I want you now", "Tonight we ride", "Till the morning light"]);
+        let (e, n) = merge(Some(&good), &t, false);
+        assert_eq!(e, Effect::Synced);
+        let n = n.unwrap();
+        assert_eq!(n.lines[0].0, 30_000);
+        assert!(n.heard && n.synced && !n.approx);
+        assert_eq!(n.provider, "LRCLIB");
+        let wrong = lyr(&["Side by side we start to think", "Streets are clear what do you see", "Left or right we have no clue", "Futurist what do you do"]);
+        assert_eq!(merge(Some(&wrong), &t, false).0, Effect::Replaced);
+        assert_eq!(merge(Some(&wrong), &t, true).0, Effect::Kept, "kullanıcının seçtiği kaynak");
+        assert_eq!(merge(None, &t, false).0, Effect::Written);
+        assert_eq!(merge(Some(&n), &t, false).0, Effect::Kept, "zaten sesten");
+    }
+
+    #[test]
+    fn lyrics_align_to_heard_words_despite_mistakes() {
+        let lines = vec![(0, "Gece yarısı sokaklar ıssız".to_string()), (0, String::new()), (0, "Işıklar söner birer birer".into()), (0, "Bir şarkı gibi tekrar tekrar".into())];
+        // Ad-lib ("yeah"), bir yanlış duyulan kelime ("sokağa"), eksik satır başı.
+        let t = Transcript {
+            lang: "tr".into(),
+            words: vec![w(500, "yeah"), w(2000, "gece"), w(2300, "yarısı"), w(2600, "sokağa"), w(2900, "ıssız"), w(9000, "ışıklar"), w(9300, "söner"), w(9600, "birer"), w(9900, "birer"), w(15_200, "şarkı"), w(15_500, "gibi"), w(15_800, "tekrar"), w(16_100, "tekrar")],
+        };
+        let (hits, ratio) = align(&lines, &t);
+        assert_eq!(hits, vec![Some(2000), None, Some(9000), Some(15_200)]);
+        assert!(ratio > 0.8, "{ratio}");
+        let times = retime(&lines, &hits, false).unwrap();
+        assert_eq!(times[0], 2000);
+        assert_eq!(times[2], 9000);
+        assert!(times[1] > 2000 && times[1] < 9000);
+    }
+
+    #[test]
+    fn unrelated_transcript_does_not_retime() {
+        let lines: Vec<(u64, String)> = ["one two three", "four five six", "seven eight nine", "ten eleven twelve"].iter().enumerate().map(|(i, l)| (i as u64 * 4000, l.to_string())).collect();
+        let t = Transcript { lang: "en".into(), words: ["baby", "girl", "money", "cars", "night", "drive"].iter().enumerate().map(|(i, x)| w(i as u64 * 1000, x)).collect() };
+        let (hits, ratio) = align(&lines, &t);
+        assert!(ratio < 0.2);
+        assert!(retime(&lines, &hits, true).is_none());
+    }
+}

@@ -183,13 +183,13 @@ fn lrclib_choose(list: &[Value], want: &Want, loose: bool) -> Option<Lyrics> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Tempo {
+pub(crate) enum Tempo {
     Up,
     Down,
 }
 
 /// Başlıktan hız değişikliği ipucu ("sped up", "nightcore", "slowed").
-fn tempo_hint(title: &str) -> Option<Tempo> {
+pub(crate) fn tempo_hint(title: &str) -> Option<Tempo> {
     let t = title.to_lowercase();
     if t.contains("sped") || t.contains("speed up") || t.contains("nightcore") {
         Some(Tempo::Up)
@@ -316,7 +316,7 @@ pub async fn netease(http: &reqwest::Client, artist: &str, title: &str, duration
         words.iter_mut().flatten().for_each(|(t, _)| *t = (*t as f64 * k) as u64);
     }
     let lines = if synced { lines } else { lines.into_iter().map(|(_, l)| (0, l)).collect() };
-    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None, approx: synced && !close, span_ms: (rec * scale.unwrap_or(1.0)) as u64 }))
+    Ok(Some(Lyrics { synced, lines, words: if synced { words } else { Vec::new() }, provider: "NetEase".into(), color: None, approx: synced && !close, span_ms: (rec * scale.unwrap_or(1.0)) as u64, heard: false }))
 }
 
 /// Genius: arama ve şarkı sayfasındaki söz bölümleri (zamansız).
@@ -348,7 +348,7 @@ pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result
     if lines.iter().filter(|l| !l.is_empty()).count() < 3 {
         return Ok(None);
     }
-    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false, span_ms: 0 }))
+    Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false, span_ms: 0, heard: false }))
 }
 
 /// Genius sayfasındaki `data-lyrics-container` bölümlerinin metni: satır sonları korunur,
@@ -402,7 +402,7 @@ fn genius_lines(html: &str) -> Vec<String> {
     lines
 }
 
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     tokens(s).concat()
 }
 
@@ -414,12 +414,12 @@ fn from_record(v: &Value) -> Option<Lyrics> {
         let (lines, words) = parse_lrc(s);
         if !lines.is_empty() {
             let span_ms = (v["duration"].as_f64().unwrap_or(0.0) * 1000.0) as u64;
-            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None, approx: false, span_ms });
+            return Some(Lyrics { synced: true, lines, words, provider: "LRCLIB".into(), color: None, approx: false, span_ms, heard: false });
         }
     }
     let plain = v["plainLyrics"].as_str().filter(|s| !s.trim().is_empty())?;
     let lines = plain.lines().map(|l| (0, l.trim().to_string())).collect();
-    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None, approx: false, span_ms: 0 })
+    Some(Lyrics { synced: false, lines, words: Vec::new(), provider: "LRCLIB".into(), color: None, approx: false, span_ms: 0, heard: false })
 }
 
 /// Bir satırın kelime zamanları: (kelimenin başladığı an, satırdaki karakter konumu).
@@ -589,7 +589,7 @@ fn fold_fancy(s: &str) -> String {
 
 /// Karşılaştırma için sözcükler: süs harfleri düz, aksanlar atılmış, kesme işareti yok
 /// ("Don't" = "Dont").
-fn tokens(s: &str) -> Vec<String> {
+pub(crate) fn tokens(s: &str) -> Vec<String> {
     let s: String = fold_fancy(s)
         .to_lowercase()
         .chars()
@@ -611,7 +611,7 @@ fn tokens(s: &str) -> Vec<String> {
 }
 
 /// İki sözcük aynı mı (bir harflik yazım farkına toleranslı: "Hoe" ~ "Ho"; uzunlarda iki).
-fn word_like(a: &str, b: &str) -> bool {
+pub(crate) fn word_like(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
@@ -638,7 +638,7 @@ fn edits(a: &str, b: &str) -> usize {
 
 /// İki adın benzerliği 0..1 (iki yönlü sözcük örtüşmesi). Adların parantezsiz/tiresiz
 /// çekirdekleri de karşılaştırılır: "Ho Tendencies (I Got)" ~ "Hoe Tendencies".
-fn similarity(a: &str, b: &str) -> f32 {
+pub(crate) fn similarity(a: &str, b: &str) -> f32 {
     let core = core_title;
     let score = |a: &str, b: &str| -> f32 {
         let (ta, tb) = (tokens(a), tokens(b));
@@ -653,7 +653,7 @@ fn similarity(a: &str, b: &str) -> f32 {
 }
 
 /// Adın parantezsiz/tiresiz çekirdeği: "War Ready (Rich Gang Tour)" → "War Ready".
-fn core_title(s: &str) -> &str {
+pub(crate) fn core_title(s: &str) -> &str {
     let cut = s.find(['(', '[']).unwrap_or(s.len()).min(s.find(" - ").unwrap_or(s.len()));
     let c = s[..cut].trim();
     if c.is_empty() { s } else { c }
@@ -661,7 +661,7 @@ fn core_title(s: &str) -> &str {
 
 /// Arama sonucundaki ad bizim parçamız mı (büyük/küçük harf, ekler ve küçük yazım
 /// farklarından bağımsız).
-fn same_song(want: &str, got: &str) -> bool {
+pub(crate) fn same_song(want: &str, got: &str) -> bool {
     let got = clean("", got).1;
     let (a, b) = (tokens(want).concat(), tokens(&got).concat());
     if a.is_empty() || b.is_empty() {

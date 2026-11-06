@@ -7,7 +7,7 @@
 use std::{sync::RwLock, time::Duration};
 
 use anyhow::{Result, anyhow, bail};
-use futures::{StreamExt, stream};
+use futures::StreamExt;
 use serde_json::Value;
 
 use crate::model::{AlbumCard, ArtistPage, ArtistRef, PlaylistInfo, Shelf, Source, Track};
@@ -565,8 +565,9 @@ impl SoundCloud {
             .collect())
     }
 
-    /// Parçanın HLS (fMP4/AAC) adresleri: önce başlangıç (init) parçası, sonra ses parçaları.
-    async fn segments(&self, track_id: &str) -> Result<Vec<String>> {
+    /// Parçanın HLS (fMP4/AAC) adresleri: başlangıç (init) parçası (yoksa boş) ve ses parçaları
+    /// süreleriyle (ms).
+    async fn segments(&self, track_id: &str) -> Result<Hls> {
         let t = self.get(&format!("{API}/tracks/{track_id}")).await?;
         let tcs = t["media"]["transcodings"].as_array().cloned().unwrap_or_default();
         // Go+ hesaplarda 256 kbps AAC ("hq") gelir; yoksa 160, en kötü 96 kbps.
@@ -579,21 +580,11 @@ impl SoundCloud {
             .get(&format!("{}?track_authorization={auth}", tc["url"].as_str().unwrap_or("")))
             .await?;
         let m3u8 = self.http.get(stream["url"].as_str().unwrap_or("")).send().await?.text().await?;
-
-        let mut urls: Vec<String> = Vec::new();
-        for line in m3u8.lines() {
-            if let Some(rest) = line.strip_prefix("#EXT-X-MAP:URI=\"") {
-                urls.push(rest.trim_end_matches('"').to_string());
-            } else if line.starts_with("#EXT-X-KEY") && !line.contains("METHOD=NONE") {
-                bail!(t!("soundcloud.drm"));
-            } else if !line.starts_with('#') && !line.is_empty() {
-                urls.push(line.to_string());
-            }
-        }
-        if urls.is_empty() {
+        let (init, media) = parse_m3u8(&m3u8)?;
+        if media.is_empty() {
             bail!(t!("soundcloud.aac_yok"));
         }
-        Ok(urls)
+        Ok((init, media))
     }
 
     /// Parçanın tüm sesini indirir: HLS init + parçalar, birleşik tek tampon (sıradakinin
@@ -604,23 +595,45 @@ impl SoundCloud {
         Ok(dl.snapshot())
     }
 
-    /// Sesi `dl` tamponuna sırayla indir: ilk ses parçası gelir gelmez çalmaya başlanabilir
-    /// (bkz. `scstream`). Altı parça birden iner, sıra korunur. Dinleyen kalmazsa durur.
+    /// Sesi `dl`'ye indir: altı parça birden, önce çalmanın beklediği yer (`Download::want`;
+    /// atlamada oradan sürer). Takılan parça bir kez yeniden denenir. Dinleyen kalmazsa durur.
     pub async fn stream_audio(&self, track_id: &str, dl: std::sync::Arc<crate::scstream::Download>) -> Result<()> {
         let result = async {
-            let urls = self.segments(track_id).await?;
-            let mut parts = stream::iter(urls.into_iter().enumerate())
-                .map(|(i, u)| {
-                    let h = self.http.clone();
-                    async move { Ok::<_, anyhow::Error>((i, h.get(u).send().await?.error_for_status()?.bytes().await?)) }
-                })
-                .buffered(6);
-            while let Some(p) = parts.next().await {
+            let (init, media) = self.segments(track_id).await?;
+            dl.plan(&media.iter().map(|m| m.1).collect::<Vec<_>>());
+            let fetch = |u: String| {
+                let h = self.http.clone();
+                async move {
+                    let mut last = None;
+                    for _ in 0..2 {
+                        match async { anyhow::Ok(h.get(&u).timeout(std::time::Duration::from_secs(20)).send().await?.error_for_status()?.bytes().await?) }.await {
+                            Ok(b) => return Ok(b.to_vec()),
+                            Err(e) => last = Some(e),
+                        }
+                    }
+                    Err(last.unwrap_or_else(|| anyhow!("indirilemedi")))
+                }
+            };
+            dl.set_init(match init {
+                Some(u) => fetch(u).await?,
+                None => Vec::new(),
+            });
+            let mut busy = std::collections::HashSet::new();
+            let mut running = futures::stream::FuturesUnordered::new();
+            loop {
                 if dl.is_cancelled() {
                     bail!("iptal");
                 }
-                let (i, bytes) = p?;
-                dl.push(&bytes, i > 0);
+                while running.len() < 6
+                    && let Some(i) = dl.next_missing(&busy)
+                {
+                    busy.insert(i);
+                    let f = fetch(media[i].0.clone());
+                    running.push(async move { (i, f.await) });
+                }
+                let Some((i, r)) = running.next().await else { break };
+                busy.remove(&i);
+                dl.put(i, r?);
             }
             Ok(())
         }
@@ -628,6 +641,30 @@ impl SoundCloud {
         dl.finish();
         result
     }
+}
+
+/// HLS listesi: başlangıç parçasının adresi (yoksa `None`) ve ses parçaları süreleriyle (ms).
+type Hls = (Option<String>, Vec<(String, u64)>);
+
+/// HLS çalma listesi: başlangıç parçası (`#EXT-X-MAP`) ve ses parçaları süreleriyle (ms,
+/// `#EXTINF`). Şifreli liste reddedilir.
+fn parse_m3u8(m3u8: &str) -> Result<Hls> {
+    let (mut init, mut media) = (None, Vec::new());
+    let mut dur = 0u64;
+    for line in m3u8.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("#EXT-X-MAP:URI=\"") {
+            init = Some(rest.split('"').next().unwrap_or("").to_string());
+        } else if line.starts_with("#EXT-X-KEY") && !line.contains("METHOD=NONE") {
+            bail!(t!("soundcloud.drm"));
+        } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            dur = (rest.split(',').next().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) * 1000.0).round() as u64;
+        } else if !line.starts_with('#') && !line.is_empty() {
+            media.push((line.to_string(), dur));
+            dur = 0;
+        }
+    }
+    Ok((init, media))
 }
 
 /// SoundCloud albüm/playlist → yayın kartı (tarih: yayın tarihi, yoksa yükleme).
@@ -653,6 +690,15 @@ fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn m3u8_gives_init_and_segment_durations() {
+        let list = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MAP:URI=\"https://cf/init.mp4\"\n#EXTINF:9.985,\nhttps://cf/1.m4s\n#EXTINF:10.007,\nhttps://cf/2.m4s\n#EXTINF:3.2,\nhttps://cf/3.m4s\n#EXT-X-ENDLIST\n";
+        let (init, media) = super::parse_m3u8(list).unwrap();
+        assert_eq!(init.as_deref(), Some("https://cf/init.mp4"));
+        assert_eq!(media, vec![("https://cf/1.m4s".into(), 9985), ("https://cf/2.m4s".into(), 10007), ("https://cf/3.m4s".into(), 3200)]);
+        assert!(super::parse_m3u8("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"x\"\n#EXTINF:1,\nu\n").is_err());
+    }
+
     #[test]
     fn token_only_goes_to_soundcloud_api() {
         assert!(super::ensure_api("https://api-v2.soundcloud.com/tracks/1").is_ok());
