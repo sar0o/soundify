@@ -112,6 +112,9 @@ impl App {
     /// Kapak kartı.
     pub(crate) fn card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
         let resp = super::click(ui, rect, ("kart", id), &c.title);
+        // Dokunmatikte basılıyken hafifçe içe göçer.
+        let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::TOUCH && resp.is_pointer_button_down_on(), ds::FAST);
+        let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.035 * press));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
         ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
         let size = rect.width() - 2.0 * PAD;
@@ -214,6 +217,8 @@ impl App {
     /// altında ad ve açıklama.
     pub(crate) fn hero_card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
         let resp = super::click(ui, rect, ("buyuk-kart", id), &c.title);
+        let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::TOUCH && resp.is_pointer_button_down_on(), ds::FAST);
+        let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.03 * press));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
         ui.painter().rect_filled(rect, ds::R_XL, ds::mix(ds::surface(), ds::hover(), hover));
         let size = rect.width() - 16.0;

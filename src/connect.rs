@@ -247,7 +247,7 @@ pub async fn start(
     volume: f32,
     on_volume: Box<dyn Fn(u16) + Send + Sync>,
 ) -> Result<(Device, Streams, impl Future<Output = ()> + Send + use<>)> {
-    let config = SessionConfig { device_id: device_id.clone(), ..SessionConfig::default() };
+    let config = SessionConfig { device_id: device_id.clone(), ..crate::spotify::session_config() };
     let session = Session::new(config, None);
     // Dinleyici oturum açılmadan kurulmalı (Spirc oturumu kendisi açar).
     let own = device_id.clone();

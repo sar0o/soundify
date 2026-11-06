@@ -131,6 +131,9 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
     let shown = popup.frame(egui::Frame::NONE).show(|ui| {
         if st.last_frame + 1 < frame_nr {
             st.opened_at = now;
+            if phone {
+                ds::haptic(2);
+            }
         }
         st.last_frame = frame_nr;
         st.closing_at = None;
@@ -485,7 +488,8 @@ impl App {
                 self.dialog = Some(Dialog::new_playlist(t!("menu.kopya_adi", ad = name), tracks.iter().filter(|t| t.is_loaded()).cloned().collect()));
                 ui.close();
             }
-            if item(ui, Icon::Export, t!("menu.disa_aktar")).clicked() {
+            // Telefonda dosya kaydetme penceresi yok.
+            if !ds::TOUCH && item(ui, Icon::Export, t!("menu.disa_aktar")).clicked() {
                 export_csv(&self.list_name(id), &tracks, &self.engine);
                 ui.close();
             }

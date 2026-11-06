@@ -30,6 +30,22 @@ use crate::{
 };
 
 const REDIRECT: &str = "http://127.0.0.1:5588/login";
+/// librespot'un masaüstü (keymaster) istemci kimliği: dönüş adresi `REDIRECT` bunda kayıtlı.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const DESKTOP_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+
+/// Oturum ayarı. librespot iPhone'da Spotify'ın kendi iOS uygulamasının kimliğini seçiyor; o
+/// kimlikte bizim dönüş adresimiz kayıtlı değil ("redirect_uri not matching configuration").
+/// Masaüstündeki kimlik her yerde (Connect cihazı dahil) kullanılır.
+pub(crate) fn session_config() -> SessionConfig {
+    #[allow(unused_mut)]
+    let mut config = SessionConfig::default();
+    #[cfg(target_os = "ios")]
+    {
+        config.client_id = DESKTOP_CLIENT_ID.to_string();
+    }
+    config
+}
 const SCOPES: &[&str] = &["streaming", "user-library-read", "playlist-read-private", "user-read-private"];
 
 fn token_path() -> PathBuf {
@@ -55,6 +71,7 @@ pub fn forget_login() {
 }
 
 /// Spotify'da izin verildikten sonra tarayıcıda açılan Soundify sayfası (`assets/giris.html`).
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 fn login_page() -> String {
     include_str!("../assets/giris.html")
         .replace("{dil}", crate::i18n::lang())
@@ -183,6 +200,11 @@ async fn pkce_login(client_id: &str, open: fn(&str), close: fn(), cancelled: fn(
     )?;
     let listener = std::net::TcpListener::bind(("127.0.0.1", 5588))?;
     open(url.as_str());
+    // Telefonda dönüş sayfası uygulamanın giriş şemasına yönlenir: Apple'ın giriş oturumu bunu
+    // görünce kendiliğinden kapanır (uygulama o sırada çizim yapmasa da).
+    #[cfg(target_os = "ios")]
+    let page = format!("<!doctype html><html><head><meta name=viewport content=\"width=device-width\"><meta http-equiv=refresh content=\"0;url={}://tamam\"></head><body style=\"font-family:-apple-system;background:#0b0b0c;color:#fff;text-align:center;padding-top:30vh\">Soundify ✓</body></html>", crate::ios::AUTH_SCHEME);
+    #[cfg(not(target_os = "ios"))]
     let page = login_page();
     let code = tokio::task::spawn_blocking(move || wait_for_code(&listener, &state, &page, std::time::Duration::from_secs(240), cancelled)).await?;
     close();
@@ -310,7 +332,7 @@ impl Spotify {
     /// `interactive`: kayıtlı kimlik ve refresh token işe yaramazsa tarayıcıda giriş açılsın mı
     /// (yalnız kullanıcı "Giriş yap" dediğinde; açılışta ve yeniden bağlanmada hayır).
     pub async fn connect(mixer: &rodio::mixer::Mixer, decks: usize, quality: u8, normalize: bool, interactive: bool) -> Result<(Self, Vec<PlayerEventChannel>)> {
-        let config = SessionConfig::default();
+        let config = session_config();
         // Önce saklı kimlik: tarayıcısız, token yenilemesiz.
         let stored: Option<Credentials> = fs::read(creds_path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let mut session = None;

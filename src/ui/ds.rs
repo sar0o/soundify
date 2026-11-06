@@ -215,46 +215,52 @@ pub fn source(s: Source) -> Color32 {
 
 // ---------- yazı ----------
 
+/// Telefonda yazılar biraz büyük (ekran gözden uzakta değil ama küçük; ince yazılar okunmuyordu).
+/// Yarım noktaya yuvarlanır (yazı atlasında az çeşit).
+fn sz(x: f32) -> f32 {
+    if phone() { (x * 1.08 * 2.0).round() / 2.0 } else { x }
+}
+
 /// Sayfa başlığı ("Senin için", "Göz at").
 pub fn h1() -> FontId {
-    bold(26.0)
+    bold(sz(26.0))
 }
 /// Bölüm başlığı ("Kısayollar", "Popüler").
 pub fn h2() -> FontId {
-    bold(21.0)
+    bold(sz(21.0))
 }
 /// Panel başlığı ("Etkinlik").
 pub fn h3() -> FontId {
-    bold(18.0)
+    bold(sz(18.0))
 }
 /// Kart başlığı, satır başlığı.
 pub fn title() -> FontId {
-    FontId::proportional(15.5)
+    FontId::proportional(sz(15.5))
 }
 pub fn title_bold() -> FontId {
-    bold(15.5)
+    bold(sz(15.5))
 }
 pub fn body() -> FontId {
-    FontId::proportional(14.5)
+    FontId::proportional(sz(14.5))
 }
 /// İkincil satır (sanatçı, açıklama).
 pub fn small() -> FontId {
-    FontId::proportional(13.5)
+    FontId::proportional(sz(13.5))
 }
 /// Süre, sayaç, rozet.
 pub fn tiny() -> FontId {
-    FontId::proportional(12.0)
+    FontId::proportional(sz(12.0))
 }
 /// Harf aralıklı etiket.
 pub fn label() -> FontId {
-    FontId::proportional(11.5)
+    FontId::proportional(sz(11.5))
 }
 pub const LABEL_SPACING: f32 = 2.0;
 /// Süreler: rakamlar aynı genişlikte.
 /// Süreler (oynatıcı, satırlar): arayüzün yazı tipi, küçük; eş genişlikli yazı tipinin
 /// makine havası yok.
 pub fn time() -> FontId {
-    FontId::proportional(12.5)
+    FontId::proportional(sz(12.5))
 }
 
 // ---------- boşluk, yarıçap ----------
@@ -304,6 +310,14 @@ pub fn phone() -> bool {
 
 pub fn set_phone(on: bool) {
     PHONE.with(|p| p.set(on));
+}
+
+/// Dokunsal geri bildirim (yalnız iPhone'da; başka yerde bir şey yapmaz): 0 hafif, 1 orta,
+/// 2 seçim değişimi.
+pub fn haptic(kind: u8) {
+    #[cfg(target_os = "ios")]
+    crate::ios::haptic(kind);
+    let _ = kind;
 }
 
 /// Telefon düzeninde parça satırı yüksekliği (kapak 48 + boşluk).

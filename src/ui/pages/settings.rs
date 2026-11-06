@@ -487,13 +487,13 @@ impl App {
             }
         });
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.mono"), t!("ayarlar.mono_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.mono"), t!("ayarlar.mono_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.mono"), s.mono) {
                 app.set_sound(crate::dsp::Settings { mono: !s.mono, ..s.clone() });
             }
         });
         let s = self.sound.clone();
-        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.sinirlayici"), t!("ayarlar.sinirlayici_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Last, 76.0, t!("ayarlar.sinirlayici"), t!("ayarlar.sinirlayici_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.sinirlayici"), s.limiter) {
                 app.set_sound(crate::dsp::Settings { limiter: !s.limiter, ..s.clone() });
             }
@@ -613,7 +613,7 @@ impl App {
                 }
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.otomatik_oynatma"), t!("ayarlar.otomatik_oynatma_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.otomatik_oynatma"), t!("ayarlar.otomatik_oynatma_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.otomatik_oynatma"), autoplay) {
                 app.engine.send(Cmd::SetAutoplay(!autoplay));
             }
@@ -652,13 +652,13 @@ impl App {
             (Some(e), _, _) => t!("ayarlar.kaydedilemedi", hata = e),
             _ => t!("ayarlar.connect_bekliyor").to_string(),
         };
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.connect_cihazi"), &desc, |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.connect_cihazi"), &desc, |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.connect_cihazi"), connect_on) {
                 app.engine.send(Cmd::SetConnect(!connect_on));
             }
         });
         if connect_on {
-            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.telefonda_goster"), t!("ayarlar.telefonda_goster_aciklama"), |app, ui, ctrl| {
+            row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.telefonda_goster"), t!("ayarlar.telefonda_goster_aciklama"), |app, ui, ctrl| {
                 if button::toggle(ui, ctrl, t!("ayarlar.telefonda_goster"), publish_on) {
                     app.engine.send(Cmd::SetConnectPublish(!publish_on));
                 }
@@ -705,7 +705,7 @@ impl App {
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.normalize"), t!("ayarlar.normalize_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.normalize"), t!("ayarlar.normalize_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.normalize"), normalize) {
                 app.engine.send(Cmd::SetNormalize(!normalize));
             }
@@ -801,57 +801,66 @@ impl App {
             }
         });
         let (glass, pill) = (self.player_glass, self.volume_pill);
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.oynatici_cubugu"), "", |app, ui, ctrl| {
-            let mut x = ctrl.right();
-            for (on, label) in [(false, t!("ayarlar.duz")), (true, t!("ayarlar.mat_cam"))].iter().rev() {
-                let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
-                x -= gw;
-                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("cubuk", *on), label, glass == *on).1 {
-                    app.set_player_glass(*on);
+        // Telefonda anlamsız (masaüstü oynatıcı çubuğu, klavyeyle ölçek).
+        if !ds::phone() {
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.oynatici_cubugu"), "", |app, ui, ctrl| {
+                let mut x = ctrl.right();
+                for (on, label) in [(false, t!("ayarlar.duz")), (true, t!("ayarlar.mat_cam"))].iter().rev() {
+                    let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
+                    x -= gw;
+                    if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("cubuk", *on), label, glass == *on).1 {
+                        app.set_player_glass(*on);
+                    }
+                    x -= ds::S2;
                 }
-                x -= ds::S2;
-            }
-        });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ses_ayari"), "", |app, ui, ctrl| {
-            let mut x = ctrl.right();
-            for (on, label) in [(false, t!("ayarlar.ince_cubuk")), (true, t!("ayarlar.buyuk_hap"))].iter().rev() {
-                let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
-                x -= gw;
-                if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("ses-stili", *on), label, pill == *on).1 {
-                    app.volume_pill = *on;
-                    let _ = app.engine.db.set("ses_stili", if *on { "hap" } else { "ince" });
+            });
+        }
+        // Telefonda anlamsız (masaüstü oynatıcı çubuğu, klavyeyle ölçek).
+        if !ds::phone() {
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ses_ayari"), "", |app, ui, ctrl| {
+                let mut x = ctrl.right();
+                for (on, label) in [(false, t!("ayarlar.ince_cubuk")), (true, t!("ayarlar.buyuk_hap"))].iter().rev() {
+                    let gw = kit::galley(ui, label, ds::body(), ds::text(), 120.0).size().x + 28.0;
+                    x -= gw;
+                    if button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("ses-stili", *on), label, pill == *on).1 {
+                        app.volume_pill = *on;
+                        let _ = app.engine.db.set("ses_stili", if *on { "hap" } else { "ince" });
+                    }
+                    x -= ds::S2;
                 }
-                x -= ds::S2;
-            }
-        });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.olcek"), &kit::keys("⌘+ / ⌘−"), |app, ui, ctrl| {
-            let mut x = ctrl.right();
-            for z in ZOOMS.iter().rev() {
-                let label = t!("ayarlar.yuzde", n = (z * 100.0).round());
-                let gw = kit::galley(ui, &label, ds::body(), ds::text(), 120.0).size().x + 28.0;
-                x -= gw;
-                let (_, clicked) = button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("olcek", (z * 100.0) as u32), &label, (zoom - z).abs() < 0.01);
-                if clicked {
-                    let ctx = ui.ctx().clone();
-                    app.set_zoom(&ctx, *z);
+            });
+        }
+        // Telefonda anlamsız (masaüstü oynatıcı çubuğu, klavyeyle ölçek).
+        if !ds::phone() {
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.olcek"), &kit::keys("⌘+ / ⌘−"), |app, ui, ctrl| {
+                let mut x = ctrl.right();
+                for z in ZOOMS.iter().rev() {
+                    let label = t!("ayarlar.yuzde", n = (z * 100.0).round());
+                    let gw = kit::galley(ui, &label, ds::body(), ds::text(), 120.0).size().x + 28.0;
+                    x -= gw;
+                    let (_, clicked) = button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("olcek", (z * 100.0) as u32), &label, (zoom - z).abs() < 0.01);
+                    if clicked {
+                        let ctx = ui.ctx().clone();
+                        app.set_zoom(&ctx, *z);
+                    }
+                    x -= ds::S2;
                 }
-                x -= ds::S2;
-            }
-        });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.hareketi_azalt"), "", |app, ui, ctrl| {
+            });
+        }
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.hareketi_azalt"), "", |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.hareketi_azalt"), reduce) {
                 let ctx = ui.ctx().clone();
                 app.set_reduce_motion(&ctx, !reduce);
             }
         });
         let live = self.engine.db.get("canli_zemin").ok().flatten().as_deref() != Some("0");
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.canli_zemin"), t!("ayarlar.canli_zemin_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.canli_zemin"), t!("ayarlar.canli_zemin_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.canli_zemin"), live) {
                 let _ = app.engine.db.set("canli_zemin", if live { "0" } else { "1" });
             }
         });
         let (hype, surprises) = (self.hype_on, self.surprises);
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.cosku"), t!("ayarlar_ek.cosku_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.cosku"), t!("ayarlar_ek.cosku_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar_ek.cosku"), hype) {
                 app.hype_on = !hype;
                 let _ = app.engine.db.set("cosku", if app.hype_on { "1" } else { "0" });
@@ -859,7 +868,7 @@ impl App {
         });
         // Telefonda mini oynatıcı, kenar çubuğu, panel sütunu ve pencere kapatma yok: grup burada biter.
         let surprise_pos = if ds::TOUCH { Pos::Last } else { Pos::Middle };
-        row(self, ui, w, surprise_pos, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, surprise_pos, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar_ek.surpriz"), surprises) {
                 app.surprises = !surprises;
                 let _ = app.engine.db.set("sanatci_surpriz", if app.surprises { "1" } else { "0" });
@@ -883,17 +892,17 @@ impl App {
                 x -= ds::S2;
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.etkinlik_paneli"), &kit::keys("⌘⌥A"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.etkinlik_paneli"), &kit::keys("⌘⌥A"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.etkinlik_paneli"), panel) {
                 app.set_activity(!panel);
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kenar_daralt"), &kit::keys("⌘⌥S"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kenar_daralt"), &kit::keys("⌘⌥S"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.kenar_daralt"), rail) {
                 app.set_rail(!rail);
             }
         });
-        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.arka_planda_cal"), if cfg!(target_os = "macos") { t!("ayarlar.cikmak_icin") } else { t!("ayarlar.pencere_kuculur") }, |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::Last, 76.0, t!("ayarlar.arka_planda_cal"), if cfg!(target_os = "macos") { t!("ayarlar.cikmak_icin") } else { t!("ayarlar.pencere_kuculur") }, |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.arka_planda_cal"), bg) {
                 app.close_to_background = !bg;
                 let _ = app.engine.db.set("kapatinca", if app.close_to_background { "arka" } else { "cik" });
@@ -904,7 +913,7 @@ impl App {
     fn settings_privacy(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, t!("ayarlar.gizlilik"));
         let private = self.engine.state.lock().unwrap().private_session;
-        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.gizli_oturum"), t!("ayarlar.gizli_oturum_aciklama"), |app, ui, ctrl| {
+        row_switch(self, ui, w, Pos::First, 76.0, t!("ayarlar.gizli_oturum"), t!("ayarlar.gizli_oturum_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.gizli_oturum"), private) {
                 app.engine.send(Cmd::SetPrivate(!private));
             }
@@ -1046,7 +1055,7 @@ impl App {
             // Güncellemeler: otomatik denetim ve şimdi denetle / güncelle.
             let up = self.engine.state.lock().unwrap().update.clone();
             let auto = self.engine.db.get("guncelleme_denetle").ok().flatten().as_deref() != Some("0");
-            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.guncelleme_denetle"), t!("ayarlar.guncelleme_denetle_aciklama"), |app, ui, ctrl| {
+            row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.guncelleme_denetle"), t!("ayarlar.guncelleme_denetle_aciklama"), |app, ui, ctrl| {
                 if button::toggle(ui, ctrl, t!("ayarlar.guncelleme_denetle"), auto) {
                     let _ = app.engine.db.set("guncelleme_denetle", if auto { "0" } else { "1" });
                 }
@@ -1136,6 +1145,17 @@ fn draw_group(ui: &mut egui::Ui, title: &str) {
 /// Tek satır: solda başlık + açıklama, sağda `control`'ün çizdiği denetim (alanı verilir).
 #[allow(clippy::too_many_arguments)]
 fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
+    row_impl(app, ui, w, pos, h, title, desc, false, control);
+}
+
+/// Yalnız aç/kapa anahtarı olan satır: dar ekranda da anahtar başlığın yanında (iOS gibi),
+/// alt satıra inmez.
+fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
+    row_impl(app, ui, w, pos, h, title, desc, true, control);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, inline: bool, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
     // Aramada: başlığı ya da açıklaması eşleşmeyen satır çizilmez; eşleşenler tek tek kart.
     let (searching, show, head) = FILTER.with(|f| {
         let mut f = f.borrow_mut();
@@ -1159,7 +1179,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, 
         ui.add_space(ds::S1);
     }
     // Dar ekranda (telefon) denetim başlığın altına iner: satır iki katlı.
-    let narrow = w < 520.0;
+    let narrow = w < 520.0 && !inline;
     let r = kit::space(ui, vec2(w, if narrow { h + 40.0 } else { h }));
     // Grubun satırları bitişik (tek kart): aradaki boşluk geri alınır.
     if matches!(pos, Pos::First | Pos::Middle) {
@@ -1179,6 +1199,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, 
     let (ctrl, text_area) = if narrow {
         let c = Rect::from_min_max(pos2(r.left() + 18.0, r.bottom() - 48.0), pos2(r.right() - 18.0, r.bottom() - 8.0));
         (c, Rect::from_min_max(r.min, pos2(r.right(), c.top())))
+    } else if inline {
+        (Rect::from_min_max(pos2(r.right() - 78.0, r.top()), pos2(r.right() - 18.0, r.bottom())), r)
     } else {
         (Rect::from_min_max(pos2(r.right() - (w * 0.46).clamp(240.0, 340.0), r.top()), pos2(r.right() - 18.0, r.bottom())), r)
     };

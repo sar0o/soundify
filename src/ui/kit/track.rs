@@ -152,6 +152,7 @@ impl App {
 
     /// Oynatıcı ve büyük oynatıcıdaki kalp: beğenilmişse geri alma süreli çıkarma.
     pub(crate) fn toggle_like_ui(&mut self, t: &Track, liked: bool, now: f64) {
+        ds::haptic(1);
         if liked || self.unlike_pending(t).is_some() {
             self.unlike_with_grace(t, now);
         } else {
@@ -631,6 +632,7 @@ impl App {
                 acts.push(Act::Play(n));
             }
             if resp.clicked() {
+                ds::haptic(0);
                 acts.push(if this { Act::Toggle } else { Act::Play(n) });
             }
             ui.set_opacity(opacity);

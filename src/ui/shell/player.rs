@@ -483,6 +483,9 @@ impl App {
         kit::focus_ring(ui, &resp, rect, d / 2.0);
         let tip = if now.playing { t!("oynatici.duraklat_ipucu") } else { t!("oynatici.cal_ipucu") };
         let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip) } else { resp };
+        if resp.clicked() {
+            ds::haptic(1);
+        }
         resp.clicked()
     }
 

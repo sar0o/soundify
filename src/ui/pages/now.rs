@@ -317,11 +317,12 @@ impl App {
         }
         ui.data_mut(|d| d.insert_temp(pull_id, pull));
         // Açılış: alttan kayarak gelir.
-        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { cubic_out(((t_now - self.route_changed_at) / 0.35) as f32) };
+        // Açılış: kart oynatıcıdan yukarı doğru tam ekran kayarak gelir.
+        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { cubic_out(((t_now - self.route_changed_at) / 0.42) as f32) };
         if enter < 1.0 {
             ui.ctx().request_repaint();
         }
-        let off = pull + (1.0 - enter) * full.height() * 0.25;
+        let off = pull + (1.0 - enter) * full.height();
         let stage = full.translate(vec2(0.0, off));
         let area = screen.translate(vec2(0.0, off));
 
@@ -613,25 +614,27 @@ impl App {
             self.engine.send(Cmd::CycleRepeat);
         }
         y += 84.0;
-        // Ses
-        let vol_w = 200.0;
-        let vrow = pos2(cx, y + 12.0);
-        let vicon = Rect::from_center_size(pos2(vrow.x - vol_w / 2.0 - 24.0, vrow.y), Vec2::splat(30.0));
-        if IconButton::new(if now.muted || now.volume <= 0.0 { Icon::Mute } else { Icon::Volume }, if now.muted { t!("simdi.sesi_ac") } else { t!("simdi.sessize_al") })
-            .id("np-ses")
-            .fg(ds::text())
-            .glyph(20.0)
-            .show(ui, vicon)
-            .clicked()
-        {
-            self.toggle_mute();
+        // Ses (telefonda donanım tuşları var: kaydırıcı yok).
+        if !ds::phone() {
+            let vol_w = 200.0;
+            let vrow = pos2(cx, y + 12.0);
+            let vicon = Rect::from_center_size(pos2(vrow.x - vol_w / 2.0 - 24.0, vrow.y), Vec2::splat(30.0));
+            if IconButton::new(if now.muted || now.volume <= 0.0 { Icon::Mute } else { Icon::Volume }, if now.muted { t!("simdi.sesi_ac") } else { t!("simdi.sessize_al") })
+                .id("np-ses")
+                .fg(ds::text())
+                .glyph(20.0)
+                .show(ui, vicon)
+                .clicked()
+            {
+                self.toggle_mute();
+            }
+            let pill = Rect::from_center_size(vrow, vec2(vol_w, if self.volume_pill { 24.0 } else { 22.0 }));
+            let v = if self.volume_pill { slider::volume_pill(ui, pill, now.volume, now.muted) } else { slider::volume(ui, pill, now.volume, now.muted) };
+            if let Some(v) = v {
+                self.engine.send(Cmd::SetVolume(v));
+            }
+            y += 44.0;
         }
-        let pill = Rect::from_center_size(vrow, vec2(vol_w, if self.volume_pill { 24.0 } else { 22.0 }));
-        let v = if self.volume_pill { slider::volume_pill(ui, pill, now.volume, now.muted) } else { slider::volume(ui, pill, now.volume, now.muted) };
-        if let Some(v) = v {
-            self.engine.send(Cmd::SetVolume(v));
-        }
-        y += 44.0;
 
         // Altta: sıradaki parça ve söz önizlemesi (yer varsa yan yana).
         let cards_h = 68.0;

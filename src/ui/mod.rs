@@ -184,6 +184,8 @@ pub struct App {
     diag_login_sent: bool,
     /// Telefonda ayarlarda bir kategorinin sayfası açık (değilse kategori listesi).
     pub(crate) settings_detail: bool,
+    /// Son sayfa değişiminin yönü (telefonda geçiş kayması): 1 ileri, -1 geri, 0 sekme.
+    pub(crate) nav_dir: i8,
     /// Tema geçişi: başladığı an ve eski zemin rengi.
     theme_fade: Option<(f64, egui::Color32)>,
     /// `SOUNDIFY_GIZLE` bir kez uygulandı.
@@ -413,6 +415,7 @@ impl App {
             wash_slot: None,
             diag_login_sent: false,
             settings_detail: false,
+            nav_dir: 0,
             volume_pill: kv("ses_stili").as_deref() == Some("hap"),
             gfx: gfx::Gfx::default(),
             autoplay: None,
@@ -521,6 +524,7 @@ impl App {
         self.prepare(&r);
         if r != self.nav.cur {
             self.reset_page_state();
+            self.nav_dir = 1;
         }
         self.nav.go(r);
     }
@@ -528,6 +532,7 @@ impl App {
     pub(crate) fn back(&mut self) {
         if self.nav.back() {
             self.reset_page_state();
+            self.nav_dir = -1;
             let r = self.nav.cur.clone();
             self.prepare(&r);
         }

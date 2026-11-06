@@ -285,7 +285,18 @@ impl App {
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let now = ui.input(|i| i.time);
         let since = now - self.route_changed_at;
-        if !ds::reduced(ui.ctx()) && since < ds::FAST as f64 {
+        if ds::phone() && !ds::reduced(ui.ctx()) && since < 0.34 {
+            // Telefonda iOS gibi: ileri gidince yeni sayfa sağdan, geri gelince soldan kayar;
+            // sekme değişince hafifçe büyüyerek belirir.
+            let k = (since / 0.34) as f32;
+            let e = 1.0 - (1.0 - k).powi(3);
+            let dx = self.nav_dir as f32 * (1.0 - e) * rect.width() * 0.35;
+            let mut moved = ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(vec2(dx, if self.nav_dir == 0 { (1.0 - e) * 10.0 } else { 0.0 }))).layout(egui::Layout::top_down(egui::Align::Min)));
+            moved.set_clip_rect(rect.intersect(ui.clip_rect()));
+            moved.set_opacity(e.max(0.02));
+            child = moved;
+            ui.ctx().request_repaint();
+        } else if !ds::reduced(ui.ctx()) && since < ds::FAST as f64 {
             child.set_opacity((since / ds::FAST as f64) as f32);
             ui.ctx().request_repaint();
         }

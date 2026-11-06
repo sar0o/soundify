@@ -2,7 +2,7 @@
 //! - Ses oturumu: "çalma" kipi. Varsayılan kip sessiz anahtarında susuyor, ekran kilitlenince
 //!   duruyordu.
 //! - Pano: UIPasteboard (masaüstündeki `arboard`'un yerine).
-//! - Spotify girişi uygulama içi tarayıcıda (SFSafariViewController): Safari'ye geçilince iOS
+//! - Spotify girişi Apple'ın giriş oturumunda (ASWebAuthenticationSession): Safari'ye geçilince iOS
 //!   uygulamayı askıya alıyor ve girişin döndüğü yerel sunucu yanıt veremiyordu.
 //!
 //! - SoundCloud girişi uygulama içi web görünümünde (WKWebView): kullanıcı soundcloud.com'da
@@ -24,7 +24,7 @@ unsafe extern "C" {
     static AVAudioSessionCategoryPlayback: &'static NSString;
 }
 
-#[link(name = "SafariServices", kind = "framework")]
+#[link(name = "AuthenticationServices", kind = "framework")]
 unsafe extern "C" {}
 
 #[link(name = "WebKit", kind = "framework")]
@@ -285,10 +285,6 @@ fn poll_sc_cookies(web: &AnyObject) {
 }
 
 
-thread_local! {
-    /// Ekrandaki Spotify giriş tarayıcısı ve gösterildiği an.
-    static LOGIN_VC: std::cell::RefCell<Option<(Retained<AnyObject>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
-}
 
 /// Sunulan sayfa kullanıcı tarafından kapatıldı mı. Sunuştan hemen sonra iOS sayfayı henüz
 /// pencereye koymamış olabilir (eskiden ilk karede "kapatıldı" sanılıp giriş iptal ediliyordu):
@@ -318,45 +314,124 @@ pub fn pump() {
             pump_soundcloud(&root, presented.as_deref());
             return;
         }
-        let gone = LOGIN_VC.with(|v| v.borrow().as_ref().is_some_and(|(vc, at)| dismissed(vc, *at)));
-        if l.shown && gone {
-            // "Bitti"ye basıldı ya da kaydırılarak kapatıldı.
-            log::info!("giriş tarayıcısı kullanıcı tarafından kapatıldı");
-            l.shown = false;
-            LOGIN_VC.with(|v| v.borrow_mut().take());
-            if !l.close {
-                l.cancelled = true;
-            }
-        }
         if l.close {
-            if l.shown {
-                let vc = LOGIN_VC.with(|v| v.borrow_mut().take());
-                if let Some((vc, _)) = vc {
-                    let _: () = msg_send![&*vc, dismissViewControllerAnimated: true, completion: None::<&block2::Block<dyn Fn()>>];
-                }
-                l.shown = false;
-            }
+            let was_shown = l.shown;
+            l.shown = false;
             l.close = false;
             l.open = None;
+            drop(l);
+            if was_shown {
+                // Kod alındı: giriş sayfası (kendisi yönlenip kapanmadıysa) kapatılır. Kilit
+                // bırakıldı: iptal tamamlama bloğunu hemen çağırabilir.
+                if let Some(s) = AUTH.with(|a| a.borrow_mut().take()) {
+                    let _: () = msg_send![&*s, cancel];
+                }
+            }
             return;
         }
         if let Some(url) = l.open.take() {
-            let ns = NSString::from_str(&url);
-            let nsurl: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*ns];
-            let Some(nsurl) = nsurl else {
+            drop(l);
+            if !start_auth_session(&url) {
+                let mut l = LOGIN.lock().unwrap();
                 l.cancelled = true;
                 return;
-            };
-            let alloc: Allocated<AnyObject> = msg_send![class!(SFSafariViewController), alloc];
-            let vc: Retained<AnyObject> = msg_send![alloc, initWithURL: &*nsurl];
-            if presented.is_some() {
-                let _: () = msg_send![&*root, dismissViewControllerAnimated: false, completion: None::<&block2::Block<dyn Fn()>>];
             }
-            let _: () = msg_send![&*root, presentViewController: &*vc, animated: true, completion: None::<&block2::Block<dyn Fn()>>];
-            log::info!("giriş tarayıcısı gösterildi");
-            l.shown = true;
-            LOGIN_VC.with(|v| *v.borrow_mut() = Some((vc, std::time::Instant::now())));
+            LOGIN.lock().unwrap().shown = true;
         }
+    }
+}
+
+/// Spotify girişinin dönüşü: yerel sunucu kodu alınca bu adrese yönlendirir, Apple'ın giriş
+/// oturumu (ASWebAuthenticationSession) bu şemayı görünce kendiliğinden kapanır.
+pub const AUTH_SCHEME: &str = "soundify-giris";
+
+thread_local! {
+    /// Süren giriş oturumu (biter ya da iptal edilene dek tutulmalı).
+    static AUTH: std::cell::RefCell<Option<Retained<AnyObject>>> = const { std::cell::RefCell::new(None) };
+    /// Giriş sayfasının hangi pencerede açılacağını söyleyen nesne.
+    static ANCHOR: std::cell::RefCell<Option<Retained<AnyObject>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `ASWebAuthenticationPresentationContextProviding`: giriş sayfası uygulamanın penceresinde.
+fn anchor_object() -> Option<Retained<AnyObject>> {
+    use objc2::runtime::{AnyClass, AnyProtocol, ClassBuilder, NSObject, Sel};
+    use objc2::{ClassType, sel};
+    extern "C-unwind" fn anchor(_this: &AnyObject, _cmd: Sel, _session: *mut AnyObject) -> *mut AnyObject {
+        // SAFETY: UIKit bu yöntemi ana iş parçacığında çağırır.
+        unsafe {
+            let app: Option<Retained<AnyObject>> = msg_send![class!(UIApplication), sharedApplication];
+            let Some(app) = app else { return std::ptr::null_mut() };
+            let key: Option<Retained<AnyObject>> = msg_send![&*app, keyWindow];
+            let w = match key {
+                Some(w) => Some(w),
+                None => {
+                    let windows: Option<Retained<AnyObject>> = msg_send![&*app, windows];
+                    windows.and_then(|ws| msg_send![&*ws, firstObject])
+                }
+            };
+            w.map(Retained::autorelease_return).unwrap_or(std::ptr::null_mut())
+        }
+    }
+    let cls: &'static AnyClass = match AnyClass::get(c"SoundifyGirisCapasi") {
+        Some(c) => c,
+        None => {
+            let mut b = ClassBuilder::new(c"SoundifyGirisCapasi", NSObject::class())?;
+            if let Some(p) = AnyProtocol::get(c"ASWebAuthenticationPresentationContextProviding") {
+                b.add_protocol(p);
+            }
+            // SAFETY: imza Objective-C yöntemiyle aynı (nesne, seçici, oturum) -> pencere.
+            unsafe {
+                b.add_method(sel!(presentationAnchorForWebAuthenticationSession:), anchor as extern "C-unwind" fn(_, _, _) -> _);
+            }
+            b.register()
+        }
+    };
+    // SAFETY: NSObject alt sınıfı, argümansız new.
+    unsafe { msg_send![cls, new] }
+}
+
+/// Giriş oturumunu başlat (ana iş parçacığında). Kullanıcı vazgeçerse ya da oturum açılamazsa
+/// motordaki bekleyiş iptal edilir.
+unsafe fn start_auth_session(url: &str) -> bool {
+    unsafe {
+        let ns = NSString::from_str(url);
+        let nsurl: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*ns];
+        let Some(nsurl) = nsurl else { return false };
+        let Some(anchor) = anchor_object() else {
+            log::warn!("giriş penceresi sınıfı kurulamadı");
+            return false;
+        };
+        let done = block2::RcBlock::new(|callback: *mut AnyObject, error: *mut AnyObject| {
+            AUTH.with(|a| a.borrow_mut().take());
+            let mut l = LOGIN.lock().unwrap();
+            l.shown = false;
+            if let Some(err) = error.as_ref() {
+                let code: isize = msg_send![err, code];
+                let desc: Retained<NSString> = msg_send![err, localizedDescription];
+                log::info!("Spotify giriş oturumu kapandı (kod {code}: {desc})");
+                // Kod alınmadan kapandı (vazgeçildi): motordaki bekleyiş biter.
+                if !l.close {
+                    l.cancelled = true;
+                }
+            } else if !callback.is_null() {
+                log::info!("Spotify giriş oturumu tamamlandı");
+            }
+            drop(l);
+            wake();
+        });
+        let scheme = NSString::from_str(AUTH_SCHEME);
+        let alloc: Allocated<AnyObject> = msg_send![class!(ASWebAuthenticationSession), alloc];
+        let session: Retained<AnyObject> = msg_send![alloc, initWithURL: &*nsurl, callbackURLScheme: &*scheme, completionHandler: &*done];
+        let _: () = msg_send![&*session, setPresentationContextProvider: &*anchor];
+        // Safari'deki Spotify oturumu kullanılsın (açıksa tek dokunuşla izin).
+        let _: () = msg_send![&*session, setPrefersEphemeralWebBrowserSession: false];
+        let ok: bool = msg_send![&*session, start];
+        log::info!("Spotify giriş oturumu {}", if ok { "başladı" } else { "başlatılamadı" });
+        if ok {
+            AUTH.with(|a| *a.borrow_mut() = Some(session));
+            ANCHOR.with(|a| *a.borrow_mut() = Some(anchor));
+        }
+        ok
     }
 }
 
@@ -488,4 +563,20 @@ pub fn diag(ctx: &egui::Context) {
     });
     ST.with(|s| s.borrow_mut().2 = false);
     ST.with(|s| s.borrow_mut().1 = f64::INFINITY);
+}
+
+/// Dokunsal geri bildirim (Taptic Engine): 0 hafif (sekme), 1 orta (çal/duraklat, beğen),
+/// 2 seçim değişimi. Ana iş parçacığından çağrılır (egui çizimi orada).
+pub fn haptic(kind: u8) {
+    // SAFETY: UIKit ana iş parçacığında; üreteç kısa ömürlü.
+    unsafe {
+        if kind == 2 {
+            let g: Retained<AnyObject> = msg_send![class!(UISelectionFeedbackGenerator), new];
+            let _: () = msg_send![&*g, selectionChanged];
+            return;
+        }
+        let alloc: Allocated<AnyObject> = msg_send![class!(UIImpactFeedbackGenerator), alloc];
+        let g: Retained<AnyObject> = msg_send![alloc, initWithStyle: if kind == 0 { 0isize } else { 1isize }];
+        let _: () = msg_send![&*g, impactOccurred];
+    }
 }

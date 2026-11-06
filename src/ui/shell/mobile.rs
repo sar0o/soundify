@@ -31,6 +31,15 @@ impl App {
     pub(super) fn phone_frame(&mut self, ui: &mut egui::Ui, shell: Shell, screen: Rect, full: Rect) {
         self.content_w = shell.content.width();
         ds::set_bottom_inset(ui.ctx(), shell.inset);
+        // Telefonda kaydırma çubukları ince ve yüzer (yalnız kaydırırken belirir).
+        if ds::TOUCH && !ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::NULL.with("telefon-kaydirma"))).unwrap_or(false) {
+            ui.ctx().all_styles_mut(|st| {
+                st.spacing.scroll = egui::style::ScrollStyle::floating();
+                st.spacing.scroll.floating_width = 3.0;
+                st.spacing.scroll.bar_width = 3.0;
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("telefon-kaydirma"), true));
+        }
         self.last_screen = screen;
         self.shell = shell;
         ui.painter().rect_filled(full, 0.0, ds::bg());
@@ -219,22 +228,26 @@ impl App {
         ];
         let w = area.width() / tabs.len() as f32;
         let cur = self.nav.cur.clone();
+        let is_on = |route: &Route| match route {
+            Route::Library => matches!(cur, Route::Library | Route::List(_) | Route::Albums | Route::Artists | Route::Album(_) | Route::Artist(_) | Route::MadeForYou | Route::Discography(_)),
+            Route::Search => matches!(cur, Route::Search | Route::Browse | Route::Category(_)),
+            Route::Settings => matches!(cur, Route::Settings | Route::Stats | Route::Profile),
+            r => *r == cur,
+        };
+        // Seçili sekmenin vurgusu sekmeler arasında yaylanarak kayar.
+        if let Some(sel) = tabs.iter().position(|(r, _, _)| is_on(r)) {
+            let target = area.left() + w * (sel as f32 + 0.5);
+            let x = if ds::reduced(ui.ctx()) { target } else { ui.ctx().animate_value_with_time(egui::Id::NULL.with("sekme-vurgu"), target, 0.28) };
+            let moving = (x - target).abs() / w;
+            let pill = Rect::from_center_size(pos2(x, area.top() + 19.0), vec2(58.0 + 22.0 * moving.min(1.0), 30.0));
+            ui.painter().rect_filled(pill, 15.0, ds::active());
+        }
         for (i, (route, icon, label)) in tabs.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(area.left() + w * i as f32, area.top()), vec2(w, h));
-            let on = match &route {
-                Route::Library => matches!(cur, Route::Library | Route::List(_) | Route::Albums | Route::Artists | Route::Album(_) | Route::Artist(_) | Route::MadeForYou | Route::Discography(_)),
-                Route::Search => matches!(cur, Route::Search | Route::Browse | Route::Category(_)),
-                Route::Settings => matches!(cur, Route::Settings | Route::Stats | Route::Profile),
-                r => *r == cur,
-            };
+            let on = is_on(&route);
             let resp = kit::click(ui, r, ("mobil-sekme", i), label);
-            let k = ds::anim(ui.ctx(), resp.id.with("secili"), on, ds::MED);
             let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
             let ic = pos2(r.center().x, r.top() + 19.0);
-            if k > 0.0 {
-                let pill = Rect::from_center_size(ic, vec2(40.0 + 18.0 * k, 30.0));
-                ui.painter().rect_filled(pill, 15.0, kit::with_alpha(ds::active(), (255.0 * k) as u8));
-            }
             let c = if on { ds::text() } else { ds::text2() };
             icons::paint_at(ui.painter(), ic, 22.0 * (1.0 - 0.08 * press), icon, if on { ds::green() } else { c });
             kit::text(ui, pos2(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, label, if on { crate::fonts::bold(11.0) } else { egui::FontId::proportional(11.0) }, c, w - 4.0);
@@ -251,6 +264,10 @@ impl App {
                     self.nav = crate::ui::nav::Nav::new(route.clone());
                     self.reset_page_state();
                     self.go(route);
+                    self.nav_dir = 0;
+                    self.route_changed_at = ui.input(|i| i.time);
+                    #[cfg(target_os = "ios")]
+                    crate::ios::haptic(0);
                 }
             }
         }
