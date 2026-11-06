@@ -66,7 +66,7 @@ pub(crate) const SECTIONS: [(&str, Icon); 11] = [
 ];
 
 /// Kategorinin seçili dildeki adı.
-fn section_label(id: &'static str) -> &'static str {
+pub(crate) fn section_label(id: &'static str) -> &'static str {
     match id {
         "hesaplar" => t!("ayarlar.hesaplar"),
         "calma" => t!("ayarlar.calma"),
@@ -149,6 +149,10 @@ impl App {
         if let Some(a) = self.settings_anchor.take() {
             self.settings_cat = a;
             self.settings_query.clear();
+            self.settings_detail = true;
+        }
+        if ds::phone() {
+            return self.settings_phone(ui);
         }
         let area = ui.available_rect_before_wrap();
         ui.allocate_rect(area, egui::Sense::hover());
@@ -220,6 +224,74 @@ impl App {
             }
             Rect::from_min_max(pos2(area.left(), y + 44.0), area.max)
         };
+        self.settings_body(ui, content, query);
+    }
+
+    /// Telefonda ayarlar iki katlı: önce arama kutusu ve kategori listesi (masaüstündeki renkli
+    /// simge kutularıyla, tek kartta); dokununca kategorinin kendi sayfası (üst çubukta geri ve
+    /// kategori adı). Arama yazılınca bütün kategorilerdeki eşleşen satırlar.
+    fn settings_phone(&mut self, ui: &mut egui::Ui) {
+        let area = ui.available_rect_before_wrap();
+        ui.allocate_rect(area, egui::Sense::hover());
+        let query = self.settings_query.trim().to_lowercase();
+        if self.settings_detail && query.is_empty() {
+            return self.settings_body(ui, area, query);
+        }
+        let mut y = area.top() + ds::S1;
+        let search = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 44.0));
+        ui.painter().rect_filled(search, ds::R_M, ds::item());
+        icons::paint_at(ui.painter(), pos2(search.left() + 20.0, search.center().y), 18.0, Icon::Search, ds::text2());
+        let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::title()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new(t!("ayarlar.ara")).color(ds::text3()));
+        let r = kit::put(ui, "ayar-ara", Rect::from_min_max(pos2(search.left() + 40.0, search.top()), pos2(search.right() - 10.0, search.bottom())), edit);
+        kit::label(&r, egui::Role::TextInput, t!("ayarlar.ara"));
+        y = search.bottom() + ds::S4;
+        let content = Rect::from_min_max(pos2(area.left(), y), area.max);
+        if !query.is_empty() {
+            return self.settings_body(ui, content, query);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("ayar-kategoriler").max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
+        child.set_clip_rect(content.intersect(ui.clip_rect()));
+        scroll(&mut child, "ayar-kategoriler", |ui| {
+            let w = ui.available_width();
+            let list: Vec<(&'static str, Icon)> = sections().collect();
+            let n = list.len();
+            let row_h = 58.0;
+            let card = kit::space(ui, vec2(w, row_h * n as f32));
+            ui.painter().rect_filled(card, ds::R_L, ds::surface());
+            for (i, (id, icon)) in list.into_iter().enumerate() {
+                let r = Rect::from_min_size(pos2(card.left(), card.top() + i as f32 * row_h), vec2(w, row_h));
+                let label = section_label(id);
+                let resp = kit::click(ui, r, ("ayar-kategori", id), label);
+                let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
+                if press > 0.0 {
+                    let k = ds::R_L as u8;
+                    let cr = match (i == 0, i + 1 == n) {
+                        (true, true) => CornerRadius::same(k),
+                        (true, false) => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },
+                        (false, true) => CornerRadius { nw: 0, ne: 0, sw: k, se: k },
+                        _ => CornerRadius::ZERO,
+                    };
+                    ui.painter().rect_filled(r, cr, kit::with_alpha(ds::active(), (255.0 * press) as u8));
+                }
+                if i > 0 {
+                    ui.painter().line_segment([pos2(r.left() + 62.0, r.top()), pos2(r.right(), r.top())], egui::Stroke::new(1.0, ds::divider()));
+                }
+                let ib = Rect::from_center_size(pos2(r.left() + 32.0, r.center().y), vec2(32.0, 32.0));
+                ui.painter().rect_filled(ib, 9.0, kit::with_alpha(ds::green(), 40));
+                icons::paint_at(ui.painter(), ib.center(), 18.0, icon, ds::green());
+                kit::text(ui, pos2(r.left() + 62.0, r.center().y), Align2::LEFT_CENTER, label, ds::title(), ds::text(), w - 100.0);
+                icons::paint_at(ui.painter(), pos2(r.right() - 22.0, r.center().y), 16.0, Icon::ChevronRight, ds::text3());
+                if resp.clicked() {
+                    self.settings_cat = id;
+                    self.settings_detail = true;
+                }
+            }
+            ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
+        });
+    }
+
+    /// Seçili kategorinin (ya da arama sonuçlarının) satırları `content` alanında.
+    fn settings_body(&mut self, ui: &mut egui::Ui, content: Rect, query: String) {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("ayar-icerik").max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(content.intersect(ui.clip_rect()));
         let cat = self.settings_cat;

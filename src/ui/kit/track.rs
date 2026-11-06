@@ -540,7 +540,7 @@ impl App {
         }
     }
 
-    /// Telefon satırları (Spotify'ın telefon listesi gibi): kapak, başlık (çalıyorsa yeşil),
+    /// Telefon satırları (masaüstü satırının dar hali): kapak, başlık (çalıyorsa yeşil),
     /// kaynak noktası ve sanatçı; sağda "⋯". Kolon, numara, süre, kalp yok. Dokununca çalar
     /// (çalanınsa duraklatır), uzun basınca ya da "⋯" ile alttan açılan menü.
     fn phone_track_rows(&mut self, ui: &mut egui::Ui, tl: &TrackList, tracks: &[Track], rows: &[usize], viewport: Option<Rect>) {
@@ -576,6 +576,9 @@ impl App {
             if pending.is_some() {
                 ui.set_opacity(opacity * 0.5);
             }
+            if this {
+                ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, super::with_alpha(ds::green(), 14));
+            }
             let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on() || resp.context_menu_opened(), ds::FAST);
             if press > 0.0 {
                 ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, kit_mix_alpha(ds::hover(), press));
@@ -590,7 +593,7 @@ impl App {
             let menu = Rect::from_center_size(pos2(rect.right() - 14.0, cy), vec2(40.0, 44.0));
             let tw = (menu.left() - tx - 4.0).max(60.0);
             let accent = if this { ds::green() } else { ds::text() };
-            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, egui::FontId::proportional(16.0), accent, tw);
+            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, ds::title(), accent, tw);
             let mut ax = tx;
             if this && now.playing {
                 equalizer(ui, Rect::from_center_size(pos2(ax + 6.0, cy + 11.0), Vec2::splat(12.0)), true);
@@ -605,7 +608,7 @@ impl App {
                 ax += 12.0;
             }
             let sub = if t.artist.is_empty() { t.album.as_str() } else { t.artist.as_str() };
-            text(ui, pos2(ax, cy + 3.0), Align2::LEFT_TOP, sub, egui::FontId::proportional(13.5), ds::text2(), tw - (ax - tx));
+            text(ui, pos2(ax, cy + 3.0), Align2::LEFT_TOP, sub, ds::small(), ds::text2(), tw - (ax - tx));
             let mut extras = Vec::new();
             if let Some(pid) = tl.local {
                 extras.push(Extra::RemoveFromLocal(pid, i));

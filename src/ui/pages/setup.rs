@@ -102,13 +102,20 @@ impl App {
         self.drag_strip(ui, strip, "kurulum");
         self.window_buttons(ui, screen.right_top(), ds::text2());
 
-        let w = CARD_W.min(screen.width() - 48.0);
-        let card_h = 580.0_f32.min(screen.height() - 120.0);
-        let card = Rect::from_center_size(screen.center() + vec2(0.0, 12.0), vec2(w, card_h));
+        // Telefonda kart yok: adım ekranın tamamını kullanır (yazılar kesilmesin, düğmeler
+        // başparmağın yetiştiği altta).
+        let phone = ds::TOUCH || screen.width() < 600.0;
+        let card = if phone {
+            Rect::from_min_max(pos2(screen.left() - ds::S8 + 20.0, screen.top() + 48.0), pos2(screen.right() + ds::S8 - 20.0, screen.bottom() + ds::S8 - 16.0))
+        } else {
+            let w = CARD_W.min(screen.width() - 48.0);
+            let card_h = 580.0_f32.min(screen.height() - 120.0);
+            Rect::from_center_size(screen.center() + vec2(0.0, 12.0), vec2(w, card_h))
+        };
         // Adım ilerleme noktaları (tek adım açıldıysa gerek yok).
         if !single {
             let i = STEPS.iter().position(|s| *s == step).unwrap_or(0);
-            let y = card.top() - 28.0;
+            let y = if phone { screen.top() + 24.0 } else { card.top() - 28.0 };
             let total = STEPS.len() as f32 * 26.0 - 8.0;
             for (k, _) in STEPS.iter().enumerate() {
                 let x = screen.center().x - total / 2.0 + k as f32 * 26.0;
@@ -117,12 +124,14 @@ impl App {
             }
         }
         // Kart: akışkan zeminin üstünde buzlu cam; GPU yoksa düz yüzey.
-        let glass = fluid && self.gfx.glass(ui, card, ds::R_XL, kit::with_alpha(ds::surface(), 175), 1.0);
-        if !glass {
-            kit::shadow(ui, card, ds::R_XL, 28, [0, 10], ds::shadow(110));
-            ui.painter().rect_filled(card, ds::R_XL, ds::surface());
+        if !phone {
+            let glass = fluid && self.gfx.glass(ui, card, ds::R_XL, kit::with_alpha(ds::surface(), 175), 1.0);
+            if !glass {
+                kit::shadow(ui, card, ds::R_XL, 28, [0, 10], ds::shadow(110));
+                ui.painter().rect_filled(card, ds::R_XL, ds::surface());
+            }
+            ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(if glass { 30 } else { 14 })), egui::StrokeKind::Inside);
         }
-        ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(if glass { 30 } else { 14 })), egui::StrokeKind::Inside);
 
         // Adım geçişi: içerik yandan kayıp belirir.
         let k = ((t - changed_at) / 0.28).clamp(0.0, 1.0) as f32;
@@ -176,17 +185,19 @@ impl App {
         let mut y = icon.bottom() + ds::S6;
         kit::text(ui, pos2(r.center().x, y), Align2::CENTER_TOP, t!("kurulum.hosgeldin"), ds::h1(), ds::text(), r.width());
         y += 46.0;
-        kit::text_wrapped_centered(ui, pos2(r.center().x, y), t!("kurulum.hosgeldin_aciklama"), ds::body(), ds::text2(), r.width() - 40.0, 2);
-        y += 64.0;
+        let narrow = r.width() < 420.0;
+        y += kit::text_wrapped_centered(ui, pos2(r.center().x, y), t!("kurulum.hosgeldin_aciklama"), ds::body(), ds::text2(), r.width() - if narrow { 0.0 } else { 40.0 }, if narrow { 5 } else { 2 });
+        y += 22.0;
         let points = [
             (Icon::Stack, t!("kurulum.madde_kutuphane")),
             (Icon::Phone, t!("kurulum.madde_connect")),
             (Icon::Sparkle, t!("kurulum.madde_ozel")),
         ];
         for (ic, line) in points {
-            icons::paint_at(ui.painter(), pos2(r.left() + 40.0, y + 10.0), 20.0, ic, ds::green());
-            kit::text(ui, pos2(r.left() + 62.0, y + 10.0), Align2::LEFT_CENTER, line, ds::body(), ds::text(), r.width() - 80.0);
-            y += 36.0;
+            let x0 = if narrow { r.left() } else { r.left() + 30.0 };
+            icons::paint_at(ui.painter(), pos2(x0 + 10.0, y + 10.0), 20.0, ic, ds::green());
+            let h = kit::text_wrapped(ui, pos2(x0 + 32.0, y), line, ds::body(), ds::text(), r.right() - x0 - 32.0 - if narrow { 0.0 } else { 20.0 }, if narrow { 3 } else { 1 });
+            y += h.max(20.0) + 16.0;
         }
         // Görünüm: tema ilk adımda seçilir (sonra Ayarlar → Görünüm).
         y += ds::S2;
@@ -282,7 +293,7 @@ impl App {
         }
         y = big.bottom() + 6.0;
         let hint = if cfg!(target_os = "ios") { t!("kurulum.soundcloud_giris_ipucu") } else { t!("kurulum.tarayicidan_ipucu") };
-        y += kit::text_wrapped(ui, pos2(r.left(), y), hint, ds::small(), ds::text2(), r.width(), 3) + ds::S3;
+        y += kit::text_wrapped(ui, pos2(r.left(), y), hint, ds::small(), ds::text2(), r.width(), if r.width() < 420.0 { 6 } else { 3 }) + ds::S3;
         // "ya da elle" ayırıcı.
         let lw = kit::galley(ui, t!("kurulum.ya_da_elle"), ds::small(), ds::text3(), 200.0).size().x;
         let cy = y + 8.0;
@@ -452,7 +463,7 @@ fn step_header(ui: &egui::Ui, r: Rect, icon: Icon, color: Color32, title: &str, 
     ui.painter().circle_filled(c, 24.0, kit::with_alpha(color, 36));
     icons::paint_at(ui.painter(), c, 26.0, icon, color);
     kit::text(ui, pos2(r.left() + 64.0, c.y), Align2::LEFT_CENTER, title, ds::h2(), ds::text(), r.width() - 64.0);
-    let h = kit::text_wrapped(ui, pos2(r.left(), r.top() + 64.0), body, ds::body(), ds::text2(), r.width(), 4);
+    let h = kit::text_wrapped(ui, pos2(r.left(), r.top() + 64.0), body, ds::body(), ds::text2(), r.width(), if r.width() < 420.0 { 8 } else { 4 });
     r.top() + 64.0 + h
 }
 

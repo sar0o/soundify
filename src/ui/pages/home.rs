@@ -61,16 +61,8 @@ impl App {
         let ctx_now = now.context.clone();
 
         scroll(ui, "ana-sayfa", |ui| {
-            if ds::phone() {
-                // Telefonda selam üst çubukta; yerine Spotify'ın telefondaki hızlı erişim ızgarası.
-                use chrono::Timelike;
-                let top = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
-                self.home_wash(ui, top, chrono::Local::now().hour());
-                self.home_shortcuts(ui, &now, &recent_ctx, &mfy);
-            } else {
-                self.home_greeting(ui);
-                self.home_resume(ui, &now, &recent_ctx);
-            }
+            self.home_greeting(ui);
+            self.home_resume(ui, &now, &recent_ctx);
 
             // ---- Senin için ----
             if !mfy.is_empty() || connecting {
@@ -86,7 +78,8 @@ impl App {
                 kit::section(ui, "senin-icin", t!("sayfalar.senin_icin"), None);
                 let w = ui.available_width();
                 let hero = (w * 0.30).clamp(220.0, HERO);
-                let size = if ds::phone() { kit::card::card_size(kit::card::PHONE_ART + 20.0) } else { vec2(hero + 16.0, hero + 76.0) };
+                let hero = if ds::phone() { 176.0 } else { hero };
+                let size = vec2(hero + 16.0, hero + 76.0);
                 let row = kit::space(ui, vec2(w, size.y));
                 if cards.is_empty() {
                     for i in 0..4 {
@@ -101,7 +94,7 @@ impl App {
                         for (i, c) in cards.iter().enumerate() {
                             let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                             ui.add_space(if ds::phone() { ds::S3 } else { ds::S5 });
-                            let o = if ds::phone() { self.card(ui, r, ("senin-icin", i), c) } else { self.hero_card(ui, r, ("senin-icin", i), c) };
+                            let o = self.hero_card(ui, r, ("senin-icin", i), c);
                             self.list_menu(&o.resp, &ids[i]);
                             if o.open || o.play {
                                 act = Some((i, o.play));
@@ -297,9 +290,13 @@ impl App {
         let name = self.engine.state.lock().unwrap().profile.as_ref().map(|p| p.0.clone()).unwrap_or_default();
         let first = name.split_whitespace().next().unwrap_or("").to_string();
         let title = if first.is_empty() { hello.to_string() } else { format!("{hello}, {first}") };
-        let r = kit::space(ui, vec2(w, 92.0));
+        // Telefonda selam üst çubukta: burada yalnız bugünkü dinleme satırı.
+        let phone = ds::phone();
+        let r = kit::space(ui, vec2(w, if phone { 40.0 } else { 92.0 }));
         self.home_wash(ui, r, hour);
-        kit::text(ui, r.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::text(), w);
+        if !phone {
+            kit::text(ui, r.left_top() + vec2(0.0, 14.0), Align2::LEFT_TOP, &title, crate::fonts::bold(32.0), ds::text(), w);
+        }
         // Bugün ve seri (yerel geçmişten; birkaç saniyede bir tazelenir).
         let id = ui.make_persistent_id("bugun-ozet");
         let t = ui.input(|i| i.time);
@@ -325,7 +322,7 @@ impl App {
             parts.push(t!("ana.seri", n = streak));
         }
         let mut x = r.left();
-        let y = r.top() + 70.0;
+        let y = if phone { r.top() + 14.0 } else { r.top() + 70.0 };
         for (i, p) in parts.iter().enumerate() {
             let icon = if i == 0 { Icon::Headphones } else { Icon::Fire };
             let col = if i == 0 { ds::text2() } else { ds::warn() };
@@ -489,94 +486,6 @@ impl App {
                 match context_route(&c.ctx) {
                     Some(rt) => self.go(rt),
                     None => self.play_context(&c, t),
-                }
-            }
-        }
-    }
-
-    /// Telefonda sayfanın başında hızlı erişim (Spotify'ın telefondaki 2 sütunlu kısayolları):
-    /// beğenilenler, son çalınan bağlamlar ve senin için listeleri; en çok 8 karo. Dokununca
-    /// açılır (sayfası yoksa çalar); çalan karonun adı yeşil, yanında ekolayzır.
-    fn home_shortcuts(&mut self, ui: &mut egui::Ui, now: &crate::ui::data::Now, recent: &[(PlayContext, Track)], mfy: &[crate::model::PlaylistInfo]) {
-        enum Go {
-            Ctx(Box<(PlayContext, Track)>),
-            List(ListId),
-        }
-        let mut tiles: Vec<(String, Art, Option<String>, bool, Go)> = Vec::new();
-        let liked_on = ctx_is(&now.context, &Context::List(ListId::LikedAll));
-        tiles.push((t!("kutuphane.begenilen_sarkilar").to_string(), Art::Liked, None, liked_on, Go::List(ListId::LikedAll)));
-        let mut seen = vec![Context::List(ListId::LikedAll)];
-        if let (Some(t), Some(c)) = (&now.track, &now.context)
-            && !seen.contains(&c.ctx)
-        {
-            seen.push(c.ctx.clone());
-            let (art, image, _) = self.context_card_art(c, now.art.clone().or_else(|| t.artwork.clone()));
-            tiles.push((c.name.clone(), art, image, true, Go::Ctx(Box::new((c.clone(), t.clone())))));
-        }
-        for (c, t) in recent {
-            if tiles.len() >= 8 {
-                break;
-            }
-            if seen.contains(&c.ctx) {
-                continue;
-            }
-            seen.push(c.ctx.clone());
-            let (art, image, _) = self.context_card_art(c, t.artwork.clone());
-            tiles.push((c.name.clone(), art, image, ctx_is(&now.context, &c.ctx), Go::Ctx(Box::new((c.clone(), t.clone())))));
-        }
-        for p in mfy {
-            if tiles.len() >= 8 {
-                break;
-            }
-            let id = ListId::Playlist(p.source, p.id.clone());
-            if seen.contains(&Context::List(id.clone())) {
-                continue;
-            }
-            tiles.push((p.name.clone(), Art::Square, p.image.clone(), ctx_is(&now.context, &Context::List(id.clone())), Go::List(id)));
-        }
-        let w = ui.available_width();
-        let gap = ds::S2;
-        let th = 56.0;
-        let tw = (w - gap) / 2.0;
-        let rows = tiles.len().div_ceil(2);
-        ui.add_space(ds::S1);
-        let all = kit::space(ui, vec2(w, rows as f32 * (th + gap)));
-        let mut act = None;
-        for (i, (name, art, image, playing, _)) in tiles.iter().enumerate() {
-            let r = Rect::from_min_size(all.min + vec2((i % 2) as f32 * (tw + gap), (i / 2) as f32 * (th + gap)), vec2(tw, th));
-            let resp = kit::click(ui, r, ("kisayol", i), name);
-            let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
-            ui.painter().rect_filled(r, 6.0, ds::mix(ds::veil(if ds::is_light() { 14 } else { 26 }), ds::veil(44), press));
-            let img = Rect::from_min_size(r.min, Vec2::splat(th));
-            let cr = egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 };
-            match art {
-                Art::Liked => {
-                    kit::round_gradient(ui, img, cr, Color32::from_rgb(80, 56, 200), Color32::from_rgb(150, 210, 200), false);
-                    icons::paint_at(ui.painter(), img.center(), 22.0, Icon::HeartFill, Color32::WHITE);
-                }
-                _ => self.image(ui, image.as_deref(), img, 6.0, ds::well()),
-            }
-            let tx = img.right() + 8.0;
-            let right = r.right() - if *playing { 26.0 } else { 8.0 };
-            let g = kit::galley_wrapped(ui, name, crate::fonts::bold(12.5), ds::text(), right - tx, 2);
-            ui.painter().galley_with_override_text_color(pos2(tx, r.center().y - g.size().y / 2.0), g, if *playing { ds::green() } else { ds::text() });
-            if *playing {
-                kit::track::equalizer(ui, Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), Vec2::splat(12.0)), now.playing);
-            }
-            if resp.clicked() {
-                act = Some(i);
-            }
-        }
-        ui.add_space(ds::S2);
-        if let Some(i) = act {
-            match &tiles[i].4 {
-                Go::List(id) => self.go(Route::List(id.clone())),
-                Go::Ctx(b) => {
-                    let (c, t) = (**b).clone();
-                    match context_route(&c.ctx) {
-                        Some(rt) => self.go(rt),
-                        None => self.play_context(&c, t),
-                    }
                 }
             }
         }

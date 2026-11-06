@@ -1233,6 +1233,7 @@ impl Engine {
                 self.fail_awaiting(Source::Spotify);
             }
             Ev::SpotifyReady(Err(e)) => {
+                log::warn!("Spotify bağlanamadı: {e:#}");
                 self.st().spotify = Conn::Failed(format!("{e:#}"));
                 self.fail_awaiting(Source::Spotify);
             }

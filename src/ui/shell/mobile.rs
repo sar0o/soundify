@@ -56,75 +56,96 @@ impl App {
         self.dialog(ui);
     }
 
-    /// Üst çubuk. Kök sayfada: profil fotoğrafı, büyük başlık, sağda sayfanın eylemi. Alt
-    /// sayfada: yarı saydam daire içinde geri oku (kapak degradesinin üstünde de okunur).
+    /// Üst çubuk (masaüstündeki gibi daire düğmeler): kök sayfada solda sayfanın başlığı, sağda
+    /// profil fotoğrafı ve sayfanın eylemi; alt sayfada solda geri (ayarların bir kategorisinde
+    /// yanında kategorinin adı).
     fn phone_topbar(&mut self, ui: &mut egui::Ui, bar: Rect) {
+        let d = 40.0;
         let cy = bar.center().y;
         let cur = self.nav.cur.clone();
-        if !is_root(&cur) {
-            let back = Rect::from_center_size(pos2(bar.left() + ds::S4 + 18.0, cy), Vec2::splat(36.0));
-            if IconButton::new(Icon::Back, t!("ust.geri")).circle(ds::veil(if ds::is_light() { 16 } else { 30 })).fg(ds::text()).glyph(20.0).show(ui, back).clicked() {
-                self.back();
+        let left = bar.left() + ds::S4;
+        let right = bar.right() - ds::S4 - crate::ui::chrome::caption_width();
+        let detail = cur == Route::Settings && self.settings_detail;
+        if !is_root(&cur) || detail {
+            let back = Rect::from_center_size(pos2(left + d / 2.0, cy), Vec2::splat(d));
+            if IconButton::new(Icon::Back, t!("ust.geri")).circle(ds::circle()).fg(ds::text()).glyph(20.0).show(ui, back).clicked() {
+                if detail {
+                    self.settings_detail = false;
+                } else {
+                    self.back();
+                }
+            }
+            if detail {
+                let title = crate::ui::pages::settings_section_label(self.settings_cat);
+                kit::text(ui, pos2(back.right() + 12.0, cy), Align2::LEFT_CENTER, title, ds::h2(), ds::text(), right - back.right() - 20.0);
             }
             return;
         }
-        // Profil: dokununca profil sayfası.
-        let av = Rect::from_center_size(pos2(bar.left() + ds::S4 + 17.0, cy), Vec2::splat(34.0));
-        let (name, img) = self.profile();
+        // Profil: dairede fotoğraf; dokununca profil sayfası.
+        let av = Rect::from_center_size(pos2(right - d / 2.0, cy), Vec2::splat(d));
+        let (_, img) = self.profile();
         let resp = kit::click(ui, av, "telefon-profil", t!("ust.profilim"));
+        ui.painter().circle_filled(av.center(), d / 2.0, ds::circle());
         if img.is_some() {
-            self.person_avatar(ui, img.as_deref(), av.center(), 17.0);
+            self.person_avatar(ui, img.as_deref(), av.center(), d / 2.0 - 4.0);
         } else {
-            ui.painter().circle_filled(av.center(), 17.0, ds::green());
-            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            kit::text(ui, av.center(), Align2::CENTER_CENTER, &initial, crate::fonts::bold(15.0), ds::on_accent(), 30.0);
+            icons::paint_at(ui.painter(), av.center(), 19.0, Icon::User, ds::icon_color());
         }
         if resp.clicked() {
             self.go(Route::Profile);
         }
-        let title = match cur {
-            Route::Home => greeting(),
-            Route::Search => t!("mobil.ara").to_string(),
-            Route::Library => t!("mobil.kutuphane").to_string(),
-            _ => t!("mobil.ayarlar").to_string(),
-        };
-        // Windows'ta dar pencerede sağ üstte pencere düğmeleri var: onlara yer bırak.
-        let right = bar.right() - ds::S4 - crate::ui::chrome::caption_width();
-        kit::text(ui, pos2(av.right() + 12.0, cy), Align2::LEFT_CENTER, &title, crate::fonts::bold(23.0), ds::text(), right - av.right() - 60.0);
-        let act = Rect::from_center_size(pos2(right - 18.0, cy), Vec2::splat(40.0));
+        let act = Rect::from_center_size(pos2(av.left() - ds::S3 - d / 2.0, cy), Vec2::splat(d));
+        let mut title_right = av.left() - ds::S3;
         match cur {
-            Route::Library if IconButton::new(Icon::Plus, t!("kutuphane.yeni_playlist")).fg(ds::text()).glyph(26.0).id("telefon-yeni").show(ui, act).clicked() => {
-                self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+            Route::Library => {
+                title_right = act.left() - ds::S2;
+                if IconButton::new(Icon::Plus, t!("kutuphane.yeni_playlist")).circle(ds::circle()).fg(ds::text()).glyph(20.0).id("telefon-yeni").show(ui, act).clicked() {
+                    self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+                }
             }
-            Route::Home if IconButton::new(Icon::ChartBar, t!("ust.istatistikler")).fg(ds::text()).glyph(24.0).id("telefon-istatistik").show(ui, act).clicked() => {
-                self.go(Route::Stats);
+            Route::Home => {
+                title_right = act.left() - ds::S2;
+                if IconButton::new(Icon::ChartBar, t!("ust.istatistikler")).circle(ds::circle()).fg(ds::text()).glyph(20.0).id("telefon-istatistik").show(ui, act).clicked() {
+                    self.go(Route::Stats);
+                }
             }
             _ => {}
         }
-        // Masaüstünde dar pencerede yeni sürüm: başlığın yanında küçük hap.
+        let title = match cur {
+            Route::Home => {
+                let name = self.engine.state.lock().unwrap().profile.as_ref().map(|p| p.0.clone()).unwrap_or_default();
+                match name.split_whitespace().next() {
+                    Some(first) => format!("{}, {first}", greeting()),
+                    None => greeting(),
+                }
+            }
+            Route::Search => t!("mobil.ara").to_string(),
+            Route::Library => t!("kutuphane.playlistlerin").to_string(),
+            _ => t!("mobil.ayarlar").to_string(),
+        };
+        kit::text(ui, pos2(left, cy), Align2::LEFT_CENTER, &title, ds::h1(), ds::text(), title_right - left);
+        // Masaüstünde dar pencerede yeni sürüm: başlığın altında değil, eylemin solunda küçük hap.
         let up = self.engine.state.lock().unwrap().update.clone();
-        if up.available.is_some() && !ds::TOUCH {
+        if up.available.is_some() && !ds::TOUCH && cur == Route::Home {
             let text = match up.progress {
                 Some(p) => t!("ust.indiriliyor", n = format!("{:.0}", p * 100.0)),
                 None => t!("ust.guncelle").to_string(),
             };
-            let (_, r) = button::pill(ui, pos2(act.left() - ds::S2, cy), Align2::RIGHT_CENTER, "telefon-guncelle", &text, Some(Icon::Download));
+            let (_, r) = button::pill(ui, pos2(title_right, cy + 34.0), Align2::RIGHT_CENTER, "telefon-guncelle", &text, Some(Icon::Download));
             if r.clicked() && up.progress.is_none() {
                 self.engine.send(Cmd::InstallUpdate);
             }
         }
     }
 
-    /// Kart oynatıcı: kapak, başlık ve sanatçı, cihaz ve çal/duraklat; altında ince ilerleme.
-    /// Dokununca büyük oynatıcı, yana kaydırınca önceki/sonraki.
+    /// Kart oynatıcı (masaüstündeki oynatıcı çubuğunun telefon hali): kapağın renginde yuvarlak
+    /// kart; kapak, başlık ve sanatçı (başka cihazda çalıyorsa o cihaz), kalp ve beyaz çal
+    /// düğmesi; altında yeşil ilerleme. Dokununca büyük oynatıcı, yana kaydırınca önceki/sonraki.
     pub(super) fn mobile_player(&mut self, ui: &mut egui::Ui, area: Rect) {
         let now = self.now();
         let Some(t) = now.track.clone() else { return };
         let card = Rect::from_min_max(pos2(area.left() + ds::S2, area.top() + 4.0), pos2(area.right() - ds::S2, area.bottom() - 4.0));
         let tint = self.player_tint(ui, now.art.as_deref());
-        let _dark = ds::dark_scope();
-        let bg = ds::mix(Color32::from_rgb(18, 18, 20), tint, 0.62);
-        // Kart sürüklenebilir: yana çekince kayar, bırakınca eşiği geçtiyse parça değişir.
         let id = egui::Id::NULL.with("mobil-kart");
         let resp = ui.interact(card, id, Sense::click_and_drag());
         kit::label(&resp, egui::Role::Button, t!("mobil.oynaticiyi_ac"));
@@ -139,71 +160,57 @@ impl App {
             ui.ctx().request_repaint();
         }
         ui.data_mut(|d| d.insert_temp(id.with("dx"), dx));
-        kit::shadow(ui, card, 8.0, 18, [0, 6], Color32::from_black_alpha(120));
-        ui.painter().rect_filled(card, 8.0, bg);
-        let p = ui.painter().with_clip_rect(card.intersect(ui.clip_rect()));
+        kit::shadow(ui, card, ds::R_L, 20, [0, 8], ds::shadow(120));
+        kit::round_gradient(ui, card, ds::R_L, ds::mix(ds::surface(), tint, 0.5), ds::mix(ds::surface(), tint, 0.28), false);
+        ui.painter().rect_stroke(card, ds::R_L, egui::Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
         let shift = vec2(dx * 0.8, 0.0);
-        let cover = Rect::from_min_size(pos2(card.left() + 8.0, card.center().y - 20.0), Vec2::splat(40.0)).translate(shift);
-        let play = Rect::from_center_size(pos2(card.right() - 26.0, card.center().y), Vec2::splat(44.0));
-        let dev = Rect::from_center_size(pos2(play.left() - 20.0, card.center().y), Vec2::splat(40.0));
-        let tx = cover.right() + 10.0;
-        let tw = dev.left() - 6.0 - tx;
+        let cover = Rect::from_min_size(pos2(card.left() + 10.0, card.center().y - 22.0), Vec2::splat(44.0)).translate(shift);
+        let play = pos2(card.right() - 30.0, card.center().y);
+        let heart = Rect::from_center_size(pos2(play.x - 44.0, card.center().y), Vec2::splat(30.0));
+        let tx = cover.right() + 12.0;
+        let tw = heart.left() - 8.0 - tx;
         {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("mobil-kart-ic").max_rect(card));
-            child.set_clip_rect(Rect::from_min_max(card.min, pos2(dev.left() - 2.0, card.bottom())).intersect(ui.clip_rect()));
-            self.image(&child, now.art.as_deref(), cover, 4.0, ds::well());
-            kit::marquee(&child, egui::Id::NULL.with("mobil-baslik"), pos2(tx, card.center().y - 1.0), Align2::LEFT_BOTTOM, &t.title, crate::fonts::bold(13.5), Color32::WHITE, tw, Some(self.fx.changed_at.max(0.0)));
-            // Başka cihazda çalıyorsa sanatçının yerine o cihaz (yeşil).
+            child.set_clip_rect(Rect::from_min_max(card.min, pos2(heart.left() - 4.0, card.bottom())).intersect(ui.clip_rect()));
+            self.image(&child, now.art.as_deref(), cover, ds::R_S, ds::well());
+            kit::marquee(&child, egui::Id::NULL.with("mobil-baslik"), pos2(tx, card.center().y - 1.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, Some(self.fx.changed_at.max(0.0)));
             let remote = self.engine.state.lock().unwrap().connect.remote.as_ref().filter(|r| !r.here).map(|r| r.name.clone());
             match remote {
                 Some(d) => {
-                    icons::paint_at(child.painter(), pos2(tx + 6.0, card.center().y + 10.0), 13.0, Icon::Speaker, ds::green());
-                    kit::text(&child, pos2(tx + 16.0, card.center().y + 2.0), Align2::LEFT_TOP, &d, egui::FontId::proportional(12.5), ds::green(), tw - 16.0);
+                    icons::paint_at(child.painter(), pos2(tx + 6.0, card.center().y + 11.0), 13.0, Icon::Speaker, ds::green());
+                    kit::text(&child, pos2(tx + 16.0, card.center().y + 2.0), Align2::LEFT_TOP, &d, ds::small(), ds::green(), tw - 16.0);
                 }
                 None => {
-                    kit::text(&child, pos2(tx, card.center().y + 2.0), Align2::LEFT_TOP, &t.artist, egui::FontId::proportional(12.5), Color32::from_white_alpha(180), tw);
+                    kit::text(&child, pos2(tx, card.center().y + 2.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::text2(), tw);
                 }
             }
         }
-        let _ = p;
-        // Cihazlar (Spotify Connect): alttan açılan menü.
-        let dresp = IconButton::new(Icon::Devices, t!("mobil.cihazlar")).fg(Color32::WHITE).glyph(22.0).id("mobil-cihaz").show(ui, dev);
-        kit::menu::popup_menu(&dresp, egui::RectAlign::TOP_END, |ui| self.device_menu(ui));
-        let pr = kit::click(ui, play, "mobil-cal", if now.playing { t!("ortak.duraklat") } else { t!("ortak.cal") });
-        let k = ds::anim(ui.ctx(), pr.id.with("ikon"), now.playing, 0.22);
-        kit::morph::play_pause(ui.painter(), play.center(), 12.0, k, Color32::WHITE);
-        if pr.clicked() {
+        if button::heart(ui, heart, "mobil-kalp", now.liked).clicked() {
+            let at = ui.input(|i| i.time);
+            self.toggle_like_ui(&t, now.liked, at);
+        } else if self.play_button(ui, play, 40.0, "mobil", &now, true) {
             self.engine.send(Cmd::TogglePlay);
         } else if resp.clicked() {
             self.open_now_playing();
         }
-        // İlerleme: kartın altında ince çizgi.
-        let line = Rect::from_min_max(pos2(card.left() + 8.0, card.bottom() - 2.0), pos2(card.right() - 8.0, card.bottom()));
-        ui.painter().rect_filled(line, 1.0, Color32::from_white_alpha(50));
-        ui.painter().rect_filled(Rect::from_min_max(line.min, pos2(line.left() + line.width() * now.frac(), line.bottom())), 1.0, Color32::WHITE);
+        // İlerleme: kartın alt kenarında ince yeşil çizgi.
+        let line = Rect::from_min_max(pos2(card.left() + ds::R_L, card.bottom() - 3.0), pos2(card.right() - ds::R_L, card.bottom() - 1.0));
+        ui.painter().rect_filled(line, 1.0, ds::veil(30));
+        ui.painter().rect_filled(Rect::from_min_max(line.min, pos2(line.left() + line.width() * now.frac(), line.bottom())), 1.0, ds::green());
         if now.playing {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
 
-    /// Alt sekmeler: simge ve kısa ad; seçili olan beyaz. Zemin içeriğin üstünde aşağı doğru
-    /// koyulaşır (kaydırılan içerik altında söner). `h`: sekmelerin kendi yüksekliği (altı
-    /// ana ekran çubuğunun payı).
+    /// Alt sekmeler (kenar çubuğunun telefon hali): kenar çubuğu renginde şerit; seçili sekmenin
+    /// simgesinin arkasında yuvarlak vurgu, adı kalın. `h`: sekmelerin kendi yüksekliği (altı ana
+    /// ekran çubuğunun payı).
     pub(super) fn mobile_tabs(&mut self, ui: &mut egui::Ui, area: Rect, h: f32) {
-        let fade = Rect::from_min_max(pos2(area.left(), area.top() - 90.0), area.max);
-        let bg = ds::bg();
-        let mut mesh = egui::Mesh::default();
-        for (y, a) in [(fade.top(), 0.0), (area.top() - 8.0, 0.82), (area.top() + 14.0, 0.97), (fade.bottom(), 1.0)] {
-            let c = bg.gamma_multiply(a);
-            mesh.colored_vertex(pos2(fade.left(), y), c);
-            mesh.colored_vertex(pos2(fade.right(), y), c);
-        }
-        for k in 0..3u32 {
-            let i = k * 2;
-            mesh.add_triangle(i, i + 1, i + 3);
-            mesh.add_triangle(i, i + 3, i + 2);
-        }
-        ui.painter().with_clip_rect(Rect::from_min_max(pos2(fade.left(), area.top() - 90.0), fade.max)).add(mesh);
+        // Üstte içerik şeride doğru söner (kaydırılan son satırlar kesik görünmesin).
+        let fade = Rect::from_min_max(pos2(area.left(), area.top() - 28.0), pos2(area.right(), area.top()));
+        kit::round_gradient(ui, fade, 0.0, Color32::TRANSPARENT, ds::sidebar(), true);
+        ui.painter().rect_filled(area, 0.0, ds::sidebar());
+        ui.painter().line_segment([area.left_top(), area.right_top()], egui::Stroke::new(1.0, ds::divider()));
         let tabs = [
             (Route::Home, Icon::Home, t!("mobil.ana_sayfa")),
             (Route::Search, Icon::Search, t!("mobil.ara")),
@@ -221,17 +228,26 @@ impl App {
                 r => *r == cur,
             };
             let resp = kit::click(ui, r, ("mobil-sekme", i), label);
+            let k = ds::anim(ui.ctx(), resp.id.with("secili"), on, ds::MED);
             let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
+            let ic = pos2(r.center().x, r.top() + 19.0);
+            if k > 0.0 {
+                let pill = Rect::from_center_size(ic, vec2(40.0 + 18.0 * k, 30.0));
+                ui.painter().rect_filled(pill, 15.0, kit::with_alpha(ds::active(), (255.0 * k) as u8));
+            }
             let c = if on { ds::text() } else { ds::text2() };
-            icons::paint_at(ui.painter(), pos2(r.center().x, r.top() + 18.0), 25.0 * (1.0 - 0.08 * press), icon, c);
-            kit::text(ui, pos2(r.center().x, r.top() + 40.0), Align2::CENTER_CENTER, label, if on { crate::fonts::bold(10.5) } else { egui::FontId::proportional(10.5) }, c, w - 4.0);
+            icons::paint_at(ui.painter(), ic, 22.0 * (1.0 - 0.08 * press), icon, if on { ds::green() } else { c });
+            kit::text(ui, pos2(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, label, if on { crate::fonts::bold(11.0) } else { egui::FontId::proportional(11.0) }, c, w - 4.0);
             if resp.clicked() {
+                if route == Route::Settings {
+                    self.settings_detail = false;
+                }
                 if cur == route {
-                    // Aynı sekmeye yeniden dokununca sayfanın başına (kaydırma sıfırlanır).
+                    // Aynı sekmeye yeniden dokununca sayfanın başına.
                     self.reset_page_state();
                     self.route_changed_at = ui.input(|i| i.time);
                 } else {
-                    // Sekmeler arası geçişte geçmiş sekmenin köküne iner (iOS sekme davranışı).
+                    // Sekmeler arası geçişte geçmiş o sekmenin köküne iner.
                     self.nav = crate::ui::nav::Nav::new(route.clone());
                     self.reset_page_state();
                     self.go(route);

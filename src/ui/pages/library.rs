@@ -72,19 +72,18 @@ impl App {
             });
             ui.add_space(ds::S4);
             let f = self.library_filter;
-            // Telefonda albümler ve sanatçılar ayrı sayfalar: listenin başında iki satır.
-            if ds::phone() && f == 0 {
-                let n_albums = self.albums().len();
-                let n_artists = self.top_artists().len();
-                let extra = [
-                    Card::new(t!("sayfalar.albumler"), t!("kutuphane.n_album", n = n_albums), None).art(Art::Icon(Icon::Disc)),
-                    Card::new(t!("sayfalar.sanatcilar"), t!("kutuphane.n_sanatci", n = n_artists), None).art(Art::Icon(Icon::User)),
-                ];
-                if let Some((i, o)) = self.card_list(ui, "kutuphane-ek", &extra)
-                    && o.open
-                {
-                    self.go(if i == 0 { Route::Albums } else { Route::Artists });
+            // Telefonda kenar çubuğu yok: albümler ve sanatçılar sayfalarına iki hap.
+            if ds::phone() {
+                let row = kit::space(ui, vec2(w, 40.0));
+                let (r1, a) = button::pill(ui, row.left_center(), Align2::LEFT_CENTER, "kutuphane-albumler", t!("sayfalar.albumler"), Some(Icon::Disc));
+                let (_, b) = button::pill(ui, pos2(r1.right() + ds::S2, row.center().y), Align2::LEFT_CENTER, "kutuphane-sanatcilar", t!("sayfalar.sanatcilar"), Some(Icon::User));
+                if a.clicked() {
+                    self.go(Route::Albums);
                 }
+                if b.clicked() {
+                    self.go(Route::Artists);
+                }
+                ui.add_space(ds::S3);
             }
             let mut ids = Vec::new();
             let mut cards = Vec::new();

@@ -2,7 +2,7 @@
 //! kartı. Hepsi aynı kurallar: üzerine gelince zemin açılır ve yeşil oynat düğmesi belirir;
 //! karta tıklamak açar, düğmeye tıklamak çalar (çalıyorsa duraklatır).
 
-use eframe::egui::{self, Align2, Color32, FontId, Rect, Response, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Response, Vec2, pos2, vec2};
 
 use super::{button, focus_ring, galley, hscroll, icon_tile, liked_tile, shadow, space, text, text_wrapped, with_alpha};
 use crate::{
@@ -102,25 +102,15 @@ const TEXT_H: f32 = 52.0;
 
 /// Kapak boyu verilen kartın toplam boyu.
 pub(crate) fn card_size(art: f32) -> Vec2 {
-    if ds::phone() {
-        return vec2(art, art + PHONE_TEXT_H);
-    }
     vec2(art + 2.0 * PAD, art + 2.0 * PAD + TEXT_H)
 }
 
-/// Telefonda kartın altındaki iki satır (başlık, alt yazı).
-const PHONE_TEXT_H: f32 = 46.0;
-/// Telefonda raflardaki kapak boyu.
-pub(crate) const PHONE_ART: f32 = 140.0;
-/// Telefonda ızgaranın yerini alan liste satırı.
-const PHONE_LIST_ROW: f32 = 68.0;
+/// Telefonda raflardaki kapak boyu (iki kart ve üçüncünün ucu görünür: kaydırılabildiği belli).
+pub(crate) const PHONE_ART: f32 = 136.0;
 
 impl App {
     /// Kapak kartı.
     pub(crate) fn card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
-        if ds::phone() {
-            return self.phone_card(ui, rect, id, c);
-        }
         let resp = super::click(ui, rect, ("kart", id), &c.title);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
         ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
@@ -197,13 +187,11 @@ impl App {
 
     /// Kart ızgarası: sütun sayısı genişliğe göre, kartlar satırı boşluksuz doldurur.
     pub(crate) fn card_grid(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card], min_art: f32) -> Option<(usize, CardOut)> {
-        if ds::phone() {
-            return self.card_list(ui, salt, cards);
-        }
         let w = ui.available_width();
         let gap = ds::S4;
         let min_w = card_size(min_art).x;
-        let cols = ((w + gap) / (min_w + gap)).floor().max(1.0) as usize;
+        // Telefonda en az iki sütun (tek sütunda kart ekranı kaplıyordu).
+        let cols = ((w + gap) / (min_w + gap)).floor().max(if ds::phone() { 2.0 } else { 1.0 }) as usize;
         let card_w = (w - gap * (cols - 1) as f32) / cols as f32;
         let cs = card_size(card_w - 2.0 * PAD);
         let mut out = None;
@@ -263,71 +251,5 @@ impl App {
             play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") }).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
-    }
-
-    /// Telefon kartı: zeminsiz; kapak ve altında iki satır (Spotify'ın telefon rafları gibi).
-    /// Dokununca açılır; çalan bağlamın başlığı yeşil.
-    fn phone_card(&mut self, ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt + Copy, c: &Card) -> CardOut {
-        let resp = super::click(ui, rect, ("kart", id), &c.title);
-        let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
-        let size = rect.width();
-        let img = Rect::from_center_size(pos2(rect.center().x, rect.top() + size / 2.0), Vec2::splat(size * (1.0 - 0.03 * press)));
-        let radius = if c.art == Art::Round { size / 2.0 } else { 6.0 };
-        match c.art {
-            Art::Liked => liked_tile(ui, img, radius),
-            Art::Icon(ic) if c.image.is_none() && c.covers.is_empty() => icon_tile(ui, img, ic, radius),
-            Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, img, radius, ic),
-            _ => self.image(ui, c.image.as_deref(), img, radius, ds::well()),
-        }
-        let (align, x) = if c.art == Art::Round { (Align2::CENTER_TOP, rect.center().x) } else { (Align2::LEFT_TOP, rect.left()) };
-        let y = rect.top() + size + 8.0;
-        text(ui, pos2(x, y), align, &c.title, crate::fonts::bold(13.5), if c.playing { ds::green() } else { ds::text() }, size);
-        text(ui, pos2(x, y + 19.0), align, &c.subtitle, FontId::proportional(12.5), ds::text2(), size);
-        CardOut { open: resp.clicked(), play: false, resp }
-    }
-
-    /// Telefonda ızgaranın yerine liste: solda kapak (sanatçıda yuvarlak), yanında ad ve alt
-    /// yazı (kaynak noktasıyla). Dokununca açılır, uzun basınca menü.
-    pub(crate) fn card_list(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card]) -> Option<(usize, CardOut)> {
-        let w = ui.available_width();
-        let mut out = None;
-        for (i, c) in cards.iter().enumerate() {
-            let r = space(ui, vec2(w, PHONE_LIST_ROW));
-            let resp = super::click(ui, r, (salt, "satir", i), &c.title);
-            let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
-            if press > 0.0 {
-                ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), 8.0, with_alpha(ds::hover(), (255.0 * press) as u8));
-            }
-            let s = PHONE_LIST_ROW - 12.0;
-            let img = Rect::from_min_size(pos2(r.left(), r.center().y - s / 2.0), Vec2::splat(s));
-            let radius = if c.art == Art::Round { s / 2.0 } else { 4.0 };
-            match c.art {
-                Art::Liked => liked_tile(ui, img, radius),
-                Art::Icon(ic) if c.image.is_none() && c.covers.is_empty() => icon_tile(ui, img, ic, radius),
-                Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, img, radius, ic),
-                _ => self.image(ui, c.image.as_deref(), img, radius, ds::well()),
-            }
-            let x = img.right() + 12.0;
-            let tw = r.right() - x - 8.0;
-            text(ui, pos2(x, r.center().y - 1.0), Align2::LEFT_BOTTOM, &c.title, FontId::proportional(16.0), if c.playing { ds::green() } else { ds::text() }, tw);
-            let mut sx = x;
-            if c.pinned {
-                crate::icons::paint_at(ui.painter(), pos2(sx + 6.0, r.center().y + 11.0), 13.0, Icon::MapPin, ds::green());
-                sx += 18.0;
-            }
-            if let Some(src) = c.source {
-                ui.painter().circle_filled(pos2(sx + 4.0, r.center().y + 11.0), 3.5, ds::source(src));
-                sx += 13.0;
-            }
-            text(ui, pos2(sx, r.center().y + 3.0), Align2::LEFT_TOP, &c.subtitle, FontId::proportional(13.5), ds::text2(), r.right() - sx - 8.0);
-            if c.playing {
-                super::track::equalizer(ui, Rect::from_center_size(pos2(r.right() - 10.0, r.center().y), Vec2::splat(14.0)), self.now().playing);
-            }
-            let o = CardOut { open: resp.clicked(), play: false, resp };
-            if o.open || o.resp.secondary_clicked() || o.resp.context_menu_opened() {
-                out = Some((i, o));
-            }
-        }
-        out
     }
 }

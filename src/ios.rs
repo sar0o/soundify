@@ -96,6 +96,7 @@ fn wake() {
 
 /// Motor: giriş adresini uygulama içi tarayıcıda aç.
 pub fn open_login(url: &str) {
+    log::info!("Spotify girişi uygulama içi tarayıcıda açılıyor");
     let mut l = LOGIN.lock().unwrap();
     *l = Login { open: Some(url.to_string()), shown: l.shown, ..Login::default() };
     drop(l);
@@ -150,8 +151,8 @@ struct ScLogin {
 static SC: Mutex<ScLogin> = Mutex::new(ScLogin { want_open: false, shown: false, token: None });
 
 thread_local! {
-    /// Ekrandaki SoundCloud web görünümü (yalnız ana iş parçacığında yaşar) ve son çerez yoklaması.
-    static SC_VIEW: std::cell::RefCell<Option<(Retained<AnyObject>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+    /// Ekrandaki SoundCloud web görünümü (yalnız ana iş parçacığında yaşar) ve çerez yoklama zamanlayıcısı.
+    static SC_VIEW: std::cell::RefCell<Option<(Retained<AnyObject>, Retained<AnyObject>, Retained<AnyObject>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Arayüz: SoundCloud girişini uygulama içinde aç.
@@ -182,14 +183,17 @@ fn is_soundcloud_domain(d: &str) -> bool {
 unsafe fn pump_soundcloud(root: &AnyObject, presented: Option<&AnyObject>) {
     let mut l = SC.lock().unwrap();
     unsafe {
-        if l.shown && presented.is_none() {
+        let gone = SC_VIEW.with(|v| v.borrow().as_ref().is_some_and(|(_, vc, _, at)| dismissed(vc, *at)));
+        if l.shown && gone {
+            // Kullanıcı kaydırarak kapattı.
+            log::info!("SoundCloud giriş sayfası kapatıldı");
             l.shown = false;
-            SC_VIEW.with(|v| v.borrow_mut().take());
+            stop_sc_timer();
         }
         if l.shown && l.token.is_some() {
             let _: () = msg_send![root, dismissViewControllerAnimated: true, completion: None::<&block2::Block<dyn Fn()>>];
             l.shown = false;
-            SC_VIEW.with(|v| v.borrow_mut().take());
+            stop_sc_timer();
             return;
         }
         if l.want_open {
@@ -198,6 +202,10 @@ unsafe fn pump_soundcloud(root: &AnyObject, presented: Option<&AnyObject>) {
                 return;
             }
             let web: Retained<AnyObject> = msg_send![class!(WKWebView), new];
+            // Gömülü web görünümü kendini Safari olarak tanıtmazsa giriş sayfaları "desteklenmeyen
+            // tarayıcı" diye takılıyor.
+            let ua = NSString::from_str("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+            let _: () = msg_send![&*web, setCustomUserAgent: &*ua];
             let ns = NSString::from_str("https://soundcloud.com/signin");
             let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*ns];
             let Some(url) = url else { return };
@@ -205,48 +213,96 @@ unsafe fn pump_soundcloud(root: &AnyObject, presented: Option<&AnyObject>) {
             let _: Option<Retained<AnyObject>> = msg_send![&*web, loadRequest: &*req];
             let vc: Retained<AnyObject> = msg_send![class!(UIViewController), new];
             let _: () = msg_send![&*vc, setView: &*web];
+            let vc2 = vc.clone();
             let _: () = msg_send![root, presentViewController: &*vc, animated: true, completion: None::<&block2::Block<dyn Fn()>>];
+            log::info!("SoundCloud giriş sayfası gösterildi");
             l.shown = true;
-            SC_VIEW.with(|v| *v.borrow_mut() = Some((web, std::time::Instant::now())));
-            return;
-        }
-        if !l.shown {
-            return;
+            // Çerez yoklaması sistem zamanlayıcısında: giriş sayfası açıkken arkadaki egui
+            // çizilmeyebiliyor (her karede yoklama hiç çalışmıyordu).
+            let poll_web = web.clone();
+            let tick = block2::RcBlock::new(move |_timer: *mut AnyObject| {
+                poll_sc_cookies(&poll_web);
+            });
+            let timer: Retained<AnyObject> = msg_send![class!(NSTimer), scheduledTimerWithTimeInterval: 1.0f64, repeats: true, block: &*tick];
+            SC_VIEW.with(|v| *v.borrow_mut() = Some((web, vc2, timer, std::time::Instant::now())));
         }
     }
-    drop(l);
+}
+
+/// SoundCloud giriş zamanlayıcısını durdur, web görünümünü bırak.
+fn stop_sc_timer() {
     SC_VIEW.with(|v| {
-        let mut v = v.borrow_mut();
-        let Some((web, at)) = v.as_mut() else { return };
-        if at.elapsed() < std::time::Duration::from_secs(1) {
-            return;
-        }
-        *at = std::time::Instant::now();
-        // SAFETY: WebKit nesneleri ana iş parçacığında; tamamlama bloğu da ana iş parçacığında çağrılır.
-        unsafe {
-            let config: Retained<AnyObject> = msg_send![&**web, configuration];
-            let store: Retained<AnyObject> = msg_send![&*config, websiteDataStore];
-            let cookies: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
-            let done = block2::RcBlock::new(|list: *mut AnyObject| {
-                let Some(list) = list.as_ref() else { return };
-                let n: usize = msg_send![list, count];
-                for i in 0..n {
-                    let c: Retained<AnyObject> = msg_send![list, objectAtIndex: i];
-                    let name: Retained<NSString> = msg_send![&*c, name];
-                    let domain: Retained<NSString> = msg_send![&*c, domain];
-                    if name.to_string() == "oauth_token" && is_soundcloud_domain(&domain.to_string()) {
-                        let value: Retained<NSString> = msg_send![&*c, value];
-                        let value = value.to_string();
-                        if !value.is_empty() {
-                            SC.lock().unwrap().token = Some(value);
-                            wake();
-                        }
-                    }
-                }
-            });
-            let _: () = msg_send![&*cookies, getAllCookies: &*done];
+        if let Some((_, _, timer, _)) = v.borrow_mut().take() {
+            // SAFETY: ana iş parçacığı.
+            unsafe {
+                let _: () = msg_send![&*timer, invalidate];
+            }
         }
     });
+}
+
+/// Web görünümünün çerezlerinde SoundCloud oturum token'ı (`oauth_token`) var mı.
+fn poll_sc_cookies(web: &AnyObject) {
+    // SAFETY: WebKit nesneleri ana iş parçacığında; tamamlama bloğu da ana iş parçacığında çağrılır.
+    unsafe {
+        let config: Retained<AnyObject> = msg_send![web, configuration];
+        let store: Retained<AnyObject> = msg_send![&*config, websiteDataStore];
+        let cookies: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
+        let done = block2::RcBlock::new(|list: *mut AnyObject| {
+            let Some(list) = list.as_ref() else { return };
+            let n: usize = msg_send![list, count];
+            for i in 0..n {
+                let c: Retained<AnyObject> = msg_send![list, objectAtIndex: i];
+                let name: Retained<NSString> = msg_send![&*c, name];
+                let domain: Retained<NSString> = msg_send![&*c, domain];
+                if name.to_string() == "oauth_token" && is_soundcloud_domain(&domain.to_string()) {
+                    let value: Retained<NSString> = msg_send![&*c, value];
+                    let value = value.to_string();
+                    if !value.is_empty() {
+                        let mut sc = SC.lock().unwrap();
+                        let first = sc.token.is_none() && sc.shown;
+                        if first {
+                            log::info!("SoundCloud oturum çerezi alındı");
+                            sc.token = Some(value);
+                            sc.shown = false;
+                        }
+                        drop(sc);
+                        if first {
+                            // Sayfa burada kapanır (arkadaki egui o sırada çizilmiyor olabilir).
+                            stop_sc_timer();
+                            if let Some(root) = root_controller() {
+                                let _: () = msg_send![&*root, dismissViewControllerAnimated: true, completion: None::<&block2::Block<dyn Fn()>>];
+                            }
+                        }
+                        wake();
+                        return;
+                    }
+                }
+            }
+        });
+        let _: () = msg_send![&*cookies, getAllCookies: &*done];
+    }
+}
+
+
+thread_local! {
+    /// Ekrandaki Spotify giriş tarayıcısı ve gösterildiği an.
+    static LOGIN_VC: std::cell::RefCell<Option<(Retained<AnyObject>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sunulan sayfa kullanıcı tarafından kapatıldı mı. Sunuştan hemen sonra iOS sayfayı henüz
+/// pencereye koymamış olabilir (eskiden ilk karede "kapatıldı" sanılıp giriş iptal ediliyordu):
+/// ilk 1,5 sn kapatılmış sayılmaz.
+unsafe fn dismissed(vc: &AnyObject, since: std::time::Instant) -> bool {
+    if since.elapsed() < std::time::Duration::from_millis(1500) {
+        return false;
+    }
+    unsafe {
+        let presenting: Option<Retained<AnyObject>> = msg_send![vc, presentingViewController];
+        let view: Retained<AnyObject> = msg_send![vc, view];
+        let window: Option<Retained<AnyObject>> = msg_send![&*view, window];
+        presenting.is_none() && window.is_none()
+    }
 }
 
 /// Her karede (ana iş parçacığında): bekleyen tarayıcıyı aç, biten girişi kapat, kullanıcının
@@ -262,16 +318,22 @@ pub fn pump() {
             pump_soundcloud(&root, presented.as_deref());
             return;
         }
-        if l.shown && presented.is_none() {
+        let gone = LOGIN_VC.with(|v| v.borrow().as_ref().is_some_and(|(vc, at)| dismissed(vc, *at)));
+        if l.shown && gone {
             // "Bitti"ye basıldı ya da kaydırılarak kapatıldı.
+            log::info!("giriş tarayıcısı kullanıcı tarafından kapatıldı");
             l.shown = false;
+            LOGIN_VC.with(|v| v.borrow_mut().take());
             if !l.close {
                 l.cancelled = true;
             }
         }
         if l.close {
             if l.shown {
-                let _: () = msg_send![&*root, dismissViewControllerAnimated: true, completion: None::<&block2::Block<dyn Fn()>>];
+                let vc = LOGIN_VC.with(|v| v.borrow_mut().take());
+                if let Some((vc, _)) = vc {
+                    let _: () = msg_send![&*vc, dismissViewControllerAnimated: true, completion: None::<&block2::Block<dyn Fn()>>];
+                }
                 l.shown = false;
             }
             l.close = false;
@@ -291,7 +353,9 @@ pub fn pump() {
                 let _: () = msg_send![&*root, dismissViewControllerAnimated: false, completion: None::<&block2::Block<dyn Fn()>>];
             }
             let _: () = msg_send![&*root, presentViewController: &*vc, animated: true, completion: None::<&block2::Block<dyn Fn()>>];
+            log::info!("giriş tarayıcısı gösterildi");
             l.shown = true;
+            LOGIN_VC.with(|v| *v.borrow_mut() = Some((vc, std::time::Instant::now())));
         }
     }
 }
@@ -366,6 +430,12 @@ pub fn diag(ctx: &egui::Context) {
             let vf: NSRect = msg_send![&*view, frame];
             let csf: f64 = msg_send![&*view, contentScaleFactor];
             let _ = writeln!(txt, "root view frame {vf:?} bounds {vb:?} contentScale {csf}");
+            let presented: Option<Retained<AnyObject>> = msg_send![&*root, presentedViewController];
+            if let Some(p) = presented {
+                let pc: Retained<AnyObject> = msg_send![&*p, class];
+                let pn: Retained<NSString> = msg_send![&*pc, description];
+                let _ = writeln!(txt, "presented {pn}");
+            }
             let cls: Retained<AnyObject> = msg_send![&*view, class];
             let cname: Retained<NSString> = msg_send![&*cls, description];
             let _ = writeln!(txt, "root view class {cname}");

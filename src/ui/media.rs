@@ -57,9 +57,16 @@ impl MediaKeys {
             (st.now_track().cloned(), st.playing, st.position_ms(), st.now_art.clone())
         };
         let Some(t) = track else { return };
-        let key = format!("{}:{}:{}", t.id, t.title, art.as_deref().unwrap_or(""));
+        let cover = art.or_else(|| t.artwork.clone());
+        // iPhone'da souvlaki kapak "adresini" dosya yolu olarak okur (ağ adresi verilince
+        // çöküyordu): önce diske indirilir, inince dosya yolu verilir.
+        #[cfg(target_os = "ios")]
+        let cover = cover.and_then(|u| {
+            super::images::prefetch([u.as_str()]);
+            super::images::cached_file(&u).map(|p| p.to_string_lossy().into_owned())
+        });
+        let key = format!("{}:{}:{}", t.id, t.title, cover.as_deref().unwrap_or(""));
         if self.last_track.as_deref() != Some(key.as_str()) {
-            let cover = art.or_else(|| t.artwork.clone());
             let _ = self.controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),

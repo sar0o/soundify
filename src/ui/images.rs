@@ -85,6 +85,13 @@ struct Prefetch {
 
 static PREFETCH: std::sync::OnceLock<Prefetch> = std::sync::OnceLock::new();
 
+/// Görselin disk önbelleğindeki dosyası (inmişse; iPhone'da kilit ekranı kapağı).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn cached_file(url: &str) -> Option<PathBuf> {
+    let path = cache_dir().join(file_name(url));
+    path.is_file().then_some(path)
+}
+
 /// Bu görselleri (zaten diskte değilse) arka planda diske indir. Aynı adres oturumda bir kez.
 pub fn prefetch<'a>(urls: impl IntoIterator<Item = &'a str>) {
     let Some(p) = PREFETCH.get() else { return };

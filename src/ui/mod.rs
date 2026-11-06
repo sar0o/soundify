@@ -179,6 +179,11 @@ pub struct App {
     cache_pruned: f64,
     /// Sayfanın zemin yıkaması için kabukta ayrılan çizim yeri: (katman, şekil sırası, alan).
     pub(crate) wash_slot: Option<(egui::LayerId, egui::layers::ShapeIdx, egui::Rect)>,
+    /// iPhone tanı kipi: kendiliğinden giriş bir kez gönderildi.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    diag_login_sent: bool,
+    /// Telefonda ayarlarda bir kategorinin sayfası açık (değilse kategori listesi).
+    pub(crate) settings_detail: bool,
     /// Tema geçişi: başladığı an ve eski zemin rengi.
     theme_fade: Option<(f64, egui::Color32)>,
     /// `SOUNDIFY_GIZLE` bir kez uygulandı.
@@ -406,6 +411,8 @@ impl App {
             theme_fade: None,
             hidden_once: false,
             wash_slot: None,
+            diag_login_sent: false,
+            settings_detail: false,
             volume_pill: kv("ses_stili").as_deref() == Some("hap"),
             gfx: gfx::Gfx::default(),
             autoplay: None,
@@ -1128,6 +1135,15 @@ impl eframe::App for App {
         {
             crate::ios::set_waker(&ctx);
             crate::ios::diag(&ctx);
+            // Tanı: girişi kendiliğinden başlat (SOUNDIFY_TANI_GIRIS=spotify|soundcloud).
+            if !self.diag_login_sent {
+                self.diag_login_sent = true;
+                match std::env::var("SOUNDIFY_TANI_GIRIS").as_deref() {
+                    Ok("spotify") => self.engine.send(crate::engine::Cmd::Login(crate::model::Source::Spotify)),
+                    Ok("soundcloud") => crate::ios::open_soundcloud_login(),
+                    _ => {}
+                }
+            }
             ctx.output_mut(|o| {
                 for c in &o.commands {
                     if let egui::OutputCommand::CopyText(t) = c {

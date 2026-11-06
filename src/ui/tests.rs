@@ -1249,6 +1249,23 @@ pub(super) mod shots {
         h.query_all_by_label("Parça 2").next().expect("satır").click_secondary();
         h.run_steps(20);
         save(&mut h, "mobil-menu");
+        h.state_mut().dialog = None;
+        // Ayarlar: kategori listesi ve bir kategori.
+        h.state_mut().go(Route::Settings);
+        h.state_mut().settings_detail = false;
+        h.run_steps(20);
+        save(&mut h, "mobil-ayarlar-liste");
+        h.state_mut().settings_cat = "arayuz";
+        h.state_mut().settings_detail = true;
+        h.run_steps(20);
+        save(&mut h, "mobil-ayarlar-gorunum");
+        // Kurulum adımları.
+        for (step, name) in [(0usize, "kurulum-1"), (1, "kurulum-2"), (2, "kurulum-3")] {
+            h.state_mut().setup = Some(crate::ui::pages::setup::Setup::at(step));
+            h.run_steps(30);
+            save(&mut h, &format!("mobil-{name}"));
+        }
+        h.state_mut().setup = None;
     }
 }
 
