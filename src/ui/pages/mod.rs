@@ -473,7 +473,9 @@ impl App {
                     mesh.add_triangle(i, i + 1, i + 3);
                     mesh.add_triangle(i, i + 3, i + 2);
                 }
-                ui.ctx().layer_painter(layer).with_clip_rect(area).set(idx, mesh);
+                let mut p = ui.ctx().layer_painter(layer);
+                p.set_clip_rect(area);
+                p.set(idx, mesh);
             }
         }
         // Açıklama, sahip/sanatçılar, bilgi.

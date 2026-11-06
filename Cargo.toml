@@ -94,6 +94,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+
 # iOS: sysinfo 0.36.1 `proc_pidinfo` ister, libc iOS'ta sunmuyor; yerel kopyada o fonksiyon iOS için boş.
 [patch.crates-io]
 sysinfo = { path = "vendor/sysinfo" }
+# iPhone: pencerenin iç boyutu tam ekran (vendor/winit/src/platform_impl/ios/window.rs).
+winit = { path = "vendor/winit" }

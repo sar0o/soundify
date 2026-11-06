@@ -111,10 +111,10 @@ fn sheet_width(ctx: &egui::Context) -> f32 {
 
 /// Telefonda menü düğmenin yanında değil ekranın altından açılır (iOS eylem sayfası gibi).
 fn as_sheet<'a>(popup: egui::Popup<'a>, ctx: &egui::Context) -> egui::Popup<'a> {
+    // `content_rect` güvenli alanın içi: sayfa ana ekran çubuğunun üstünde durur.
     let r = ctx.content_rect();
-    let safe = ctx.input(|i| i.safe_area_insets()).0;
     let w = sheet_width(ctx);
-    popup.anchor(pos2(r.center().x - w / 2.0, r.bottom() - safe.bottom - 8.0)).align(egui::RectAlign::TOP_START).align_alternatives(&[]).gap(0.0).width(w)
+    popup.anchor(pos2(r.center().x - w / 2.0, r.bottom() - 8.0)).align(egui::RectAlign::TOP_START).align_alternatives(&[]).gap(0.0).width(w)
 }
 
 /// Herhangi bir egui `Popup`'ı (sağ tık menüsü dahil) aynı canlandırmayla göster.
@@ -141,8 +141,10 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
         }
         if phone {
             // Arkadaki sayfa kararır; sayfa alttan kayarak gelir. Karartmaya dokunmak kapatır.
-            let screen = ui.ctx().content_rect();
-            ui.ctx().layer_painter(ui.layer_id()).rect_filled(screen, 0.0, egui::Color32::from_black_alpha((150.0 * e) as u8));
+            let screen = ui.ctx().viewport_rect();
+            let mut p = ui.ctx().layer_painter(ui.layer_id());
+            p.set_clip_rect(screen);
+            p.rect_filled(screen, 0.0, egui::Color32::from_black_alpha((150.0 * e) as u8));
             ui.add_space((1.0 - e) * 40.0);
         } else {
             ui.add_space((1.0 - e) * 8.0);

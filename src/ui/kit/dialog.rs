@@ -63,9 +63,11 @@ impl App {
     /// Açık diyaloğu ön katmanda çizer; kapandıysa `self.dialog` boşalır.
     pub(crate) fn dialog(&mut self, ui: &mut egui::Ui) {
         let Some(mut d) = self.dialog.take() else { return };
-        let screen = ui.ctx().content_rect();
+        // Karartma ekranın tamamını (telefonda durum çubuğunun arkasını da) örter.
+        let screen = ui.ctx().viewport_rect();
         let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("diyalog"));
         let mut fg = ui.new_child(egui::UiBuilder::new().max_rect(screen).layer_id(layer));
+        fg.set_clip_rect(screen);
         // Karartma: arkadaki her şeyi örter ve tıklamayı yutar; dışarı tıklamak kapatır.
         let t = ds::anim(ui.ctx(), OPEN_ANIM.with(()), true, ds::FAST);
         fg.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((150.0 * t) as u8));

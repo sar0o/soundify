@@ -380,7 +380,9 @@ impl App {
             mesh.add_triangle(i, i + 3, i + 2);
         }
         // Nefes çok yavaş: çalarken zaten 250 ms'de bir yenilenen kare yeter (ek çizim yok).
-        ui.ctx().layer_painter(layer).with_clip_rect(area).set(idx, mesh);
+        let mut p = ui.ctx().layer_painter(layer);
+        p.set_clip_rect(area);
+        p.set(idx, mesh);
     }
 
     /// "Kaldığın yerden": çalan ya da en son çalınan bağlam büyük kartta; yanında son

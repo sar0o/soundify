@@ -218,10 +218,11 @@ impl App {
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui) {
         // Telefonda çentik/Dynamic Island ve ana ekran çubuğunun payı: yerleşim bu alanın içinde
         // kalır (zemin tüm ekranı kaplar). Masaüstünde paylar sıfır.
-        let safe = ui.input(|i| i.safe_area_insets()).0;
-        let full = ui.max_rect();
-        let screen = full;
-        let screen = Rect::from_min_max(pos2(screen.left() + safe.left, screen.top() + safe.top), pos2(screen.right() - safe.right, screen.bottom() - safe.bottom));
+        // egui kök alanı güvenli alanın içi (`content_rect`); zemin ve sekmelerin altı ekranın
+        // tamamına (`viewport_rect`) uzanır.
+        let full = ui.ctx().viewport_rect();
+        let screen = ui.ctx().content_rect();
+        ui.set_clip_rect(full);
         // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
         let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
         let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };
