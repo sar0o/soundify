@@ -285,6 +285,180 @@ impl App {
         }
     }
 
+    /// Telefonda büyük oynatıcı: sekmeleri ve kart oynatıcıyı da örten tam ekran (Spotify'ın
+    /// telefon oynatıcısı gibi). Üstte kapat oku, bağlam ve menü; ortada kapak; altında başlık
+    /// ve sanatçı (yanında kalp), ilerleme, denetimler; en altta cihazlar, sözler ve kuyruk.
+    /// Sözler sekmesi aynı ekranda kapağın yerini alır. Aşağı çekince kapanır.
+    pub(crate) fn phone_now_page(&mut self, ui: &mut egui::Ui, full: Rect, screen: Rect) {
+        let now = self.now();
+        let Some(t) = now.track.clone() else {
+            self.back();
+            return;
+        };
+        let _dark = ds::dark_scope();
+        if self.requested_pages.insert(format!("soz:{}", t.id)) {
+            self.engine.send(Cmd::LoadLyrics(t.clone()));
+        }
+        let lyrics = self.engine.state.lock().unwrap().lyrics.clone().filter(|(id, _)| *id == t.id).map(|(_, r)| r);
+        let t_now = ui.input(|i| i.time);
+        if self.now_tab > 1 {
+            self.now_tab = 0;
+        }
+        // Aşağı çekince kapanır: çekilen kadar iner, eşiği geçmeden bırakılırsa yerine döner.
+        let pull_id = egui::Id::NULL.with("telefon-oynatici-cek");
+        let drag = ui.interact(full, pull_id, Sense::drag());
+        let mut pull: f32 = ui.data(|d| d.get_temp(pull_id)).unwrap_or(0.0);
+        if drag.dragged() {
+            pull = (pull + drag.drag_delta().y).max(0.0);
+        } else if drag.drag_stopped() && pull > 110.0 {
+            pull = 0.0;
+            ui.data_mut(|d| d.insert_temp(pull_id, pull));
+            self.back();
+            return;
+        } else if pull > 0.0 {
+            pull = if pull < 1.0 || ds::reduced(ui.ctx()) { 0.0 } else { pull * 0.7 };
+            ui.ctx().request_repaint();
+        }
+        ui.data_mut(|d| d.insert_temp(pull_id, pull));
+        // Açılış: alttan kayarak gelir.
+        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { cubic_out(((t_now - self.route_changed_at) / 0.35) as f32) };
+        if enter < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let off = pull + (1.0 - enter) * full.height() * 0.25;
+        let stage = full.translate(vec2(0.0, off));
+        let area = screen.translate(vec2(0.0, off));
+
+        // ---- zemin: kapağın bulanık hâli ve koyulaştıran degrade ----
+        let tint = now.art.as_deref().and_then(images::cover_color).map(ds::ambient).unwrap_or(Color32::from_rgb(70, 70, 84));
+        ui.painter().rect_filled(stage, 0.0, ds::mix(Color32::from_rgb(12, 12, 14), tint, 0.5));
+        let live = !ds::reduced(ui.ctx()) && now.playing && self.mem.effects();
+        self.backdrop(ui, now.art.as_deref(), stage, 0.0, live.then_some(t_now));
+        kit::round_gradient(ui, stage, 0.0, Color32::from_black_alpha(70), Color32::from_black_alpha(200), true);
+        if live {
+            ui.ctx().request_repaint();
+        }
+        let side = ds::S6;
+        let col = Rect::from_min_max(pos2(area.left() + side, area.top()), pos2(area.right() - side, area.bottom()));
+
+        // ---- üst: kapat, bağlam, menü ----
+        let ty = area.top() + 26.0;
+        let close = Rect::from_center_size(pos2(col.left() + 14.0, ty), Vec2::splat(44.0));
+        if IconButton::new(Icon::ChevronDown, t!("simdi.kapat")).fg(Color32::WHITE).glyph(26.0).id("telefon-kapat").show(ui, close).clicked() {
+            self.back();
+        }
+        let more_r = Rect::from_center_size(pos2(col.right() - 14.0, ty), Vec2::splat(44.0));
+        let more = IconButton::new(Icon::Dots, t!("simdi.diger")).fg(Color32::WHITE).glyph(24.0).id("telefon-simdi-menu").show(ui, more_r);
+        kit::menu::popup_menu(&more, egui::RectAlign::BOTTOM_END, |ui| {
+            self.track_menu_body(ui, &t, &[]);
+        });
+        let mid_w = more_r.left() - close.right() - 16.0;
+        if let Some(c) = &now.context {
+            let from = crate::i18n::upper(t!("mobil.caliyor"));
+            kit::text_spaced_font(ui, pos2(col.center().x, ty - 9.0), Align2::CENTER_CENTER, &from, crate::fonts::bold(10.0), 1.2, Color32::from_white_alpha(190));
+            let r = Rect::from_center_size(pos2(col.center().x, ty + 8.0), vec2(mid_w, 20.0));
+            let resp = kit::click(ui, r, "telefon-baglam", &c.name);
+            kit::text(ui, r.center(), Align2::CENTER_CENTER, &c.name, crate::fonts::bold(13.5), Color32::WHITE, mid_w);
+            if resp.clicked()
+                && let Some(route) = context_route(&c.ctx)
+            {
+                self.go(route);
+            }
+        }
+        let body_top = ty + 34.0;
+
+        // ---- alt blok yükseklikleri: başlık, ilerleme, denetimler, alt satır ----
+        let bottom_row_h = 52.0;
+        let controls_h = 88.0;
+        let seek_h = 46.0;
+        let title_h = 62.0;
+        let below = title_h + seek_h + controls_h + bottom_row_h;
+        let foot = area.bottom() - ds::S2;
+        let mut y = foot - below;
+
+        if self.now_tab == 1 {
+            // Sözler: kapağın ve başlığın yerinde; denetimler altta kalır.
+            let lyr = Rect::from_min_max(pos2(area.left(), body_top), pos2(area.right(), y + title_h - 6.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt("telefon-sozler").max_rect(lyr));
+            child.set_clip_rect(lyr.intersect(ui.clip_rect()));
+            self.now_lyrics(&mut child, lyr, &t, &now, lyrics, t_now);
+        } else {
+            // Kapak: kalan yere sığan en büyük kare (kenarlarda 24 pt).
+            let room = (y - body_top - ds::S6).max(0.0);
+            let size = col.width().min(room);
+            if size > 80.0 {
+                let breathe = ds::anim(ui.ctx(), egui::Id::NULL.with("telefon-kapak-nefes"), now.playing, 0.4);
+                let cover = Rect::from_center_size(pos2(col.center().x, body_top + room / 2.0 + ds::S2), Vec2::splat(size * (0.9 + 0.1 * breathe)));
+                kit::shadow(ui, cover, 8.0, 40, [0, 18], Color32::from_black_alpha(150));
+                self.image(ui, now.art.as_deref(), cover, 8.0, ds::well());
+                self.np_cover = cover;
+            }
+            // Başlık ve sanatçı, sağda kalp.
+            let heart = Rect::from_center_size(pos2(col.right() - 14.0, y + 24.0), Vec2::splat(30.0));
+            let tw = heart.left() - col.left() - 12.0;
+            let title = if t.is_loaded() { t.title.clone() } else { "…".into() };
+            kit::marquee(ui, egui::Id::NULL.with("telefon-baslik"), pos2(col.left(), y + 4.0), Align2::LEFT_TOP, &title, crate::fonts::bold(22.0), Color32::WHITE, tw, Some(self.fx.changed_at.max(0.0)));
+            if let (_, Some(key)) = button::artist_links(ui, pos2(col.left(), y + 34.0), Align2::LEFT_TOP, "telefon-simdi", &t, egui::FontId::proportional(16.0), Color32::from_white_alpha(185), tw) {
+                self.go(Route::Artist(key));
+            }
+            if button::heart(ui, heart, "telefon-simdi", now.liked).clicked() {
+                self.toggle_like_ui(&t, now.liked, t_now);
+            }
+        }
+        y += title_h;
+
+        // ---- ilerleme ----
+        let bar = Rect::from_min_size(pos2(col.left(), y + 8.0), vec2(col.width(), 6.0));
+        self.seek_bar(ui, bar, "telefon-ilerleme", &now, 4.0);
+        let pos = self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos).min(now.dur);
+        let tc = Color32::from_white_alpha(185);
+        kit::text(ui, pos2(col.left(), bar.bottom() + 14.0), Align2::LEFT_CENTER, &fmt_duration(pos), egui::FontId::proportional(12.0), tc, 80.0);
+        kit::text(ui, pos2(col.right(), bar.bottom() + 14.0), Align2::RIGHT_CENTER, &format!("-{}", fmt_duration(now.dur.saturating_sub(pos))), egui::FontId::proportional(12.0), tc, 80.0);
+        y += seek_h;
+
+        // ---- denetimler ----
+        let cy = y + controls_h / 2.0;
+        let cx = col.center().x;
+        let step = (col.width() / 4.0).min(84.0);
+        let small = |dx: f32| Rect::from_center_size(pos2(cx + dx, cy), Vec2::splat(48.0));
+        if IconButton::new(Icon::Shuffle, t!("simdi.karistir")).active(now.shuffle).fg(Color32::WHITE).glyph(24.0).id("telefon-karistir").show(ui, small(-2.0 * step)).clicked() {
+            self.engine.send(Cmd::ToggleShuffle);
+        }
+        if IconButton::new(Icon::Prev, t!("simdi.onceki")).fg(Color32::WHITE).glyph(36.0).id("telefon-onceki").show(ui, small(-step)).clicked() {
+            self.engine.send(Cmd::Prev);
+        }
+        if self.play_button(ui, pos2(cx, cy), 70.0, "telefon", &now, true) {
+            self.engine.send(Cmd::TogglePlay);
+        }
+        if IconButton::new(Icon::Next, t!("simdi.sonraki")).fg(Color32::WHITE).glyph(36.0).id("telefon-sonraki").show(ui, small(step)).clicked() {
+            self.engine.send(Cmd::Next);
+        }
+        let ricon = if now.repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
+        if IconButton::new(ricon, t!("simdi.tekrarla")).active(now.repeat != Repeat::Off).fg(Color32::WHITE).glyph(24.0).id("telefon-tekrar").show(ui, small(2.0 * step)).clicked() {
+            self.engine.send(Cmd::CycleRepeat);
+        }
+        y += controls_h;
+
+        // ---- alt satır: cihazlar · sözler · kuyruk ----
+        let by = y + bottom_row_h / 2.0;
+        let dev = Rect::from_center_size(pos2(col.left() + 14.0, by), Vec2::splat(44.0));
+        let remote = self.engine.state.lock().unwrap().connect.remote.as_ref().filter(|r| !r.here).map(|r| r.name.clone());
+        let dresp = IconButton::new(Icon::Devices, t!("mobil.cihazlar")).fg(if remote.is_some() { ds::green() } else { Color32::WHITE }).glyph(22.0).id("telefon-cihaz").show(ui, dev);
+        if let Some(name) = &remote {
+            kit::text(ui, pos2(dev.right() + 2.0, by), Align2::LEFT_CENTER, name, egui::FontId::proportional(12.5), ds::green(), col.width() * 0.5);
+        }
+        kit::menu::popup_menu(&dresp, egui::RectAlign::TOP_START, |ui| self.device_menu(ui));
+        let q = Rect::from_center_size(pos2(col.right() - 14.0, by), Vec2::splat(44.0));
+        if IconButton::new(Icon::Queue, t!("mobil.siradakiler")).fg(Color32::WHITE).glyph(22.0).id("telefon-kuyruk").show(ui, q).clicked() {
+            self.go(Route::Queue);
+        }
+        let lr = Rect::from_center_size(pos2(q.left() - 30.0, by), Vec2::splat(44.0));
+        let on = self.now_tab == 1;
+        if IconButton::new(Icon::Lyrics, t!("mobil.sozler")).active(on).fg(if on { ds::green() } else { Color32::WHITE }).glyph(22.0).id("telefon-sozler-dugme").show(ui, lr).clicked() {
+            self.now_tab = if on { 0 } else { 1 };
+        }
+    }
+
     // ------------------------------------------------------------------ oynatıcı sekmesi
 
     #[allow(clippy::too_many_arguments)]

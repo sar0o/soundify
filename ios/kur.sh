@@ -9,6 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 xcodegen generate --quiet
+# Rust ikilisini Xcode değil betik koyar: Xcode değişikliği görmeyip imzayı atlamasın diye paket
+# her seferinde baştan oluşturulur (yalnız kopyalama ve imza; Rust derlemesi artımlı kalır).
+rm -rf build/Build/Products/Release-iphoneos/Soundify.app
 xcodebuild -project Soundify.xcodeproj -scheme Soundify -configuration Release \
   -destination generic/platform=iOS -derivedDataPath build -allowProvisioningUpdates \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${VERSION//./}" -quiet build

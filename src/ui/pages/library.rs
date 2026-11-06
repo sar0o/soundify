@@ -27,14 +27,17 @@ impl App {
         let playing = |id: &ListId| ctx.as_ref().is_some_and(|c| c.ctx == Context::List(id.clone()));
         scroll(ui, "kutuphane", |ui| {
             let w = ui.available_width();
-            ui.add_space(ds::S2);
-            let r = kit::space(ui, vec2(w, 40.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("kutuphane.playlistlerin"), ds::h1(), ds::text(), w - 200.0);
-            let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kutuphane-yeni", t!("kutuphane.yeni_playlist"), Some(Icon::Plus));
-            if resp.clicked() {
-                self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+            // Telefonda başlık ve "Yeni playlist" üst çubukta.
+            if !ds::phone() {
+                ui.add_space(ds::S2);
+                let r = kit::space(ui, vec2(w, 40.0));
+                kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("kutuphane.playlistlerin"), ds::h1(), ds::text(), w - 200.0);
+                let (_, resp) = button::pill(ui, r.right_center(), Align2::RIGHT_CENTER, "kutuphane-yeni", t!("kutuphane.yeni_playlist"), Some(Icon::Plus));
+                if resp.clicked() {
+                    self.dialog = Some(Dialog::new_playlist(self.new_local_name(), Vec::new()));
+                }
+                ui.add_space(ds::S3);
             }
-            ui.add_space(ds::S3);
             let row = kit::space(ui, vec2(w, 36.0));
             let mut x = row.left();
             for (i, label) in [t!("sayfalar.tumu"), "Soundify", "Spotify", "SoundCloud"].iter().enumerate() {
@@ -69,6 +72,20 @@ impl App {
             });
             ui.add_space(ds::S4);
             let f = self.library_filter;
+            // Telefonda albümler ve sanatçılar ayrı sayfalar: listenin başında iki satır.
+            if ds::phone() && f == 0 {
+                let n_albums = self.albums().len();
+                let n_artists = self.top_artists().len();
+                let extra = [
+                    Card::new(t!("sayfalar.albumler"), t!("kutuphane.n_album", n = n_albums), None).art(Art::Icon(Icon::Disc)),
+                    Card::new(t!("sayfalar.sanatcilar"), t!("kutuphane.n_sanatci", n = n_artists), None).art(Art::Icon(Icon::User)),
+                ];
+                if let Some((i, o)) = self.card_list(ui, "kutuphane-ek", &extra)
+                    && o.open
+                {
+                    self.go(if i == 0 { Route::Albums } else { Route::Artists });
+                }
+            }
             let mut ids = Vec::new();
             let mut cards = Vec::new();
             if f == 0 {

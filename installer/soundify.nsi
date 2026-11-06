@@ -36,6 +36,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Kişisel kullanım"
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define MUI_ICON "../assets/soundify.ico"
 !define MUI_UNICON "../assets/soundify.ico"
@@ -56,13 +57,79 @@ VIAddVersionKey "LegalCopyright" "Kişisel kullanım"
 
 !insertmacro MUI_LANGUAGE "Turkish"
 
+; Uygulama içinden güncelleme: `Soundify-Kurulum.exe /S /BEKLE=<pid> /AC`
+;   /BEKLE=<pid>  güncellemeyi başlatan Soundify sürecinin kapanmasını bekle (en çok 20 sn,
+;                 sonra zorla kapat)
+;   /AC           kurulum bitince Soundify'ı aç
+; Sonuç kurulum programının klasöründeki kurulum.log'a yazılır; uygulama sonraki açılışta
+; kurulum olmadıysa bunu gösterir.
+Var WaitPid
+Var Relaunch
+Var Log
+
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/BEKLE=" $WaitPid
+  IfErrors 0 +2
+    StrCpy $WaitPid ""
+  ClearErrors
+  ${GetOptions} $R0 "/AC" $R1
+  IfErrors +2 0
+    StrCpy $Relaunch "1"
+FunctionEnd
+
+!macro Log text
+  FileWrite $Log "${text}$\r$\n"
+!macroend
+
 Section "Soundify" SecMain
   SectionIn RO
-  ; Açık bir Soundify varsa kapat (dosya üzerine yazılabilsin; güncelleme kurulumunda).
+  ; Günlük yalnız uygulama içinden güncellemede (elle kurulumda İndirilenler'e dosya bırakmasın).
+  StrCmp $WaitPid "" +2
+    FileOpen $Log "$EXEDIR\kurulum.log" w
+  !insertmacro Log "Soundify ${VERSION} kurulumu: $INSTDIR"
+
+  ; Güncellemeyi başlatan uygulama kendiliğinden kapanıyor: bitmesini bekle.
+  StrCmp $WaitPid "" closeothers
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $WaitPid) p .r0'
+    IntPtrCmp $0 0 closeothers
+    System::Call 'kernel32::WaitForSingleObject(p r0, i 20000) i .r1'
+    System::Call 'kernel32::CloseHandle(p r0)'
+    IntCmp $1 0 closeothers
+    !insertmacro Log "uygulama 20 sn'de kapanmadı, zorla kapatılıyor"
+    nsExec::Exec 'taskkill /F /PID $WaitPid'
+    Sleep 1000
+  closeothers:
+  ; Elle açılmış başka bir Soundify varsa kapanmasını iste.
   nsExec::Exec 'taskkill /IM ${APP}.exe'
   Sleep 800
+
   SetOutPath "$INSTDIR"
+  ; Çalışan exe silinemez ama yeniden adlandırılabilir: hâlâ açık bir kopya olsa da yeni exe
+  ; yazılır, kilit yüzünden sessizce eski sürümde kalınmaz.
+  Delete "$INSTDIR\${APP}.eski.exe"
+  IfFileExists "$INSTDIR\${APP}.exe" 0 write
+    ClearErrors
+    Rename "$INSTDIR\${APP}.exe" "$INSTDIR\${APP}.eski.exe"
+    IfErrors 0 write
+    !insertmacro Log "eski exe kenara alınamadı"
+  write:
+  SetOverwrite try
   File "/oname=${APP}.exe" "${EXE}"
+  SetOverwrite on
+  IfFileExists "$INSTDIR\${APP}.exe" written
+    ; Yazılamadı: eski sürümü geri koy ki uygulama hiç açılmaz hale gelmesin.
+    Rename "$INSTDIR\${APP}.eski.exe" "$INSTDIR\${APP}.exe"
+    !insertmacro Log "yeni exe yazılamadı, eski sürüm geri kondu"
+    FileClose $Log
+    SetErrorLevel 2
+    StrCmp $Relaunch "1" 0 +2
+      Exec '"$INSTDIR\${APP}.exe"'
+    Quit
+  written:
+  ; Kenara alınan eski exe kapandıysa silinir; açıksa bir sonraki kurulumda.
+  Delete "$INSTDIR\${APP}.eski.exe"
   WriteUninstaller "$INSTDIR\Kaldir.exe"
 
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
@@ -79,12 +146,20 @@ Section "Soundify" SecMain
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
   ; Tahmini boyut (KB): "Uygulamalar ve özellikler" listesinde görünür.
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 45000
+  !insertmacro Log "kuruldu"
+  FileClose $Log
 SectionEnd
+
+Function .onInstSuccess
+  StrCmp $Relaunch "1" 0 +2
+    Exec '"$INSTDIR\${APP}.exe"'
+FunctionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /IM ${APP}.exe'
   Sleep 800
   Delete "$INSTDIR\${APP}.exe"
+  Delete "$INSTDIR\${APP}.eski.exe"
   Delete "$INSTDIR\Kaldir.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP}.lnk"

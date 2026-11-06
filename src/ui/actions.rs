@@ -254,6 +254,11 @@ impl App {
         if self.game.is_some() {
             return;
         }
+        // Windows/Linux: AltGr, Ctrl+Alt olarak gelir. Türkçe klavyede @ (AltGr+Q), € (AltGr+E),
+        // { } [ ] (AltGr+7/0/8/9) yazarken kısayollar (kuyruk, ölçek…) tetiklenmesin.
+        if typing && !cfg!(target_os = "macos") && m.ctrl && m.alt {
+            return;
+        }
         let pressed = |k: Key| keys.contains(&k);
         let cmd = m.command;
         let mut todo: Vec<Action> = Vec::new();

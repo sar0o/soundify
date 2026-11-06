@@ -32,11 +32,11 @@ pub(crate) enum Tab {
 
 impl App {
     pub(crate) fn search_page(&mut self, ui: &mut egui::Ui) {
-        if self.shell.rail {
-            // Daraltılmış kenar çubuğunda arama kutusu sayfanın üstünde.
+        if self.shell.rail || ds::phone() {
+            // Daraltılmış kenar çubuğunda ve telefonda (kenar çubuğu yok) arama kutusu sayfanın üstünde.
             let w = ui.available_width();
             ui.add_space(ds::S2);
-            let r = kit::space(ui, vec2(w.min(460.0), 44.0));
+            let r = kit::space(ui, vec2(w.min(460.0), if ds::phone() { 48.0 } else { 44.0 }));
             self.search_field(ui, r);
             ui.add_space(ds::S3);
         }

@@ -291,6 +291,23 @@ pub const ROW_H: f32 = 56.0;
 /// hep görünür, satırlar sürüklenmez (kaydırma parmağın), pencere kenarı/şeridi yok. Uzun basış
 /// egui'de zaten sağ tık sayılır (bağlam menüsü).
 pub const TOUCH: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
+thread_local! {
+    static PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Telefon düzeni (telefonda hep; masaüstünde pencere telefon genişliğine inince): kartlar,
+/// satırlar, başlık blokları ve menüler telefon biçiminde çizilir. Kabuk her karede yazar.
+pub fn phone() -> bool {
+    PHONE.with(|p| p.get())
+}
+
+pub fn set_phone(on: bool) {
+    PHONE.with(|p| p.set(on));
+}
+
+/// Telefon düzeninde parça satırı yüksekliği (kapak 48 + boşluk).
+pub const PHONE_ROW_H: f32 = 64.0;
 /// Gezinme satırı.
 pub const NAV_H: f32 = 48.0;
 /// Üst çubuk daire düğmeleri.

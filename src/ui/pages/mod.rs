@@ -139,6 +139,9 @@ impl App {
     }
 
     pub(crate) fn hero(&mut self, ui: &mut egui::Ui, h: Hero) -> HeroOut {
+        if ds::phone() {
+            return self.hero_phone(ui, h);
+        }
         // Fotoğrafın (sanatçı bandı) üstündeki yazılar açık temada da beyaz kalır.
         let _dark = h.banner.is_some().then(ds::dark_scope);
         let light = ds::is_light();
@@ -379,6 +382,174 @@ impl App {
             };
         }
         ui.add_space(ds::S4);
+        out
+    }
+
+    /// Telefon başlık bloğu (Spotify'ın telefon uygulaması gibi): ekranın tepesinden kapağın
+    /// renginde sönen degrade; ortada büyük kapak (sanatçıda fotoğraf kartı, adı üstünde);
+    /// altında sola yaslı başlık, açıklama, sahip ve bilgi; en altta solda kaydet/menü, sağda
+    /// karıştır ve büyük yeşil çal düğmesi.
+    fn hero_phone(&mut self, ui: &mut egui::Ui, h: Hero) -> HeroOut {
+        let w = ui.available_width();
+        let light = ds::is_light();
+        let t_now = ui.input(|i| i.time);
+        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.3) as f32).clamp(0.0, 1.0) };
+        if enter < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let found = h.color.or_else(|| h.cover.url().and_then(super::images::cover_color));
+        let neutral = if light { Color32::from_rgb(170, 170, 182) } else { Color32::from_rgb(70, 70, 82) };
+        let tk = ds::anim(ui.ctx(), ui.make_persistent_id(("sahne-renk", h.salt)), found.is_some(), ds::MED * 2.0);
+        let base = ds::mix(neutral, found.map(ds::ambient).unwrap_or(neutral), tk);
+        let base = if matches!(h.cover, Cover::Liked) { if light { ds::mix(ds::green(), ds::bg(), 0.5) } else { Color32::from_rgb(40, 110, 76) } } else { base };
+        let photo = h.banner.or(match h.cover {
+            Cover::Round(u) => u,
+            _ => None,
+        });
+        let artist = matches!(h.cover, Cover::Round(_));
+        ui.add_space(ds::S2);
+        let top = ui.cursor().top();
+        let mut cover_edit = false;
+        let block_bottom = if artist {
+            // Sanatçı: fotoğraf kartı, adı üstünde büyük ve beyaz.
+            let _dark = ds::dark_scope();
+            let r = kit::space(ui, vec2(w, (w * 0.78).min(340.0)));
+            ui.painter().rect_filled(r, 14.0, ds::mix(base, Color32::BLACK, 0.4));
+            match photo {
+                Some(u) => self.image_at(ui, Some(u), r, 14.0, Color32::TRANSPARENT, vec2(0.5, 0.3)),
+                None => initial_tile(ui, Rect::from_center_size(r.center() - vec2(0.0, 20.0), Vec2::splat(120.0)), h.title),
+            }
+            kit::round_gradient(ui, Rect::from_min_max(pos2(r.left(), r.center().y - 30.0), r.max), egui::CornerRadius { nw: 0, ne: 0, sw: 14, se: 14 }, Color32::TRANSPARENT, Color32::from_black_alpha(190), true);
+            let g = kit::galley_wrapped(ui, h.title, crate::fonts::bold(if h.title.chars().count() > 18 { 30.0 } else { 38.0 }), Color32::WHITE, w - 32.0, 2);
+            let gy = r.bottom() - 16.0 - g.size().y;
+            ui.painter().galley_with_override_text_color(pos2(r.left() + 16.0, gy), g, Color32::WHITE.gamma_multiply(enter));
+            if h.verified {
+                let vy = gy - 14.0;
+                ui.painter().circle_filled(pos2(r.left() + 24.0, vy), 6.0, Color32::WHITE);
+                icons::paint_at(ui.painter(), pos2(r.left() + 24.0, vy), 18.0, Icon::Verified, Color32::from_rgb(61, 145, 244));
+                kit::text(ui, pos2(r.left() + 38.0, vy), Align2::LEFT_CENTER, t!("sahne.dogrulanmis"), ds::small(), Color32::WHITE, w - 60.0);
+            }
+            r.bottom()
+        } else {
+            // Liste/albüm: ortada büyük kapak.
+            let size = (w * 0.66).clamp(160.0, 260.0);
+            let r = kit::space(ui, vec2(w, size));
+            let cover = Rect::from_center_size(r.center(), Vec2::splat(size * (0.96 + 0.04 * enter)));
+            let radius = 6.0;
+            kit::shadow(ui, cover, radius, 40, [0, 16], Color32::from_black_alpha(if light { 60 } else { 170 }));
+            match &h.cover {
+                Cover::Image(u) => self.image(ui, *u, cover, radius, ds::well()),
+                Cover::Round(_) => {}
+                Cover::Mosaic(covers, ic) => self.mosaic(ui, covers, cover, radius, *ic),
+                Cover::Liked => kit::liked_tile(ui, cover, radius),
+                Cover::Icon(ic) => kit::icon_tile(ui, cover, *ic, radius),
+            }
+            if h.cover_edit && !ds::TOUCH {
+                cover_edit = kit::click(ui, cover, ("sahne-kapak-degistir", h.salt), t!("sahne.kapak_degistir")).clicked();
+            }
+            ui.add_space(ds::S5);
+            // Başlık: sola yaslı, en çok iki satır.
+            let g = kit::galley_wrapped(ui, h.title, crate::fonts::bold(if h.title.chars().count() > 28 { 21.0 } else { 25.0 }), ds::text(), w, 2);
+            let tr = kit::space(ui, g.size());
+            ui.painter().galley_with_override_text_color(tr.min, g, ds::text().gamma_multiply(enter));
+            cover.bottom()
+        };
+        // Sayfanın tepesinden (üst çubuğun arkasından) kapağın renginde sönen degrade.
+        if let Some((layer, idx, area)) = self.wash_slot {
+            let bottom = block_bottom + 120.0;
+            if bottom > area.top() {
+                let band = Rect::from_min_max(area.min, pos2(area.right(), bottom));
+                let a = if light { 0.45 } else { 0.85 };
+                let c0 = base.gamma_multiply(a);
+                let c1 = base.gamma_multiply(a * 0.45);
+                let mid = (top + 60.0).clamp(band.top(), band.bottom());
+                let mut mesh = egui::Mesh::default();
+                for (y, c) in [(band.top(), c0), (mid, c1), (band.bottom(), Color32::TRANSPARENT)] {
+                    mesh.colored_vertex(pos2(band.left(), y), c);
+                    mesh.colored_vertex(pos2(band.right(), y), c);
+                }
+                for k in 0..2u32 {
+                    let i = k * 2;
+                    mesh.add_triangle(i, i + 1, i + 3);
+                    mesh.add_triangle(i, i + 3, i + 2);
+                }
+                ui.ctx().layer_painter(layer).with_clip_rect(area).set(idx, mesh);
+            }
+        }
+        // Açıklama, sahip/sanatçılar, bilgi.
+        if !h.desc.is_empty() {
+            ui.add_space(ds::S2);
+            let g = kit::galley_wrapped(ui, h.desc, egui::FontId::proportional(13.5), ds::text2(), w, 2);
+            let r = kit::space(ui, g.size());
+            ui.painter().galley_with_override_text_color(r.min, g, ds::text2());
+        }
+        let mut clicked = None;
+        if !h.links.is_empty() {
+            ui.add_space(ds::S2);
+            let r = kit::space(ui, vec2(w, 26.0));
+            let mut lx = r.left();
+            if let Some(a) = &h.avatar {
+                self.avatar(ui, Some(a), pos2(lx + 11.0, r.center().y), 11.0);
+                lx += 28.0;
+            }
+            for (i, (name, route)) in h.links.iter().enumerate() {
+                if i > 0 {
+                    lx += kit::text(ui, pos2(lx, r.center().y), Align2::LEFT_CENTER, ", ", crate::fonts::bold(13.5), ds::text(), 20.0);
+                }
+                let (lw, cl) = button::link(ui, pos2(lx, r.center().y), Align2::LEFT_CENTER, ("sahne-bag", h.salt, i), name, crate::fonts::bold(13.5), ds::text(), (r.right() - lx).max(40.0));
+                if cl {
+                    clicked = Some(route.clone());
+                }
+                lx += lw;
+            }
+        }
+        let mut meta: Vec<&str> = Vec::new();
+        if artist || h.links.is_empty() {
+            meta.push(h.kind);
+        }
+        meta.extend(h.chips.iter().filter(|(ic, _)| *ic != Icon::User || h.links.is_empty()).map(|(_, t)| t.as_str()));
+        if !meta.is_empty() {
+            ui.add_space(ds::S1);
+            let r = kit::space(ui, vec2(w, 20.0));
+            let mut x = r.left();
+            if let Some(s) = h.source {
+                let (ic, col) = if s == crate::model::Source::Spotify { (Icon::SpotifyLogo, ds::spotify()) } else { (Icon::SoundCloudLogo, ds::soundcloud()) };
+                icons::paint_at(ui.painter(), pos2(x + 7.0, r.center().y), 14.0, ic, col);
+                x += 20.0;
+            }
+            kit::text(ui, pos2(x, r.center().y), Align2::LEFT_CENTER, &meta.join(" · "), egui::FontId::proportional(13.0), ds::text2(), r.right() - x);
+        }
+
+        // ---- eylemler: solda kaydet, hap, radyo, menü; sağda karıştır ve çal ----
+        ui.add_space(ds::S2);
+        let row = kit::space(ui, vec2(w, 60.0));
+        let cy = row.center().y;
+        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit };
+        let mut ax = row.left() - 8.0;
+        if let Some(sv) = h.saved {
+            let hr = Rect::from_center_size(pos2(ax + 22.0, cy), Vec2::splat(30.0));
+            out.save = button::heart(ui, hr, ("sahne-kaydet", h.salt), sv).clicked();
+            ax += 44.0;
+        }
+        if let Some((text, icon, tip)) = h.pill {
+            let (pr, resp) = button::pill(ui, pos2(ax + 8.0, cy), Align2::LEFT_CENTER, ("sahne-hap", h.salt), text, Some(icon));
+            out.pill = resp.on_hover_text(tip).clicked();
+            ax = pr.right() - 4.0;
+        }
+        if h.radio {
+            let rr = Rect::from_center_size(pos2(ax + 22.0, cy), Vec2::splat(44.0));
+            out.radio = IconButton::new(Icon::Radio, t!("sayfalar.radyo")).fg(ds::text2()).glyph(24.0).id(("sahne-radyo", h.salt)).show(ui, rr).clicked();
+            ax += 44.0;
+        }
+        let m = Rect::from_center_size(pos2(ax + 22.0, cy), Vec2::splat(44.0));
+        out.menu = IconButton::new(Icon::Dots, t!("sahne.diger")).fg(ds::text2()).glyph(26.0).id(("sahne-menu", h.salt)).show(ui, m);
+        if h.playable {
+            let fab = pos2(row.right() - 28.0, cy);
+            out.play = button::play_fab(ui, fab, 56.0, ("sahne-oynat", h.salt), h.playing, if h.playing { t!("sayfalar.duraklat") } else { t!("sayfalar.cal") }).clicked();
+            let sh = Rect::from_center_size(pos2(fab.x - 28.0 - 34.0, cy), Vec2::splat(44.0));
+            out.shuffle = IconButton::new(Icon::Shuffle, t!("sahne.karistir")).fg(ds::text2()).glyph(26.0).id(("sahne-karistir", h.salt)).show(ui, sh).clicked();
+        }
+        ui.add_space(ds::S2);
         out
     }
 

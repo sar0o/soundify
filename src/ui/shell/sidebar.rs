@@ -9,7 +9,7 @@ use crate::{
     model::{Context, ListId, Source},
     ui::{
         App, Route,
-        chrome::LIGHTS,
+        chrome::{self, lights},
         ds,
         kit::{self, button::IconButton, dialog::Dialog},
     },
@@ -44,7 +44,11 @@ impl App {
         // Kısa pencerede boşluklar daralır (680 px'te sıkı, 900 px ve üstünde ferah).
         let k = ((side.height() - 680.0) / 220.0).clamp(0.0, 1.0);
         let lerp = |a: f32, b: f32| a + (b - a) * k;
-        let y = side.top() + LIGHTS.y.max(ds::S3) + ds::S3;
+        // Windows: arama, üst çubuğun düğme satırıyla (ve pencere düğmeleriyle) aynı hizada.
+        let y = match chrome::frame() {
+            chrome::Frame::Own => side.top() + chrome::CAPTION.y / 2.0 - 21.0,
+            _ => side.top() + lights().y.max(ds::S3) + ds::S3,
+        };
 
         let search = Rect::from_min_max(pos2(row_l, y), pos2(row_r, y + 42.0));
         self.search_field(ui, search);
@@ -169,7 +173,10 @@ impl App {
     /// parça kayar (kısa pencerede alttaki ikonlara da inilir).
     fn sidebar_rail(&mut self, ui: &mut egui::Ui, side: Rect) {
         let cx = side.center().x;
-        let y = side.top() + LIGHTS.y.max(ds::S3) + ds::S4;
+        let y = match chrome::frame() {
+            chrome::Frame::Own => side.top() + chrome::CAPTION.y / 2.0 - 18.0,
+            _ => side.top() + lights().y.max(ds::S3) + ds::S4,
+        };
         let cur = self.nav.cur.clone();
         let expand = Rect::from_center_size(pos2(cx, y + 18.0), Vec2::splat(40.0));
         if IconButton::new(Icon::Sidebar, t!("kenar.genislet")).fg(ds::text2()).show(ui, expand).clicked() {
@@ -275,20 +282,32 @@ impl App {
     /// Esc temizler; ↓ sonuçlara geçer.
     pub(crate) fn search_field(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let focused = ui.memory(|m| m.focused()) == Some(ui.make_persistent_id("arama-kutusu"));
-        ui.painter().rect_filled(rect, ds::R_M, if focused { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) });
-        if focused {
-            ui.painter().rect_stroke(rect, ds::R_M, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+        // Telefonda Spotify'ın telefon uygulamasındaki gibi açık renkli kutu, koyu yazı.
+        let phone = ds::phone() && !ds::is_light();
+        let (fg, _hint) = if phone { (egui::Color32::from_rgb(18, 18, 18), egui::Color32::from_rgb(92, 92, 92)) } else { (ds::text(), ds::text2()) };
+        if phone {
+            ui.painter().rect_filled(rect, 8.0, egui::Color32::WHITE);
+        } else {
+            ui.painter().rect_filled(rect, ds::R_M, if focused { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) });
+            if focused {
+                ui.painter().rect_stroke(rect, ds::R_M, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+            }
         }
-        icons::paint_at(ui.painter(), pos2(rect.left() + 20.0, rect.center().y), 18.0, Icon::Search, ds::text2());
+        icons::paint_at(ui.painter(), pos2(rect.left() + 20.0, rect.center().y), 20.0, Icon::Search, if phone { fg } else { ds::text2() });
         let clear_w = if self.search.is_empty() { 0.0 } else { 30.0 };
+        // İpucu elle: egui odaktaki boş kutuda ipucunu göstermiyor (telefonda kutu açılışta odakta).
+        if self.search.is_empty() {
+            let (hint, font) = if ds::phone() && !ds::is_light() { (egui::Color32::from_rgb(92, 92, 92), egui::FontId::proportional(16.0)) } else { (ds::text2(), ds::body()) };
+            kit::text(ui, pos2(rect.left() + 40.0, rect.center().y), egui::Align2::LEFT_CENTER, t!("kenar.ara"), font, hint, rect.width() - 50.0);
+        }
         let text_rect = Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), pos2(rect.right() - 10.0 - clear_w, rect.bottom()));
         let edit = egui::TextEdit::singleline(&mut self.search)
             .id(ui.make_persistent_id("arama-kutusu"))
             .frame(egui::Frame::NONE)
-            .font(ds::body())
-            .text_color(ds::text())
+            .font(if phone { egui::FontId::proportional(16.0) } else { ds::body() })
+            .text_color(fg)
             .align(egui::Align2::LEFT_CENTER)
-            .hint_text(egui::RichText::new(t!("kenar.ara")).color(ds::text2()));
+            ;
         let r = ui.put(text_rect, edit);
         kit::label(&r, egui::Role::TextInput, t!("kenar.ara"));
         if self.search_focus {

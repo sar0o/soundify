@@ -104,6 +104,9 @@ gunluk_karisim = "Daily Mix"
 gunluk_karisim_n = "Daily Mix {n}"
 
 [guncelleme]
+kuruldu = "Soundify was updated to {surum}"
+kurulmadi = "Soundify {surum} wasn't installed, the old version is running: {e}. You can download the installer and run it manually."
+baslatilamadi = "Couldn't start the installer"
 hazir = "Soundify {surum} is ready · Click “Update” in the top bar"
 guncel = "Soundify is up to date ({surum})"
 denetlenemedi = "Couldn't check for updates: {e}"

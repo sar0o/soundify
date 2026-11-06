@@ -157,8 +157,11 @@ impl App {
         // ---- sol: başlık, arama, kategoriler ----
         let side = Rect::from_min_size(area.min, vec2(if wide { side_w } else { area.width() }, area.height()));
         let mut y = side.top() + ds::S2;
-        kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, t!("ayarlar.baslik"), ds::h1(), ds::text(), side.width());
-        y += 52.0;
+        // Telefonda başlık üst çubukta.
+        if !ds::phone() {
+            kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, t!("ayarlar.baslik"), ds::h1(), ds::text(), side.width());
+            y += 52.0;
+        }
         let search = Rect::from_min_size(pos2(side.left(), y), vec2(if wide { side_w - ds::S4 } else { area.width().min(420.0) }, 38.0));
         ui.painter().rect_filled(search, ds::R_S, ds::item());
         icons::paint_at(ui.painter(), pos2(search.left() + 18.0, search.center().y), 15.0, Icon::Search, ds::text2());

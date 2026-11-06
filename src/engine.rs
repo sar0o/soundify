@@ -980,6 +980,8 @@ struct Engine {
     likes_quiet: HashMap<Source, Instant>,
     /// Son güncelleme denetimi ve motorun başladığı an (ilk denetim biraz sonra).
     update_checked_at: Option<Instant>,
+    /// Önceki çalışmadaki güncelleme kurulumunun sonucu bildirildi mi.
+    update_outcome_seen: bool,
     started_at: Instant,
     /// Ağa çıkılır mı (arayüz testlerinde hayır).
     online: bool,
@@ -1085,6 +1087,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         likes_checked_at: Instant::now(),
         likes_quiet: HashMap::new(),
         update_checked_at: None,
+        update_outcome_seen: false,
         started_at: Instant::now(),
         online: opts.online,
         remote_cmd_at: None,
@@ -1488,7 +1491,8 @@ impl Engine {
             }
             Ev::UpdateProgress(p) => self.st().update.progress = Some(p),
             Ev::UpdateDownloaded(r) => {
-                let r = r.and_then(|path| crate::update::install(&path).map_err(|e| format!("{e:#}")));
+                let version = self.st().update.available.as_ref().map(|a| a.version.clone()).unwrap_or_default();
+                let r = r.and_then(|path| crate::update::install(&path, &version).map_err(|e| format!("{e:#}")));
                 let mut st = self.st();
                 match r {
                     Ok(()) => {
@@ -4525,6 +4529,19 @@ impl Engine {
         if self.health_at.elapsed() > Duration::from_secs(5) {
             self.health_at = Instant::now();
             self.health_tick();
+            // Bir önceki çalışmada başlatılan güncelleme kuruldu mu (kurulmadıysa sessizce
+            // eski sürümle açılmasın, söylensin).
+            if !self.update_outcome_seen {
+                self.update_outcome_seen = true;
+                match crate::update::take_outcome() {
+                    Some(crate::update::Outcome::Installed(v)) => self.st().notify(ToastKind::Success, t!("guncelleme.kuruldu", surum = v)),
+                    Some(crate::update::Outcome::Failed { version, log }) => {
+                        log::error!("güncelleme {version} kurulmadı: {log}");
+                        self.st().error(t!("guncelleme.kurulmadi", surum = version, e = if log.is_empty() { "?".to_string() } else { log }));
+                    }
+                    None => {}
+                }
+            }
             // Güncelleme: açılıştan 20 sn sonra, sonra 6 saatte bir (ayardan kapatılabilir).
             let due = match self.update_checked_at {
                 None => self.started_at.elapsed() > Duration::from_secs(20),

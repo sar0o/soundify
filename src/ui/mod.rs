@@ -257,12 +257,19 @@ impl App {
         let mut app = Self::build(&cc.egui_ctx, engine, rt, audio);
         // Windows: medya tuşları ve görev çubuğundaki "Şimdi çalıyor" penceresi (SMTC).
         #[cfg(windows)]
-        if app.audio.is_some() {
+        {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(h) = cc.window_handle()
                 && let RawWindowHandle::Win32(w) = h.as_raw()
             {
-                app.media = media::MediaKeys::new(app.engine.clone(), Some(w.hwnd.get() as *mut std::ffi::c_void));
+                let hwnd = w.hwnd.get() as *mut std::ffi::c_void;
+                // Çerçevesiz pencere Windows 11'de de yuvarlak köşeli olsun (Windows 10 yok sayar).
+                use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+                let pref = DWMWCP_ROUND;
+                unsafe { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&pref) as u32) };
+                if app.audio.is_some() {
+                    app.media = media::MediaKeys::new(app.engine.clone(), Some(hwnd));
+                }
             }
         }
         #[cfg(target_os = "macos")]
@@ -1120,6 +1127,7 @@ impl eframe::App for App {
         #[cfg(target_os = "ios")]
         {
             crate::ios::set_waker(&ctx);
+            crate::ios::diag(&ctx);
             ctx.output_mut(|o| {
                 for c in &o.commands {
                     if let egui::OutputCommand::CopyText(t) = c {

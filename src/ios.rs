@@ -295,3 +295,127 @@ pub fn pump() {
         }
     }
 }
+
+// ---------------------------------------------------------------- tanı
+
+/// Tanı kipi (`SOUNDIFY_TANI=1` ile açılınca): açılıştan 4 sn sonra ve her dokunuştan sonra
+/// ekran görüntüsü (`Documents/tani.png`) ve ölçüler (`Documents/tani.txt`: UIKit ekranı,
+/// pencere, görünüm ve Metal katmanı; egui'nin alanı ve ölçeği; son dokunuşlar) yazılır.
+/// Cihazdan `xcrun devicectl device copy from --domain-type appDataContainer` ile alınır.
+pub fn diag(ctx: &egui::Context) {
+    use std::cell::RefCell;
+    use std::fmt::Write;
+    if std::env::var_os("SOUNDIFY_TANI").is_none() {
+        return;
+    }
+    thread_local! {
+        static ST: RefCell<(Vec<String>, f64, bool)> = const { RefCell::new((Vec::new(), 4.0, false)) };
+    }
+    let now = ctx.input(|i| i.time);
+    let (events, safe, vp) = ctx.input(|i| {
+        let ev: Vec<String> = i
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Touch { phase, pos, .. } => Some(format!("{now:.2} touch {phase:?} {:.1},{:.1}", pos.x, pos.y)),
+                egui::Event::PointerButton { pos, pressed, button, .. } => Some(format!("{now:.2} pointer {button:?} {} {:.1},{:.1}", if *pressed { "down" } else { "up" }, pos.x, pos.y)),
+                _ => None,
+            })
+            .collect();
+        (ev, i.safe_area_insets().0, format!("{:?}", i.viewport()))
+    });
+    let shoot = ST.with(|s| {
+        let mut s = s.borrow_mut();
+        let released = events.iter().any(|e| e.contains("up") || e.contains("End"));
+        s.0.extend(events);
+        let n = s.0.len();
+        if n > 40 {
+            s.0.drain(..n - 40);
+        }
+        if released {
+            s.1 = now + 0.8;
+        }
+        if now >= s.1 && !s.2 {
+            s.2 = true;
+            true
+        } else {
+            false
+        }
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(300));
+    if !shoot {
+        return;
+    }
+    let mut txt = String::new();
+    let _ = writeln!(txt, "egui content_rect {:?}", ctx.content_rect());
+    let _ = writeln!(txt, "egui ppp {} native {:?} zoom {}", ctx.pixels_per_point(), ctx.native_pixels_per_point(), ctx.zoom_factor());
+    let _ = writeln!(txt, "safe {safe:?}");
+    let _ = writeln!(txt, "viewport {vp}");
+    // SAFETY: ana iş parçacığı (egui çizimi UIKit döngüsünde).
+    unsafe {
+        use objc2_foundation::{NSRect, NSSize};
+        let screen: Retained<AnyObject> = msg_send![class!(UIScreen), mainScreen];
+        let b: NSRect = msg_send![&*screen, bounds];
+        let nb: NSRect = msg_send![&*screen, nativeBounds];
+        let sc: f64 = msg_send![&*screen, scale];
+        let ns: f64 = msg_send![&*screen, nativeScale];
+        let _ = writeln!(txt, "UIScreen bounds {b:?} native {nb:?} scale {sc} nativeScale {ns}");
+        if let Some(root) = root_controller() {
+            let view: Retained<AnyObject> = msg_send![&*root, view];
+            let vb: NSRect = msg_send![&*view, bounds];
+            let vf: NSRect = msg_send![&*view, frame];
+            let csf: f64 = msg_send![&*view, contentScaleFactor];
+            let _ = writeln!(txt, "root view frame {vf:?} bounds {vb:?} contentScale {csf}");
+            let cls: Retained<AnyObject> = msg_send![&*view, class];
+            let cname: Retained<NSString> = msg_send![&*cls, description];
+            let _ = writeln!(txt, "root view class {cname}");
+            let subviews: Retained<AnyObject> = msg_send![&*view, subviews];
+            let n: usize = msg_send![&*subviews, count];
+            for k in 0..n {
+                let sv: Retained<AnyObject> = msg_send![&*subviews, objectAtIndex: k];
+                let f: NSRect = msg_send![&*sv, frame];
+                let c: f64 = msg_send![&*sv, contentScaleFactor];
+                let _ = writeln!(txt, "  subview {k} frame {f:?} contentScale {c}");
+            }
+            let layer: Retained<AnyObject> = msg_send![&*view, layer];
+            let lf: NSRect = msg_send![&*layer, frame];
+            let lcs: f64 = msg_send![&*layer, contentsScale];
+            let _ = writeln!(txt, "layer frame {lf:?} contentsScale {lcs}");
+            let subs: Option<Retained<AnyObject>> = msg_send![&*layer, sublayers];
+            if let Some(subs) = subs {
+                let n: usize = msg_send![&*subs, count];
+                for k in 0..n {
+                    let l: Retained<AnyObject> = msg_send![&*subs, objectAtIndex: k];
+                    let f: NSRect = msg_send![&*l, frame];
+                    let c: f64 = msg_send![&*l, contentsScale];
+                    let is_metal: bool = msg_send![&*l, isKindOfClass: class!(CAMetalLayer)];
+                    let ds = if is_metal {
+                        let d: NSSize = msg_send![&*l, drawableSize];
+                        format!(" drawable {d:?}")
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(txt, "  sublayer {k} metal={is_metal} frame {f:?} contentsScale {c}{ds}");
+                }
+            }
+        }
+    }
+    ST.with(|s| {
+        txt.push_str("events:\n");
+        for e in &s.borrow().0 {
+            txt.push_str(e);
+            txt.push('\n');
+        }
+    });
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Documents");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("tani.txt"), &txt);
+    let d2 = dir.clone();
+    ctx.request_screenshot(move |img| {
+        let [w, h] = img.size;
+        let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+        let _ = image::save_buffer(d2.join("tani.png"), &bytes, w as u32, h as u32, image::ExtendedColorType::Rgba8);
+    });
+    ST.with(|s| s.borrow_mut().2 = false);
+    ST.with(|s| s.borrow_mut().1 = f64::INFINITY);
+}

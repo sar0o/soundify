@@ -75,6 +75,8 @@ ve_dahasi = "{adlar} ve dahası"
 yeniden_kesfet = "Yeniden keşfet"
 
 [kutuphane]
+n_album = "{n} albüm"
+n_sanatci = "{n} sanatçı"
 album_yok = "Henüz albüm yok"
 album_yok_ipucu = "Beğendiğin parçaların albümleri burada toplanır."
 alfabetik = "Alfabetik"

@@ -809,7 +809,7 @@ fn mini_hextech_layout_never_overlaps() {
 
 /// Görsel inceleme: `SOUNDIFY_TEST_SHOTS=<klasör>` verilirse sahneleri GPU'da (wgpu, ekransız)
 /// çizip PNG kaydeder. `cargo test --lib shots -- --ignored` ile çalışır; ekran kilitliyken de olur.
-mod shots {
+pub(super) mod shots {
     use super::*;
     use crate::model::Lyrics;
 
@@ -823,7 +823,7 @@ mod shots {
     }
 
     /// 60 kare/sn adımlı, istenen ölçekte uygulama (canlandırmalar gerçek hızda).
-    pub(super) fn smooth_app(size: egui::Vec2, ppp: f32) -> Harness<'static, App> {
+    pub(crate) fn smooth_app(size: egui::Vec2, ppp: f32) -> Harness<'static, App> {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let (mixer, _output) = crate::audio::master();
         let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(seeded_db()), ..Default::default() });
@@ -1203,7 +1203,7 @@ mod shots {
         playing(&mut h, t, 30_000, Some(demo_lyrics(true)));
         until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
         let id = local_playlists(h.state())[0].0;
-        let pages = [(Route::Home, "ana", 0u8), (Route::Search, "ara", 0), (Route::Library, "kitaplik", 0), (Route::List(ListId::Local(id)), "liste", 0), (Route::NowPlaying, "oynatici", 0), (Route::NowPlaying, "sozler", 1), (Route::Settings, "ayarlar", 0)];
+        let pages = [(Route::Home, "ana", 0u8), (Route::Search, "ara", 0), (Route::Library, "kitaplik", 0), (Route::List(ListId::Local(id)), "liste", 0), (Route::NowPlaying, "oynatici", 0), (Route::NowPlaying, "sozler", 1), (Route::Settings, "ayarlar", 0), (Route::Artist("sc-user:1".into()), "sanatci", 0), (Route::Profile, "profil", 0)];
         for (r, name, tab) in pages {
             h.state_mut().now_tab = tab;
             h.state_mut().go(r);
@@ -1218,6 +1218,12 @@ mod shots {
             h.run_steps(10);
             save(&mut h, &format!("mobil-{name}"));
         }
+        // Parça menüsü telefonda alttan açılır.
+        h.state_mut().go(Route::List(ListId::Local(id)));
+        h.run_steps(20);
+        h.query_all_by_label("Parça 2").next().expect("satır").click_secondary();
+        h.run_steps(20);
+        save(&mut h, "mobil-menu");
     }
 }
 

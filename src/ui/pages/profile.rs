@@ -107,8 +107,10 @@ impl App {
 
             // ---- hesaplar ----
             ui.add_space(ds::S2);
-            let row = kit::space(ui, vec2(w, 84.0));
-            let cw = (w - ds::S4) / 2.0;
+            // Dar ekranda (telefon) kartlar alt alta.
+            let stack = w < 560.0;
+            let row = kit::space(ui, vec2(w, if stack { 84.0 * 2.0 + ds::S3 } else { 84.0 }));
+            let cw = if stack { w } else { (w - ds::S4) / 2.0 };
             let status = |c: &Conn| match c {
                 Conn::Ready => (t!("profil.bagli"), ds::green()),
                 Conn::Connecting => (t!("profil.baglaniyor"), ds::warn()),
@@ -131,7 +133,8 @@ impl App {
             .into_iter()
             .enumerate()
             {
-                let r = Rect::from_min_size(row.min + vec2(k as f32 * (cw + ds::S4), 0.0), vec2(cw, 84.0));
+                let at = if stack { vec2(0.0, k as f32 * (84.0 + ds::S3)) } else { vec2(k as f32 * (cw + ds::S4), 0.0) };
+                let r = Rect::from_min_size(row.min + at, vec2(cw, 84.0));
                 let resp = kit::click(ui, r, ("hesap", svc), svc);
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
                 ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::surface(), ds::item(), hv));

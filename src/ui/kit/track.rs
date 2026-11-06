@@ -206,6 +206,11 @@ impl App {
 
     /// Kolon başlığı satırı; tıklanan sıralama kolonunu `self.sort`'a yazar.
     pub(crate) fn track_header(&mut self, ui: &mut egui::Ui, tl: &TrackList, sortable: bool) {
+        // Telefonda kolon yok: başlık satırı da yok.
+        if ds::phone() {
+            ui.add_space(ds::S1);
+            return;
+        }
         let w = ui.available_width();
         let r = space(ui, vec2(w, 36.0));
         let cols = Cols::of(r.left(), w, tl);
@@ -263,6 +268,9 @@ impl App {
     /// Satırlar. `rows`: gösterilecek parçaların `tracks` içindeki indeksleri (süzülmüş/sıralı).
     /// `viewport` verilirse (kaydırma alanının görünen kısmı) yalnız görünen satırlar çizilir.
     pub(crate) fn track_rows(&mut self, ui: &mut egui::Ui, tl: &TrackList, tracks: &[Track], rows: &[usize], viewport: Option<Rect>) {
+        if ds::phone() {
+            return self.phone_track_rows(ui, tl, tracks, rows, viewport);
+        }
         let now = self.now();
         let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
         let w = ui.available_width();
@@ -528,6 +536,116 @@ impl App {
                     (PlayAs::Queue(_), None) => self.engine.send(Cmd::QueueMove { from, to }),
                     _ => {}
                 },
+            }
+        }
+    }
+
+    /// Telefon satırları (Spotify'ın telefon listesi gibi): kapak, başlık (çalıyorsa yeşil),
+    /// kaynak noktası ve sanatçı; sağda "⋯". Kolon, numara, süre, kalp yok. Dokununca çalar
+    /// (çalanınsa duraklatır), uzun basınca ya da "⋯" ile alttan açılan menü.
+    fn phone_track_rows(&mut self, ui: &mut egui::Ui, tl: &TrackList, tracks: &[Track], rows: &[usize], viewport: Option<Rect>) {
+        let row_h = ds::PHONE_ROW_H;
+        let now = self.now();
+        let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
+        let w = ui.available_width();
+        let top = ui.cursor().top();
+        let (first, last) = match viewport {
+            Some(vp) => {
+                let y0 = top - ui.min_rect().top();
+                let a = ((vp.top() - y0) / row_h).floor().max(0.0) as usize;
+                let b = (((vp.bottom() - y0) / row_h).ceil().max(0.0) as usize + 1).min(rows.len());
+                (a.min(rows.len()), b)
+            }
+            None => (0, rows.len()),
+        };
+        if first > 0 {
+            ui.add_space(first as f32 * row_h);
+        }
+        let mut acts: Vec<Act> = Vec::new();
+        let mut missing = Vec::new();
+        for (n, &i) in rows.iter().enumerate().take(last).skip(first) {
+            let Some(t) = tracks.get(i) else { break };
+            if !t.is_loaded() && t.source == Source::Spotify {
+                missing.push(t.id.clone());
+            }
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+            label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { t!("satir.yukleniyor") });
+            let this = current.as_ref().is_some_and(|(s, id)| *s == t.source && *id == t.id);
+            let pending = self.unlike_pending(t);
+            let opacity = ui.opacity();
+            if pending.is_some() {
+                ui.set_opacity(opacity * 0.5);
+            }
+            let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on() || resp.context_menu_opened(), ds::FAST);
+            if press > 0.0 {
+                ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, kit_mix_alpha(ds::hover(), press));
+            }
+            let cy = rect.center().y;
+            let mut tx = rect.left();
+            if tl.cover {
+                let c = Rect::from_min_size(pos2(tx, cy - 24.0), Vec2::splat(48.0));
+                self.image(ui, t.artwork.as_deref(), c, 4.0, ds::well());
+                tx = c.right() + 12.0;
+            }
+            let menu = Rect::from_center_size(pos2(rect.right() - 14.0, cy), vec2(40.0, 44.0));
+            let tw = (menu.left() - tx - 4.0).max(60.0);
+            let accent = if this { ds::green() } else { ds::text() };
+            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, egui::FontId::proportional(16.0), accent, tw);
+            let mut ax = tx;
+            if this && now.playing {
+                equalizer(ui, Rect::from_center_size(pos2(ax + 6.0, cy + 11.0), Vec2::splat(12.0)), true);
+                ax += 18.0;
+            }
+            if self.is_liked(t) && pending.is_none() {
+                icons::paint_at(ui.painter(), pos2(ax + 6.0, cy + 11.0), 13.0, Icon::HeartFill, ds::green());
+                ax += 18.0;
+            }
+            if tl.source_dot {
+                ui.painter().circle_filled(pos2(ax + 3.5, cy + 11.0), 3.0, ds::source(t.source));
+                ax += 12.0;
+            }
+            let sub = if t.artist.is_empty() { t.album.as_str() } else { t.artist.as_str() };
+            text(ui, pos2(ax, cy + 3.0), Align2::LEFT_TOP, sub, egui::FontId::proportional(13.5), ds::text2(), tw - (ax - tx));
+            let mut extras = Vec::new();
+            if let Some(pid) = tl.local {
+                extras.push(Extra::RemoveFromLocal(pid, i));
+            }
+            if tl.spotify_edit {
+                extras.push(Extra::RemoveFromSpotify(i));
+            }
+            if let PlayAs::Queue(items) = &tl.play
+                && let Some(q) = items.get(i)
+            {
+                extras.push(Extra::RemoveFromQueue(*q));
+            }
+            if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Station | ListId::Mix(_))) {
+                extras.push(Extra::Hide);
+            }
+            if self.track_menu_button(ui, menu, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
+                acts.push(Act::Play(n));
+            }
+            if self.track_menu(&resp, t, &extras) == Some(Pick::PlayNow) {
+                acts.push(Act::Play(n));
+            }
+            if resp.clicked() {
+                acts.push(if this { Act::Toggle } else { Act::Play(n) });
+            }
+            ui.set_opacity(opacity);
+        }
+        if last < rows.len() {
+            ui.add_space((rows.len() - last) as f32 * row_h);
+            if tl.cover {
+                let px = 48.0 * ui.ctx().pixels_per_point();
+                let urls: Vec<String> = rows[last..rows.len().min(last + 40)].iter().filter_map(|&i| tracks.get(i)?.artwork.as_deref().map(|u| crate::ui::data::art(u, px))).collect();
+                crate::ui::images::prefetch(urls.iter().map(String::as_str));
+            }
+        }
+        self.request_meta(missing);
+        for a in acts {
+            match a {
+                Act::Play(n) => self.play_rows(tl, tracks, rows, n),
+                Act::Toggle => self.engine.send(Cmd::TogglePlay),
+                _ => {}
             }
         }
     }

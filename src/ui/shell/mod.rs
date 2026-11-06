@@ -26,8 +26,10 @@ const MIN_CONTENT: f32 = 600.0;
 /// Bu genişliğin altında telefon düzeni: kenar çubuğu yok, altta sekmeler.
 pub(crate) const COMPACT_BELOW: f32 = 600.0;
 /// Telefon düzeninde alt sekme çubuğu ve kart oynatıcının yüksekliği.
-const TABS_H: f32 = 64.0;
+const TABS_H: f32 = 54.0;
 const MOBILE_PLAYER_H: f32 = 64.0;
+/// Telefon düzeninde üst çubuk (geri ve profil düğmeleri).
+const PHONE_TOPBAR_H: f32 = 52.0;
 /// Bu pencere genişliğinin altında kenar çubuğu ray olur.
 const RAIL_BELOW: f32 = 1000.0;
 /// Kenar çubuğu sürüklenerek bu aralıkta genişler; bu genişliğin altına itilince raya iner.
@@ -74,7 +76,7 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub fn compute(screen: Rect, p: Prefs) -> Shell {
-        if screen.width() < COMPACT_BELOW {
+        if ds::TOUCH || screen.width() < COMPACT_BELOW {
             return Self::compact(screen);
         }
         let side_w = if p.rail || screen.width() < RAIL_BELOW {
@@ -109,13 +111,14 @@ impl Shell {
         Shell { side, rail, main, topbar, content, activity, drawer, dockable, player, inset, tabs: None }
     }
 
-    /// Telefon düzeni: üst çubuk, tam genişlik içerik, altta sekmeler ve üstünde kart oynatıcı.
+    /// Telefon düzeni: ince üst çubuk (geri, profil), tam genişlik içerik, altta sekmeler ve
+    /// üstünde kart oynatıcı. İçerik ikisinin arkasına uzanır (sekmelerin zemini degrade).
     fn compact(screen: Rect) -> Shell {
         let side = Rect::from_min_max(screen.min, pos2(screen.left(), screen.bottom()));
         let tabs = Rect::from_min_max(pos2(screen.left(), screen.bottom() - TABS_H), screen.max);
         let player = Rect::from_min_max(pos2(screen.left(), tabs.top() - MOBILE_PLAYER_H), pos2(screen.right(), tabs.top()));
         let main = Rect::from_min_max(screen.min, screen.max);
-        let topbar = Rect::from_min_size(main.min, vec2(main.width(), 64.0));
+        let topbar = Rect::from_min_size(main.min, vec2(main.width(), PHONE_TOPBAR_H));
         let content = Rect::from_min_max(pos2(main.left() + ds::S4, topbar.bottom()), pos2(main.right() - ds::S4, main.bottom()));
         Shell { side, rail: false, main, topbar, content, activity: None, drawer: None, dockable: false, player, inset: screen.bottom() - player.top(), tabs: Some(tabs) }
     }
@@ -145,7 +148,7 @@ impl App {
     /// Kenar çubuğunun sağ kenarı: çekerek genişlet, iterek daralt (eşiğin altında ikon rayına
     /// iner, raydayken çekince açılır); çift tık daralt/genişlet. Genişlik kalıcı.
     fn side_handle(&mut self, ui: &mut egui::Ui, side: Rect, screen: Rect) {
-        let zone = Rect::from_min_max(pos2(side.right() - 4.0, side.top() + super::chrome::LIGHTS.y), pos2(side.right() + 4.0, side.bottom()));
+        let zone = Rect::from_min_max(pos2(side.right() - 4.0, side.top() + super::chrome::lights().y), pos2(side.right() + 4.0, side.bottom()));
         let resp = ui.interact(zone, egui::Id::NULL.with("kenar-tutamak"), egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let active = resp.hovered() || resp.dragged();
         let a = ds::anim(ui.ctx(), resp.id.with("h"), active, ds::FAST);
@@ -216,13 +219,18 @@ impl App {
         // Telefonda çentik/Dynamic Island ve ana ekran çubuğunun payı: yerleşim bu alanın içinde
         // kalır (zemin tüm ekranı kaplar). Masaüstünde paylar sıfır.
         let safe = ui.input(|i| i.safe_area_insets()).0;
-        let screen = ui.max_rect();
+        let full = ui.max_rect();
+        let screen = full;
         let screen = Rect::from_min_max(pos2(screen.left() + safe.left, screen.top() + safe.top), pos2(screen.right() - safe.right, screen.bottom() - safe.bottom));
         // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
         let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
         let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };
         let prefs = Prefs { rail: false, side_w, activity: self.show_activity, drawer: self.drawer_open };
         let mut shell = Shell::compute(screen, prefs);
+        ds::set_phone(shell.tabs.is_some());
+        if shell.tabs.is_some() {
+            return self.phone_frame(ui, shell, screen, full);
+        }
         // Panel açılıp kapanırken içerik genişliği panelle aynı eğride yumuşakça değişir (sayfa
         // her karede yeniden akar; kartlar ve sütunlar kayarak yerine oturur), panel sağdan kayar.
         let open = Shell::compute(screen, Prefs { activity: true, drawer: true, ..prefs });
@@ -241,7 +249,7 @@ impl App {
         self.shell = shell;
         ui.painter().rect_filled(screen, 0.0, ds::bg());
         // Pencereyi üst şeritten sürükle (düğmeler bu şeridin üstüne çizildiği için tıklamayı alır).
-        self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::LIGHTS.y)), "kenar");
+        self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::lights().y.max(ds::S5))), "kenar");
         self.drag_strip(ui, shell.topbar, "ust");
 
         let now = self.now();
@@ -264,16 +272,7 @@ impl App {
         if let Some(d) = shell.drawer {
             self.activity(ui, d, true, t_drawer);
         }
-        match shell.tabs {
-            Some(tabs) => {
-                // Büyük oynatıcıda kart gereksiz (sahnenin kendi denetimleri var).
-                if self.nav.cur != Route::NowPlaying {
-                    self.mobile_player(ui, shell.player);
-                }
-                self.mobile_tabs(ui, tabs);
-            }
-            None => self.player(ui, shell.player),
-        }
+        self.player(ui, shell.player);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
         self.window_buttons(ui, screen.right_top(), ds::text2());
         self.dialog(ui);

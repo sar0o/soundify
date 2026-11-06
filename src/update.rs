@@ -7,7 +7,10 @@
 //!    imzalıdır (Ed25519, `UPDATE_KEY`): GitHub hesabı ele geçirilse bile bizim gizli
 //!    anahtarımızla imzalanmamış dosya kurulmaz (`src/bin/imzala.rs`).
 //! 3. Kurulum:
-//!    - Windows: NSIS kurulum programı sessiz (`/S`) çalışır, bitince Soundify yeniden açılır.
+//!    - Windows: NSIS kurulum programı doğrudan (kabuk yok) sessiz başlatılır. Bu sürecin
+//!      kapanmasını bekler, çalışan exe'yi kenara alıp yenisini yazar ve kurulu Soundify'ı
+//!      kendisi açar (`installer/soundify.nsi`). Sonucu `kurulum.log`'a yazar; kurulum olmadıysa
+//!      sonraki açılışta uygulama bunu söyler (`take_outcome`).
 //!    - macOS: zip açılır, küçük bir betik uygulama kapanınca eski `.app`'in yerine yenisini
 //!      koyar ve açar.
 
@@ -130,7 +133,7 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
 
 /// İndir ve doğrula; indirilen dosyanın yolu. `progress`: 0..1.
 pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f32)) -> Result<PathBuf> {
-    let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("soundify").join("guncelleme");
+    let dir = update_dir();
     std::fs::create_dir_all(&dir)?;
     // Dosya adı sunucudan gelmez (mutlak yol ya da "../" olamasın): yalnız uzantı korunur.
     let path = dir.join(if rel.asset.0.to_lowercase().ends_with(".exe") { "guncelleme.exe" } else { "guncelleme.zip" });
@@ -170,6 +173,45 @@ pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f
     Ok(path)
 }
 
+/// İndirilen kurulum dosyası, bekleyen sürüm işareti ve kurulum günlüğünün klasörü.
+fn update_dir() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("soundify").join("guncelleme")
+}
+
+/// Bir önceki çalışmada başlatılan kurulumun sonucu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// İstenen sürüm (ya da daha yenisi) çalışıyor.
+    Installed(String),
+    /// Kurulum olmadı: istenen sürüm ve kurulum günlüğünün son satırları.
+    Failed { version: String, log: String },
+}
+
+/// Bekleyen bir kurulum varsa sonucu (bir kez döner; işaret silinir). Açılışta çağrılır.
+pub fn take_outcome() -> Option<Outcome> {
+    let dir = update_dir();
+    let want = std::fs::read_to_string(dir.join("bekleyen")).ok()?;
+    let _ = std::fs::remove_file(dir.join("bekleyen"));
+    let log = std::fs::read_to_string(dir.join("kurulum.log")).unwrap_or_default();
+    let out = outcome(want.trim(), &current_version(), &log);
+    if matches!(out, Outcome::Installed(_)) {
+        // Kurulum dosyası artık gereksiz (onlarca MB).
+        let _ = std::fs::remove_file(dir.join("guncelleme.exe"));
+        let _ = std::fs::remove_file(dir.join("guncelleme.zip"));
+    }
+    Some(out)
+}
+
+fn outcome(want: &str, current: &str, log: &str) -> Outcome {
+    if is_newer(want, current) {
+        let tail: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+        let log = tail[tail.len().saturating_sub(3)..].join(" · ");
+        Outcome::Failed { version: want.to_string(), log }
+    } else {
+        Outcome::Installed(current.to_string())
+    }
+}
+
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
@@ -177,19 +219,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 /// İndirilen güncellemeyi kur ve uygulamayı yeniden açacak süreci başlat. Dönünce uygulama
 /// kapanmalı (kurulum eski dosyaların yerine yazar).
-pub fn install(file: &Path) -> Result<()> {
+pub fn install(file: &Path, version: &str) -> Result<()> {
     let exe = std::env::current_exe()?;
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        // Sessiz kurulum (eski Soundify'ı kendisi kapatır), bitince yeniden aç.
-        let installed = exe.clone();
-        // cmd.exe, Rust'ın `\"` kaçışını anlamaz: komut satırı olduğu gibi (raw_arg) verilir.
-        // Dış tırnak çiftini cmd /C soyar; içteki tırnaklar boşluklu yolları korur.
-        let script = format!("\"\"{}\" /S & start \"\" \"{}\"\"", file.display(), installed.display());
-        const DETACHED: u32 = 0x0000_0008 | 0x0800_0000; // DETACHED_PROCESS | CREATE_NO_WINDOW
-        let cmd = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("cmd.exe")).unwrap_or_else(|| PathBuf::from("cmd.exe"));
-        std::process::Command::new(cmd).raw_arg("/C").raw_arg(&script).creation_flags(DETACHED).spawn()?;
+        // Kurulum programı doğrudan başlatılır (cmd üzerinden değil: 0.2.3'te Rust'ın `\"`
+        // kaçışını cmd anlamadığı için komut hiç çalışmıyor, uygulama kapanıp öyle kalıyordu).
+        // Kurulum bu sürecin kapanmasını bekler (`/BEKLE`), exe'yi yazar ve Soundify'ı kendisi
+        // açar (`/AC`): eski süreç hâlâ açıkken yeni sürüm açılıp tek örnek kilidine takılmaz.
+        let _ = exe;
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_else(update_dir);
+        let _ = std::fs::remove_file(dir.join("kurulum.log"));
+        std::process::Command::new(file)
+            .arg("/S")
+            .arg(format!("/BEKLE={}", std::process::id()))
+            .arg("/AC")
+            .current_dir(&dir)
+            .spawn()
+            .with_context(|| t!("guncelleme.baslatilamadi"))?;
+        std::fs::write(dir.join("bekleyen"), version)?;
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -218,11 +266,12 @@ pub fn install(file: &Path) -> Result<()> {
             new = shell_quote(&new_app),
         );
         std::process::Command::new("/bin/sh").args(["-c", &script]).spawn()?;
+        let _ = std::fs::write(update_dir().join("bekleyen"), version);
         return Ok(());
     }
     #[allow(unreachable_code)]
     {
-        let _ = (exe, file);
+        let _ = (exe, file, version);
         bail!(t!("guncelleme.otomatik_kurulum_yok"))
     }
 }
@@ -259,6 +308,14 @@ mod tests {
         assert!(!signature_ok(sums, &sig, &UPDATE_KEY), "başka anahtar");
         assert!(!signature_ok(sums, "zz", &public));
         assert!(!signature_ok(sums, &"g".repeat(128), &public));
+    }
+
+    #[test]
+    fn failed_install_is_reported_on_next_start() {
+        assert_eq!(outcome("0.2.4", "0.2.4", ""), Outcome::Installed("0.2.4".into()));
+        assert_eq!(outcome("0.2.4", "0.2.5", ""), Outcome::Installed("0.2.5".into()));
+        let log = "bekleniyor\n\nexe yazılamadı\neski sürüm geri kondu\n";
+        assert_eq!(outcome("0.2.4", "0.2.3", log), Outcome::Failed { version: "0.2.4".into(), log: "bekleniyor · exe yazılamadı · eski sürüm geri kondu".into() });
     }
 
     #[test]

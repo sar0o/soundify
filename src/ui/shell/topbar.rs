@@ -15,7 +15,7 @@ use crate::{
 impl App {
     pub(crate) fn topbar(&mut self, ui: &mut egui::Ui, bar: Rect) {
         let d = ds::CIRCLE_D;
-        let y = bar.center().y - 2.0;
+        let y = crate::ui::chrome::topbar_row_y(bar);
         // Telefon düzeni: yalnız geri ve profil (ayarlar alttaki sekmede; panel ve gizli oturum
         // menüden). Kenar boşluğu daha dar.
         let compact = self.shell.tabs.is_some();
@@ -29,8 +29,9 @@ impl App {
             self.forward();
         }
 
-        // Windows/Linux'ta sağ üstte pencere düğmeleri var; onlara yer bırak.
-        let right = bar.right() - if compact { ds::S4 } else if cfg!(target_os = "macos") { ds::GUTTER } else { 150.0 };
+        // Windows/Linux'ta sağ üstte pencere düğmeleri var: öğeler onların solunda biter.
+        let caption = crate::ui::chrome::caption_width();
+        let right = bar.right() - if compact { ds::S4 } else if caption > 0.0 { caption + ds::S3 } else { ds::GUTTER };
         let avatar = Rect::from_center_size(pos2(right - d / 2.0, y), Vec2::splat(d));
         let gear = Rect::from_center_size(pos2(avatar.left() - ds::S3 - d / 2.0, y), Vec2::splat(d));
         let panel = Rect::from_center_size(pos2(gear.left() - ds::S3 - d / 2.0, y), Vec2::splat(d));

@@ -75,6 +75,8 @@ ve_dahasi = "{adlar} and more"
 yeniden_kesfet = "Rediscover"
 
 [kutuphane]
+n_album = "{n} albums"
+n_sanatci = "{n} artists"
 album_yok = "No albums yet"
 album_yok_ipucu = "Albums of the tracks you like gather here."
 alfabetik = "Alphabetical"

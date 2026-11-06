@@ -37,6 +37,9 @@ pub(crate) struct Mini {
     /// Geçiş anı; büyük pencerenin görselleri bir süre sonra bırakılır.
     entered: f64,
     trimmed: bool,
+    /// Pencere ekranı kaplıyordu (Windows'ta büyütülmüş pencere boyutlanmaz: önce eski boyuna
+    /// döner, mini oynatıcıdan çıkınca yeniden büyütülür).
+    was_max: bool,
 }
 
 const SIZE: Vec2 = Vec2::new(400.0, 136.0);
@@ -70,6 +73,9 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(360.0, 560.0)));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(m.prev));
+                if m.was_max {
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+                }
             }
             None => {
                 let prev = ctx.input(|i| i.viewport().inner_rect).map_or(vec2(1440.0, 940.0), |r| r.size());
@@ -82,7 +88,11 @@ impl App {
                     .filter(|s: &Vec2| s.x >= 300.0 && s.y >= 120.0 && s.x <= 1200.0 && s.y <= 1200.0)
                     .unwrap_or(SIZE);
                 let hex = kv("mini_tema").as_deref() == Some("hextech");
-                self.mini = Some(Mini { prev, hex, entered: ctx.input(|i| i.time), trimmed: false });
+                let was_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                self.mini = Some(Mini { prev, hex, entered: ctx.input(|i| i.time), trimmed: false, was_max });
+                if was_max {
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                }
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(300.0, 120.0)));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));

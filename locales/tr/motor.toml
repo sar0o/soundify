@@ -104,6 +104,9 @@ gunluk_karisim = "Günlük karışım"
 gunluk_karisim_n = "Günlük karışım {n}"
 
 [guncelleme]
+kuruldu = "Soundify {surum} sürümüne güncellendi"
+kurulmadi = "Soundify {surum} kurulamadı, eski sürüm açık: {e}. Kurulum dosyasını siteden indirip elle kurabilirsin."
+baslatilamadi = "Kurulum programı başlatılamadı"
 hazir = "Soundify {surum} hazır · Üst çubuktaki “Güncelle”ye bas"
 guncel = "Soundify güncel ({surum})"
 denetlenemedi = "Güncelleme denetlenemedi: {e}"

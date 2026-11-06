@@ -56,7 +56,7 @@ winresource = "0.1.34"
 
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Graphics_Dwm"] }
 
 # Masaüstü (macOS/Windows/Linux): OpenGL çizim, dosya seçici, pano.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
@@ -72,7 +72,7 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit", 
 sysinfo = { version = "0.36", default-features = false, features = ["apple-sandbox"] }
 # Ses oturumu, pano ve uygulama içi giriş tarayıcısı (src/ios.rs).
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "objc2-core-foundation"] }
 block2 = "0.6"
 
 [dev-dependencies]

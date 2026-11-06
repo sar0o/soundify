@@ -59,16 +59,19 @@ pub(crate) fn submenu<R>(ui: &mut egui::Ui, icon: Icon, text: &str, add: impl Fn
 }
 
 fn row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
-    let natural = galley(ui, text, ds::body(), ds::text(), f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
+    // Telefonda alttan açılan sayfanın satırları: parmak boyunda, büyük yazı.
+    let phone = ds::phone();
+    let (h, font, glyph, tx) = if phone { (50.0, egui::FontId::proportional(16.5), 22.0, 50.0) } else { (34.0, ds::body(), 17.0, 38.0) };
+    let natural = galley(ui, text, font.clone(), ds::text(), f32::INFINITY).size().x + if chevron { 84.0 } else { 60.0 };
     let w = if ui.is_sizing_pass() { natural.clamp(220.0, ds::MENU_MAX_W) } else { ui.available_width().max(220.0) };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     label(&resp, egui::Role::Button, text);
-    if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(rect, 6.0, ds::hover());
+    if (!phone && resp.hovered()) || resp.has_focus() || resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, if phone { 10.0 } else { 6.0 }, ds::hover());
     }
-    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 17.0, icon, ds::text2());
-    let g = galley(ui, text, ds::body(), ds::text(), w - if chevron { 72.0 } else { 48.0 });
-    ui.painter().galley_with_override_text_color(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ds::text());
+    icons::paint_at(ui.painter(), pos2(rect.left() + tx / 2.0 - 1.0, rect.center().y), glyph, icon, ds::text2());
+    let g = galley(ui, text, font, ds::text(), w - if chevron { 72.0 } else { 48.0 });
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + tx, rect.center().y - g.size().y / 2.0), g, ds::text());
     if chevron {
         icons::paint_at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 14.0, Icon::ChevronRight, ds::text2());
     }
@@ -95,8 +98,23 @@ pub(crate) fn popup_menu<R>(resp: &Response, align: egui::RectAlign, add: impl F
 }
 
 /// Menü çerçevesi o anki paletten (büyük oynatıcıda açılan menü koyu, açık temada beyaz).
+/// Telefonda alttan açılan sayfa: büyük yuvarlak köşeler, geniş iç boşluk.
 fn menu_frame(ui: &egui::Ui) -> egui::Frame {
-    egui::Frame::menu(ui.style()).fill(ds::popup()).stroke(egui::Stroke::new(1.0, ds::border()))
+    let f = egui::Frame::menu(ui.style()).fill(ds::popup()).stroke(egui::Stroke::new(1.0, ds::border()));
+    if ds::phone() { f.corner_radius(18).inner_margin(egui::Margin { left: 10, right: 10, top: 18, bottom: 10 }) } else { f }
+}
+
+/// Telefonda menünün genişliği: ekranın altında, kenarlardan 8 pt içeride (en çok 560).
+fn sheet_width(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().width() - 16.0).min(560.0)
+}
+
+/// Telefonda menü düğmenin yanında değil ekranın altından açılır (iOS eylem sayfası gibi).
+fn as_sheet<'a>(popup: egui::Popup<'a>, ctx: &egui::Context) -> egui::Popup<'a> {
+    let r = ctx.content_rect();
+    let safe = ctx.input(|i| i.safe_area_insets()).0;
+    let w = sheet_width(ctx);
+    popup.anchor(pos2(r.center().x - w / 2.0, r.bottom() - safe.bottom - 8.0)).align(egui::RectAlign::TOP_START).align_alternatives(&[]).gap(0.0).width(w)
 }
 
 /// Herhangi bir egui `Popup`'ı (sağ tık menüsü dahil) aynı canlandırmayla göster.
@@ -108,6 +126,8 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
     let reduced = ds::reduced(&ctx);
     let mut st: Anim = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
     let mut add = Some(add);
+    let phone = ds::phone();
+    let popup = if phone { as_sheet(popup, &ctx) } else { popup };
     let shown = popup.frame(egui::Frame::NONE).show(|ui| {
         if st.last_frame + 1 < frame_nr {
             st.opened_at = now;
@@ -119,9 +139,27 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
         if k < 1.0 {
             ui.ctx().request_repaint();
         }
+        if phone {
+            // Arkadaki sayfa kararır; sayfa alttan kayarak gelir. Karartmaya dokunmak kapatır.
+            let screen = ui.ctx().content_rect();
+            ui.ctx().layer_painter(ui.layer_id()).rect_filled(screen, 0.0, egui::Color32::from_black_alpha((150.0 * e) as u8));
+            ui.add_space((1.0 - e) * 40.0);
+        } else {
+            ui.add_space((1.0 - e) * 8.0);
+        }
         ui.set_opacity(e);
-        ui.add_space((1.0 - e) * 8.0);
-        menu_frame(ui).show(ui, |ui| (add.take().expect("menü içeriği"))(ui)).inner
+        menu_frame(ui)
+            .show(ui, |ui| {
+                if phone {
+                    ui.set_min_width(sheet_width(ui.ctx()) - 22.0);
+                    // Tutamak.
+                    let top = ui.min_rect().top() - 10.0;
+                    let c = ui.min_rect().center().x;
+                    ui.painter().rect_filled(Rect::from_center_size(pos2(c, top), vec2(36.0, 5.0)), 2.5, ds::text3());
+                }
+                (add.take().expect("menü içeriği"))(ui)
+            })
+            .inner
     });
     let out = match shown {
         Some(r) => {
