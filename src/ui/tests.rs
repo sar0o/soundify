@@ -762,7 +762,8 @@ fn heard_lyrics_and_transcribe_offer() {
     h.state_mut().go(Route::NowPlaying);
     h.run_steps(10);
     if crate::transcribe::available() {
-        assert!(h.query_all_by_label("Sözleri sesten yaz").next().is_some(), "öneri görünmeli");
+        let offer = ["Sözleri sesten yaz", "Sesten söz eklentisini kur"].iter().any(|l| h.query_all_by_label(l).next().is_some());
+        assert!(offer, "öneri görünmeli (eklenti kuruluysa yaz, değilse kur)");
     }
     h.state().engine.db.set(&format!("soz_kayma:{}", t.id), "4000").unwrap();
     let mut l = shots::demo_lyrics(false);

@@ -9,7 +9,10 @@
 //!    Ses yüksekliği desenine bakan eşlemeden (`lyralign`) çok daha güvenilir; zamansız sözler
 //!    de zamanlanır.
 //!
-//! Model (`large-v3-turbo`, 5 bit, 574 MB) ilk kullanımda iner, özeti (SHA-256) denetlenir.
+//! İsteğe bağlı eklenti: whisper.cpp ana uygulamada yok (boyut, bellek). Kullanıcı isterse
+//! yardımcı program (`soundify-sesten`, imzalı özet listesiyle doğrulanır) ve model
+//! (`large-v3-turbo`, 5 bit, 574 MB, SHA-256 denetlenir) iner. Dinlerken yazıya dökme yardımcı
+//! programda yapılır: modelin ~1 GB'ı uygulamanın değil onun belleğinde, iş bitince bırakılır.
 //! Yalnız macOS'ta (Metal); diğer sistemlerde `available()` yanlış.
 
 use std::{
@@ -153,11 +156,12 @@ pub struct Transcript {
     pub words: Vec<Word>,
 }
 
+#[cfg(all(target_os = "macos", feature = "sesten-soz"))]
 /// Whisper'ın şarkı arasında uydurduğu bilinen kalıplar (altyazı imzaları, "izlediğiniz için").
 const HALLUCINATIONS: &[&str] = &["thank you for watching", "thanks for watching", "subtitles by", "altyazı", "abone ol", "amara.org", "please subscribe", "transcribed by", "copyright", "www."];
 
-/// Sesi yazıya dök (uzun sürer: ayrı iş parçacığında çağır). `progress` 0..100.
-#[cfg(target_os = "macos")]
+/// Sesi yazıya dök (uzun sürer; yalnız yardımcı programda derlenir). `progress` 0..100.
+#[cfg(all(target_os = "macos", feature = "sesten-soz"))]
 pub fn transcribe(pcm: &[f32], prompt: &str, progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     let path = model_path();
@@ -249,9 +253,109 @@ pub fn transcribe(pcm: &[f32], prompt: &str, progress: impl FnMut(i32) + 'static
     Ok(Transcript { lang, words })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", feature = "sesten-soz")))]
 pub fn transcribe(_pcm: &[f32], _prompt: &str, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
-    bail!("bu sistemde sesten söz yok")
+    bail!("sesten söz bu derlemede yok (eklentide)")
+}
+
+/// Eklentinin yardımcı programının sürümdeki dosya adı.
+pub const HELPER_ASSET: &str = "soundify-sesten-macos";
+const HELPER_FILE: &str = "soundify-sesten";
+
+/// Yardımcı program: geliştirmede uygulamanın yanında derlenen, yoksa indirilen.
+pub fn helper_path() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name(HELPER_FILE);
+    if beside.is_file() {
+        return Some(beside);
+    }
+    let downloaded = model_path().with_file_name(HELPER_FILE);
+    downloaded.is_file().then_some(downloaded)
+}
+
+/// Eklenti kurulu mu (yardımcı program ve model).
+pub fn addon_ready() -> bool {
+    available() && model_ready() && helper_path().is_some()
+}
+
+/// Eklentiyi kur: yardımcı program (son sürümden, imzalı) ve model. `progress` 0..1.
+pub async fn install(http: &reqwest::Client, mut progress: impl FnMut(f32) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
+    if helper_path().is_none() {
+        let bin = crate::update::fetch_signed(http, HELPER_ASSET, 64 << 20).await?.ok_or_else(|| anyhow!("eklenti henüz yayınlanmadı (bir sonraki sürümle gelecek)"))?;
+        let dest = model_path().with_file_name(HELPER_FILE);
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&dest, bin)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    if !model_ready() {
+        download_model(http, |got, total| progress(got as f32 / total.max(1) as f32), cancel).await?;
+    }
+    Ok(())
+}
+
+/// Eklentiyi kaldır: indirilen yardımcı program ve model silinir (kayıtlı dökümler kalır).
+pub fn remove() {
+    let _ = std::fs::remove_file(model_path());
+    let _ = std::fs::remove_file(model_path().with_extension("bin.part"));
+    let _ = std::fs::remove_file(model_path().with_file_name(HELPER_FILE));
+}
+
+/// Eklentiyle dinle: ses (SoundCloud verisi) yardımcı programa dosyayla verilir, ilerlemesi
+/// okunur; iptalde süreç sonlandırılır. Ayrı iş parçacığında çağır.
+pub fn listen_with_helper(data: &[u8], mut progress: impl FnMut(i32), cancel: Arc<AtomicBool>) -> Result<Transcript> {
+    use std::io::{BufRead, Read};
+    let helper = helper_path().ok_or_else(|| anyhow!("eklenti kurulu değil"))?;
+    let tmp = model_path().with_file_name(format!("dinlenen-{}.m4a", std::process::id()));
+    std::fs::write(&tmp, data)?;
+    let result = (|| {
+        let mut child = std::process::Command::new(&helper).arg(&tmp).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let err = child.stderr.take().map(|e| std::thread::spawn(move || std::io::BufReader::new(e).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l)))));
+        let out = child.stdout.take().map(|mut o| {
+            std::thread::spawn(move || {
+                let mut s = String::new();
+                let _ = o.read_to_string(&mut s);
+                s
+            })
+        });
+        let mut last = String::new();
+        let mut take = |rx: &std::sync::mpsc::Receiver<String>, last: &mut String| {
+            while let Ok(l) = rx.try_recv() {
+                match l.strip_prefix('%').and_then(|p| p.trim().parse().ok()) {
+                    Some(p) => progress(p),
+                    None => *last = l,
+                }
+            }
+        };
+        let status = loop {
+            take(&rx, &mut last);
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("iptal");
+            }
+            match child.try_wait()? {
+                Some(st) => break st,
+                None => std::thread::sleep(std::time::Duration::from_millis(150)),
+            }
+        };
+        if let Some(h) = err {
+            let _ = h.join();
+        }
+        take(&rx, &mut last);
+        let json = out.and_then(|h| h.join().ok()).unwrap_or_default();
+        if !status.success() {
+            bail!("{}", last.trim_start_matches("hata: "));
+        }
+        Ok(serde_json::from_str::<Transcript>(json.trim())?)
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 /// Dökümden söz: kelimeler duraklarda, cümle sonlarında ve yeni cümleye başlayan büyük harfte

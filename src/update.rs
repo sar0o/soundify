@@ -173,6 +173,35 @@ pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f
     Ok(path)
 }
 
+/// Son sürümün imzalı özet listesindeki bir dosyayı indir ve doğrula (eklentiler için). Sürümde
+/// yoksa `Ok(None)`.
+pub async fn fetch_signed(http: &reqwest::Client, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>> {
+    let base = format!("https://github.com/{REPO}/releases/latest/download");
+    let text = http.get(format!("{base}/SHA256SUMS.txt")).send().await?.error_for_status()?.text().await?;
+    let sig = http.get(format!("{base}/SHA256SUMS.txt.sig")).send().await?.error_for_status()?.text().await?;
+    if !signature_ok(text.as_bytes(), &sig, &UPDATE_KEY) {
+        bail!(t!("guncelleme.dogrulanamadi"));
+    }
+    let Some(want) = text.lines().find_map(|l| {
+        let (hash, n) = l.split_once(char::is_whitespace)?;
+        (n.trim().trim_start_matches('*') == name).then(|| hash.trim().to_lowercase())
+    }) else {
+        return Ok(None);
+    };
+    let mut r = http.get(format!("{base}/{name}")).timeout(std::time::Duration::from_secs(600)).send().await?.error_for_status()?;
+    let mut data = Vec::new();
+    while let Some(chunk) = r.chunk().await? {
+        data.extend_from_slice(&chunk);
+        if data.len() > max_bytes {
+            bail!(t!("guncelleme.dogrulanamadi"));
+        }
+    }
+    if sha256_hex(&data) != want {
+        bail!(t!("guncelleme.dogrulanamadi"));
+    }
+    Ok(Some(data))
+}
+
 /// İndirilen kurulum dosyası, bekleyen sürüm işareti ve kurulum günlüğünün klasörü.
 fn update_dir() -> PathBuf {
     dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("soundify").join("guncelleme")

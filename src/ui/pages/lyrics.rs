@@ -766,7 +766,7 @@ impl App {
                 }
             }
             (model, _) => {
-                let (_, r) = button::pill(ui, top, Align2::CENTER_TOP, "sesten-indir", t!("sozler.sesten_yaz"), Some(Icon::Microphone));
+                let (_, r) = button::pill(ui, top, Align2::CENTER_TOP, "sesten-indir", t!("sozler.eklenti_kur"), Some(Icon::Download));
                 if r.clicked() {
                     self.engine.send(Cmd::DownloadWhisper);
                 }
@@ -807,6 +807,10 @@ impl App {
                 let busy = matches!(job, Some(Job::Working(_) | Job::Waiting));
                 if !busy && crate::ui::kit::menu::item(ui, Icon::Microphone, t!("sozler.simdi_dinle")).clicked() {
                     self.engine.send(Cmd::Listen(t.id.clone()));
+                    ui.close();
+                }
+                if crate::ui::kit::menu::item(ui, Icon::Trash, t!("sozler.eklenti_kaldir")).clicked() {
+                    self.engine.send(Cmd::RemoveWhisper);
                     ui.close();
                 }
             }

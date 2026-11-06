@@ -23,6 +23,9 @@ if [[ -n "${YEREL:-}" ]]; then
   fi
   ./scripts/bundle-macos.sh >/dev/null
   ditto -c -k --keepParent target/release/Soundify.app "$OUT/pub/Soundify-macos.zip"
+  # Sesten söz eklentisi (ayrı yardımcı program; uygulamaya gömülmez).
+  cargo build --release --features sesten-soz --bin soundify-sesten
+  cp target/release/soundify-sesten "$OUT/pub/soundify-sesten-macos"
   ./scripts/package-windows.sh >/dev/null
   cp "dist/Soundify-Kurulum-$VERSION.exe" "$OUT/pub/"
 else
@@ -35,6 +38,8 @@ else
   gh run download "$RUN" --repo "$REPO_SRC" --name soundify-macos --dir "$OUT/mac"
   gh run download "$RUN" --repo "$REPO_SRC" --name soundify-windows --dir "$OUT/win"
   cp "$OUT/mac/Soundify-macos.zip" "$OUT/pub/"
+  gh run download "$RUN" --repo "$REPO_SRC" --name soundify-sesten-macos --dir "$OUT/eklenti" \
+    && cp "$OUT/eklenti/soundify-sesten-macos" "$OUT/pub/" || echo "uyarı: sesten söz eklentisi bu çalıştırmada yok" >&2
   cp "$OUT"/win/Soundify-Kurulum-*.exe "$OUT/pub/"
 fi
 (cd "$OUT/pub" && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)

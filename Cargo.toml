@@ -10,6 +10,16 @@ default-run = "Soundify"
 name = "Soundify"
 path = "src/main.rs"
 
+# Sesten söz eklentisi: whisper.cpp'li ayrı yardımcı program. Ana uygulamada yok (boyut ve bellek);
+# isteyen kullanıcı indirir, yalnız söz yazılırken çalışır, bitince kapanır.
+[[bin]]
+name = "soundify-sesten"
+path = "src/bin/soundify-sesten.rs"
+required-features = ["sesten-soz"]
+
+[features]
+sesten-soz = ["dep:whisper-rs"]
+
 [dependencies]
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["alloc", "clock"] }
@@ -85,8 +95,8 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "NSUserDefaults"] }
 raw-window-handle = "0.6"
-# Sesten söz çıkarma ve sözleri sese eşleme (whisper.cpp, Metal). Model ilk kullanımda iner.
-whisper-rs = { version = "0.16", features = ["metal"] }
+# Sesten söz eklentisi (whisper.cpp, Metal): yalnız `sesten-soz` özelliğiyle, yardımcı programda.
+whisper-rs = { version = "0.16", features = ["metal"], optional = true }
 
 # Derleme klasörü küçük kalsın (disk dar): bağımlılıklarda hata ayıklama bilgisi yok, kendi
 # kodumuzda yalnız satır tablosu (geri izlemede dosya:satır yeter).

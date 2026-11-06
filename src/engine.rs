@@ -473,9 +473,10 @@ pub enum Cmd {
     AlignLyrics { id: String, anchor: Option<(u64, u64)>, force: bool },
     /// Beğenileri servislerde yokla (pencere öne gelince): dışarıda beğenilen hemen gelsin.
     SyncLikes,
-    /// Sesten söz: modeli indir (bir kez, ~575 MB) ya da inişi durdur.
+    /// Sesten söz eklentisi: kur (yardımcı program + ~575 MB model), inişi durdur, kaldır.
     DownloadWhisper,
     CancelWhisper,
+    RemoveWhisper,
     /// Parçayı dinle: sözleri sesten yaz, sese eşle, başka şarkınınkiyse değiştir.
     Listen(String),
     /// SoundCloud parçaları kendiliğinden dinlensin mi.
@@ -1052,9 +1053,10 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
     st.hidden = db.get("gizli_oneriler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     st.hidden_artists = db.get("gizli_sanatcilar").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     st.listen = crate::transcribe::Listen {
-        model: if crate::transcribe::available() && crate::transcribe::model_ready() { crate::transcribe::ModelState::Ready } else { crate::transcribe::ModelState::Missing },
+        model: if crate::transcribe::addon_ready() { crate::transcribe::ModelState::Ready } else { crate::transcribe::ModelState::Missing },
         job: None,
-        auto: db.get("sesten_soz").ok().flatten().as_deref() != Some("0"),
+        // İsteğe bağlı: kendiliğinden dinleme kullanıcı açarsa (her parçada ~1 dk, ~1 GB).
+        auto: db.get("sesten_soz").ok().flatten().as_deref() == Some("1"),
     };
     // Bugünün karışımları hazırsa hemen göster (ana sayfa beklemesin).
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -2031,6 +2033,15 @@ impl Engine {
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 self.st().listen.model = crate::transcribe::ModelState::Missing;
+            }
+            Cmd::RemoveWhisper => {
+                if let Some((_, c)) = self.listening.take() {
+                    c.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                crate::transcribe::remove();
+                let mut st = self.st();
+                st.listen.model = crate::transcribe::ModelState::Missing;
+                st.listen.job = None;
             }
             Cmd::Listen(id) => self.listen(&id, true),
             Cmd::SetListenAuto(on) => {
@@ -3409,10 +3420,8 @@ impl Engine {
                 let (tx, id) = (tx.clone(), id.clone());
                 move |p: i32| drop(tx.send(Ev::ListenProgress(id.clone(), p)))
             };
-            let result = match crate::transcribe::pcm16k(&data) {
-                Some(pcm) => crate::transcribe::transcribe(&pcm, "", progress, cancel).map_err(|e| format!("{e:#}")),
-                None => Err("ses çözülemedi".into()),
-            };
+            // Yazıya dökme eklentinin yardımcı programında: modelin belleği orada, bitince bırakılır.
+            let result = crate::transcribe::listen_with_helper(&data, progress, cancel).map_err(|e| format!("{e:#}"));
             log::info!("sesten söz: {id} {:.1} sn", t0.elapsed().as_secs_f32());
             let _ = tx.send(Ev::Listened { id, result });
         });
@@ -3485,7 +3494,7 @@ impl Engine {
         if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_) | ModelState::Ready) {
             return;
         }
-        if crate::transcribe::model_ready() {
+        if crate::transcribe::addon_ready() {
             return self.whisper_downloaded(Ok(()));
         }
         self.st().listen.model = ModelState::Downloading(0.0);
@@ -3496,15 +3505,15 @@ impl Engine {
             let mut last = -1i32;
             let progress = {
                 let tx = tx.clone();
-                move |got: u64, total: u64| {
-                    let pct = (got * 100 / total.max(1)) as i32;
+                move |f: f32| {
+                    let pct = (f * 100.0) as i32;
                     if pct != last {
                         last = pct;
-                        let _ = tx.send(Ev::WhisperProgress(got as f32 / total.max(1) as f32));
+                        let _ = tx.send(Ev::WhisperProgress(f));
                     }
                 }
             };
-            let r = crate::transcribe::download_model(&http, progress, cancel).await.map_err(|e| format!("{e:#}"));
+            let r = crate::transcribe::install(&http, progress, cancel).await.map_err(|e| format!("{e:#}"));
             let _ = tx.send(Ev::WhisperDownloaded(r));
         });
     }

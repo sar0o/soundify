@@ -54,6 +54,17 @@ jobs:
         run: |
           ./scripts/bundle-macos.sh
           ditto -c -k --keepParent target/release/Soundify.app Soundify-macos.zip
+      # Sesten söz eklentisi: whisper.cpp'li yardımcı program, uygulamaya gömülmez; isteyen indirir.
+      - name: Sesten söz eklentisi (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --features sesten-soz --bin soundify-sesten
+          cp target/release/soundify-sesten soundify-sesten-macos
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: soundify-sesten-macos
+          path: soundify-sesten-macos
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -138,6 +149,7 @@ jobs:
           VERSION=${GITHUB_REF_NAME#v}
           mkdir -p out
           cp art/soundify-macos/Soundify-macos.zip out/
+          cp art/soundify-sesten-macos/soundify-sesten-macos out/ 2>/dev/null || true
           cp art/soundify-windows/Soundify-Kurulum-*.exe out/
           (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --repo sar0o/soundify-releases --title "Soundify $VERSION" --notes "Soundify $VERSION"
