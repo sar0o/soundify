@@ -70,6 +70,10 @@ arboard = { version = "3", default-features = false }
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "wgpu", "default_fonts", "links"] }
 sysinfo = { version = "0.36", default-features = false, features = ["apple-sandbox"] }
+# Ses oturumu, pano ve uygulama içi giriş tarayıcısı (src/ios.rs).
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+block2 = "0.6"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }

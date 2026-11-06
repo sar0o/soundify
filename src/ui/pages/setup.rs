@@ -269,14 +269,20 @@ impl App {
         y += ds::S4;
         let busy_now = matches!(conn, Conn::Connecting);
         let big = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 46.0));
-        if button::solid(ui, big, "kurulum-sc-tarayici", t!("kurulum.tarayicidan_bagla"), ds::soundcloud(), Color32::WHITE, !busy_now).clicked() {
+        // Telefonda: soundcloud.com uygulama içinde açılır, girişten sonra oturum kendiliğinden alınır.
+        let big_label = if cfg!(target_os = "ios") { t!("kurulum.soundcloud_giris") } else { t!("kurulum.tarayicidan_bagla") };
+        if button::solid(ui, big, "kurulum-sc-tarayici", big_label, ds::soundcloud(), Color32::WHITE, !busy_now).clicked() {
+            #[cfg(target_os = "ios")]
+            crate::ios::open_soundcloud_login();
+            #[cfg(not(target_os = "ios"))]
             self.engine.send(Cmd::SoundCloudFromBrowser);
         }
         if busy_now {
             states::arc_spinner(ui, pos2(big.right() - 24.0, big.center().y), 9.0, Color32::WHITE);
         }
         y = big.bottom() + 6.0;
-        y += kit::text_wrapped(ui, pos2(r.left(), y), t!("kurulum.tarayicidan_ipucu"), ds::small(), ds::text2(), r.width(), 3) + ds::S3;
+        let hint = if cfg!(target_os = "ios") { t!("kurulum.soundcloud_giris_ipucu") } else { t!("kurulum.tarayicidan_ipucu") };
+        y += kit::text_wrapped(ui, pos2(r.left(), y), hint, ds::small(), ds::text2(), r.width(), 3) + ds::S3;
         // "ya da elle" ayırıcı.
         let lw = kit::galley(ui, t!("kurulum.ya_da_elle"), ds::small(), ds::text3(), 200.0).size().x;
         let cy = y + 8.0;
@@ -289,6 +295,8 @@ impl App {
             (t!("kurulum.adim_komut"), Some(t!("kurulum.adim_komut_dugme"))),
             (t!("kurulum.adim_token"), None),
         ];
+        // Konsol adımları telefonda yapılamaz: orada yalnız token kutusu (yapıştır düğmesiyle) kalır.
+        let steps: &[(&str, Option<&str>)] = if cfg!(target_os = "ios") { &[] } else { &steps };
         for (i, (line, action)) in steps.iter().enumerate() {
             let c = pos2(r.left() + 12.0, y + 11.0);
             ui.painter().circle_filled(c, 11.0, ds::item());
@@ -323,7 +331,8 @@ impl App {
         // Panoyu saniyede bir yokla: token biçiminde bir şey kopyalandıysa kutuya koy ve bağlan.
         let now = ui.input(|i| i.time);
         let setup = self.setup.as_mut()?;
-        if !busy && setup.token.trim().is_empty() && now - setup.clip_at > 1.0 {
+        // iOS her pano okumasında izin sorar: orada yoklama yok, "Yapıştır" düğmesi var.
+        if !cfg!(target_os = "ios") && !busy && setup.token.trim().is_empty() && now - setup.clip_at > 1.0 {
             setup.clip_at = now;
             if let Some(clip) = clipboard_text().map(|c| c.trim().to_string()).filter(|c| *c != setup.clip_seen) {
                 setup.clip_seen = clip.clone();
@@ -344,7 +353,16 @@ impl App {
             .hint_text(egui::RichText::new(t!("kurulum.token_ipucu")).color(ds::text3()));
         let resp = kit::put(ui, "kurulum-sc-alan", field.shrink2(vec2(12.0, 0.0)), edit);
         kit::label(&resp, egui::Role::PasswordInput, "SoundCloud oauth_token");
-        let filled = !setup.token.trim().is_empty();
+        let mut filled = !setup.token.trim().is_empty();
+        if cfg!(target_os = "ios") && !filled && !busy {
+            let (_, paste) = button::pill(ui, pos2(field.right() - 6.0, field.center().y), Align2::RIGHT_CENTER, "kurulum-sc-yapistir", t!("kurulum.yapistir"), Some(Icon::Copy));
+            if paste.clicked()
+                && let Some(clip) = clipboard_text().map(|c| c.trim().to_string())
+            {
+                setup.token = clip;
+                filled = !setup.token.is_empty();
+            }
+        }
         let b = Rect::from_min_size(pos2(field.right() + ds::S3, field.top()), vec2(120.0, 46.0));
         let submit = button::solid(ui, b, "kurulum-sc-bagla", if busy { t!("kurulum.bakiliyor") } else { t!("kurulum.bagla") }, ds::soundcloud(), Color32::BLACK, filled && !busy).clicked()
             || (filled && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));

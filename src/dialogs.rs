@@ -40,5 +40,5 @@ pub fn pick_folder(_title: impl Into<String>) -> Option<PathBuf> {
 
 #[cfg(target_os = "ios")]
 pub fn clipboard_text() -> Option<String> {
-    None
+    crate::ios::clipboard_text()
 }

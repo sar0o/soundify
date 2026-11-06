@@ -12,6 +12,8 @@
 //!
 //! Windows'ta Chromium çerezleri uygulamaya bağlı şifreleme kullanıyor (okunamaz): Firefox ya da
 //! elle yapıştırma kalır.
+// Tarayıcı çerezi okuma yalnız masaüstünde kullanılır (telefonda giriş uygulama içinde).
+#![cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 

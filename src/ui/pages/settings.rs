@@ -45,6 +45,11 @@ const CACHE_LIMITS: [u64; 5] = [50, 100, 250, 500, 1000];
 /// Arayüz ölçeği seçenekleri.
 const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
+/// Bu cihazda gösterilen kategoriler: telefonda klavye kısayolları yok.
+fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
+    SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && *id == "kisayollar"))
+}
+
 /// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
 pub(crate) const SECTIONS: [(&str, Icon); 11] = [
     ("hesaplar", Icon::User),
@@ -170,7 +175,7 @@ impl App {
         let query = self.settings_query.trim().to_lowercase();
         let cat_h = 40.0;
         if wide {
-            for (id, icon) in SECTIONS {
+            for (id, icon) in sections() {
                 let label = section_label(id);
                 let row = Rect::from_min_size(pos2(side.left() - ds::S2, y), vec2(side_w - ds::S2, cat_h));
                 let on = query.is_empty() && self.settings_cat == id;
@@ -196,7 +201,7 @@ impl App {
         } else {
             // Dar pencerede kategoriler aramanın altında yatay çipler (sarar).
             let mut x = area.left();
-            for (id, _) in SECTIONS {
+            for (id, _) in sections() {
                 let label = section_label(id);
                 let g = kit::galley(ui, label, ds::body(), ds::text(), 200.0);
                 if x + g.size().x + 28.0 > area.right() {
@@ -247,7 +252,7 @@ impl App {
             if show("depolama") {
                 self.settings_storage(ui, w);
             }
-            if show("kisayollar") {
+            if show("kisayollar") && !ds::TOUCH {
                 self.settings_shortcuts(ui, w);
             }
             if show("hakkinda") {
@@ -630,54 +635,57 @@ impl App {
                 app.engine.send(Cmd::SetNormalize(!normalize));
             }
         });
-        // Kayıpsız: servisler vermiyor (ölçüldü); yerel FLAC/ALAC/WAV klasörleri bozulmadan çalar.
-        let folders: Vec<String> = self.engine.db.get("yerel_klasorler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        let (n_local, scanning) = {
-            let st = self.engine.state.lock().unwrap();
-            (st.lists.get(&ListId::LocalFiles).map_or(0, |l| l.tracks.len()), st.local_scanning)
-        };
-        let desc = if folders.is_empty() {
-            t!("yerel.klasor_yok_aciklama").to_string()
-        } else if scanning {
-            t!("yerel.taraniyor").to_string()
-        } else {
-            t!("yerel.klasorler_aciklama", n = folders.len(), m = n_local)
-        };
-        let save = |app: &mut App, list: &[String]| {
-            let _ = app.engine.db.set("yerel_klasorler", &serde_json::to_string(list).unwrap_or_default());
-            app.engine.send(Cmd::ScanLocal);
-        };
-        let folders2 = folders.clone();
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kayipsiz"), &desc, |app, ui, ctrl| {
-            let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "yerel-ekle", t!("yerel.klasor_ekle"), Some(Icon::Folder));
-            if resp.clicked()
-                && !cfg!(test)
-                && let Some(dir) = crate::dialogs::pick_folder(t!("yerel.klasor_ekle"))
-            {
-                let mut list = folders2.clone();
-                let d = dir.to_string_lossy().into_owned();
-                if !list.contains(&d) {
-                    list.push(d);
-                }
-                save(app, &list);
-            }
-            if !folders2.is_empty() {
-                let (_, r2) = button::pill(ui, pos2(pr.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "yerel-tara", t!("yerel.yeniden_tara"), Some(Icon::Refresh));
-                if r2.clicked() {
-                    app.engine.send(Cmd::ScanLocal);
-                }
-            }
-        });
-        for (i, f) in folders.iter().enumerate() {
-            let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
-            let all = folders.clone();
-            row(self, ui, w, Pos::Middle, 64.0, &name, f, |app, ui, ctrl| {
-                let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("yerel-kaldir", i), t!("yerel.kaldir"), Some(Icon::Trash));
-                if resp.clicked() {
-                    let list: Vec<String> = all.iter().filter(|x| *x != &all[i]).cloned().collect();
+        // Yerel klasörler telefonda yok (klasör seçici ve dosya erişimi masaüstünde).
+        if !ds::TOUCH {
+            // Kayıpsız: servisler vermiyor (ölçüldü); yerel FLAC/ALAC/WAV klasörleri bozulmadan çalar.
+            let folders: Vec<String> = self.engine.db.get("yerel_klasorler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+            let (n_local, scanning) = {
+                let st = self.engine.state.lock().unwrap();
+                (st.lists.get(&ListId::LocalFiles).map_or(0, |l| l.tracks.len()), st.local_scanning)
+            };
+            let desc = if folders.is_empty() {
+                t!("yerel.klasor_yok_aciklama").to_string()
+            } else if scanning {
+                t!("yerel.taraniyor").to_string()
+            } else {
+                t!("yerel.klasorler_aciklama", n = folders.len(), m = n_local)
+            };
+            let save = |app: &mut App, list: &[String]| {
+                let _ = app.engine.db.set("yerel_klasorler", &serde_json::to_string(list).unwrap_or_default());
+                app.engine.send(Cmd::ScanLocal);
+            };
+            let folders2 = folders.clone();
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.kayipsiz"), &desc, |app, ui, ctrl| {
+                let (pr, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "yerel-ekle", t!("yerel.klasor_ekle"), Some(Icon::Folder));
+                if resp.clicked()
+                    && !cfg!(test)
+                    && let Some(dir) = crate::dialogs::pick_folder(t!("yerel.klasor_ekle"))
+                {
+                    let mut list = folders2.clone();
+                    let d = dir.to_string_lossy().into_owned();
+                    if !list.contains(&d) {
+                        list.push(d);
+                    }
                     save(app, &list);
                 }
+                if !folders2.is_empty() {
+                    let (_, r2) = button::pill(ui, pos2(pr.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "yerel-tara", t!("yerel.yeniden_tara"), Some(Icon::Refresh));
+                    if r2.clicked() {
+                        app.engine.send(Cmd::ScanLocal);
+                    }
+                }
             });
+            for (i, f) in folders.iter().enumerate() {
+                let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
+                let all = folders.clone();
+                row(self, ui, w, Pos::Middle, 64.0, &name, f, |app, ui, ctrl| {
+                    let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("yerel-kaldir", i), t!("yerel.kaldir"), Some(Icon::Trash));
+                    if resp.clicked() {
+                        let list: Vec<String> = all.iter().filter(|x| *x != &all[i]).cloned().collect();
+                        save(app, &list);
+                    }
+                });
+            }
         }
         row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.soundcloud_kalite"), t!("ayarlar.soundcloud_kalite_aciklama"), |_, ui, ctrl| {
             kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("ayarlar.otomatik_en_yuksek"), ds::body(), ds::text2(), 200.0);
@@ -774,12 +782,17 @@ impl App {
                 let _ = app.engine.db.set("cosku", if app.hype_on { "1" } else { "0" });
             }
         });
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
+        // Telefonda mini oynatıcı, kenar çubuğu, panel sütunu ve pencere kapatma yok: grup burada biter.
+        let surprise_pos = if ds::TOUCH { Pos::Last } else { Pos::Middle };
+        row(self, ui, w, surprise_pos, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar_ek.surpriz"), surprises) {
                 app.surprises = !surprises;
                 let _ = app.engine.db.set("sanatci_surpriz", if app.surprises { "1" } else { "0" });
             }
         });
+        if ds::TOUCH {
+            return;
+        }
         let hex = self.engine.db.get("mini_tema").ok().flatten().as_deref() == Some("hextech");
         row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.mini_gorunum"), "", |app, ui, ctrl| {
             let mut x = ctrl.right();
@@ -953,38 +966,41 @@ impl App {
         group(ui, t!("ayarlar.hakkinda"));
         let ver = format!("Soundify {}", env!("CARGO_PKG_VERSION"));
         row(self, ui, w, Pos::First, 76.0, &ver, t!("ayarlar.surum_aciklama"), |_, _, _| {});
-        // Güncellemeler: otomatik denetim ve şimdi denetle / güncelle.
-        let up = self.engine.state.lock().unwrap().update.clone();
-        let auto = self.engine.db.get("guncelleme_denetle").ok().flatten().as_deref() != Some("0");
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.guncelleme_denetle"), t!("ayarlar.guncelleme_denetle_aciklama"), |app, ui, ctrl| {
-            if button::toggle(ui, ctrl, t!("ayarlar.guncelleme_denetle"), auto) {
-                let _ = app.engine.db.set("guncelleme_denetle", if auto { "0" } else { "1" });
-            }
-        });
-        // Eylem: Some(true) güncelle, Some(false) şimdi denetle.
-        let (desc, action) = match (&up.available, up.progress, up.checking) {
-            (Some(r), Some(p), _) => (t!("ayarlar.indiriliyor", surum = r.version, yuzde = format!("{:.0}", p * 100.0)), None),
-            (Some(r), None, _) => (t!("ayarlar.hazir", surum = r.version), Some(true)),
-            (None, _, true) => (t!("ayarlar.denetleniyor").to_string(), None),
-            (None, _, false) if up.checked => (t!("ayarlar.guncel").to_string(), Some(false)),
-            (None, _, false) => (String::new(), Some(false)),
-        };
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.surum"), &desc, |app, ui, ctrl| {
-            if let Some(install) = action {
-                let (text, icon) = if install { (t!("ayarlar.guncelle"), Icon::Download) } else { (t!("ayarlar.simdi_denetle"), Icon::Refresh) };
-                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-guncelle", text, Some(icon));
-                if b.clicked() {
-                    app.engine.send(if install { Cmd::InstallUpdate } else { Cmd::CheckUpdate(true) });
+        // Güncelleme ve günlük klasörü masaüstünde (telefonda uygulama mağazası/Xcode günceller).
+        if !ds::TOUCH {
+            // Güncellemeler: otomatik denetim ve şimdi denetle / güncelle.
+            let up = self.engine.state.lock().unwrap().update.clone();
+            let auto = self.engine.db.get("guncelleme_denetle").ok().flatten().as_deref() != Some("0");
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.guncelleme_denetle"), t!("ayarlar.guncelleme_denetle_aciklama"), |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, t!("ayarlar.guncelleme_denetle"), auto) {
+                    let _ = app.engine.db.set("guncelleme_denetle", if auto { "0" } else { "1" });
                 }
-            }
-        });
-        // Günlük dosyası (sorun bildirirken gönderilir): klasörde göster.
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.gunluk"), t!("ayarlar.gunluk_aciklama"), |_, ui, ctrl| {
-            let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gunluk", t!("ayarlar.klasorde_goster"), Some(Icon::FolderOpen));
-            if b.clicked() && !cfg!(test) {
-                open_folder(&crate::config_dir());
-            }
-        });
+            });
+            // Eylem: Some(true) güncelle, Some(false) şimdi denetle.
+            let (desc, action) = match (&up.available, up.progress, up.checking) {
+                (Some(r), Some(p), _) => (t!("ayarlar.indiriliyor", surum = r.version, yuzde = format!("{:.0}", p * 100.0)), None),
+                (Some(r), None, _) => (t!("ayarlar.hazir", surum = r.version), Some(true)),
+                (None, _, true) => (t!("ayarlar.denetleniyor").to_string(), None),
+                (None, _, false) if up.checked => (t!("ayarlar.guncel").to_string(), Some(false)),
+                (None, _, false) => (String::new(), Some(false)),
+            };
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.surum"), &desc, |app, ui, ctrl| {
+                if let Some(install) = action {
+                    let (text, icon) = if install { (t!("ayarlar.guncelle"), Icon::Download) } else { (t!("ayarlar.simdi_denetle"), Icon::Refresh) };
+                    let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-guncelle", text, Some(icon));
+                    if b.clicked() {
+                        app.engine.send(if install { Cmd::InstallUpdate } else { Cmd::CheckUpdate(true) });
+                    }
+                }
+            });
+            // Günlük dosyası (sorun bildirirken gönderilir): klasörde göster.
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.gunluk"), t!("ayarlar.gunluk_aciklama"), |_, ui, ctrl| {
+                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-gunluk", t!("ayarlar.klasorde_goster"), Some(Icon::FolderOpen));
+                if b.clicked() && !cfg!(test) {
+                    open_folder(&crate::config_dir());
+                }
+            });
+        }
         // Lisanslar ve teşekkürler: kullanılan açık kaynak parçalar, yazı tipleri ve fotoğraflar.
         let open_id = ui.make_persistent_id("ayar-lisanslar-acik");
         let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);

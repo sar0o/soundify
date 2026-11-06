@@ -5,6 +5,8 @@
 pub mod i18n;
 pub mod attribution;
 pub mod dialogs;
+#[cfg(target_os = "ios")]
+pub mod ios;
 pub mod browser_cookies;
 pub mod connect;
 pub mod audio;

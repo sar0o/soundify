@@ -22,6 +22,10 @@ impl App {
     /// (macOS'ta "başlık çubuğuna çift tıklayınca": büyüt, küçült ya da hiçbir şey).
     /// Etkileşimli öğeler (düğmeler) bu şeridin üstünde çizildikleri için tıklamaları onlara gider.
     pub(crate) fn drag_strip(&self, ui: &mut egui::Ui, rect: Rect, salt: &str) {
+        // Telefonda pencere taşınmaz; şerit dokunuşları yutmasın.
+        if ds::TOUCH {
+            return;
+        }
         let resp = ui.interact(rect, ui.scope_id().with(("pencere-surukle", salt)), Sense::click_and_drag());
         if resp.drag_started() {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -76,6 +80,10 @@ impl App {
 /// Windows/Linux: çerçevesiz pencere kenarlardan ve köşelerden boyutlandırılır (sistem çerçevesi
 /// yok; macOS'ta sistem halleder). Ekranın en üstünde, içerikten sonra eklenir ki tıklama ona gitsin.
 pub(crate) fn resize_edges(ui: &egui::Ui) {
+    // Telefonda pencere boyutlanmaz; ekran kenarlarındaki kaydırmalar içeriğe gitsin.
+    if ds::TOUCH {
+        return;
+    }
     if cfg!(target_os = "macos") {
         return;
     }

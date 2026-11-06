@@ -94,6 +94,9 @@ fn main() -> eframe::Result {
     // Ses: motor uygulamanın ana mikserine bağlanır; ana mikser bir "musluk"la çıkış aygıtına.
     // Aygıt değişince yalnız musluk taşınır (bkz. audio.rs). OutputStream thread'ler arası
     // taşınamıyor; burada açıp pencereyle birlikte yaşatıyoruz.
+    // iPhone: müzik çalar ses oturumu (sessiz anahtarında ve kilit ekranında çalmaya devam).
+    #[cfg(target_os = "ios")]
+    soundify::ios::setup_audio_session();
     let (mixer, output) = audio::master();
     // Ses aygıtı yoksa (kapalı, sürücü sorunu) uygulama yine açılır; ses olmadan.
     let stream = match audio::open_stream(None) {
@@ -131,6 +134,15 @@ fn main() -> eframe::Result {
         viewport = viewport.with_always_on_top();
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    // iPhone (Metal): eframe'in varsayılan WebGPU sınırlarını bazı GPU'lar (eski iPhone'lar,
+    // simülatör) vermiyor ve pencere hiç açılmıyordu; cihazın kendi sınırları istenir.
+    #[cfg(target_os = "ios")]
+    let options = {
+        use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+        let mut setup = WgpuSetupCreateNew::without_display_handle();
+        setup.device_descriptor = std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor { label: Some("soundify"), required_limits: adapter.limits(), ..Default::default() });
+        eframe::NativeOptions { wgpu_options: WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }, ..options }
+    };
     let result = eframe::run_native(
         "Soundify",
         options,

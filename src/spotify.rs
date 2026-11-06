@@ -84,12 +84,128 @@ static TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Süresi dolan girişin dinleyicisini bırak: kapıya boş bir istek gönderilir, dinleyici onu
 /// okuyup (kod yok) kapanır.
+#[cfg(not(target_os = "ios"))]
 fn release_login_port() {
     use std::io::Write;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 5588));
     if let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500)) {
         let _ = s.write_all(b"GET /iptal HTTP/1.0\r\n\r\n");
     }
+}
+
+/// RFC 7636 için base64url (dolgusuz).
+fn b64url(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(data.len() * 4 / 3 + 3);
+    for chunk in data.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+fn random_token(bytes: usize) -> Result<String> {
+    use std::io::Read;
+    let mut buf = vec![0u8; bytes];
+    fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    Ok(b64url(&buf))
+}
+
+/// Tarayıcının giriş dönüşünü (`/login?code=…&state=…`) yerel kapıda bekler. Başka yol ya da
+/// tutmayan `state` (başka bir sayfanın ya da sürecin isteği) reddedilir ve beklemeye devam
+/// edilir; yalnız bu girişin dönüşü kabul edilir.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn wait_for_code(listener: &std::net::TcpListener, state: &str, page: &str, limit: std::time::Duration, cancelled: impl Fn() -> bool) -> Result<String> {
+    use std::io::{Read, Write};
+    let deadline = std::time::Instant::now() + limit;
+    listener.set_nonblocking(true)?;
+    let reply = |s: &mut std::net::TcpStream, status: &str, body: &str| {
+        let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+    };
+    loop {
+        if std::time::Instant::now() > deadline {
+            anyhow::bail!(t!("spotify.giris_zaman_asimi"));
+        }
+        if cancelled() {
+            anyhow::bail!(t!("spotify.giris_iptal"));
+        }
+        let mut s = match listener.accept() {
+            Ok((s, _)) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let _ = s.set_nonblocking(false);
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let mut buf = [0u8; 8192];
+        let n = s.read(&mut buf).unwrap_or(0);
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
+        let Ok(url) = reqwest::Url::parse(&format!("http://127.0.0.1{path}")) else { continue };
+        if url.path() != "/login" {
+            reply(&mut s, "404 Not Found", "");
+            continue;
+        }
+        let param = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+        if param("state").as_deref() != Some(state) {
+            reply(&mut s, "400 Bad Request", "");
+            continue;
+        }
+        if let Some(err) = param("error") {
+            reply(&mut s, "200 OK", page);
+            anyhow::bail!("Spotify: {err}");
+        }
+        let Some(code) = param("code") else {
+            reply(&mut s, "400 Bad Request", "");
+            continue;
+        };
+        reply(&mut s, "200 OK", page);
+        return Ok(code);
+    }
+}
+
+/// Telefonda Spotify girişi (PKCE): adres `open` ile uygulama içi tarayıcıda açılır, dönüş yerel
+/// kapıda `state` denetlenerek alınır, kod token'la değiştirilir.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+async fn pkce_login(client_id: &str, open: fn(&str), close: fn(), cancelled: fn() -> bool) -> Result<librespot::oauth::OAuthToken> {
+    use sha2::Digest;
+    let verifier = random_token(48)?;
+    let challenge = b64url(&sha2::Sha256::digest(verifier.as_bytes()));
+    let state = random_token(16)?;
+    let scope = SCOPES.join(" ");
+    let url = reqwest::Url::parse_with_params(
+        "https://accounts.spotify.com/authorize",
+        [("response_type", "code"), ("client_id", client_id), ("redirect_uri", REDIRECT), ("scope", &scope), ("code_challenge_method", "S256"), ("code_challenge", &challenge), ("state", &state)],
+    )?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 5588))?;
+    open(url.as_str());
+    let page = login_page();
+    let code = tokio::task::spawn_blocking(move || wait_for_code(&listener, &state, &page, std::time::Duration::from_secs(240), cancelled)).await?;
+    close();
+    let code = code?;
+    let mut form = reqwest::Url::parse("http://x/")?;
+    form.query_pairs_mut().extend_pairs([("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier.as_str())]);
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
+    let v: Value = http
+        .post("https://accounts.spotify.com/api/token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form.query().unwrap_or_default().to_string())
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(librespot::oauth::OAuthToken {
+        access_token: v["access_token"].as_str().context("Spotify token yanıtında access_token yok")?.to_string(),
+        refresh_token: v["refresh_token"].as_str().unwrap_or_default().to_string(),
+        expires_at: std::time::Instant::now() + std::time::Duration::from_secs(v["expires_in"].as_u64().unwrap_or(3600)),
+        token_type: v["token_type"].as_str().unwrap_or("Bearer").to_string(),
+        scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
+    })
 }
 
 /// Kayıtlı refresh token varsa sessizce erişim token'ı alır. Yoksa ya da geçersizse: `interactive`
@@ -102,6 +218,9 @@ async fn access_token(client_id: &str, interactive_ok: bool) -> Result<String> {
     // librespot'un yerel dinleyicisi engelleyici: async'te çalışırsa zaman aşımı hiç dolmaz ve
     // iki motor iş parçacığından biri kilitlenir. Ayrı iş parçacığında bekletilir; süre dolunca
     // kapıya biz bağlanıp dinleyiciyi bırakırız ki sonraki deneme kapıyı açabilsin.
+    #[cfg(target_os = "ios")]
+    let interactive = || pkce_login(client_id, crate::ios::open_login, crate::ios::close_login, crate::ios::login_cancelled);
+    #[cfg(not(target_os = "ios"))]
     let interactive = || async {
         let cid = client_id.to_string();
         let job = tokio::task::spawn_blocking(move || -> Result<librespot::oauth::OAuthToken> {
@@ -1517,6 +1636,46 @@ fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed
 
 #[cfg(test)]
 mod tests {
+    use super::{b64url, wait_for_code};
+
+    #[test]
+    fn b64url_matches_rfc7636_example() {
+        // RFC 7636 Ek B: doğrulayıcı → S256 meydan okuması.
+        use sha2::Digest;
+        let challenge = b64url(&sha2::Sha256::digest(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
+        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(b64url(b"f"), "Zg");
+        assert_eq!(b64url(b"fo"), "Zm8");
+        assert_eq!(b64url(b"foo"), "Zm9v");
+        assert_eq!(b64url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn login_listener_takes_only_its_own_redirect() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let send = move |path: &str| {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        let t = std::thread::spawn(move || {
+            let a = send("/");
+            let b = send("/login?code=calinti&state=yanlis");
+            let c = send("/login?code=dogru&state=dogru-state");
+            (a, b, c)
+        });
+        let code = wait_for_code(&l, "dogru-state", "tamam", std::time::Duration::from_secs(10), || false).unwrap();
+        let (a, b, c) = t.join().unwrap();
+        assert_eq!(code, "dogru");
+        assert!(a.starts_with("HTTP/1.1 404") && b.starts_with("HTTP/1.1 400") && c.starts_with("HTTP/1.1 200") && c.ends_with("tamam"));
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(wait_for_code(&l, "s", "", std::time::Duration::from_secs(5), || true).is_err(), "vazgeçilince biter");
+    }
+
     #[test]
     fn raw_index_skips_non_track_items() {
         let raw = ["spotify:episode:e", "spotify:local:x", "spotify:track:a", "spotify:track:b"];

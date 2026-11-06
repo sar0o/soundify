@@ -286,6 +286,11 @@ pub const ACTIVITY_W: f32 = 340.0;
 /// İçerik kenar boşluğu.
 pub const GUTTER: f32 = 28.0;
 pub const ROW_H: f32 = 56.0;
+
+/// Dokunmatik ekran (telefon): üzerine gelme yok. Satırlar tek dokunuşla çalar, menü düğmeleri
+/// hep görünür, satırlar sürüklenmez (kaydırma parmağın), pencere kenarı/şeridi yok. Uzun basış
+/// egui'de zaten sağ tık sayılır (bağlam menüsü).
+pub const TOUCH: bool = cfg!(any(target_os = "ios", target_os = "android"));
 /// Gezinme satırı.
 pub const NAV_H: f32 = 48.0;
 /// Üst çubuk daire düğmeleri.

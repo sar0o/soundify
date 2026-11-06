@@ -1115,6 +1115,26 @@ impl eframe::App for App {
         // Dış bağlantılar yalnız http(s): sanatçı profillerindeki bağlantıları herkes yazabiliyor;
         // `file:`, `smb:` ya da özel şemalı bir adres tarayıcıya/sisteme verilmez.
         ctx.output_mut(|o| o.commands.retain(|c| !matches!(c, egui::OutputCommand::OpenUrl(u) if !safe_link(&u.url))));
+        // iPhone: eframe'in panosu yok; kopyalananlar UIPasteboard'a. Giriş tarayıcısı burada
+        // (ana iş parçacığında) açılıp kapanır.
+        #[cfg(target_os = "ios")]
+        {
+            crate::ios::set_waker(&ctx);
+            ctx.output_mut(|o| {
+                for c in &o.commands {
+                    if let egui::OutputCommand::CopyText(t) = c {
+                        crate::ios::set_clipboard(t);
+                    }
+                }
+            });
+            crate::ios::pump();
+            if let Some(token) = crate::ios::take_soundcloud_token() {
+                self.engine.send(crate::engine::Cmd::SoundCloudLogin(token));
+            }
+            if crate::ios::login_active() || crate::ios::soundcloud_login_active() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+        }
         // Çalarken ilerleme akıcı kalsın; dururken hiç yeniden çizme (CPU ~0).
         if self.engine.state.lock().unwrap().playing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

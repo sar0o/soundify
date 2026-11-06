@@ -150,6 +150,7 @@ sayfa_aciklama = "You're all set. Close this tab and head back to Soundify; your
 sayfa_dugme = "Close tab"
 sayfa_elle = "Your browser blocked it; close the tab with ⌘W or Ctrl+W."
 giris_zaman_asimi = "Browser sign-in didn't finish (4 min). You can try again."
+giris_iptal = "Spotify sign-in was cancelled."
 oturum_acilamadi = "Couldn't open a Spotify session (Premium required)"
 parca_listede_yok = "track isn't in the playlist"
 radyo_listesi_yok = "no radio playlist"

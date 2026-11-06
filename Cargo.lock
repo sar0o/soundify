@@ -5216,6 +5216,7 @@ dependencies = [
  "aes",
  "anyhow",
  "arboard",
+ "block2 0.6.2",
  "chrono",
  "dirs",
  "ed25519-dalek",

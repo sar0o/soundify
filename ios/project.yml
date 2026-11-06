@@ -29,6 +29,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiredDeviceCapabilities: [arm64]
         UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Spotify Connect cihazlarını bulmak için.
         NSBonjourServices: ["_spotify-connect._tcp"]

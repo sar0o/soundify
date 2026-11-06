@@ -317,7 +317,8 @@ impl App {
             if !t.is_loaded() && t.source == Source::Spotify {
                 missing.push(t.id.clone());
             }
-            let sense = if can_drag(n) { Sense::click_and_drag() } else { Sense::click() };
+            // Dokunmatikte satır sürüklenmez: parmakla kaydırma listenin kendisine gitsin.
+            let sense = if can_drag(n) && !ds::TOUCH { Sense::click_and_drag() } else { Sense::click() };
             let (slot, resp) = ui.allocate_exact_size(vec2(w, ds::ROW_H), sense);
             // Efektler: çıkarılan satır söner ve sola kayar; çıkınca alttakiler yukarı kayar;
             // sayfa açılırken satırlar sırayla belirir.
@@ -450,7 +451,7 @@ impl App {
             if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Station | ListId::Mix(_))) {
                 extras.push(Extra::Hide);
             }
-            if over || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
+            if over || ds::TOUCH || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
                 let m = Rect::from_center_size(pos2(rect.right() - 22.0, cy), Vec2::splat(30.0));
                 if self.track_menu_button(ui, m, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
                     acts.push(Act::Play(n));
@@ -459,15 +460,18 @@ impl App {
             if self.track_menu(&resp, t, &extras) == Some(Pick::PlayNow) {
                 acts.push(Act::Play(n));
             }
-            if resp.clicked() {
+            if resp.clicked() && ds::TOUCH {
+                // Telefonda seçim yok: dokunuş çalar (çalanınsa duraklatır).
+                acts.push(if this { Act::Toggle } else { Act::Play(n) });
+            } else if resp.clicked() {
                 ui.data_mut(|d| d.insert_temp(sel_id, n));
                 selected = Some(n);
             }
-            if resp.double_clicked() {
+            if resp.double_clicked() && !ds::TOUCH {
                 acts.push(if this { Act::Toggle } else { Act::Play(n) });
             }
             // Sürükle-bırak sıralama
-            if can_drag(n) {
+            if can_drag(n) && !ds::TOUCH {
                 if over && !drag_here {
                     icons::paint_at(ui.painter(), pos2(rect.left() + 6.0, cy), 14.0, Icon::Drag, ds::text3());
                 }
