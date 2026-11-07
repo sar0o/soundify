@@ -96,6 +96,7 @@ sabitlendi = "Pinned · {alt}"
 tutamak_ipucu = "Drag: resize the sidebar · double-click: collapse/expand"
 
 [ust]
+yenilikler = "What's new"
 geri = "Back"
 geri_ipucu = "Back (⌘[)"
 ileri = "Forward"
@@ -339,3 +340,10 @@ kucult = "Minimize"
 buyut = "Maximize"
 geri_al = "Restore down"
 kapat = "Close"
+
+[yenilikler]
+baslik = "What's new"
+alt = "Soundify {surum} · what came with this update"
+kapat = "Close"
+tamam = "Nice"
+tum_notlar = "All release notes"

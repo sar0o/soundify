@@ -160,6 +160,10 @@ impl App {
             self.go(Route::Stats);
             ui.close();
         }
+        if menu::item(ui, Icon::Sparkle, t!("ust.yenilikler")).clicked() {
+            self.whats_new = Some(crate::ui::whats_new::WhatsNew::recent());
+            ui.close();
+        }
         if menu::item(ui, Icon::Keyboard, t!("ust.kisayollar")).clicked() {
             self.settings_anchor = Some("kisayollar");
             self.go(Route::Settings);

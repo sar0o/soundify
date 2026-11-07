@@ -1320,5 +1320,19 @@ pub(super) mod shots {
             save(&mut h, &format!("{name}-{k}"));
         }
     }
+
+    /// "Yenilikler" penceresi: açılırken (konfeti, maddeler sırayla) ve oturmuş hâli; telefon da.
+    #[test]
+    #[ignore]
+    fn whats_new_popup() {
+        for (size, name) in [(vec2(1440.0, 900.0), "yenilik-masa"), (vec2(390.0, 844.0), "yenilik-tel")] {
+            let mut h = smooth_app(size, if size.x < 600.0 { 2.0 } else { 1.0 });
+            h.state_mut().whats_new = Some(crate::ui::whats_new::WhatsNew::recent());
+            h.run_steps(14);
+            save(&mut h, &format!("{name}-acilis"));
+            h.run_steps(90);
+            save(&mut h, &format!("{name}-tam"));
+        }
+    }
 }
 

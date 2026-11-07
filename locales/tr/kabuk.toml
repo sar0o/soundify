@@ -96,6 +96,7 @@ sabitlendi = "Sabitlendi · {alt}"
 tutamak_ipucu = "Sürükle: kenar çubuğunu genişlet ya da daralt · çift tık: daralt/aç"
 
 [ust]
+yenilikler = "Yenilikler"
 geri = "Geri"
 geri_ipucu = "Geri (⌘[)"
 ileri = "İleri"
@@ -339,3 +340,10 @@ kucult = "Simge durumuna küçült"
 buyut = "Ekranı kapla"
 geri_al = "Önceki boyutuna getir"
 kapat = "Kapat"
+
+[yenilikler]
+baslik = "Yenilikler"
+alt = "Soundify {surum} · bu güncellemeyle gelenler"
+kapat = "Kapat"
+tamam = "Harika"
+tum_notlar = "Bütün sürüm notları"

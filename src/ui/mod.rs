@@ -29,6 +29,7 @@ mod shell;
 mod tests;
 mod vinyl;
 mod scenes;
+mod whats_new;
 mod sky;
 
 use std::collections::{HashMap, HashSet};
@@ -128,6 +129,8 @@ pub struct App {
     pub(crate) removing: Option<kit::track::Removing>,
     pub(crate) collapse: Option<kit::track::Collapse>,
     pub(crate) dialog: Option<kit::dialog::Dialog>,
+    /// "Yenilikler" penceresi (yeni sürümle ilk açılışta ya da menüden).
+    pub(crate) whats_new: Option<whats_new::WhatsNew>,
     pub(crate) show_activity: bool,
     /// Dar pencerede Etkinlik çekmecesi açık.
     pub(crate) drawer_open: bool,
@@ -441,6 +444,14 @@ impl App {
                 Ok("sozler") => 1,
                 Ok("kunye") => 3,
                 _ => 0,
+            },
+            // Yeni sürümle ilk açılış: o sürümde gelenler gösterilir (yeni kurulumda değil).
+            whats_new: {
+                let (w, store) = if std::env::var_os("SOUNDIFY_SHOT").is_some() { (None, None) } else { whats_new::WhatsNew::on_start(kv("yenilikler_gorulen"), kv("kurulum").as_deref() == Some("tamam")) };
+                if let Some(v) = store {
+                    let _ = engine.db.set("yenilikler_gorulen", &v);
+                }
+                w
             },
             lsync: Default::default(),
             tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
@@ -1125,6 +1136,7 @@ impl eframe::App for App {
             if self.game.is_some() {
                 self.game_overlay(&ctx);
             }
+            self.whats_new(ui);
         }
         self.theme_fade_overlay(&ctx);
         chrome::resize_edges(ui);

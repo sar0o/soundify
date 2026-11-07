@@ -13,6 +13,16 @@ TAG="v$VERSION"
 REPO_SRC=sar0o/soundify
 REPO_PUB=sar0o/soundify-releases
 NOTES=${1:-}
+# Not dosyası verilmediyse uygulamanın "Yenilikler" penceresindeki notlar (assets/yenilikler/tr.md,
+# bu sürümün bölümü) GitHub sürüm notu olur: kullanıcı ikisinde de aynı şeyi görür.
+if [[ -z "$NOTES" ]]; then
+  NOTES=$(mktemp)
+  awk -v v="$VERSION" '/^## /{on=($2==v); next} on && /^- /{sub(/^- \[[a-z]+\] /,"- "); sub(/^- /,"- **"); sub(/: /,"**: "); print}' assets/yenilikler/tr.md > "$NOTES"
+  if [[ ! -s "$NOTES" ]]; then
+    echo "assets/yenilikler/tr.md içinde $VERSION için not yok" >&2
+    exit 1
+  fi
+fi
 
 OUT=$(mktemp -d)
 mkdir -p "$OUT/pub"
