@@ -75,6 +75,27 @@ impl App {
         let left = bar.left() + ds::S4;
         let right = bar.right() - ds::S4 - crate::ui::chrome::caption_width();
         let detail = cur == Route::Settings && self.settings_detail;
+        // Kaydırınca üst çubuğun zemini (durum çubuğunun arkasına dek) ve ince alt çizgi belirir.
+        let scrolled = crate::ui::pages::page_scroll(ui.ctx());
+        let k = ds::anim(ui.ctx(), egui::Id::NULL.with("ust-zemin"), scrolled > 6.0, ds::MED);
+        if k > 0.0 {
+            let band = Rect::from_min_max(pos2(bar.left(), ui.ctx().viewport_rect().top()), bar.max);
+            let mut p = ui.painter().clone();
+            p.set_clip_rect(band.expand(1.0));
+            p.rect_filled(band, 0.0, ds::bg().gamma_multiply(0.96 * k));
+            p.line_segment([band.left_bottom(), band.right_bottom()], egui::Stroke::new(1.0, ds::divider().gamma_multiply(k)));
+        }
+        // Alt sayfada başlık kartı ekrandan çıkınca adı üst çubuğun ortasında belirir.
+        if !is_root(&cur)
+            && !detail
+            && let Some((title, after)) = crate::ui::pages::page_title_after(ui.ctx())
+        {
+            let t = ((scrolled - after + 30.0) / 40.0).clamp(0.0, 1.0);
+            if t > 0.0 {
+                let w = bar.width() - 2.0 * (ds::S4 + d + ds::S3);
+                kit::text(ui, pos2(bar.center().x, cy + 6.0 * (1.0 - t)), Align2::CENTER_CENTER, &title, crate::fonts::bold(16.0), ds::text().gamma_multiply(t), w);
+            }
+        }
         if !is_root(&cur) || detail {
             let back = Rect::from_center_size(pos2(left + d / 2.0, cy), Vec2::splat(d));
             if IconButton::new(Icon::Back, t!("ust.geri")).circle(ds::circle()).fg(ds::text()).glyph(20.0).show(ui, back).clicked() {
@@ -132,7 +153,10 @@ impl App {
             Route::Library => t!("kutuphane.playlistlerin").to_string(),
             _ => t!("mobil.ayarlar").to_string(),
         };
-        kit::text(ui, pos2(left, cy), Align2::LEFT_CENTER, &title, ds::h1(), ds::text(), title_right - left);
+        // Büyük başlık kaydırınca küçülür (iOS'un büyük başlığı gibi).
+        let shrink = (scrolled / 60.0).clamp(0.0, 1.0);
+        let size = ds::h1().size * (1.0 - 0.28 * shrink);
+        kit::text(ui, pos2(left, cy), Align2::LEFT_CENTER, &title, crate::fonts::bold(size), ds::text(), title_right - left);
         // Masaüstünde dar pencerede yeni sürüm: başlığın altında değil, eylemin solunda küçük hap.
         let up = self.engine.state.lock().unwrap().update.clone();
         if up.available.is_some() && !ds::TOUCH && cur == Route::Home {
@@ -172,7 +196,13 @@ impl App {
         kit::shadow(ui, card, ds::R_L, 20, [0, 8], ds::shadow(120));
         kit::round_gradient(ui, card, ds::R_L, ds::mix(ds::surface(), tint, 0.5), ds::mix(ds::surface(), tint, 0.28), false);
         ui.painter().rect_stroke(card, ds::R_L, egui::Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
-        let shift = vec2(dx * 0.8, 0.0);
+        // Parça değişince kapak ve yazılar sağdan kayarak gelir.
+        let since = (ui.input(|i| i.time) - self.fx.changed_at) as f32;
+        let swap = if ds::reduced(ui.ctx()) || !(0.0..0.35).contains(&since) { 1.0 } else { 1.0 - (1.0 - since / 0.35).powi(3) };
+        if swap < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let shift = vec2(dx * 0.8 + 18.0 * (1.0 - swap), 0.0);
         let cover = Rect::from_min_size(pos2(card.left() + 10.0, card.center().y - 22.0), Vec2::splat(44.0)).translate(shift);
         let play = pos2(card.right() - 30.0, card.center().y);
         let heart = Rect::from_center_size(pos2(play.x - 44.0, card.center().y), Vec2::splat(30.0));
@@ -181,8 +211,9 @@ impl App {
         {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("mobil-kart-ic").max_rect(card));
             child.set_clip_rect(Rect::from_min_max(card.min, pos2(heart.left() - 4.0, card.bottom())).intersect(ui.clip_rect()));
+            child.set_opacity(0.2 + 0.8 * swap);
             self.image(&child, now.art.as_deref(), cover, ds::R_S, ds::well());
-            kit::marquee(&child, egui::Id::NULL.with("mobil-baslik"), pos2(tx, card.center().y - 1.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, Some(self.fx.changed_at.max(0.0)));
+            kit::marquee(&child, egui::Id::NULL.with("mobil-baslik"), pos2(tx + shift.x, card.center().y - 1.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, Some(self.fx.changed_at.max(0.0)));
             let remote = self.engine.state.lock().unwrap().connect.remote.as_ref().filter(|r| !r.here).map(|r| r.name.clone());
             match remote {
                 Some(d) => {
@@ -190,7 +221,7 @@ impl App {
                     kit::text(&child, pos2(tx + 16.0, card.center().y + 2.0), Align2::LEFT_TOP, &d, ds::small(), ds::green(), tw - 16.0);
                 }
                 None => {
-                    kit::text(&child, pos2(tx, card.center().y + 2.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::text2(), tw);
+                    kit::text(&child, pos2(tx + shift.x, card.center().y + 2.0), Align2::LEFT_TOP, &t.artist, ds::small(), ds::text2(), tw);
                 }
             }
         }
@@ -249,7 +280,10 @@ impl App {
             let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
             let ic = pos2(r.center().x, r.top() + 19.0);
             let c = if on { ds::text() } else { ds::text2() };
-            icons::paint_at(ui.painter(), ic, 22.0 * (1.0 - 0.08 * press), icon, if on { ds::green() } else { c });
+            // Seçilince simge kısa bir sıçrama yapar.
+            let sel = ds::anim(ui.ctx(), resp.id.with("secim"), on, 0.32);
+            let pop = if on { (sel * std::f32::consts::PI).sin() * 0.2 } else { 0.0 };
+            icons::paint_at(ui.painter(), ic, 22.0 * (1.0 - 0.08 * press + pop), icon, if on { ds::green() } else { c });
             kit::text(ui, pos2(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, label, if on { crate::fonts::bold(11.0) } else { egui::FontId::proportional(11.0) }, c, w - 4.0);
             if resp.clicked() {
                 if route == Route::Settings {

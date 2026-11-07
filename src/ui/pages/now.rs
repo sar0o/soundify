@@ -428,7 +428,12 @@ impl App {
         // Plak duraklayınca küçülmez (kol kalkar, plak yavaşlar).
         let rest = if self.cover_vinyl { 1.0 } else { 0.86 + 0.14 * breathe };
         let sc = rest * (0.94 + 0.06 * enter) * pump;
-        let cover = Rect::from_center_size(cover_c, Vec2::splat(size * sc));
+        // Kapak yana sürüklenebilir: bırakınca eşiği geçtiyse önceki/sonraki parça, geçmediyse
+        // yaylanarak yerine döner.
+        let swipe_id = egui::Id::NULL.with("simdi-kapak-kaydir");
+        let swipe: f32 = ui.data(|d| d.get_temp(swipe_id)).unwrap_or(0.0);
+        let home = Rect::from_center_size(cover_c, Vec2::splat(size * sc));
+        let cover = home.translate(vec2(swipe, 0.0));
         self.np_cover = cover;
         if self.cover_vinyl && size > 0.0 {
             // Plak: kapak dönen plağın etiketi; arkasında yuvarlak parıltı.
@@ -458,7 +463,22 @@ impl App {
             }
         }
         // Kapağa tıklayınca çal/duraklat; ortada kısa bir simge belirir.
-        let cr = kit::click(ui, cover, "simdi-kapak", if now.playing { t!("simdi.duraklat") } else { t!("simdi.cal") });
+        let cr = ui.interact(home, ui.make_persistent_id("simdi-kapak"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        kit::label(&cr, egui::Role::Button, if now.playing { t!("simdi.duraklat") } else { t!("simdi.cal") });
+        {
+            let mut dx = swipe;
+            if cr.dragged() {
+                dx += cr.drag_delta().x;
+            } else if dx != 0.0 {
+                if cr.drag_stopped() && dx.abs() > size * 0.28 {
+                    ds::haptic(1);
+                    self.engine.send(if dx < 0.0 { Cmd::Next } else { Cmd::Prev });
+                }
+                dx = if dx.abs() < 0.5 || ds::reduced(ui.ctx()) { 0.0 } else { dx * 0.72 };
+                ui.ctx().request_repaint();
+            }
+            ui.data_mut(|d| d.insert_temp(swipe_id, dx));
+        }
         let hover = ds::anim(ui.ctx(), cr.id.with("h"), cr.hovered(), ds::MED);
         let flash_id = cr.id.with("flas");
         if cr.clicked() {

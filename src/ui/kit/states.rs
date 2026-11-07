@@ -14,12 +14,18 @@ pub(crate) fn skeleton(ui: &egui::Ui, rect: Rect, radius: f32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
+    // Parıltı dalgası: soldan sağa (biraz da yukarıdan aşağı) ekran boyunca akar; her iskelet
+    // dalga üstünden geçerken parlar (hepsinin birden yanıp sönmesi yerine).
     let col = if ds::reduced(ui.ctx()) {
         ds::item()
     } else {
         let t = ui.input(|i| i.time) as f32;
         crate::ui::ds::tick(ui.ctx());
-        ds::mix(ds::item(), ds::hover(), (t * 2.4).sin() * 0.5 + 0.5)
+        let screen = ui.ctx().content_rect();
+        let phase = (rect.center().x - screen.left()) / screen.width().max(1.0) * 0.8 + (rect.center().y - screen.top()) / screen.height().max(1.0) * 0.35;
+        let d = (t * 0.7 - phase).rem_euclid(1.5);
+        let glow = if d < 0.5 { (d / 0.5 * std::f32::consts::PI).sin() } else { 0.0 };
+        ds::mix(ds::item(), ds::hover(), 0.25 + 0.75 * glow)
     };
     ui.painter().rect_filled(rect, radius, col);
 }

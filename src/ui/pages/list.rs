@@ -117,6 +117,7 @@ impl App {
         };
 
         super::dev_scroll(egui::ScrollArea::vertical()).id_salt(("liste", format!("{id:?}"))).auto_shrink(false).show_viewport(ui, |ui, viewport| {
+            super::note_scroll(ui.ctx(), viewport.top());
             let cover = match id {
                 ListId::LikedAll | ListId::Liked(_) => Cover::Liked,
                 ListId::Local(_) => Cover::Mosaic(&covers, Icon::Playlist),

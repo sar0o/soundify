@@ -481,6 +481,8 @@ impl App {
         y += label_h + 8.0;
         let tg_w = title_g.size().x;
         let tg_h = title_g.size().y;
+        // Başlık bu konumu geçince (kaydırma ile) üst çubukta küçük başlık belirir.
+        note_title(ui.ctx(), h.title, y + tg_h - r.top() + pad);
         ui.painter().galley_with_override_text_color(pos2(cx - tg_w / 2.0, y), title_g, fade(ds::text()));
         y += tg_h;
         if let Some(g) = desc_g {
@@ -649,15 +651,41 @@ pub(crate) fn dev_scroll(area: egui::ScrollArea) -> egui::ScrollArea {
     }
 }
 
-/// Sayfa gövdesi: dikey kaydırma, altta nefes payı.
+/// Sayfa gövdesi: dikey kaydırma, altta nefes payı. Kaydırma konumu üst çubuğa bildirilir.
 pub(crate) fn scroll<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    dev_scroll(egui::ScrollArea::vertical())
-        .id_salt(id)
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            let r = add(ui);
-            ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
-            r
-        })
-        .inner
+    let out = dev_scroll(egui::ScrollArea::vertical()).id_salt(id).auto_shrink(false).show(ui, |ui| {
+        let r = add(ui);
+        ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
+        r
+    });
+    note_scroll(ui.ctx(), out.state.clamped_offset().y);
+    out.inner
+}
+
+const SCROLL_KEY: &str = "sayfa-kaydirma";
+const TITLE_KEY: &str = "sayfa-basligi";
+
+/// Sayfanın ne kadar kaydırıldığı (üst çubuk zemini ve küçülen başlık için).
+pub(crate) fn note_scroll(ctx: &egui::Context, y: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with(SCROLL_KEY), y.max(0.0)));
+}
+
+pub(crate) fn page_scroll(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::NULL.with(SCROLL_KEY))).unwrap_or(0.0)
+}
+
+/// Başlık kartı ekrandan çıkınca üst çubukta gösterilecek ad (sayfa yazar, kabuk okur).
+pub(crate) fn note_title(ctx: &egui::Context, title: &str, bottom: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with(TITLE_KEY), (title.to_string(), bottom)));
+}
+
+pub(crate) fn page_title_after(ctx: &egui::Context) -> Option<(String, f32)> {
+    ctx.data(|d| d.get_temp(egui::Id::NULL.with(TITLE_KEY)))
+}
+
+pub(crate) fn clear_page_marks(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL.with(SCROLL_KEY), 0.0f32);
+        d.remove::<(String, f32)>(egui::Id::NULL.with(TITLE_KEY));
+    });
 }

@@ -569,14 +569,21 @@ impl App {
             if !t.is_loaded() && t.source == Source::Spotify {
                 missing.push(t.id.clone());
             }
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+            let (slot, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
             label(&resp, egui::Role::Button, if t.is_loaded() { &t.title } else { t!("satir.yukleniyor") });
             let this = current.as_ref().is_some_and(|(s, id)| *s == t.source && *id == t.id);
             let pending = self.unlike_pending(t);
-            let opacity = ui.opacity();
-            if pending.is_some() {
-                ui.set_opacity(opacity * 0.5);
+            // Sayfa açılınca satırlar sırayla, hafifçe aşağıdan yükselerek belirir.
+            let t_now = ui.input(|i| i.time);
+            let k = n.saturating_sub(first) as f64;
+            let appear = if self.reduce_motion || k > 14.0 { 1.0 } else { (((t_now - self.route_changed_at - k * 0.03) / 0.3).clamp(0.0, 1.0)) as f32 };
+            let appear = 1.0 - (1.0 - appear).powi(3);
+            if appear < 1.0 {
+                ui.ctx().request_repaint();
             }
+            let rect = slot.translate(vec2(0.0, 12.0 * (1.0 - appear)));
+            let opacity = ui.opacity();
+            ui.set_opacity(opacity * appear * if pending.is_some() { 0.5 } else { 1.0 });
             if this {
                 ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, super::with_alpha(ds::green(), 14));
             }

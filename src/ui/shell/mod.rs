@@ -281,10 +281,13 @@ impl App {
 
     /// Geçerli sayfa (kırpılmış). Sayfa değişince içerik kısa bir solmayla gelir.
     fn page_area(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        // Kaydırma ve başlık işaretleri her karede sayfadan yeniden gelir.
+        super::pages::clear_page_marks(ui.ctx());
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let now = ui.input(|i| i.time);
-        let since = now - self.route_changed_at;
+        // Sayfa değiştiği karede an henüz yazılmamış olabilir (sonsuz): geçiş o kare çizilmez.
+        let since = (now - self.route_changed_at).max(0.0);
         if ds::phone() && !ds::reduced(ui.ctx()) && since < 0.34 {
             // Telefonda iOS gibi: ileri gidince yeni sayfa sağdan, geri gelince soldan kayar;
             // sekme değişince hafifçe büyüyerek belirir.
@@ -296,8 +299,14 @@ impl App {
             moved.set_opacity(e.max(0.02));
             child = moved;
             ui.ctx().request_repaint();
-        } else if !ds::reduced(ui.ctx()) && since < ds::FAST as f64 {
-            child.set_opacity((since / ds::FAST as f64) as f32);
+        } else if !ds::reduced(ui.ctx()) && since < 0.24 {
+            // Masaüstünde yeni sayfa solarak ve 10 pt aşağıdan yükselerek gelir.
+            let k = (since / 0.24) as f32;
+            let e = 1.0 - (1.0 - k).powi(3);
+            let mut moved = ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(vec2(0.0, (1.0 - e) * 10.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            moved.set_clip_rect(rect.intersect(ui.clip_rect()));
+            moved.set_opacity(e.max(0.02));
+            child = moved;
             ui.ctx().request_repaint();
         }
         match self.nav.cur.clone() {

@@ -246,6 +246,7 @@ impl App {
         let mut tab: ScTab = ui.data(|d| d.get_temp(tab_id)).unwrap_or_default();
         // Uzun sekmelerde (bütün parçalar, repostlar) yalnız görünen satırlar çizilir.
         super::dev_scroll(egui::ScrollArea::vertical()).id_salt(("sc-sanatci", c.key.as_str())).auto_shrink(false).show_viewport(ui, |ui, viewport| {
+            super::note_scroll(ui.ctx(), viewport.top());
             let w = ui.available_width();
             self.artist_hero(ui, c);
             self.artist_states(ui, c);

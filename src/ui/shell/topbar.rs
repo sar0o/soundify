@@ -14,6 +14,13 @@ use crate::{
 
 impl App {
     pub(crate) fn topbar(&mut self, ui: &mut egui::Ui, bar: Rect) {
+        // Sayfa kaydırılınca üst çubuğun altında ince çizgi belirir (içerik altından akar).
+        let scrolled = crate::ui::pages::page_scroll(ui.ctx());
+        let k = ds::anim(ui.ctx(), egui::Id::NULL.with("ust-cizgi"), scrolled > 6.0, ds::MED);
+        if k > 0.0 {
+            let y = bar.bottom() - 0.5;
+            ui.painter().line_segment([pos2(bar.left() + ds::GUTTER, y), pos2(bar.right() - ds::GUTTER, y)], egui::Stroke::new(1.0, ds::divider().gamma_multiply(k)));
+        }
         let d = ds::CIRCLE_D;
         let y = crate::ui::chrome::topbar_row_y(bar);
         // Telefon düzeni: yalnız geri ve profil (ayarlar alttaki sekmede; panel ve gizli oturum
