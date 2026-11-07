@@ -65,6 +65,8 @@ pub struct SoundCloud {
     http: reqwest::Client,
     token: String,
     client_id: RwLock<String>,
+    /// client_id tazelemesi tek seferde: aynı anda düşen istekler sayfayı ayrı ayrı kazımasın.
+    refreshing: tokio::sync::Mutex<()>,
     user_id: u64,
     pub username: String,
     pub avatar: Option<String>,
@@ -218,7 +220,7 @@ impl SoundCloud {
             Some(c) => c,
             None => scrape_client_id(&http).await?,
         };
-        let mut sc = Self { http, token, client_id: RwLock::new(client_id), user_id: 0, username: String::new(), avatar: None, counts: (0, 0, 0), permalink: None };
+        let mut sc = Self { http, token, client_id: RwLock::new(client_id), refreshing: tokio::sync::Mutex::new(()), user_id: 0, username: String::new(), avatar: None, counts: (0, 0, 0), permalink: None };
         let me = sc.get(&format!("{API}/me")).await?;
         sc.user_id = me["id"].as_u64().ok_or_else(|| anyhow!(t!("soundcloud.me_beklenmedik")))?;
         sc.username = me["username"].as_str().unwrap_or("").to_string();
@@ -229,10 +231,11 @@ impl SoundCloud {
     }
 
     /// Yazma isteği (PUT/DELETE). Yalnızca beğenme gibi kullanıcının kendi hesabındaki işlemler.
-    /// `get` gibi: 401/403'te önce bayat client_id'yi tazeleyip bir kez daha dener.
+    /// `get` gibi dayanıklı: 401/403'te client_id tazelenir, 429/5xx'te kısa bekleyip yinelenir.
     async fn write(&self, method: reqwest::Method, url: &str) -> Result<()> {
         ensure_api(url)?;
-        for attempt in 0..2 {
+        let mut last = reqwest::StatusCode::OK;
+        for attempt in 0..3 {
             let cid = self.client_id.read().unwrap().clone();
             let resp = self
                 .http
@@ -242,16 +245,41 @@ impl SoundCloud {
                 .send()
                 .await?;
             let status = resp.status();
-            if (status == 401 || status == 403) && attempt == 0 {
-                *self.client_id.write().unwrap() = scrape_client_id(&self.http).await?;
+            if status.is_success() {
+                return Ok(());
+            }
+            last = status;
+            if status == 401 || status == 403 {
+                self.refresh_client_id(&cid).await?;
+            }
+            if retryable(status) && attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(400 + 600 * attempt as u64)).await;
                 continue;
             }
-            if !status.is_success() {
-                bail!("SoundCloud HTTP {status}");
-            }
+            break;
+        }
+        Err(self.failure(url, last))
+    }
+
+    /// Bayat client_id'yi tazele; başka bir istek az önce tazelediyse bekleyip onunkini kullan.
+    async fn refresh_client_id(&self, used: &str) -> Result<()> {
+        let _one = self.refreshing.lock().await;
+        if *self.client_id.read().unwrap() != used {
             return Ok(());
         }
-        bail!(t!("soundcloud.token_reddedildi"))
+        *self.client_id.write().unwrap() = scrape_client_id(&self.http).await?;
+        Ok(())
+    }
+
+    /// Başarısız isteğin kullanıcıya söylenecek hâli. "Token reddedildi" (yeniden giriş) yalnız
+    /// hesabın kendisi (`/me`) yetki vermediğinde; geri kalanlar geçici sayılır (403 çoğunlukla
+    /// SoundCloud'un hız sınırı ya da bot korumasıdır, oturum kapanmış değildir).
+    fn failure(&self, url: &str, status: reqwest::StatusCode) -> anyhow::Error {
+        if status == 401 && own_account(url) {
+            anyhow!(t!("soundcloud.token_reddedildi"))
+        } else {
+            anyhow!(t!("soundcloud.gecici", kod = status.as_u16().to_string()))
+        }
     }
 
     pub async fn set_liked(&self, track_id: &str, liked: bool) -> Result<()> {
@@ -396,32 +424,41 @@ impl SoundCloud {
         u["avatar_url"].as_str().map(|a| a.replace("-large.", "-t300x300."))
     }
 
-    /// Tek GET. 401/403'te önce client_id'yi tazeleyip bir kez daha dener:
-    /// bayat client_id de aynı kodları üretiyor, token'ı suçlamadan önce onu ele.
+    /// Tek GET, dayanıklı: 401/403'te client_id tazelenir (bayat client_id de aynı kodları
+    /// üretiyor), 429/5xx'te kısa bekleyip yinelenir. Hâlâ olmuyorsa ve adres herkese açık bir
+    /// kaynaksa (parça, akış, yorum, kullanıcı) token'sız denenir: token'daki geçici bir sorun
+    /// çalmayı durdurmasın.
     async fn get(&self, url: &str) -> Result<Value> {
         ensure_api(url)?;
-        for attempt in 0..2 {
+        let mut last = reqwest::StatusCode::OK;
+        for attempt in 0..4 {
+            let anonymous = attempt == 3;
+            if anonymous && !public(url) {
+                break;
+            }
             let cid = self.client_id.read().unwrap().clone();
             let sep = if url.contains('?') { '&' } else { '?' };
             let full = if url.contains("client_id=") { url.to_string() } else { format!("{url}{sep}client_id={cid}") };
-            let resp = self
-                .http
-                .get(&full)
-                .header("Authorization", format!("OAuth {}", self.token))
-                .header("Origin", "https://soundcloud.com")
-                .send()
-                .await?;
+            let mut req = self.http.get(&full).header("Origin", "https://soundcloud.com");
+            if !anonymous {
+                req = req.header("Authorization", format!("OAuth {}", self.token));
+            }
+            let resp = req.send().await?;
             let status = resp.status();
-            if (status == 401 || status == 403) && attempt == 0 {
-                *self.client_id.write().unwrap() = scrape_client_id(&self.http).await?;
-                continue;
+            if status.is_success() {
+                return Ok(resp.json().await?);
             }
-            if !status.is_success() {
-                bail!("SoundCloud HTTP {status}");
+            last = status;
+            if status == 401 || status == 403 {
+                self.refresh_client_id(&cid).await?;
+            } else if !retryable(status) {
+                break;
             }
-            return Ok(resp.json().await?);
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(350 + 650 * attempt as u64)).await;
+            }
         }
-        bail!(t!("soundcloud.token_reddedildi"))
+        Err(self.failure(url, last))
     }
 
     /// linked_partitioning ile tüm sayfaları gezer.
@@ -643,6 +680,24 @@ impl SoundCloud {
     }
 }
 
+/// Yeniden denemeye değer yanıt: yetki/kimlik (client_id tazelenir), hız sınırı, sunucu hatası.
+fn retryable(status: reqwest::StatusCode) -> bool {
+    status == 401 || status == 403 || status == 429 || status.is_server_error()
+}
+
+/// Token'sız da okunabilen kaynak mı (hesaba özel olanlar: /me ve altındakiler, beğeniler).
+/// Parça, ses akışı (HLS adresi), yorum ve kullanıcı sayfaları herkese açık.
+fn public(url: &str) -> bool {
+    !(own_account(url) || url.contains("_likes"))
+}
+
+/// Adres hesabın kendisine mi (`/me`, `/me/...`): yol parçası olarak, "/media" gibi
+/// adreslerle karışmadan.
+fn own_account(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.split('/').any(|seg| seg == "me")
+}
+
 /// HLS listesi: başlangıç parçasının adresi (yoksa `None`) ve ses parçaları süreleriyle (ms).
 type Hls = (Option<String>, Vec<(String, u64)>);
 
@@ -690,6 +745,18 @@ fn sc_release(p: &Value, kind: &'static str) -> Option<AlbumCard> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_account_endpoints_need_the_token() {
+        use super::{public, retryable};
+        assert!(public("https://api-v2.soundcloud.com/tracks/123"));
+        assert!(public("https://api-v2.soundcloud.com/media/soundcloud:tracks:1/abc/stream/hls?track_authorization=x"));
+        assert!(!public("https://api-v2.soundcloud.com/me"));
+        assert!(!public("https://api-v2.soundcloud.com/me/play-history/tracks"));
+        assert!(!public("https://api-v2.soundcloud.com/users/9/track_likes?limit=200"));
+        assert!(retryable(reqwest::StatusCode::TOO_MANY_REQUESTS) && retryable(reqwest::StatusCode::BAD_GATEWAY));
+        assert!(!retryable(reqwest::StatusCode::NOT_FOUND));
+    }
+
     #[test]
     fn m3u8_gives_init_and_segment_durations() {
         let list = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MAP:URI=\"https://cf/init.mp4\"\n#EXTINF:9.985,\nhttps://cf/1.m4s\n#EXTINF:10.007,\nhttps://cf/2.m4s\n#EXTINF:3.2,\nhttps://cf/3.m4s\n#EXT-X-ENDLIST\n";

@@ -16,6 +16,8 @@ pub mod dsp;
 pub mod engine;
 pub mod fonts;
 pub mod history;
+#[cfg(target_os = "ios")]
+pub mod ios_files;
 pub mod icons;
 pub mod local;
 pub mod lyralign;

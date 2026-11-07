@@ -13,6 +13,12 @@ pub fn pick_image(title: impl Into<String>, filter_name: impl Into<String>) -> O
     rfd::FileDialog::new().set_title(title).add_filter(filter_name, &["jpg", "jpeg", "png"]).pick_file()
 }
 
+/// Spotify geçmişi dosyaları (JSON ya da indirilen zip), birden çok.
+#[cfg(not(target_os = "ios"))]
+pub fn pick_history(title: impl Into<String>) -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new().set_title(title).add_filter("Spotify", &["json", "zip"]).pick_files()
+}
+
 #[cfg(not(target_os = "ios"))]
 pub fn pick_folder(title: impl Into<String>) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()

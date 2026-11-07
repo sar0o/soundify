@@ -1268,5 +1268,34 @@ pub(super) mod shots {
         }
         h.state_mut().setup = None;
     }
+
+    /// İstatistikler telefon genişliğinde (390 pt): kartlar tek sütun, süzgeçler alt alta,
+    /// içe aktarma kartı dokunulabilir. Sayfa boyunca kaydırılıp birkaç kare alınır.
+    #[test]
+    #[ignore]
+    fn stats_on_phone() {
+        let mut h = smooth_app(vec2(390.0, 844.0), 2.0);
+        // Biraz geçmiş: son 60 gün, birkaç sanatçı.
+        let now = chrono::Utc::now().timestamp_millis();
+        let rows: Vec<crate::history::HistoryRow> = (0..400)
+            .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 60) * 86_400_000 - (i as i64 * 7_919 % 80_000_000), ms: 150_000 + (i as u64 * 37 % 90_000), title: format!("Parça {}", i % 23), artist: ["Young Thug", "Playboi Carti", "Lil Durk", "Gunna", "Future"][i % 5].into(), album: format!("Albüm {}", i % 7), uri: format!("spotify:track:t{}", i % 23) })
+            .collect();
+        h.state().engine.db.import_history(&rows).unwrap();
+        h.state_mut().go(Route::Stats);
+        for _ in 0..80 {
+            h.run_steps(2);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        save(&mut h, "ist-tel-1");
+        for k in 2..9 {
+            h.hover_at(egui::pos2(195.0, 500.0));
+            for _ in 0..6 {
+                h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -110.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+                h.run_steps(2);
+            }
+            h.run_steps(40);
+            save(&mut h, &format!("ist-tel-{k}"));
+        }
+    }
 }
 

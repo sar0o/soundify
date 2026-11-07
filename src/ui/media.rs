@@ -14,6 +14,9 @@ pub(crate) struct MediaKeys {
     last_track: Option<String>,
     last_playing: Option<bool>,
     last_pos: u64,
+    /// Kilit ekranındaki beğen düğmesinin son bildirilen hâli.
+    #[cfg(target_os = "ios")]
+    last_liked: Option<bool>,
 }
 
 impl MediaKeys {
@@ -48,15 +51,32 @@ impl MediaKeys {
             })
             .map_err(|e| log::warn!("medya denetimleri bağlanamadı: {e:?}"))
             .ok()?;
-        Some(Self { controls, last_track: None, last_playing: None, last_pos: 0 })
+        #[cfg(target_os = "ios")]
+        lock_like::install(engine);
+        Some(Self {
+            controls,
+            last_track: None,
+            last_playing: None,
+            last_pos: 0,
+            #[cfg(target_os = "ios")]
+            last_liked: None,
+        })
     }
 
     pub fn sync(&mut self, engine: &Handle) {
-        let (track, playing, pos, art) = {
+        let (track, playing, pos, art, liked) = {
             let st = engine.state.lock().unwrap();
-            (st.now_track().cloned(), st.playing, st.position_ms(), st.now_art.clone())
+            let t = st.now_track().cloned();
+            let liked = t.as_ref().is_some_and(|t| st.liked.contains(&t.like_key()));
+            (t, st.playing, st.position_ms(), st.now_art.clone(), liked)
         };
+        let _ = liked;
         let Some(t) = track else { return };
+        #[cfg(target_os = "ios")]
+        if self.last_liked != Some(liked) {
+            lock_like::set_liked(liked);
+            self.last_liked = Some(liked);
+        }
         let cover = art.or_else(|| t.artwork.clone());
         // iPhone'da souvlaki kapak "adresini" dosya yolu olarak okur (ağ adresi verilince
         // çöküyordu): önce diske indirilir, inince dosya yolu verilir.
@@ -88,3 +108,55 @@ impl MediaKeys {
         self.last_pos = secs;
     }
 }
+
+/// iPhone kilit ekranında beğen düğmesi (SoundCloud'daki gibi): "önceki" düğmesinin yerinde,
+/// parça beğenilmişse dolu. Basınca çalan parça beğenilir ya da beğeniden çıkar. souvlaki bunu
+/// bilmiyor; doğrudan MPRemoteCommandCenter'a eklenir.
+#[cfg(target_os = "ios")]
+mod lock_like {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+
+    use crate::engine::{Cmd, Handle};
+
+    unsafe fn center() -> Option<Retained<AnyObject>> {
+        unsafe { msg_send![class!(MPRemoteCommandCenter), sharedCommandCenter] }
+    }
+
+    pub fn install(engine: Handle) {
+        unsafe {
+            let Some(c) = center() else { return };
+            let like: Option<Retained<AnyObject>> = msg_send![&*c, likeCommand];
+            let Some(like) = like else { return };
+            let _: () = msg_send![&*like, setEnabled: true];
+            let _: () = msg_send![&*like, setLocalizedTitle: &*NSString::from_str(t!("ortak.begenilere_ekle"))];
+            let _: () = msg_send![&*like, setLocalizedShortTitle: &*NSString::from_str(t!("ortak.begenilere_ekle"))];
+            let handler = block2::RcBlock::new(move |_event: std::ptr::NonNull<AnyObject>| -> isize {
+                let t = engine.state.lock().unwrap().now_track().cloned();
+                if let Some(t) = t {
+                    engine.send(Cmd::ToggleLike(t));
+                }
+                0 // MPRemoteCommandHandlerStatusSuccess
+            });
+            let _: Option<Retained<AnyObject>> = msg_send![&*like, addTargetWithHandler: &*handler];
+            // Beğen düğmesi "önceki"nin yerinde görünsün (iOS ikisini birden göstermiyor).
+            let prev: Option<Retained<AnyObject>> = msg_send![&*c, previousTrackCommand];
+            if let Some(prev) = prev {
+                let _: () = msg_send![&*prev, setEnabled: false];
+            }
+        }
+    }
+
+    pub fn set_liked(liked: bool) {
+        unsafe {
+            let Some(c) = center() else { return };
+            let like: Option<Retained<AnyObject>> = msg_send![&*c, likeCommand];
+            if let Some(like) = like {
+                let _: () = msg_send![&*like, setActive: liked];
+            }
+        }
+    }
+}
+

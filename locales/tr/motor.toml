@@ -175,6 +175,7 @@ ay_11 = "Kasım"
 ay_12 = "Aralık"
 
 [soundcloud]
+gecici = "SoundCloud şu an yanıt vermiyor (HTTP {kod}); birazdan yeniden denenecek."
 tur_tum_muzik = "Tüm müzik"
 tur_elektronik = "Elektronik"
 tur_alternatif_rock = "Alternatif rock"

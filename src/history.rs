@@ -53,6 +53,40 @@ fn row(v: &Value) -> Option<HistoryRow> {
 }
 
 /// Bırakılan yoldaki (dosya ya da klasör, klasörde alt klasörler de) geçmiş dosyaları.
+/// Bırakılan ya da seçilen yol: klasör, JSON ya da Spotify'ın indirdiği zip. Zip'teki geçmiş
+/// dosyaları geçici klasöre açılır. İçe aktarılacak JSON dosyaları döner.
+pub fn expand(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        return unzip(path).unwrap_or_default();
+    }
+    files_in(path)
+}
+
+fn unzip(path: &std::path::Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let dir = std::env::temp_dir().join(format!("soundify-gecmis-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i)?;
+        // Yalnız dosya adı kullanılır (zip içindeki yol klasör dışına taşmasın).
+        let Some(name) = f.enclosed_name().and_then(|p| p.file_name().map(|n| n.to_owned())) else { continue };
+        let target = dir.join(format!("{i}-{}", name.to_string_lossy()));
+        if files_in_name(&target) {
+            let mut w = std::fs::File::create(&target)?;
+            std::io::copy(&mut f, &mut w)?;
+            out.push(target);
+        }
+    }
+    Ok(out)
+}
+
+/// Spotify geçmişi dosyası adı mı (JSON, "Streaming_History…" / "endsong…").
+fn files_in_name(path: &std::path::Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    name.ends_with(".json") && (name.contains("streaming_history") || name.contains("streaminghistory") || name.contains("endsong"))
+}
+
 pub fn files_in(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     if path.is_dir() {

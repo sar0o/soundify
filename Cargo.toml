@@ -39,6 +39,8 @@ protobuf = "3.7.2"
 protobuf-json-mapping = "3.7.2"
 rand = "0.10.3"
 regex = "1.13.1"
+# Spotify geçmişi zip olarak iner (telefonda açmadan seçilebilsin).
+zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls"] }
 ringbuf = "0.5.3"
 rodio = { version = "0.21.1", default-features = false, features = ["playback", "mp4", "flac", "mp3", "vorbis", "wav", "symphonia-aiff", "symphonia-alac"] }
@@ -82,7 +84,7 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit", 
 sysinfo = { version = "0.36", default-features = false, features = ["apple-sandbox"] }
 # Ses oturumu, pano ve uygulama içi giriş tarayıcısı (src/ios.rs).
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSGeometry", "objc2-core-foundation"] }
 block2 = "0.6"
 
 [dev-dependencies]

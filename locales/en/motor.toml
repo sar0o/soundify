@@ -175,6 +175,7 @@ ay_11 = "November"
 ay_12 = "December"
 
 [soundcloud]
+gecici = "SoundCloud isn't responding right now (HTTP {kod}); it will retry shortly."
 tur_tum_muzik = "All music"
 tur_elektronik = "Electronic"
 tur_alternatif_rock = "Alternative rock"

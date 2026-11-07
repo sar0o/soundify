@@ -8,7 +8,8 @@
 //!   çubukları.
 //! - Seriler, keşifler (ilk kez dinlenen sanatçılar), en çok dinlenen sanatçılar, parçalar ve
 //!   albümler, 24 saatlik kadran, haftanın günleri, servis payı.
-//! - Spotify geçmişini içe aktarma: indirilen klasörü pencereye sürükle-bırak.
+//! - Spotify geçmişini içe aktarma: "Dosya seç" (JSON ya da zip; telefonda Dosyalar), masaüstünde
+//!   pencereye sürükle-bırak da olur.
 //!
 //! Veri arka planda hesaplanır ve (dönem, servis) başına kısa süre önbellekte kalır; karede
 //! SQL çalışmaz. Yerleşim 12 sütunlu ızgaraya oturur; kartlar içerik genişliğine göre yan
@@ -743,8 +744,10 @@ impl App {
                 sub.push_str(" · ");
                 sub.push_str(&count!(n, "istatistik.ice_aktarilan_tek", "istatistik.ice_aktarilan"));
             }
-            let r = kit::space(ui, vec2(w, 22.0));
-            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, &sub, ds::body(), ds::text2(), w);
+            // Dar ekranda (telefon) iki satıra sarılır, kesilmez.
+            let h = kit::galley_wrapped(ui, &sub, ds::body(), ds::text2(), w, 2).size().y.max(22.0);
+            let r = kit::space(ui, vec2(w, h));
+            kit::text_wrapped(ui, r.left_top(), &sub, ds::body(), ds::text2(), w, 2);
         }
         ui.add_space(ds::S5);
         let spans = spans();
@@ -863,7 +866,7 @@ impl App {
         } else if w >= 560.0 {
             [(6, 236.0), (6, 236.0)]
         } else {
-            [(12, 152.0), (12, 236.0)]
+            [(12, 196.0), (12, 236.0)]
         };
         let rs = grid_row(ui, &cards);
         self.stat_card(ui, rs[0], "ist-seri", next(), |_, ui, r| streak_card(ui, r, s));
@@ -908,7 +911,7 @@ impl App {
         } else if w >= 560.0 {
             [(6, 300.0), (6, 300.0), (12, 200.0)]
         } else {
-            [(12, 300.0), (12, 260.0), (12, 200.0)]
+            [(12, 300.0), (12, 260.0), (12, 300.0)]
         };
         let rs = grid_row(ui, &cards);
         self.stat_card(ui, rs[0], "ist-saat", next(), |_, ui, r| clock_card(ui, r, &s.hours, fx));
@@ -1103,26 +1106,44 @@ impl App {
     }
 
     /// Spotify geçmişini içe aktarma kartı (bırakma yeri ve talimat).
+    /// Spotify geçmişi kartı: "Dosya seç" (JSON ya da Spotify'ın gönderdiği zip; masaüstünde
+    /// pencereye sürüklemek de olur), henüz yoksa "Spotify'da iste"; aktarıldıysa "Kaldır".
+    /// Telefonda kartın tamamı dokunulabilir (sürükle-bırak yok).
     fn stats_import(&mut self, ui: &mut egui::Ui, s: &Snap, fx: &Fx, ci: usize) {
         let w = ui.available_width();
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let r = grid_row(ui, &[(12, if w < 560.0 { 156.0 } else { 104.0 })])[0];
+        let narrow = w < 560.0;
+        let r = grid_row(ui, &[(12, if narrow { 176.0 } else { 108.0 })])[0];
         let imported = s.imported;
         self.stat_card(ui, r, "ist-ice-aktar", fx.card(ci), |app, ui, r| {
-            let hv = ds::anim(ui.ctx(), egui::Id::NULL.with("ist-birak"), hovering, ds::FAST);
+            // Telefonda kartın tamamı seçiciyi açar (düğmeler kendi tıklamalarını alır).
+            let card = ds::phone().then(|| kit::click(ui, r, "ist-ice-aktar-kart", t!("istatistik.dosya_sec")));
+            let hv = ds::anim(ui.ctx(), egui::Id::NULL.with("ist-birak"), hovering || card.as_ref().is_some_and(|c| c.is_pointer_button_down_on()), ds::FAST);
             if hv > 0.0 {
                 ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(ds::green(), (30.0 * hv) as u8));
                 ui.painter().rect_stroke(r.shrink(1.0), ds::R_XL, Stroke::new(1.5, kit::with_alpha(ds::green(), (255.0 * hv) as u8)), egui::StrokeKind::Inside);
             }
-            let narrow = r.width() < 560.0;
             let cy = if narrow { r.top() + PAD + 28.0 } else { r.center().y };
             let tile = Rect::from_min_size(pos2(r.left() + PAD, cy - 28.0), Vec2::splat(56.0));
             ui.painter().rect_filled(tile, ds::R_M, ds::mix(ds::item(), ds::green(), 0.22 * hv));
             icons::paint_at(ui.painter(), tile.center(), 26.0, Icon::Folder, ds::mix(ds::text2(), ds::green(), hv));
-            let (label, icon) = if imported > 0 { (t!("istatistik.gecmisi_kaldir"), Icon::Trash) } else { (t!("istatistik.spotifyda_iste"), Icon::External) };
-            let anchor = if narrow { pos2(r.left() + PAD, r.bottom() - PAD) } else { r.right_center() - vec2(PAD, 0.0) };
-            let (pr, resp) = button::pill(ui, anchor, if narrow { Align2::LEFT_BOTTOM } else { Align2::RIGHT_CENTER }, "ist-gecmis", label, Some(icon));
-            if resp.clicked() {
+            // Düğmeler: dar kartta altta soldan, genişte sağda ortalı.
+            let (primary, pi) = if imported > 0 { (t!("istatistik.dosya_ekle"), Icon::Plus) } else { (t!("istatistik.dosya_sec"), Icon::FolderOpen) };
+            let (secondary, si) = if imported > 0 { (t!("istatistik.gecmisi_kaldir"), Icon::Trash) } else { (t!("istatistik.spotifyda_iste"), Icon::External) };
+            let (p_rect, p_resp, s_rect, s_resp) = if narrow {
+                let (pr, presp) = button::pill(ui, pos2(r.left() + PAD, r.bottom() - PAD), Align2::LEFT_BOTTOM, "ist-sec", primary, Some(pi));
+                let (sr, sresp) = button::pill(ui, pos2(pr.right() + ds::S3, r.bottom() - PAD), Align2::LEFT_BOTTOM, "ist-gecmis", secondary, Some(si));
+                (pr, presp, sr, sresp)
+            } else {
+                let (sr, sresp) = button::pill(ui, r.right_center() - vec2(PAD, 0.0), Align2::RIGHT_CENTER, "ist-gecmis", secondary, Some(si));
+                let (pr, presp) = button::pill(ui, pos2(sr.left() - ds::S3, r.center().y), Align2::RIGHT_CENTER, "ist-sec", primary, Some(pi));
+                (pr, presp, sr, sresp)
+            };
+            let _ = s_rect;
+            if p_resp.clicked() || card.is_some_and(|c| c.clicked()) {
+                app.pick_history();
+            }
+            if s_resp.clicked() {
                 if imported > 0 {
                     let _ = app.engine.db.clear_history_import();
                     app.stats_cache = None;
@@ -1132,7 +1153,7 @@ impl App {
                 }
             }
             let tx = tile.right() + ds::S4;
-            let tw = if narrow { r.right() - PAD - tx } else { pr.left() - ds::S6 - tx };
+            let tw = if narrow { r.right() - PAD - tx } else { p_rect.left() - ds::S6 - tx };
             let title = if hovering {
                 t!("istatistik.birak")
             } else if imported > 0 {
@@ -1140,23 +1161,56 @@ impl App {
             } else {
                 t!("istatistik.gecmisi_aktar")
             };
-            let hint = if imported > 0 { count!(imported, "istatistik.aktarildi_ipucu_tek", "istatistik.aktarildi_ipucu") } else { t!("istatistik.aktar_ipucu").to_string() };
+            let hint = if imported > 0 && ds::phone() {
+                count!(imported, "istatistik.aktarildi_ipucu_tel_tek", "istatistik.aktarildi_ipucu_tel")
+            } else if imported > 0 {
+                count!(imported, "istatistik.aktarildi_ipucu_tek", "istatistik.aktarildi_ipucu")
+            } else if ds::phone() {
+                t!("istatistik.aktar_ipucu_telefon").to_string()
+            } else {
+                t!("istatistik.aktar_ipucu").to_string()
+            };
             // Başlık ve açıklama birlikte simgeye göre ortalanır.
             let th = kit::galley(ui, title, ds::title_bold(), ds::text(), tw).size().y;
-            let hh = kit::galley_wrapped(ui, &hint, ds::small(), ds::text2(), tw, 2).size().y;
+            let hh = kit::galley_wrapped(ui, &hint, ds::small(), ds::text2(), tw, 3).size().y;
             let y0 = cy - (th + 2.0 + hh) / 2.0;
             kit::text(ui, pos2(tx, y0), Align2::LEFT_TOP, title, ds::title_bold(), ds::text(), tw);
-            kit::text_wrapped(ui, pos2(tx, y0 + th + 2.0), &hint, ds::small(), ds::text2(), tw, 2);
+            kit::text_wrapped(ui, pos2(tx, y0 + th + 2.0), &hint, ds::small(), ds::text2(), tw, 3);
         });
     }
 
     /// Pencereye bırakılan Spotify geçmişi dosyalarını arka planda içe aktar.
     fn stats_drop(&mut self, ui: &egui::Ui) {
         let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if dropped.is_empty() {
+        if !dropped.is_empty() {
+            self.import_history(dropped);
+        }
+        // Telefonda dosya seçiciden gelenler.
+        #[cfg(target_os = "ios")]
+        if let Some(picked) = crate::ios_files::take_picked() {
+            self.import_history(picked);
+        }
+    }
+
+    /// Spotify geçmişini seç: masaüstünde dosya penceresi (JSON ya da zip), telefonda "Dosyalar".
+    fn pick_history(&mut self) {
+        if cfg!(test) {
             return;
         }
-        let files: Vec<std::path::PathBuf> = dropped.iter().flat_map(|p| crate::history::files_in(p)).collect();
+        #[cfg(target_os = "ios")]
+        crate::ios_files::pick_history();
+        #[cfg(not(target_os = "ios"))]
+        if let Some(files) = crate::dialogs::pick_history(t!("istatistik.gecmisi_aktar")) {
+            self.import_history(files);
+        }
+    }
+
+    /// Seçilen ya da bırakılan yolları (klasör, JSON, zip) arka planda içe aktar.
+    fn import_history(&mut self, paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let files: Vec<std::path::PathBuf> = paths.iter().flat_map(|p| crate::history::expand(p)).collect();
         if files.is_empty() {
             self.engine.notify(crate::engine::ToastKind::Error, t!("istatistik.dosya_yok"));
             return;
@@ -1797,7 +1851,9 @@ fn streak_card(ui: &egui::Ui, r: Rect, s: &Snap) {
     let (x0, vy, half) = if wide {
         (x + (right - x) / 2.0, base, (right - x) / 4.0)
     } else {
-        let div = r.bottom() - PAD - 56.0;
+        // Ayırıcı büyük sayının ve altyazısının altında (kartın altından değil: kısa kartta
+        // büyük sayının üstüne çıkıyordu).
+        let div = base + 40.0;
         ui.painter().line_segment([pos2(x, div), pos2(right, div)], Stroke::new(1.0, ds::veil(12)));
         (x, div + 30.0, (right - x) / 2.0)
     };
