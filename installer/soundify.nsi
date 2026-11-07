@@ -22,11 +22,16 @@ SetCompressor /SOLID lzma
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 
 Name "${APP}"
+Caption "${APP} Kurulumu"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user
-BrandingText "${APP} ${VERSION}"
+BrandingText " "
+; Yüksek DPI ekranda yazılar bulanık olmasın; teknik ayrıntı listesi yerine yalnız ilerleme.
+ManifestDPIAware true
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
@@ -38,20 +43,49 @@ VIAddVersionKey "LegalCopyright" "Kişisel kullanım"
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
+; ---- görünüm: uygulamanın koyu teması ve kendi görselleri ----
 !define MUI_ICON "../assets/soundify.ico"
 !define MUI_UNICON "../assets/soundify.ico"
 !define MUI_ABORTWARNING
+!define MUI_ABORTWARNING_TEXT "${APP} kurulumu yarıda kalacak. Çıkılsın mı?"
+!define MUI_BGCOLOR "0B0B0C"
+!define MUI_TEXTCOLOR "F2F2F4"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "kurulum-yan.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "kurulum-yan.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "kurulum-ust.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "kurulum-ust.bmp"
+!define MUI_INSTFILESPAGE_COLORS "C8C8D0 121214"
+!define MUI_INSTFILESPAGE_PROGRESSBAR "smooth"
 
-!define MUI_WELCOMEPAGE_TITLE "${APP} kurulumuna hoş geldin"
-!define MUI_WELCOMEPAGE_TEXT "Spotify ve SoundCloud'u tek pencerede, tek kuyrukta dinlemek için ${APP} bu bilgisayara kurulacak.$\r$\n$\r$\nYönetici izni gerekmez. İlk açılışta hesaplarını adım adım bağlayacağın bir kurulum ekranı gelir.$\r$\n$\r$\nDevam etmek için İleri'ye tıkla."
+; ---- sayfalar: Hoş geldin → Kuruluyor → Hazır (klasör sorulmaz; yönetici izni gerekmez) ----
+!define MUI_WELCOMEPAGE_TITLE "${APP}'a hoş geldin"
+!define MUI_WELCOMEPAGE_TEXT "Spotify ve SoundCloud tek pencerede, tek kuyrukta.$\r$\n$\r$\nKurulum birkaç saniye sürer ve yönetici izni istemez. İlk açılışta hesaplarını adım adım bağlarsın.$\r$\n$\r$\nBaşlamak için Kur'a tıkla."
+!define MUI_WELCOMEPAGE_TITLE_3LINES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
+!insertmacro MUI_PAGE_WELCOME
+
+!define MUI_PAGE_HEADER_TEXT "${APP} kuruluyor"
+!define MUI_PAGE_HEADER_SUBTEXT "Dosyalar yerleştiriliyor, birazdan hazır."
+!insertmacro MUI_PAGE_INSTFILES
+
+!define MUI_FINISHPAGE_TITLE "${APP} hazır"
+!define MUI_FINISHPAGE_TEXT "Kurulum bitti. ${APP} Başlat menüsünde.$\r$\n$\r$\nYeni sürümler çıktıkça uygulama kendini günceller."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP}.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "${APP}'ı şimdi aç"
-
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Masaüstüne kısayol koy"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
+!define MUI_FINISHPAGE_LINK "Sürüm notları"
+!define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/sar0o/soundify-releases/releases"
+!define MUI_FINISHPAGE_LINK_COLOR "1ED760"
+!define MUI_FINISHPAGE_BUTTON "Bitir"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
+!define MUI_PAGE_HEADER_TEXT "${APP} kaldırılıyor"
+!define MUI_PAGE_HEADER_SUBTEXT "Bu bilgisayardan kaldırılacak."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
@@ -133,7 +167,9 @@ Section "Soundify" SecMain
   WriteUninstaller "$INSTDIR\Kaldir.exe"
 
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+  ; Masaüstü kısayolu: elle kurulumda bitiş sayfasındaki seçenekle; güncellemede varsa yenilenir.
+  IfFileExists "$DESKTOP\${APP}.lnk" 0 +2
+    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
 
   WriteRegStr HKCU "Software\${APP}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
@@ -149,6 +185,25 @@ Section "Soundify" SecMain
   !insertmacro Log "kuruldu"
   FileClose $Log
 SectionEnd
+
+; Hoş geldin sayfasında düğme doğrudan "Kur".
+Function WelcomeShow
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:Kur"
+FunctionEnd
+
+; Windows'un temalı onay kutuları yazıyı hep siyah çizer (koyu zeminde okunmuyordu): tema
+; kapatılıp yazı açık renge alınır.
+Function FinishShow
+  System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
+  SetCtlColors $mui.FinishPage.Run F2F2F4 0B0B0C
+  System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.ShowReadme, w " ", w " ")'
+  SetCtlColors $mui.FinishPage.ShowReadme F2F2F4 0B0B0C
+FunctionEnd
+
+Function DesktopShortcut
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+FunctionEnd
 
 Function .onInstSuccess
   StrCmp $Relaunch "1" 0 +2
