@@ -35,7 +35,13 @@ pub struct Model {
     pub sha256: &'static str,
 }
 
+/// Büyük model: sözü hiçbir yerde olmayan parçaları yazmak için (isteğe bağlı, ~1 GB bellek).
 pub const MODEL: Model = Model { file: "ggml-large-v3-turbo-q5_0.bin", size: 574_041_195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" };
+
+/// Hafif model: bilinen sözleri sese eşlemek (pencere pencere sözlerle yönlendirilir), yanlış sözü
+/// yakalamak, gerekirse yaklaşık yazmak. Ölçüm (3 şarkı, yönlendirmeli): satırların büyük modelle
+/// aynı oranda 0,7 sn içinde oturuyor (85/114, 77/89), ~400 MB bellek, 190 MB.
+pub const LIGHT: Model = Model { file: "ggml-small-q5_1.bin", size: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" };
 
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
@@ -44,26 +50,39 @@ pub const fn available() -> bool {
     cfg!(target_os = "macos")
 }
 
+fn dir() -> PathBuf {
+    std::env::var_os("SOUNDIFY_WHISPER_DIR").map(PathBuf::from).or_else(|| dirs::cache_dir().map(|d| d.join("soundify").join("whisper"))).unwrap_or_else(|| crate::config_dir().join("whisper"))
+}
+
+/// Modelin dosyası.
+pub fn file_of(m: &Model) -> PathBuf {
+    dir().join(m.file)
+}
+
+/// Büyük modelin dosyası.
 pub fn model_path() -> PathBuf {
-    let base = std::env::var_os("SOUNDIFY_WHISPER_DIR").map(PathBuf::from).or_else(|| dirs::cache_dir().map(|d| d.join("soundify").join("whisper"))).unwrap_or_else(|| crate::config_dir().join("whisper"));
-    base.join(MODEL.file)
+    file_of(&MODEL)
 }
 
 /// Model inmiş mi (boyu tutuyor mu; özet indirmede denetlendi).
+pub fn has(m: &Model) -> bool {
+    std::fs::metadata(file_of(m)).is_ok_and(|f| f.len() == m.size)
+}
+
 pub fn model_ready() -> bool {
-    std::fs::metadata(model_path()).is_ok_and(|m| m.len() == MODEL.size)
+    has(&MODEL)
 }
 
 /// Modeli indir: `.part` dosyasına, sonunda özet tutarsa yerine taşınır. `progress(inen, toplam)`.
-pub async fn download_model(http: &reqwest::Client, mut progress: impl FnMut(u64, u64) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
+pub async fn download_model(http: &reqwest::Client, m: &Model, mut progress: impl FnMut(u64, u64) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
     use sha2::Digest;
     use std::io::Write;
-    let path = model_path();
+    let path = file_of(m);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let part = path.with_extension("bin.part");
-    let mut resp = http.get(format!("{MODEL_URL}{}", MODEL.file)).timeout(std::time::Duration::from_secs(3600)).send().await?.error_for_status()?;
+    let mut resp = http.get(format!("{MODEL_URL}{}", m.file)).timeout(std::time::Duration::from_secs(3600)).send().await?.error_for_status()?;
     let mut file = std::fs::File::create(&part)?;
     let mut hash = sha2::Sha256::new();
     let mut got = 0u64;
@@ -76,12 +95,12 @@ pub async fn download_model(http: &reqwest::Client, mut progress: impl FnMut(u64
         file.write_all(&chunk)?;
         hash.update(&chunk);
         got += chunk.len() as u64;
-        progress(got, MODEL.size);
+        progress(got, m.size);
     }
     file.flush()?;
     drop(file);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if digest != MODEL.sha256 || got != MODEL.size {
+    if digest != m.sha256 || got != m.size {
         let _ = std::fs::remove_file(&part);
         bail!("model dosyası bozuk indi (özet tutmuyor)");
     }
@@ -154,107 +173,167 @@ pub struct Word {
 pub struct Transcript {
     pub lang: String,
     pub words: Vec<Word>,
+    /// Bilinen sözlerle yönlendirilerek dinlendi (eşleme için; sözleri yazmaya büyük modelin
+    /// yönlendirmesiz dökümü daha iyi).
+    #[serde(default)]
+    pub guided: bool,
 }
 
 #[cfg(all(target_os = "macos", feature = "sesten-soz"))]
 /// Whisper'ın şarkı arasında uydurduğu bilinen kalıplar (altyazı imzaları, "izlediğiniz için").
 const HALLUCINATIONS: &[&str] = &["thank you for watching", "thanks for watching", "subtitles by", "altyazı", "abone ol", "amara.org", "please subscribe", "transcribed by", "copyright", "www."];
 
+/// Dinlemeye yol gösteren bilinen sözler: her pencereye o anda beklenen satırlar ipucu olarak
+/// verilir (küçük modeller sözü bilince çok daha iyi duyuyor; ölçüldü).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Guide {
+    pub lines: Vec<(u64, String)>,
+    /// Satır zamanları var (yoksa satırlar şarkıya eşit yayılmış sayılır).
+    pub synced: bool,
+}
+
+/// Pencere boyu: whisper'ın kendi çözüm penceresi.
+#[cfg_attr(not(feature = "sesten-soz"), allow(dead_code))]
+const WINDOW_MS: u64 = 30_000;
+
+impl Guide {
+    /// `[from, to)` aralığında beklenen satırların sözcükleri (en çok ~70 sözcük; ipucu sınırı).
+    /// Zamanlar kayık olabilir: pencerenin biraz öncesi ve sonrası da alınır.
+    #[cfg_attr(not(feature = "sesten-soz"), allow(dead_code))]
+    fn hint(&self, from: u64, to: u64, total: u64) -> String {
+        let n = self.lines.len().max(1) as u64;
+        let at = |i: usize, t: u64| if self.synced { t } else { total / 20 + (i as u64) * (total * 9 / 10) / n };
+        let (lo, hi) = (from.saturating_sub(12_000), to + 4_000);
+        let words: Vec<&str> = self.lines.iter().enumerate().filter(|(i, (t, _))| (lo..hi).contains(&at(*i, *t))).flat_map(|(_, (_, l))| l.split_whitespace()).collect();
+        words[words.len().saturating_sub(70)..].join(" ")
+    }
+}
+
 /// Sesi yazıya dök (uzun sürer; yalnız yardımcı programda derlenir). `progress` 0..100.
+/// `guide` verilirse şarkı 30 sn'lik pencerelerle, her pencereye beklenen sözler ipucu verilerek
+/// dinlenir (bilinen sözleri sese eşlemek için; küçük modellerle).
 #[cfg(all(target_os = "macos", feature = "sesten-soz"))]
-pub fn transcribe(pcm: &[f32], prompt: &str, progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
+pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mut progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
-    let path = model_path();
-    if !model_ready() {
+    if !path.is_file() {
         bail!("model inmemiş");
     }
     // whisper.cpp'nin kendi günlüğü uygulamanın günlüğüne düşmesin.
     whisper_rs::install_logging_hooks();
     let ctx = WhisperContext::new_with_params(path.to_str().ok_or_else(|| anyhow!("model yolu"))?, WhisperContextParameters::default()).map_err(|e| anyhow!("model açılamadı: {e}"))?;
     let mut state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
-    // Açgözlü kod çözme: ışın aramasıyla (5) aynı isabet (ölçüldü: sözlerle örtüşme %85/%80 her
-    // ikisinde), yarı sürede (~45 sn / 3,5 dk şarkı, M2).
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("auto"));
-    params.set_token_timestamps(true);
-    params.set_split_on_word(true);
-    params.set_suppress_blank(true);
-    params.set_suppress_nst(true);
-    params.set_print_special(false);
-    params.set_print_progress(false);
-    params.set_print_realtime(false);
-    params.set_print_timestamps(false);
-    // Hesabın çoğu GPU'da; işlemcide 4 iş parçacığı (verimlilik çekirdekleri yavaşlatıyor).
-    params.set_n_threads(4);
-    if !prompt.is_empty() {
-        params.set_initial_prompt(prompt);
-    }
-    params.set_progress_callback_safe(progress);
-    // İptal: whisper-rs 0.16'nın `set_abort_callback_safe`'i kapamayı yanlış türle çağırıyor (her
-    // seferinde rastgele "iptal" → "failed to encode"); bayrağı doğrudan okuyan kendi geri çağrımız.
-    unsafe extern "C" fn aborted(flag: *mut std::ffi::c_void) -> bool {
-        // SAFETY: `flag`, `state.full` sürdükçe yaşayan `cancel`'ın AtomicBool'u.
-        unsafe { (*(flag as *const AtomicBool)).load(Ordering::Relaxed) }
-    }
-    // SAFETY: işaretçi `cancel` (Arc) bu işlevin sonuna dek yaşar; geri çağrı yalnız okur.
-    unsafe {
-        params.set_abort_callback(Some(aborted));
-        params.set_abort_callback_user_data(Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
-    }
-    state.full(params, pcm).map_err(|e| anyhow!("çözümlenemedi: {e}"))?;
-    if cancel.load(Ordering::Relaxed) {
-        bail!("iptal");
-    }
-    let lang = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
-    let eot = ctx.token_eot();
+    let total = pcm.len() as u64 * 1000 / RATE as u64;
+    // Pencereler: ipucusuz tek geçiş (whisper kendisi pencereler), ipucuyla 30 sn'lik dilimler.
+    let windows: Vec<(u64, u64)> = match guide {
+        None => vec![(0, total)],
+        Some(_) => (0..total.div_ceil(WINDOW_MS)).map(|i| (i * WINDOW_MS, (total - i * WINDOW_MS).min(WINDOW_MS))).filter(|w| w.1 >= 1_000).collect(),
+    };
+    let n = windows.len().max(1) as i32;
+    let progress = std::rc::Rc::new(std::cell::RefCell::new(move |p: i32| progress(p)));
+    let mut lang = String::new();
     let mut words: Vec<Word> = Vec::new();
-    let mut ps: Vec<f32> = Vec::new();
-    for seg in state.as_iter() {
-        let text = seg.to_str_lossy().map(|s| s.to_lowercase()).unwrap_or_default();
-        if HALLUCINATIONS.iter().any(|h| text.contains(h)) {
-            continue;
+    let eot = ctx.token_eot();
+    for (wi, &(start, dur)) in windows.iter().enumerate() {
+        // Açgözlü kod çözme: ışın aramasıyla (5) aynı isabet (ölçüldü), yarı sürede.
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        // Dil ilk pencereden; sonrakiler aynı dilde (pencere pencere atlamasın).
+        params.set_language(Some(if lang.is_empty() { "auto" } else { lang.as_str() }));
+        params.set_token_timestamps(true);
+        params.set_split_on_word(true);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        params.set_print_special(false);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        // Hesabın çoğu GPU'da; işlemcide 4 iş parçacığı (verimlilik çekirdekleri yavaşlatıyor).
+        params.set_n_threads(4);
+        let hint = guide.map(|g| g.hint(start, start + dur, total)).unwrap_or_default();
+        if guide.is_some() {
+            params.set_offset_ms(start as i32);
+            params.set_duration_ms(dur as i32);
+            params.set_no_context(true);
+            if !hint.is_empty() {
+                params.set_initial_prompt(&hint);
+            }
         }
-        for k in 0..seg.n_tokens() {
-            let Some(tok) = seg.get_token(k) else { continue };
-            if tok.token_id() >= eot {
+        let p2 = progress.clone();
+        params.set_progress_callback_safe(move |p| (p2.borrow_mut())((wi as i32 * 100 + p) / n));
+        // İptal: whisper-rs 0.16'nın `set_abort_callback_safe`'i kapamayı yanlış türle çağırıyor
+        // (her seferinde rastgele "iptal" → "failed to encode"); bayrağı doğrudan okuyan geri çağrı.
+        unsafe extern "C" fn aborted(flag: *mut std::ffi::c_void) -> bool {
+            // SAFETY: `flag`, `state.full` sürdükçe yaşayan `cancel`'ın AtomicBool'u.
+            unsafe { (*(flag as *const AtomicBool)).load(Ordering::Relaxed) }
+        }
+        // SAFETY: işaretçi `cancel` (Arc) bu işlevin sonuna dek yaşar; geri çağrı yalnız okur.
+        unsafe {
+            params.set_abort_callback(Some(aborted));
+            params.set_abort_callback_user_data(Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
+        }
+        state.full(params, pcm).map_err(|e| anyhow!("çözümlenemedi: {e}"))?;
+        if cancel.load(Ordering::Relaxed) {
+            bail!("iptal");
+        }
+        if lang.is_empty() {
+            lang = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
+        }
+        let mut win_words: Vec<Word> = Vec::new();
+        let mut ps: Vec<f32> = Vec::new();
+        for seg in state.as_iter() {
+            let text = seg.to_str_lossy().map(|s| s.to_lowercase()).unwrap_or_default();
+            if HALLUCINATIONS.iter().any(|h| text.contains(h)) {
                 continue;
             }
-            let d = tok.token_data();
-            let piece = tok.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default();
-            if piece.is_empty() {
-                continue;
-            }
-            let (t0, t1) = ((d.t0.max(0) as u64) * 10, (d.t1.max(0) as u64) * 10);
-            // Boşlukla başlayan parça yeni kelime; değilse öncekinin devamı.
-            match words.last_mut().filter(|_| !piece.starts_with(' ')) {
-                Some(w) => {
-                    w.text.push_str(&piece);
-                    w.end_ms = w.end_ms.max(t1);
-                    ps.push(d.p);
+            for k in 0..seg.n_tokens() {
+                let Some(tok) = seg.get_token(k) else { continue };
+                if tok.token_id() >= eot {
+                    continue;
                 }
-                None => {
-                    if let Some(w) = words.last_mut()
-                        && !ps.is_empty()
-                    {
-                        w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+                let d = tok.token_data();
+                let piece = tok.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default();
+                if piece.is_empty() {
+                    continue;
+                }
+                let (t0, t1) = ((d.t0.max(0) as u64) * 10, (d.t1.max(0) as u64) * 10);
+                // Boşlukla başlayan parça yeni kelime; değilse öncekinin devamı.
+                match win_words.last_mut().filter(|_| !piece.starts_with(' ')) {
+                    Some(w) => {
+                        w.text.push_str(&piece);
+                        w.end_ms = w.end_ms.max(t1);
+                        ps.push(d.p);
                     }
-                    ps = vec![d.p];
-                    words.push(Word { start_ms: t0, end_ms: t1.max(t0), text: piece.trim_start().to_string(), p: d.p });
+                    None => {
+                        if let Some(w) = win_words.last_mut()
+                            && !ps.is_empty()
+                        {
+                            w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+                        }
+                        ps = vec![d.p];
+                        win_words.push(Word { start_ms: t0, end_ms: t1.max(t0), text: piece.trim_start().to_string(), p: d.p });
+                    }
                 }
             }
         }
-    }
-    if let Some(w) = words.last_mut()
-        && !ps.is_empty()
-    {
-        w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+        if let Some(w) = win_words.last_mut()
+            && !ps.is_empty()
+        {
+            w.p = ps.iter().sum::<f32>() / ps.len() as f32;
+        }
+        // Pencerenin zamanları whisper.cpp sürümüne göre pencereye göreli olabilir: mutlak yap.
+        if start > 0 && win_words.first().is_some_and(|w| w.start_ms + 1_000 < start) {
+            for w in &mut win_words {
+                w.start_ms += start;
+                w.end_ms += start;
+            }
+        }
+        words.extend(win_words);
     }
     words.retain(|w| !tokens(&w.text).is_empty());
-    Ok(Transcript { lang, words })
+    Ok(Transcript { lang, words, guided: guide.is_some() })
 }
 
 #[cfg(not(all(target_os = "macos", feature = "sesten-soz")))]
-pub fn transcribe(_pcm: &[f32], _prompt: &str, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
+pub fn transcribe(_path: &std::path::Path, _pcm: &[f32], _guide: Option<&Guide>, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
     bail!("sesten söz bu derlemede yok (eklentide)")
 }
 
@@ -268,20 +347,28 @@ pub fn helper_path() -> Option<PathBuf> {
     if beside.is_file() {
         return Some(beside);
     }
-    let downloaded = model_path().with_file_name(HELPER_FILE);
+    let downloaded = dir().join(HELPER_FILE);
     downloaded.is_file().then_some(downloaded)
 }
 
-/// Eklenti kurulu mu (yardımcı program ve model).
+/// Eklenti kurulu mu (yardımcı program ve en az bir model).
 pub fn addon_ready() -> bool {
-    available() && model_ready() && helper_path().is_some()
+    available() && helper_path().is_some() && (has(&LIGHT) || has(&MODEL))
 }
 
-/// Eklentiyi kur: yardımcı program (son sürümden, imzalı) ve model. `progress` 0..1.
-pub async fn install(http: &reqwest::Client, mut progress: impl FnMut(f32) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
+/// Dinlemede kullanılacak model: bilinen sözler varsa hafif (yönlendirmeli eşleme yeter), yoksa
+/// (sözler yazılacak) büyük; hangisi kuruluysa.
+pub fn pick(lyrics_known: bool) -> Option<PathBuf> {
+    let order: [&Model; 2] = if lyrics_known { [&LIGHT, &MODEL] } else { [&MODEL, &LIGHT] };
+    order.into_iter().find(|m| has(m)).map(file_of)
+}
+
+/// Eklentiyi kur: yardımcı program (son sürümden, imzalı) ve model (`full`: büyük, yoksa hafif).
+/// `progress` 0..1.
+pub async fn install(http: &reqwest::Client, full: bool, mut progress: impl FnMut(f32) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
     if helper_path().is_none() {
         let bin = crate::update::fetch_signed(http, HELPER_ASSET, 64 << 20).await?.ok_or_else(|| anyhow!("eklenti henüz yayınlanmadı (bir sonraki sürümle gelecek)"))?;
-        let dest = model_path().with_file_name(HELPER_FILE);
+        let dest = dir().join(HELPER_FILE);
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -292,28 +379,38 @@ pub async fn install(http: &reqwest::Client, mut progress: impl FnMut(f32) + Sen
             std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    if !model_ready() {
-        download_model(http, |got, total| progress(got as f32 / total.max(1) as f32), cancel).await?;
+    let m = if full { &MODEL } else { &LIGHT };
+    if !has(m) {
+        download_model(http, m, |got, total| progress(got as f32 / total.max(1) as f32), cancel).await?;
     }
     Ok(())
 }
 
 /// Eklentiyi kaldır: indirilen yardımcı program ve model silinir (kayıtlı dökümler kalır).
 pub fn remove() {
-    let _ = std::fs::remove_file(model_path());
-    let _ = std::fs::remove_file(model_path().with_extension("bin.part"));
-    let _ = std::fs::remove_file(model_path().with_file_name(HELPER_FILE));
+    for m in [&MODEL, &LIGHT] {
+        let _ = std::fs::remove_file(file_of(m));
+        let _ = std::fs::remove_file(file_of(m).with_extension("bin.part"));
+    }
+    let _ = std::fs::remove_file(dir().join(HELPER_FILE));
 }
 
 /// Eklentiyle dinle: ses (SoundCloud verisi) yardımcı programa dosyayla verilir, ilerlemesi
 /// okunur; iptalde süreç sonlandırılır. Ayrı iş parçacığında çağır.
-pub fn listen_with_helper(data: &[u8], mut progress: impl FnMut(i32), cancel: Arc<AtomicBool>) -> Result<Transcript> {
+pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&Guide>, mut progress: impl FnMut(i32), cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use std::io::{BufRead, Read};
     let helper = helper_path().ok_or_else(|| anyhow!("eklenti kurulu değil"))?;
-    let tmp = model_path().with_file_name(format!("dinlenen-{}.m4a", std::process::id()));
+    let tmp = dir().join(format!("dinlenen-{}.m4a", std::process::id()));
+    let guide_file = dir().join(format!("sozler-{}.json", std::process::id()));
     std::fs::write(&tmp, data)?;
     let result = (|| {
-        let mut child = std::process::Command::new(&helper).arg(&tmp).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+        let mut cmd = std::process::Command::new(&helper);
+        cmd.arg(&tmp).arg("--model").arg(model);
+        if let Some(g) = guide {
+            std::fs::write(&guide_file, serde_json::to_vec(g)?)?;
+            cmd.arg("--sozler").arg(&guide_file);
+        }
+        let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let err = child.stderr.take().map(|e| std::thread::spawn(move || std::io::BufReader::new(e).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l)))));
         let out = child.stdout.take().map(|mut o| {
@@ -355,6 +452,7 @@ pub fn listen_with_helper(data: &[u8], mut progress: impl FnMut(i32), cancel: Ar
         Ok(serde_json::from_str::<Transcript>(json.trim())?)
     })();
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&guide_file);
     result
 }
 
@@ -451,6 +549,8 @@ pub enum Job {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listen {
     pub model: ModelState,
+    /// Büyük model de kurulu (sızıntıları daha iyi yazar).
+    pub full: bool,
     pub job: Option<(String, Job)>,
     /// SoundCloud parçaları kendiliğinden dinlensin (kv `sesten_soz`, varsayılan açık).
     pub auto: bool,
@@ -665,12 +765,12 @@ mod tests {
 
     #[test]
     fn transcript_becomes_lines_at_pauses() {
-        let t = Transcript { lang: "en".into(), words: vec![w(1000, "i"), w(1300, "got"), w(1600, "money"), w(4000, "on"), w(4300, "my"), w(4600, "mind"), w(4900, "today")] };
+        let t = Transcript { lang: "en".into(), words: vec![w(1000, "i"), w(1300, "got"), w(1600, "money"), w(4000, "on"), w(4300, "my"), w(4600, "mind"), w(4900, "today")], guided: false };
         let l = transcript_lyrics(&t).map(|l| l.lines);
         assert!(l.is_none(), "üç satırdan az");
         let mut words = t.words.clone();
         words.extend([w(8000, "all"), w(8300, "night")]);
-        let l = transcript_lyrics(&Transcript { lang: "en".into(), words }).unwrap();
+        let l = transcript_lyrics(&Transcript { lang: "en".into(), words, guided: false }).unwrap();
         assert_eq!(l.lines.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["I got money", "On my mind today", "All night"]);
         assert_eq!(l.lines[1].0, 4000);
         assert_eq!(l.words[1], vec![(4000, 0), (4300, 3), (4600, 6), (4900, 11)]);
@@ -682,7 +782,7 @@ mod tests {
         // Gerçek döküm parçası: "You know I'm livin' like a G These little Niggas ain't…"
         let text = "You know I'm livin' like a G These little niggas ain't gonna take nothing from me, You know we do it like a G";
         let words: Vec<Word> = text.split(' ').enumerate().map(|(i, x)| w(1000 + i as u64 * 250, x)).collect();
-        let l = transcript_lyrics(&Transcript { lang: "en".into(), words }).unwrap();
+        let l = transcript_lyrics(&Transcript { lang: "en".into(), words, guided: false }).unwrap();
         assert_eq!(l.lines.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["You know I'm livin' like a G", "These little niggas ain't gonna take nothing from me", "You know we do it like a G"]);
     }
 
@@ -695,7 +795,7 @@ mod tests {
             .map(|(i, x)| w(30_000 + i as u64 * 400, x))
             .chain((0..60).map(|i| w(40_000 + i * 300, "yeah")))
             .collect();
-        let t = Transcript { lang: "en".into(), words: heard };
+        let t = Transcript { lang: "en".into(), words: heard, guided: false };
         let good = lyr(&["Baby girl you know", "I want you now", "Tonight we ride", "Till the morning light"]);
         let (e, n) = merge(Some(&good), &t, false);
         assert_eq!(e, Effect::Synced);
@@ -717,6 +817,7 @@ mod tests {
         let t = Transcript {
             lang: "tr".into(),
             words: vec![w(500, "yeah"), w(2000, "gece"), w(2300, "yarısı"), w(2600, "sokağa"), w(2900, "ıssız"), w(9000, "ışıklar"), w(9300, "söner"), w(9600, "birer"), w(9900, "birer"), w(15_200, "şarkı"), w(15_500, "gibi"), w(15_800, "tekrar"), w(16_100, "tekrar")],
+            guided: false,
         };
         let (hits, ratio) = align(&lines, &t);
         assert_eq!(hits, vec![Some(2000), None, Some(9000), Some(15_200)]);
@@ -728,9 +829,21 @@ mod tests {
     }
 
     #[test]
+    fn each_window_is_hinted_with_the_lyrics_expected_there() {
+        let lines: Vec<(u64, String)> = (0..20).map(|i| (i * 10_000, format!("satır{i}"))).collect();
+        let g = Guide { lines: lines.clone(), synced: true };
+        // 30–60 sn penceresi: 12 sn öncesi ve 4 sn sonrası dahil (18–64 sn).
+        assert_eq!(g.hint(30_000, 60_000, 200_000), "satır2 satır3 satır4 satır5 satır6");
+        // Zamansız: satırlar şarkının %5–%95'ine eşit yayılır.
+        let u = Guide { lines, synced: false };
+        assert!(u.hint(0, 30_000, 200_000).starts_with("satır0"));
+        assert!(u.hint(170_000, 200_000, 200_000).ends_with("satır19"));
+    }
+
+    #[test]
     fn unrelated_transcript_does_not_retime() {
         let lines: Vec<(u64, String)> = ["one two three", "four five six", "seven eight nine", "ten eleven twelve"].iter().enumerate().map(|(i, l)| (i as u64 * 4000, l.to_string())).collect();
-        let t = Transcript { lang: "en".into(), words: ["baby", "girl", "money", "cars", "night", "drive"].iter().enumerate().map(|(i, x)| w(i as u64 * 1000, x)).collect() };
+        let t = Transcript { lang: "en".into(), words: ["baby", "girl", "money", "cars", "night", "drive"].iter().enumerate().map(|(i, x)| w(i as u64 * 1000, x)).collect(), guided: false };
         let (hits, ratio) = align(&lines, &t);
         assert!(ratio < 0.2);
         assert!(retime(&lines, &hits, true).is_none());

@@ -768,7 +768,7 @@ impl App {
             (model, _) => {
                 let (_, r) = button::pill(ui, top, Align2::CENTER_TOP, "sesten-indir", t!("sozler.eklenti_kur"), Some(Icon::Download));
                 if r.clicked() {
-                    self.engine.send(Cmd::DownloadWhisper);
+                    self.engine.send(Cmd::DownloadWhisper { full: false });
                 }
                 let note = match model {
                     ModelState::Failed(e) => t!("sozler.model_hata", hata = e).to_string(),
@@ -809,6 +809,10 @@ impl App {
                     self.engine.send(Cmd::Listen(t.id.clone()));
                     ui.close();
                 }
+                let full = self.engine.state.lock().unwrap().listen.full;
+                if !full && crate::ui::kit::menu::item(ui, Icon::Download, t!("sozler.buyuk_model")).clicked() {
+                    self.engine.send(Cmd::DownloadWhisper { full: true });
+                }
                 if crate::ui::kit::menu::item(ui, Icon::Trash, t!("sozler.eklenti_kaldir")).clicked() {
                     self.engine.send(Cmd::RemoveWhisper);
                     ui.close();
@@ -821,7 +825,7 @@ impl App {
             }
             _ => {
                 if crate::ui::kit::menu::item(ui, Icon::Download, t!("sozler.model_indir")).clicked() {
-                    self.engine.send(Cmd::DownloadWhisper);
+                    self.engine.send(Cmd::DownloadWhisper { full: false });
                 }
             }
         }

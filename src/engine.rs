@@ -473,8 +473,9 @@ pub enum Cmd {
     AlignLyrics { id: String, anchor: Option<(u64, u64)>, force: bool },
     /// Beğenileri servislerde yokla (pencere öne gelince): dışarıda beğenilen hemen gelsin.
     SyncLikes,
-    /// Sesten söz eklentisi: kur (yardımcı program + ~575 MB model), inişi durdur, kaldır.
-    DownloadWhisper,
+    /// Sesten söz eklentisi: kur (yardımcı program + hafif model ~190 MB; `full`: büyük model
+    /// ~575 MB), inişi durdur, kaldır.
+    DownloadWhisper { full: bool },
     CancelWhisper,
     RemoveWhisper,
     /// Parçayı dinle: sözleri sesten yaz, sese eşle, başka şarkınınkiyse değiştir.
@@ -1054,6 +1055,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
     st.hidden_artists = db.get("gizli_sanatcilar").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     st.listen = crate::transcribe::Listen {
         model: if crate::transcribe::addon_ready() { crate::transcribe::ModelState::Ready } else { crate::transcribe::ModelState::Missing },
+        full: crate::transcribe::has(&crate::transcribe::MODEL),
         job: None,
         // İsteğe bağlı: kendiliğinden dinleme kullanıcı açarsa (her parçada ~1 dk, ~1 GB).
         auto: db.get("sesten_soz").ok().flatten().as_deref() == Some("1"),
@@ -2027,7 +2029,7 @@ impl Engine {
                     self.check_likes();
                 }
             }
-            Cmd::DownloadWhisper => self.download_whisper(),
+            Cmd::DownloadWhisper { full } => self.download_whisper(full),
             Cmd::CancelWhisper => {
                 if let Some(c) = self.whisper_dl.take() {
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2041,6 +2043,7 @@ impl Engine {
                 crate::transcribe::remove();
                 let mut st = self.st();
                 st.listen.model = crate::transcribe::ModelState::Missing;
+                st.listen.full = false;
                 st.listen.job = None;
             }
             Cmd::Listen(id) => self.listen(&id, true),
@@ -3380,12 +3383,20 @@ impl Engine {
     /// Çalan SoundCloud parçasını dinle. Döküm kayıtlıysa yeniden hesaplanmaz, sözlere uygulanır.
     /// Ses henüz inmediyse inince (`align_lyrics_auto` üzerinden) sürer. `asked`: kullanıcı istedi.
     fn listen(&mut self, id: &str, asked: bool) {
+        self.listen_as(id, asked, true);
+    }
+
+    /// `guided`: bulunan sözler dinlemeye yol gösterir (hafif modelle eşleme). Yanlış sözler
+    /// yakalanınca büyük modelle yönlendirmesiz yeniden dinlenir (sözleri o yazar).
+    fn listen_as(&mut self, id: &str, asked: bool, guided: bool) {
         use crate::transcribe::{Job, Transcript};
         let deck = &self.decks[self.cur];
         if !deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud) {
             return;
         }
-        if let Some(tr) = self.db.get(&format!("dokum:{id}")).ok().flatten().and_then(|v| serde_json::from_str::<Transcript>(&v).ok()) {
+        // Kayıtlı döküm: önce yönlendirmesiz (sesin kendisi), sonra yönlendirmeli.
+        let cached = |k: &str| self.db.get(&format!("{k}:{id}")).ok().flatten().and_then(|v| serde_json::from_str::<Transcript>(&v).ok());
+        if let Some(tr) = cached("dokum").or_else(|| cached("dokum-eslem").filter(|_| guided)) {
             return self.listened(id.to_string(), Ok(tr), false);
         }
         if self.st().listen.model != crate::transcribe::ModelState::Ready {
@@ -3409,6 +3420,9 @@ impl Engine {
             self.st().listen.job = Some((id.to_string(), Job::Waiting));
             return;
         };
+        // Bulunan sözler dinlemeye yol gösterir (hafif model yeter); yoksa sözler yazılacak.
+        let guide = self.st().lyrics.as_ref().filter(|(i, _)| i == id && guided).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).filter(|l| !l.heard && !l.lines.is_empty()).map(|l| crate::transcribe::Guide { lines: l.lines, synced: l.synced });
+        let Some(model) = crate::transcribe::pick(guide.is_some()) else { return };
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.listening = Some((id.to_string(), cancel.clone()));
         self.st().listen.job = Some((id.to_string(), Job::Working(0)));
@@ -3421,7 +3435,7 @@ impl Engine {
                 move |p: i32| drop(tx.send(Ev::ListenProgress(id.clone(), p)))
             };
             // Yazıya dökme eklentinin yardımcı programında: modelin belleği orada, bitince bırakılır.
-            let result = crate::transcribe::listen_with_helper(&data, progress, cancel).map_err(|e| format!("{e:#}"));
+            let result = crate::transcribe::listen_with_helper(&data, &model, guide.as_ref(), progress, cancel).map_err(|e| format!("{e:#}"));
             log::info!("sesten söz: {id} {:.1} sn", t0.elapsed().as_secs_f32());
             let _ = tx.send(Ev::Listened { id, result });
         });
@@ -3454,7 +3468,7 @@ impl Engine {
             }
         };
         if fresh && let Ok(v) = serde_json::to_string(&tr) {
-            let _ = self.db.set(&format!("dokum:{id}"), &v);
+            let _ = self.db.set(&format!("{}:{id}", if tr.guided { "dokum-eslem" } else { "dokum" }), &v);
         }
         let chosen = self.db.get(&format!("soz_kaynak:{id}")).ok().flatten();
         let mut st = self.st();
@@ -3468,6 +3482,13 @@ impl Engine {
         };
         let user_chose = current.as_ref().is_some_and(|l| chosen.as_deref() == Some(l.provider.as_str()));
         let (effect, new) = crate::transcribe::merge(current.as_ref(), &tr, user_chose);
+        // Sözler başka şarkınınki çıktı ve büyük model kurulu: sözleri o yazsın (yönlendirmesiz).
+        if effect == crate::transcribe::Effect::Replaced && tr.guided && crate::transcribe::has(&crate::transcribe::MODEL) {
+            drop(st);
+            log::info!("sesten söz {id}: sözler yanlış, büyük modelle yeniden dinleniyor");
+            self.listen_as(&id, true, false);
+            return;
+        }
         if fresh || new.is_some() {
             log::info!("sesten söz {id}: {effect:?} ({} kelime, dil {})", tr.words.len(), tr.lang);
         }
@@ -3489,13 +3510,11 @@ impl Engine {
         }
     }
 
-    fn download_whisper(&mut self) {
+    fn download_whisper(&mut self, full: bool) {
         use crate::transcribe::ModelState;
-        if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_) | ModelState::Ready) {
+        let ready = matches!(self.st().listen.model, ModelState::Ready);
+        if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_)) || (ready && (!full || self.st().listen.full)) {
             return;
-        }
-        if crate::transcribe::addon_ready() {
-            return self.whisper_downloaded(Ok(()));
         }
         self.st().listen.model = ModelState::Downloading(0.0);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3513,7 +3532,7 @@ impl Engine {
                     }
                 }
             };
-            let r = crate::transcribe::install(&http, progress, cancel).await.map_err(|e| format!("{e:#}"));
+            let r = crate::transcribe::install(&http, full, progress, cancel).await.map_err(|e| format!("{e:#}"));
             let _ = tx.send(Ev::WhisperDownloaded(r));
         });
     }
@@ -3523,11 +3542,15 @@ impl Engine {
         self.whisper_dl = None;
         match r {
             Ok(()) => {
-                log::info!("sesten söz modeli indi");
-                self.st().listen.model = ModelState::Ready;
+                log::info!("sesten söz eklentisi kuruldu");
+                {
+                    let mut st = self.st();
+                    st.listen.model = ModelState::Ready;
+                    st.listen.full = crate::transcribe::has(&crate::transcribe::MODEL);
+                }
                 self.listen_auto();
             }
-            Err(e) if e.contains("iptal") => self.st().listen.model = ModelState::Missing,
+            Err(e) if e.contains("iptal") => self.st().listen.model = if crate::transcribe::addon_ready() { ModelState::Ready } else { ModelState::Missing },
             Err(e) => {
                 log::warn!("sesten söz modeli inemedi: {e}");
                 self.st().listen.model = ModelState::Failed(e);
