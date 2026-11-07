@@ -151,12 +151,55 @@ pub(crate) struct Sel {
     pub span: Span,
     pub offset: i32,
     pub src: u8,
+    /// Sanatçı süzgeci: 0 yok, n ise `ARTISTS[n - 1]`.
+    pub artist: u16,
+}
+
+/// Süzgece girmiş sanatçılar (küçük harfli anahtar, görünen ad); `Sel` kopyalanabilir kalsın diye
+/// seçim yalnız sırayı tutar.
+static ARTISTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Sanatçıyı süzgece kaydet, sırası (1'den) döner.
+fn artist_slot(aname: &str, display: &str) -> u16 {
+    let mut v = ARTISTS.lock().unwrap();
+    if let Some(i) = v.iter().position(|(k, _)| k == aname) {
+        return i as u16 + 1;
+    }
+    v.push((aname.to_string(), display.to_string()));
+    v.len() as u16
+}
+
+/// Testler: istatistik seçimini sanatçıya süzülmüş olarak ayarla.
+#[cfg(test)]
+pub(crate) fn dev_filter(ctx: &egui::Context, aname: &str, display: &str) {
+    let id = egui::Id::NULL.with("ist-secim");
+    let sel: Sel = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let artist = artist_slot(aname, display);
+    ctx.data_mut(|d| d.insert_temp(id, Sel { artist, ..sel }));
+}
+
+fn artist_of(sel: Sel) -> Option<(String, String)> {
+    (sel.artist > 0).then(|| ARTISTS.lock().unwrap().get(sel.artist as usize - 1).cloned()).flatten()
+}
+
+/// Sorguların kapsamı: "" hepsi, "spotify", "|sanatçı", "spotify|sanatçı" (db istatistikleri).
+fn scope(sel: Sel) -> String {
+    let src = SOURCES[(sel.src as usize).min(SOURCES.len() - 1)];
+    match artist_of(sel) {
+        Some((a, _)) => format!("{src}|{a}"),
+        None => src.to_string(),
+    }
+}
+
+/// SQLite'ın `lower()`'ı yalnız ASCII harfleri küçültür: anahtar aynı biçimde.
+fn aname_of(display: &str) -> String {
+    display.split(", ").next().unwrap_or(display).to_ascii_lowercase()
 }
 
 impl Default for Sel {
     /// Açılışta bu ay: bir haftalık kayıt çoğu zaman az, ay hem dolu hem güncel.
     fn default() -> Self {
-        Sel { span: Span::Month, offset: 0, src: 0 }
+        Sel { span: Span::Month, offset: 0, src: 0, artist: 0 }
     }
 }
 
@@ -173,7 +216,7 @@ fn dev_sel() -> Sel {
     };
     let offset = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
     let src = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0u8).min(SOURCES.len() as u8 - 1);
-    Sel { span, offset, src }
+    Sel { span, offset, src, artist: 0 }
 }
 
 /// Takvim dönemi: [start, end) yerel günler.
@@ -251,6 +294,8 @@ enum Act {
     Sel(Sel),
     Artist(String),
     Track(String),
+    /// Sanatçıya göre süz (küçük harfli anahtar, görünen ad); None süzgeci kaldırır.
+    Filter(Option<(String, String)>),
 }
 
 /// Hareketler: kart girişi (sırayla) ve veri değişince büyüyen çubuklar.
@@ -487,7 +532,8 @@ fn current_streak(dates: &[NaiveDate], today: NaiveDate) -> u32 {
 
 /// Seçimin istatistiklerini hesapla (arka plan iş parçacığında).
 fn load(db: &Db, sel: Sel, today: NaiveDate, now: i64) -> Snap {
-    let src = SOURCES[(sel.src as usize).min(SOURCES.len() - 1)];
+    let scope = scope(sel);
+    let src = scope.as_str();
     let first = db.stats_first(src).ok().flatten().map(date_of);
     let p = period(sel.span, sel.offset, today, first);
     let all = sel.span == Span::All;
@@ -593,6 +639,10 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(sel_id, s));
             }
             Some(Act::Artist(key)) => self.go(Route::Artist(key)),
+            Some(Act::Filter(f)) => {
+                let artist = f.map_or(0, |(k, d)| artist_slot(&k, &d));
+                ui.data_mut(|d| d.insert_temp(sel_id, Sel { artist, offset: 0, ..sel }));
+            }
             Some(Act::Track(key)) => {
                 if let Some(s) = &snap {
                     let rows = s.tracks.clone();
@@ -782,6 +832,10 @@ impl App {
                 act = Some(Act::Sel(Sel { src: i, ..sel }));
             }
         }
+        ui.add_space(ds::S4);
+        if let Some(a) = self.stats_filter_bar(ui, sel, s) {
+            act = Some(a);
+        }
         ui.add_space(ds::S6);
 
         let Some(s) = s else {
@@ -838,12 +892,12 @@ impl App {
                 let h = PAD + HEAD + ds::S4 + heat_h(cell, gap) + ds::S5 + 14.0 + PAD;
                 let r = grid_row(ui, &[(12, h)])[0];
                 if let Some(Some(d)) = self.stat_card(ui, r, "ist-takvim", next(), |_, ui, r| calendar_year(ui, r, s, cell, gap, fx)) {
-                    act = Some(Act::Sel(Sel { span: Span::Week, offset: ((monday(d) - monday(today)).num_days() / 7) as i32, src: s.sel.src }));
+                    act = Some(Act::Sel(Sel { span: Span::Week, offset: ((monday(d) - monday(today)).num_days() / 7) as i32, src: s.sel.src, artist: s.sel.artist }));
                 }
                 let r = grid_row(ui, &[(12, 236.0)])[0];
                 if let Some(Some(m)) = self.stat_card(ui, r, "ist-aylar", next(), |_, ui, r| months_card(ui, r, s, fx)) {
                     let y = s.p.start.year();
-                    act = Some(Act::Sel(Sel { span: Span::Month, offset: (y * 12 + m as i32) - (today.year() * 12 + today.month0() as i32), src: s.sel.src }));
+                    act = Some(Act::Sel(Sel { span: Span::Month, offset: (y * 12 + m as i32) - (today.year() * 12 + today.month0() as i32), src: s.sel.src, artist: s.sel.artist }));
                 }
             }
             Span::All => {
@@ -853,13 +907,13 @@ impl App {
                 let r = grid_row(ui, &[(12, h)])[0];
                 if let Some(Some(a)) = self.stat_card(ui, r, "ist-takvim", next(), |_, ui, r| calendar_all(ui, r, s, cell, gap, fx)) {
                     act = Some(Act::Sel(match a {
-                        Ok(y) => Sel { span: Span::Year, offset: y - today.year(), src: s.sel.src },
-                        Err(d) => Sel { span: Span::Week, offset: ((monday(d) - monday(today)).num_days() / 7) as i32, src: s.sel.src },
+                        Ok(y) => Sel { span: Span::Year, offset: y - today.year(), src: s.sel.src, artist: s.sel.artist },
+                        Err(d) => Sel { span: Span::Week, offset: ((monday(d) - monday(today)).num_days() / 7) as i32, src: s.sel.src, artist: s.sel.artist },
                     }));
                 }
                 let r = grid_row(ui, &[(12, 236.0)])[0];
                 if let Some(Some(y)) = self.stat_card(ui, r, "ist-yillar", next(), |_, ui, r| years_card(ui, r, s, fx)) {
-                    act = Some(Act::Sel(Sel { span: Span::Year, offset: y - today.year(), src: s.sel.src }));
+                    act = Some(Act::Sel(Sel { span: Span::Year, offset: y - today.year(), src: s.sel.src, artist: s.sel.artist }));
                 }
             }
         }
@@ -876,7 +930,10 @@ impl App {
         let rs = grid_row(ui, &cards);
         self.stat_card(ui, rs[0], "ist-seri", next(), |_, ui, r| streak_card(ui, r, s));
         if let Some(Some(k)) = self.stat_card(ui, rs[1], "ist-kesif", next(), |app, ui, r| app.discoveries_card(ui, r, s, images, fx)) {
-            act = Some(Act::Artist(k));
+            act = Some(match s.found.iter().find(|a| a.key == k) {
+                Some(row) => Act::Filter(Some((aname_of(&row.name), row.name.clone()))),
+                None => Act::Artist(k),
+            });
         }
 
         // ---- sanatçılar ----
@@ -885,8 +942,11 @@ impl App {
             let (_, d) = artist_layout(inner, s.artists.len());
             let h = PAD + HEAD + ds::S5 + d + 14.0 + 20.0 + 18.0 + PAD;
             let r = grid_row(ui, &[(12, h)])[0];
-            if let Some(Some(k)) = self.stat_card(ui, r, "ist-sanatcilar", next(), |app, ui, r| app.artists_card(ui, r, s, images, fx)) {
-                act = Some(Act::Artist(k));
+            // Sanatçıya tıklayınca bütün sayfa o sanatçıya süzülür (sayfasına süzgeç şeridinden gidilir).
+            if let Some(Some(k)) = self.stat_card(ui, r, "ist-sanatcilar", next(), |app, ui, r| app.artists_card(ui, r, s, images, fx))
+                && let Some(row) = s.artists.iter().find(|a| a.key == k)
+            {
+                act = Some(Act::Filter(Some((aname_of(&row.name), row.name.clone()))));
             }
         }
 
@@ -962,6 +1022,14 @@ impl App {
         let h = PAD + HEAD + ds::S4 + 7.0 * (cell + 3.0) + 40.0 + PAD;
         let r = grid_row(ui, &[(12, h)])[0];
         self.stat_card(ui, r, "ist-ritim", next(), |_, ui, r| rhythm_card(ui, r, s, cell, fx));
+
+        // ---- bütün sıralama ve bütün dinlemeler (aranır, sıralanır, sayfa sayfa) ----
+        if let Some(a) = self.stats_ranking(ui, s, next()) {
+            act = Some(a);
+        }
+        if let Some(a) = self.stats_history(ui, s, next()) {
+            act = Some(a);
+        }
 
         self.stats_import(ui, s, fx, ci);
         act
@@ -1151,6 +1219,290 @@ impl App {
     }
 
     /// Spotify geçmişini içe aktarma kartı (bırakma yeri ve talimat).
+    /// Sanatçı süzgeci: arama kutusu ve önerileri; süzgeç açıksa sanatçı hapı (✕ ile kalkar) ve
+    /// sanatçı sayfasına bağlantı.
+    fn stats_filter_bar(&mut self, ui: &mut egui::Ui, sel: Sel, s: Option<&Snap>) -> Option<Act> {
+        let w = ui.available_width();
+        let r = kit::space(ui, vec2(w, 40.0));
+        let mut act = None;
+        if let Some((_, name)) = artist_of(sel) {
+            // Süzgeç hapı: sanatçı adı ve kaldır düğmesi.
+            let label = t!("istatistik.suzgec_sanatci", ad = name);
+            let (pr, resp) = button::pill(ui, r.left_center(), Align2::LEFT_CENTER, "ist-suzgec-kaldir", &label, Some(Icon::Close));
+            if resp.clicked() {
+                act = Some(Act::Filter(None));
+            }
+            let key = s.and_then(|s| s.artists.first()).map(|a| a.key.clone()).filter(|k| !k.starts_with("ad:"));
+            if let Some(k) = key {
+                let (_, go) = button::pill(ui, pos2(pr.right() + ds::S3, r.center().y), Align2::LEFT_CENTER, "ist-sanatci-sayfa", t!("istatistik.sanatci_sayfasi"), Some(Icon::External));
+                if go.clicked() {
+                    act = Some(Act::Artist(k));
+                }
+            }
+            return act;
+        }
+        let id = egui::Id::NULL.with("ist-sanatci-ara");
+        let mut q: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let bw = w.min(360.0);
+        let field = Rect::from_min_size(r.left_top() + vec2(0.0, 2.0), vec2(bw, 36.0));
+        let resp = search_input(ui, field, "ist-sanatci-ara-kutu", &mut q, t!("istatistik.sanatci_suz"));
+        ui.data_mut(|d| d.insert_temp(id, q.clone()));
+        if !q.trim().is_empty() && (resp.has_focus() || resp.lost_focus()) {
+            let cache_id = id.with("oneri");
+            let cached: Option<(String, Vec<(String, String)>)> = ui.data(|d| d.get_temp(cache_id));
+            let list = match cached {
+                Some((cq, l)) if cq == q => l,
+                _ => {
+                    let l = self.engine.db.stats_artist_names(&q, 8).unwrap_or_default();
+                    ui.data_mut(|d| d.insert_temp(cache_id, (q.clone(), l.clone())));
+                    l
+                }
+            };
+            // Öneriler kutunun altında, sayfanın üstünde (açılır liste).
+            let area = egui::Area::new(id.with("liste")).order(egui::Order::Foreground).fixed_pos(field.left_bottom() + vec2(0.0, 6.0));
+            area.show(ui.ctx(), |ui| {
+                let h = list.len().max(1) as f32 * 40.0 + 8.0;
+                let (box_r, _) = ui.allocate_exact_size(vec2(bw, h), Sense::hover());
+                kit::shadow(ui, box_r, ds::R_M, 18, [0, 6], ds::shadow(90));
+                ui.painter().rect_filled(box_r, ds::R_M, ds::surface());
+                ui.painter().rect_stroke(box_r, ds::R_M, Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
+                if list.is_empty() {
+                    kit::text(ui, pos2(box_r.left() + 14.0, box_r.top() + 24.0), Align2::LEFT_CENTER, t!("istatistik.sanatci_yok"), ds::small(), ds::text3(), bw - 28.0);
+                }
+                for (i, (key, name)) in list.iter().enumerate() {
+                    let rr = Rect::from_min_size(box_r.left_top() + vec2(4.0, 4.0 + i as f32 * 40.0), vec2(bw - 8.0, 40.0));
+                    let c = kit::click(ui, rr, ("ist-oneri", i), name);
+                    if c.hovered() {
+                        ui.painter().rect_filled(rr, ds::R_S, ds::hover());
+                    }
+                    icons::paint_at(ui.painter(), pos2(rr.left() + 18.0, rr.center().y), 16.0, Icon::User, ds::text2());
+                    kit::text(ui, pos2(rr.left() + 38.0, rr.center().y), Align2::LEFT_CENTER, name, ds::body(), ds::text(), rr.width() - 46.0);
+                    if c.clicked() {
+                        act = Some(Act::Filter(Some((key.clone(), name.clone()))));
+                    }
+                }
+            });
+            if act.is_some() {
+                ui.data_mut(|d| d.insert_temp(id, String::new()));
+            }
+        }
+        act
+    }
+
+    /// "Bütün sıralama": parça/sanatçı/albüm, süreye ya da dinleme sayısına göre, aranabilir,
+    /// 50'şer yüklenir. Parça çalar, sanatçı süzer, albüm sanatçısına gider.
+    fn stats_ranking(&mut self, ui: &mut egui::Ui, s: &Snap, a: f32) -> Option<Act> {
+        let w = ui.available_width();
+        let id = egui::Id::NULL.with("ist-siralama");
+        // (tür, dinlemeye göre, arama, gösterilen sayı)
+        let (mut kind, mut by_plays, mut q, mut shown): (u8, bool, String, usize) = ui.data(|d| d.get_temp(id)).unwrap_or((1, false, String::new(), 50));
+        let (since, until) = if s.sel.span == Span::All { (0, i64::MAX) } else { (ms_of(s.p.start), ms_of(s.p.end)) };
+        let key = (kind, by_plays, q.clone(), shown, scope(s.sel), since, until, IMPORTS.load(Ordering::Relaxed));
+        let cache_id = id.with("veri");
+        let rows: Arc<Vec<StatRow>> = match ui.data(|d| d.get_temp::<(RankKey, Arc<Vec<StatRow>>)>(cache_id)) {
+            Some((k, v)) if k == key => v,
+            _ => {
+                let v = Arc::new(self.engine.db.stats_rank(kind, since, until, &scope(s.sel), &q, by_plays, 0, shown + 1).unwrap_or_default());
+                ui.data_mut(|d| d.insert_temp(cache_id, (key, v.clone())));
+                v
+            }
+        };
+        let has_more = rows.len() > shown;
+        let visible = &rows[..rows.len().min(shown)];
+        let narrow = w < 640.0;
+        let controls_h = if narrow { 128.0 } else { 44.0 };
+        let h = PAD + HEAD + ds::S4 + controls_h + ds::S3 + visible.len().max(1) as f32 * 52.0 + if has_more { 56.0 } else { 0.0 } + PAD;
+        let r = grid_row(ui, &[(12, h)])[0];
+        let mut act = None;
+        self.stat_card(ui, r, "ist-siralama-kart", a, |app, ui, r| {
+            let ct = card_title(ui, r, t!("istatistik.butun_siralama"), None);
+            let x = r.left() + PAD;
+            let right = r.right() - PAD;
+            let mut y = ct + ds::S3;
+            let kinds: Vec<(u8, &str, Option<Icon>)> = vec![(1, t!("istatistik.parcalar"), None), (0, t!("istatistik.sanatcilar"), None), (2, t!("istatistik.albumler"), None)];
+            if let Some(k) = button::segmented(ui, pos2(x, y + 20.0), "ist-sira-tur", &kinds, kind) {
+                kind = k;
+                shown = 50;
+            }
+            let orders: Vec<(u8, &str, Option<Icon>)> = vec![(0, t!("istatistik.sure_gore"), None), (1, t!("istatistik.dinleme_gore"), None)];
+            let ow = seg_width(ui, &orders);
+            let (ox, oy) = if narrow { (x, y + 62.0) } else { (x + seg_width(ui, &kinds) + ds::S4, y + 20.0) };
+            if let Some(o) = button::segmented(ui, pos2(ox, oy), "ist-sira-duzen", &orders, by_plays as u8) {
+                by_plays = o == 1;
+            }
+            let field = if narrow { Rect::from_min_size(pos2(x, y + 86.0), vec2(right - x, 36.0)) } else { Rect::from_min_max(pos2((ox + ow + ds::S4).max(right - 300.0), y + 2.0), pos2(right, y + 38.0)) };
+            let before = q.clone();
+            search_input(ui, field, "ist-sira-ara", &mut q, t!("istatistik.listede_ara"));
+            if q != before {
+                shown = 50;
+            }
+            y += controls_h + ds::S3;
+            if visible.is_empty() {
+                kit::text(ui, pos2(x, y + 24.0), Align2::LEFT_CENTER, t!("istatistik.henuz_yok"), ds::body(), ds::text3(), right - x);
+            }
+            for (i, row) in visible.iter().enumerate() {
+                let rr = Rect::from_min_size(pos2(x - 10.0, y + i as f32 * 52.0), vec2(right - x + 20.0, 52.0));
+                if !ui.is_rect_visible(rr) {
+                    continue;
+                }
+                let resp = kit::click(ui, rr, ("ist-sira-satir", i), &row.name);
+                if resp.hovered() {
+                    ui.painter().rect_filled(rr, ds::R_M, ds::hover());
+                }
+                let cy = rr.center().y;
+                kit::text(ui, pos2(rr.left() + 40.0, cy), Align2::RIGHT_CENTER, &(i + 1).to_string(), bold(13.0), if i < 3 { ds::text() } else { ds::text3() }, 36.0);
+                let cover = Rect::from_min_size(pos2(rr.left() + 50.0, cy - 19.0), Vec2::splat(38.0));
+                app.image(ui, row.art.as_deref(), cover, if kind == 0 { 19.0 } else { ds::R_S }, ds::well());
+                let tx = cover.right() + ds::S3;
+                let dur = fmt_dur(row.ms);
+                let plays = count!(row.plays as u64, "istatistik.dinleme_tek", "istatistik.dinleme");
+                let rw = 110.0;
+                let tw = (rr.right() - 10.0 - rw - tx).max(40.0);
+                let sub_text = row.sub.split(", ").next().unwrap_or(&row.sub);
+                if sub_text.is_empty() {
+                    kit::text(ui, pos2(tx, cy), Align2::LEFT_CENTER, &row.name, ds::title_bold(), ds::text(), tw);
+                } else {
+                    kit::text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, &row.name, ds::title_bold(), ds::text(), tw);
+                    kit::text(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, sub_text, ds::small(), ds::text2(), tw);
+                }
+                let (big, small) = if by_plays { (plays.clone(), dur.clone()) } else { (dur.clone(), plays.clone()) };
+                kit::text(ui, pos2(rr.right() - 10.0, cy - 1.0), Align2::RIGHT_BOTTOM, &big, bold(13.0), ds::text(), rw);
+                kit::text(ui, pos2(rr.right() - 10.0, cy + 3.0), Align2::RIGHT_TOP, &small, ds::tiny(), ds::text3(), rw);
+                if resp.clicked() {
+                    act = Some(match kind {
+                        1 => Act::Track(row.key.clone()),
+                        0 => Act::Filter(Some((aname_of(&row.name), row.name.clone()))),
+                        _ => Act::Artist(row.key.clone()),
+                    });
+                }
+            }
+            if has_more {
+                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-sira-daha", t!("istatistik.daha_fazla"), Some(Icon::SortDown));
+                if more.clicked() {
+                    shown += 50;
+                }
+            }
+        });
+        // Parça tıklandıysa çalınabilsin diye satırlar sayfaya verilir.
+        if let Some(Act::Track(k)) = &act {
+            let rows = visible.to_vec();
+            self.play_stat_track(k, &rows);
+            act = None;
+        }
+        ui.data_mut(|d| d.insert_temp(id, (kind, by_plays, q, shown)));
+        act
+    }
+
+    /// "Bütün dinlemeler": tek tek her dinleme (ne zaman, ne kadar, nereden), aranabilir,
+    /// yalnız atlananlar süzülebilir, yeni ya da uzun önce; 50'şer yüklenir.
+    fn stats_history(&mut self, ui: &mut egui::Ui, s: &Snap, a: f32) -> Option<Act> {
+        let w = ui.available_width();
+        let id = egui::Id::NULL.with("ist-dinlemeler");
+        // (yalnız atlananlar, uzun önce, arama, gösterilen)
+        let (mut skipped, mut longest, mut q, mut shown): (bool, bool, String, usize) = ui.data(|d| d.get_temp(id)).unwrap_or((false, false, String::new(), 50));
+        let (since, until) = if s.sel.span == Span::All { (0, i64::MAX) } else { (ms_of(s.p.start), ms_of(s.p.end)) };
+        let key = (skipped, longest, q.clone(), shown, scope(s.sel), since, until, IMPORTS.load(Ordering::Relaxed));
+        let cache_id = id.with("veri");
+        let rows: Arc<Vec<crate::db::PlayRow>> = match ui.data(|d| d.get_temp::<(PlaysKey, Arc<Vec<crate::db::PlayRow>>)>(cache_id)) {
+            Some((k, v)) if k == key => v,
+            _ => {
+                let v = Arc::new(self.engine.db.stats_plays(since, until, &scope(s.sel), &q, skipped, longest, 0, shown + 1).unwrap_or_default());
+                ui.data_mut(|d| d.insert_temp(cache_id, (key, v.clone())));
+                v
+            }
+        };
+        let has_more = rows.len() > shown;
+        let visible = &rows[..rows.len().min(shown)];
+        let narrow = w < 640.0;
+        let controls_h = if narrow { 128.0 } else { 44.0 };
+        let row_h = 54.0;
+        let h = PAD + HEAD + ds::S4 + controls_h + ds::S3 + visible.len().max(1) as f32 * row_h + if has_more { 56.0 } else { 0.0 } + PAD;
+        let r = grid_row(ui, &[(12, h)])[0];
+        let mut act = None;
+        let today = s.today;
+        self.stat_card(ui, r, "ist-dinlemeler-kart", a, |app, ui, r| {
+            let ct = card_title(ui, r, t!("istatistik.butun_dinlemeler"), Some(&t!("istatistik.atlanan_oran", n = s.habits.skipped.to_string(), toplam = s.habits.attempts.to_string())));
+            let x = r.left() + PAD;
+            let right = r.right() - PAD;
+            let mut y = ct + ds::S3;
+            let which: Vec<(u8, &str, Option<Icon>)> = vec![(0, t!("istatistik.hepsi"), None), (1, t!("istatistik.atlananlar"), None)];
+            if let Some(k) = button::segmented(ui, pos2(x, y + 20.0), "ist-din-tur", &which, skipped as u8) {
+                skipped = k == 1;
+                shown = 50;
+            }
+            let orders: Vec<(u8, &str, Option<Icon>)> = vec![(0, t!("istatistik.yeni_once"), None), (1, t!("istatistik.uzun_once"), None)];
+            let ow = seg_width(ui, &orders);
+            let (ox, oy) = if narrow { (x, y + 62.0) } else { (x + seg_width(ui, &which) + ds::S4, y + 20.0) };
+            if let Some(o) = button::segmented(ui, pos2(ox, oy), "ist-din-duzen", &orders, longest as u8) {
+                longest = o == 1;
+            }
+            let field = if narrow { Rect::from_min_size(pos2(x, y + 86.0), vec2(right - x, 36.0)) } else { Rect::from_min_max(pos2((ox + ow + ds::S4).max(right - 300.0), y + 2.0), pos2(right, y + 38.0)) };
+            let before = q.clone();
+            search_input(ui, field, "ist-din-ara", &mut q, t!("istatistik.dinleme_ara"));
+            if q != before {
+                shown = 50;
+            }
+            y += controls_h + ds::S3;
+            if visible.is_empty() {
+                kit::text(ui, pos2(x, y + 24.0), Align2::LEFT_CENTER, t!("istatistik.henuz_yok"), ds::body(), ds::text3(), right - x);
+            }
+            for (i, p) in visible.iter().enumerate() {
+                let rr = Rect::from_min_size(pos2(x - 10.0, y + i as f32 * row_h), vec2(right - x + 20.0, row_h));
+                if !ui.is_rect_visible(rr) {
+                    continue;
+                }
+                let resp = kit::click(ui, rr, ("ist-din-satir", i), &p.title);
+                if resp.hovered() {
+                    ui.painter().rect_filled(rr, ds::R_M, ds::hover());
+                }
+                let cy = rr.center().y;
+                // Sol: gün ve saat.
+                let when = chrono::DateTime::from_timestamp_millis(p.ts).map(|t| t.with_timezone(&Local)).map(|t| (day_label(t.date_naive(), today), t.format("%H:%M").to_string())).unwrap_or_default();
+                let tw0 = if narrow { 0.0 } else { 136.0 };
+                if !narrow {
+                    kit::text(ui, pos2(rr.left() + 10.0, cy - 1.0), Align2::LEFT_BOTTOM, &when.0, ds::small(), ds::text2(), tw0 - 8.0);
+                    kit::text(ui, pos2(rr.left() + 10.0, cy + 2.0), Align2::LEFT_TOP, &when.1, ds::tiny(), ds::text3(), tw0 - 8.0);
+                }
+                let cover = Rect::from_min_size(pos2(rr.left() + 10.0 + tw0, cy - 19.0), Vec2::splat(38.0));
+                app.image(ui, p.art.as_deref(), cover, ds::R_S, ds::well());
+                let tx = cover.right() + ds::S3;
+                let rw = if narrow { 86.0 } else { 120.0 };
+                let tw = (rr.right() - 10.0 - rw - tx).max(40.0);
+                kit::text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if p.title.is_empty() { "—" } else { &p.title }, ds::title_bold(), ds::text(), tw);
+                let artist = p.artist.split(", ").next().unwrap_or(&p.artist);
+                let sub = if narrow { format!("{artist} · {} {}", when.0, when.1) } else if p.album.is_empty() { artist.to_string() } else { format!("{artist} · {}", p.album) };
+                kit::text(ui, pos2(tx, cy + 2.0), Align2::LEFT_TOP, &sub, ds::small(), ds::text2(), tw);
+                // Sağ: dinlenen süre, servis noktası, atlandıysa etiket.
+                let secs = p.ms / 1000;
+                let len = format!("{}:{:02}", secs / 60, secs % 60);
+                kit::text(ui, pos2(rr.right() - 10.0, cy - 1.0), Align2::RIGHT_BOTTOM, &len, bold(13.0), ds::text(), rw);
+                let col = if p.src == "soundcloud" { ds::soundcloud() } else { ds::spotify() };
+                let skipped_row = p.ms < 30_000;
+                let tag = if skipped_row { t!("istatistik.atlandi") } else if p.src == "soundcloud" { "SoundCloud" } else { "Spotify" };
+                let tg = kit::galley(ui, tag, ds::tiny(), if skipped_row { ds::warn() } else { ds::text3() }, rw);
+                let tr = Align2::RIGHT_TOP.anchor_size(pos2(rr.right() - 10.0, cy + 4.0), tg.size());
+                ui.painter().galley(tr.min, tg, ds::text3());
+                ui.painter().circle_filled(pos2(tr.left() - 7.0, tr.center().y), 3.0, col);
+                if resp.clicked() && p.key.starts_with("spotify:spotify:track:") {
+                    act = Some(Act::Track(p.key.clone()));
+                }
+            }
+            if has_more {
+                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-din-daha", t!("istatistik.daha_fazla"), Some(Icon::SortDown));
+                if more.clicked() {
+                    shown += 50;
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, (skipped, longest, q, shown)));
+        if let Some(Act::Track(k)) = &act {
+            let rows: Vec<StatRow> = visible.iter().map(|p| StatRow { name: p.title.clone(), sub: p.artist.clone(), key: p.key.clone(), plays: 1, ms: p.ms, art: p.art.clone() }).collect();
+            self.play_stat_track(k, &rows);
+            act = None;
+        }
+        act
+    }
+
     /// Spotify geçmişi kartı: "Dosya seç" (JSON ya da Spotify'ın gönderdiği zip; masaüstünde
     /// pencereye sürüklemek de olur), henüz yoksa "Spotify'da iste"; aktarıldıysa "Kaldır".
     /// Telefonda kartın tamamı dokunulabilir (sürükle-bırak yok).
@@ -1909,6 +2261,28 @@ fn streak_card(ui: &egui::Ui, r: Rect, s: &Snap) {
     }
 }
 
+/// Bütün sıralama önbelleğinin anahtarı: (tür, dinlemeye göre, arama, sayı, kapsam, başlangıç, bitiş, içe aktarma).
+type RankKey = (u8, bool, String, usize, String, i64, i64, u64);
+/// Bütün dinlemeler önbelleğinin anahtarı: (atlananlar, uzun önce, arama, sayı, kapsam, başlangıç, bitiş, içe aktarma).
+type PlaysKey = (bool, bool, String, usize, String, i64, i64, u64);
+
+/// Arama kutusu (simge, ipucu, Esc ile temizlenir).
+fn search_input(ui: &mut egui::Ui, rect: Rect, id: &str, text: &mut String, hint: &str) -> egui::Response {
+    ui.painter().rect_filled(rect, ds::R_S, ds::item());
+    icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, Icon::Search, ds::text2());
+    let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).font(ds::body()).align(egui::Align2::LEFT_CENTER).hint_text(egui::RichText::new(hint).color(ds::text2()));
+    let r = kit::put(ui, id, Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
+    kit::label(&r, egui::Role::TextInput, hint);
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect, ds::R_S, Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            text.clear();
+            r.surrender_focus();
+        }
+    }
+    r
+}
+
 /// Listenin altında "Tümünü göster / Daha az göster". Tıklandıysa true.
 fn list_toggle(ui: &egui::Ui, r: Rect, id: &str, open: bool, n: usize) -> bool {
     let label = if open { t!("istatistik.daha_az").to_string() } else { t!("istatistik.tumunu_goster", n = n.min(LIST_MAX)) };
@@ -2277,7 +2651,7 @@ mod tests {
         assert_eq!(range_label(d("2025-12-29"), d("2026-01-04"), today), "29 Ara 2025 – 4 Oca 2026");
         let all = period(Span::All, 0, today, Some(d("2024-11-26")));
         assert_eq!((all.start, all.end), (d("2024-11-26"), d("2026-10-31")));
-        assert_eq!(relative_label(Sel { span: Span::Month, offset: -1, src: 0 }, m, today), "Geçen ay");
+        assert_eq!(relative_label(Sel { span: Span::Month, offset: -1, src: 0, artist: 0 }, m, today), "Geçen ay");
     }
 
     #[test]
@@ -2305,12 +2679,12 @@ mod tests {
         let today = d("2026-10-20");
         let now = ms_of(today) + 12 * 3_600_000;
         // Geçen ay (Eylül): tam ay, önceki Ağustos boş.
-        let s = load(&db, Sel { span: Span::Month, offset: -1, src: 0 }, today, now);
+        let s = load(&db, Sel { span: Span::Month, offset: -1, src: 0, artist: 0 }, today, now);
         assert_eq!(s.totals.1, 600_000);
         assert_eq!(s.prev, Some((0, 0)));
         assert_eq!(s.new_artists, 1);
         // Bu ay: 30 sn'den kısa sayılmaz; "Eski" önceden dinlendiği için keşif değil.
-        let s = load(&db, Sel { span: Span::Month, offset: 0, src: 0 }, today, now);
+        let s = load(&db, Sel { span: Span::Month, offset: 0, src: 0, artist: 0 }, today, now);
         assert_eq!((s.totals.0, s.totals.1, s.totals.3), (2, 1_200_000, 2));
         assert_eq!(s.prev.map(|p| p.1), Some(600_000), "Eylül'ün ilk 20 günü");
         assert_eq!(s.new_artists, 1);
@@ -2319,10 +2693,10 @@ mod tests {
         assert_eq!(s.elapsed, 20);
         assert_eq!(s.artists[0].name, "Eski");
         // SoundCloud süzgeci: hiç dinleme yok.
-        let s = load(&db, Sel { span: Span::All, offset: 0, src: 2 }, today, now);
+        let s = load(&db, Sel { span: Span::All, offset: 0, src: 2, artist: 0 }, today, now);
         assert!(s.first.is_none());
         assert_eq!(s.totals.0, 0);
-        let s = load(&db, Sel { span: Span::All, offset: 0, src: 0 }, today, now);
+        let s = load(&db, Sel { span: Span::All, offset: 0, src: 0, artist: 0 }, today, now);
         assert_eq!(s.years, vec![(2026, 1_800_000)]);
         assert_eq!(s.new_artists, 2);
     }

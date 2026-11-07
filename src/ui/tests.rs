@@ -654,12 +654,12 @@ fn stats_page_walks_through_periods() {
         until(&mut h, "bugüne dönüş", |a| shown(a).is_some_and(|s| s.offset == 0));
         // Her dönem türü ve servis: iki ölçek, iki tema.
         for sel in [
-            Sel { span: Span::Week, offset: 0, src: 0 },
-            Sel { span: Span::Month, offset: -1, src: 0 },
-            Sel { span: Span::Year, offset: 0, src: 0 },
-            Sel { span: Span::All, offset: 0, src: 0 },
-            Sel { span: Span::Year, offset: -1, src: 1 },
-            Sel { span: Span::All, offset: 0, src: 2 },
+            Sel { span: Span::Week, offset: 0, src: 0, artist: 0 },
+            Sel { span: Span::Month, offset: -1, src: 0, artist: 0 },
+            Sel { span: Span::Year, offset: 0, src: 0, artist: 0 },
+            Sel { span: Span::All, offset: 0, src: 0, artist: 0 },
+            Sel { span: Span::Year, offset: -1, src: 1, artist: 0 },
+            Sel { span: Span::All, offset: 0, src: 2, artist: 0 },
         ] {
             h.ctx.data_mut(|d| d.insert_temp(sel_id, sel));
             until(&mut h, "dönem hesaplansın", |a| shown(a) == Some(sel));
@@ -1280,15 +1280,28 @@ pub(super) mod shots {
     #[test]
     #[ignore]
     fn stats_on_desktop() {
-        stats_shots(vec2(1440.0, 900.0), "ist-masa", 6);
+        stats_shots(vec2(1440.0, 900.0), "ist-masa", 9);
+    }
+
+    #[test]
+    #[ignore]
+    fn stats_filtered_by_artist() {
+        stats_shots_with(vec2(1440.0, 900.0), "ist-suz", 3, Some(("young thug", "Young Thug")));
     }
 
     fn stats_shots(size: egui::Vec2, name: &str, pages: usize) {
+        stats_shots_with(size, name, pages, None);
+    }
+
+    fn stats_shots_with(size: egui::Vec2, name: &str, pages: usize, filter: Option<(&str, &str)>) {
         let mut h = smooth_app(size, if size.x < 600.0 { 2.0 } else { 1.0 });
+        if let Some((k, d)) = filter {
+            crate::ui::pages::stats::dev_filter(&h.ctx, k, d);
+        }
         // Biraz geçmiş: son 60 gün, birkaç sanatçı.
         let now = chrono::Utc::now().timestamp_millis();
         let rows: Vec<crate::history::HistoryRow> = (0..400)
-            .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 60) * 86_400_000 - (i as i64 * 7_919 % 80_000_000), ms: 150_000 + (i as u64 * 37 % 90_000), title: format!("Parça {}", i % 23), artist: ["Young Thug", "Playboi Carti", "Lil Durk", "Gunna", "Future"][i % 5].into(), album: format!("Albüm {}", i % 7), uri: format!("spotify:track:t{}", i % 23) })
+            .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 60) * 86_400_000 - (i as i64 * 7_919 % 80_000_000), ms: if i % 9 == 0 { 12_000 } else { 150_000 + (i as u64 * 37 % 90_000) }, title: format!("Parça {}", i % 23), artist: ["Young Thug", "Playboi Carti", "Lil Durk", "Gunna", "Future"][i % 5].into(), album: format!("Albüm {}", i % 7), uri: format!("spotify:track:t{}", i % 23) })
             .collect();
         h.state().engine.db.import_history(&rows).unwrap();
         h.state_mut().go(Route::Stats);

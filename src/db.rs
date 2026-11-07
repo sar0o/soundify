@@ -107,6 +107,19 @@ CREATE VIEW listens AS
 /// Sanatçı dinleme özeti: (ad, sanatçı anahtarı, çalma sayısı, örnek kapak).
 pub type ArtistPlays = (String, String, u32, Option<String>);
 
+/// Tek bir dinleme (istatistiklerin "Bütün dinlemeler" tablosu).
+#[derive(Debug, Clone, Default)]
+pub struct PlayRow {
+    pub ts: i64,
+    pub ms: u64,
+    pub src: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub art: Option<String>,
+    pub key: String,
+}
+
 /// Dinleme alışkanlıkları (bir dönem için).
 #[derive(Debug, Clone, Default)]
 pub struct Habits {
@@ -637,7 +650,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(ms), 0), COUNT(DISTINCT tkey), COUNT(DISTINCT aname) FROM listens
-             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)",
             params![since, until, src],
             |r| Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)),
         )?)
@@ -648,7 +661,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
             "SELECT date(ts / 1000, 'unixepoch', 'localtime') AS d, SUM(ms) FROM listens
-             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY d ORDER BY d",
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) GROUP BY d ORDER BY d",
         )?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -662,7 +675,7 @@ impl Db {
         let mut st = conn.prepare(
             "SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS h,
                     CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS w, SUM(ms)
-             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY h, w",
+             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) GROUP BY h, w",
         )?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? as u64)))?;
         for (h, w, ms) in rows.filter_map(|r| r.ok()) {
@@ -683,7 +696,7 @@ impl Db {
         let filter = if kind == 2 { "AND album != ''" } else { "" };
         let sql = format!(
             "SELECT {name}, {sub}, COALESCE(MAX(CASE WHEN akey LIKE 'ad:%' THEN NULL ELSE akey END), 'ad:' || MAX(artist)), COUNT(*), SUM(ms), MAX(art), {group} AS g FROM listens
-             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) AND artist != '' {filter}
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) AND artist != '' {filter}
              GROUP BY g ORDER BY SUM(ms) DESC LIMIT ?4"
         );
         let mut st = conn.prepare(&sql)?;
@@ -698,9 +711,77 @@ impl Db {
     pub fn stats_range_sources(&self, since: i64, until: i64, src: &str) -> Result<Vec<(String, u64)>> {
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(
-            "SELECT src, SUM(ms) FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY src ORDER BY SUM(ms) DESC",
+            "SELECT src, SUM(ms) FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) GROUP BY src ORDER BY SUM(ms) DESC",
         )?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Tek tek dinlemeler (istatistiklerin "Bütün dinlemeler" tablosu), sayfa sayfa. `scope`
+    /// diğer istatistik sorgularındaki gibi ("" hepsi, "spotify", "|sanatçı", "spotify|sanatçı").
+    /// `query` başlık/sanatçı/albümde arar; `skipped`: yalnız 30 sn dolmadan geçilenler;
+    /// `longest`: uzun dinlenenler önce (yoksa yeniler önce).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stats_plays(&self, since: i64, until: i64, scope: &str, query: &str, skipped: bool, longest: bool, offset: usize, limit: usize) -> Result<Vec<PlayRow>> {
+        let conn = self.conn.lock().unwrap();
+        let order = if longest { "ms DESC, ts DESC" } else { "ts DESC" };
+        let ms_cond = if skipped { "ms > 0 AND ms < 30000" } else { "ms > 0" };
+        let sql = format!(
+            "SELECT ts, ms, src, title, artist, album, art, tkey FROM listens
+             WHERE {ms_cond} AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)
+               AND (?4 = '' OR lower(title) LIKE ?4 OR lower(artist) LIKE ?4 OR lower(album) LIKE ?4)
+             ORDER BY {order} LIMIT ?5 OFFSET ?6"
+        );
+        let q = if query.trim().is_empty() { String::new() } else { format!("%{}%", query.trim().to_lowercase()) };
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![since, until, scope, q, limit as i64, offset as i64], |r| {
+            Ok(PlayRow { ts: r.get(0)?, ms: r.get::<_, i64>(1)? as u64, src: r.get(2)?, title: r.get(3)?, artist: r.get(4)?, album: r.get(5)?, art: r.get(6)?, key: r.get(7)? })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Bütün sıralama (parça 1, sanatçı 0, albüm 2), sayfa sayfa; `by_plays`: dinleme sayısına göre
+    /// (yoksa süreye göre). `query` adda arar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stats_rank(&self, kind: u8, since: i64, until: i64, scope: &str, query: &str, by_plays: bool, offset: usize, limit: usize) -> Result<Vec<StatRow>> {
+        let conn = self.conn.lock().unwrap();
+        let (group, name, sub) = match kind {
+            0 => ("aname", "MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END)", "''"),
+            1 => ("tkey", "MAX(title)", "MAX(artist)"),
+            _ => ("lower(album) || '|' || aname", "MAX(album)", "MAX(artist)"),
+        };
+        let filter = if kind == 2 { "AND album != ''" } else { "" };
+        let search = match kind {
+            0 => "aname LIKE ?4",
+            1 => "(lower(title) LIKE ?4 OR lower(artist) LIKE ?4)",
+            _ => "(lower(album) LIKE ?4 OR lower(artist) LIKE ?4)",
+        };
+        let order = if by_plays { "COUNT(*) DESC, SUM(ms) DESC" } else { "SUM(ms) DESC" };
+        let sql = format!(
+            "SELECT {name}, {sub}, COALESCE(MAX(CASE WHEN akey LIKE 'ad:%' THEN NULL ELSE akey END), 'ad:' || MAX(artist)), COUNT(*), SUM(ms), MAX(art), {group} AS g FROM listens
+             WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) AND artist != '' {filter}
+               AND (?4 = '' OR {search})
+             GROUP BY g ORDER BY {order} LIMIT ?5 OFFSET ?6"
+        );
+        let q = if query.trim().is_empty() { String::new() } else { format!("%{}%", query.trim().to_lowercase()) };
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![since, until, scope, q, limit as i64, offset as i64], |r| {
+            let key: String = if kind == 1 { r.get(6)? } else { r.get(2)? };
+            Ok(StatRow { name: r.get(0)?, sub: r.get(1)?, key, plays: r.get::<_, i64>(3)? as u32, ms: r.get::<_, i64>(4)? as u64, art: r.get(5)? })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Süzgeç için sanatçılar: adı `query`'i içerenler, en çok dinlenen önce (küçük harfli anahtar,
+    /// görünen ad).
+    pub fn stats_artist_names(&self, query: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let q = format!("%{}%", query.trim().to_lowercase());
+        let mut st = conn.prepare(
+            "SELECT aname, MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END) FROM listens
+             WHERE ms >= 30000 AND aname != '' AND aname LIKE ?1 GROUP BY aname ORDER BY SUM(ms) DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![q, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
@@ -711,19 +792,19 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut h = Habits::default();
         let (all, skipped): (i64, i64) = conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(ms < 30000), 0) FROM listens WHERE ms > 0 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+            "SELECT COUNT(*), COALESCE(SUM(ms < 30000), 0) FROM listens WHERE ms > 0 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)",
             params![since, until, src],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         h.attempts = all as u32;
         h.skipped = skipped as u32;
         h.albums = conn.query_row(
-            "SELECT COUNT(DISTINCT lower(album) || '|' || aname) FROM listens WHERE ms >= 30000 AND album != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+            "SELECT COUNT(DISTINCT lower(album) || '|' || aname) FROM listens WHERE ms >= 30000 AND album != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)",
             params![since, until, src],
             |r| r.get::<_, i64>(0),
         )? as u32;
         // Oturumlar: sıralı dinlemeler, bir öncekinin bitişinden 10 dk içinde başlayan aynı oturum.
-        let mut st = conn.prepare("SELECT ts, ms FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) ORDER BY ts")?;
+        let mut st = conn.prepare("SELECT ts, ms FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) ORDER BY ts")?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
         let (mut start, mut end, mut sum) = (i64::MIN, i64::MIN, 0u64);
         let close = |h: &mut Habits, start: i64, sum: u64| {
@@ -750,7 +831,7 @@ impl Db {
         let mut st = conn.prepare(
             "SELECT CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS w,
                     CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hr, SUM(ms)
-             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY w, hr",
+             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) GROUP BY w, hr",
         )?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? as u64)))?;
         for (w, hr, ms) in rows.filter_map(|r| r.ok()) {
@@ -760,7 +841,7 @@ impl Db {
         h.repeat = conn
             .query_row(
                 "SELECT MAX(title), MAX(artist), COUNT(*) AS c, date(ts / 1000, 'unixepoch', 'localtime') AS d FROM listens
-                 WHERE ms >= 30000 AND title != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)
+                 WHERE ms >= 30000 AND title != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)
                  GROUP BY d, tkey ORDER BY c DESC, d DESC LIMIT 1",
                 params![since, until, src],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u32, r.get::<_, String>(3)?)),
@@ -776,25 +857,25 @@ impl Db {
     pub fn stats_discoveries(&self, since: i64, until: i64, src: &str, limit: usize, oldest_first: bool) -> Result<(u32, u32, Vec<StatRow>)> {
         let conn = self.conn.lock().unwrap();
         let artists: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) AND artist != '' GROUP BY aname)
+            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) AND artist != '' GROUP BY aname)
              WHERE f >= ?1 AND f < ?2",
             params![since, until, src],
             |r| r.get(0),
         )?;
         let tracks: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) GROUP BY tkey)
+            "SELECT COUNT(*) FROM (SELECT MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) GROUP BY tkey)
              WHERE f >= ?1 AND f < ?2",
             params![since, until, src],
             |r| r.get(0),
         )?;
         let order = if oldest_first { "MIN(f.f) ASC" } else { "SUM(l.ms) DESC" };
         let sql = format!(
-            "WITH firsts AS (SELECT aname, MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR src = ?3) AND artist != '' GROUP BY aname)
+            "WITH firsts AS (SELECT aname, MIN(ts) AS f FROM listens WHERE ms >= 30000 AND (?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname) AND artist != '' GROUP BY aname)
              SELECT MAX(CASE WHEN instr(l.artist, ', ') > 0 THEN substr(l.artist, 1, instr(l.artist, ', ') - 1) ELSE l.artist END),
                     COALESCE(MAX(CASE WHEN l.akey LIKE 'ad:%' THEN NULL ELSE l.akey END), 'ad:' || MAX(l.artist)),
                     COUNT(*), SUM(l.ms), MAX(l.art)
              FROM listens l JOIN firsts f ON f.aname = l.aname
-             WHERE l.ms >= 30000 AND l.ts >= ?1 AND l.ts < ?2 AND (?3 = '' OR l.src = ?3) AND l.artist != ''
+             WHERE l.ms >= 30000 AND l.ts >= ?1 AND l.ts < ?2 AND (?3 = '' OR ?3 = l.src OR ?3 = '|' || l.aname OR ?3 = l.src || '|' || l.aname) AND l.artist != ''
                    AND f.f >= ?1 AND f.f < ?2
              GROUP BY l.aname ORDER BY {order} LIMIT ?4"
         );
@@ -808,7 +889,7 @@ impl Db {
     /// Servis süzgeciyle ilk dinlemenin zamanı (ms).
     pub fn stats_first(&self, src: &str) -> Result<Option<i64>> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn.query_row("SELECT MIN(ts) FROM listens WHERE ms >= 30000 AND (?1 = '' OR src = ?1)", params![src], |r| r.get(0))?)
+        Ok(conn.query_row("SELECT MIN(ts) FROM listens WHERE ms >= 30000 AND (?1 = '' OR ?1 = src OR ?1 = '|' || aname OR ?1 = src || '|' || aname)", params![src], |r| r.get(0))?)
     }
 
     /// Spotify geçmişini içe aktar; aynı satırlar (zaman + ad + sanatçı) tekrar yazılmaz.
