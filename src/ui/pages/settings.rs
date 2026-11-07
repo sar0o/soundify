@@ -580,6 +580,19 @@ impl App {
                             _ => app.engine.send(Cmd::Reconnect(src)),
                         }
                     }
+                    // Bağlanamayan Spotify'da çıkış da: kayıtlı giriş silinir, "Giriş yap" ile
+                    // baştan denenir (yeniden bağlanmak aynı bozuk girişi denemeye devam ediyordu).
+                    if matches!((&conn, src), (Conn::Failed(_), Source::Spotify)) {
+                        let (pr2, out) = button::pill(ui, pos2(lx, ctrl.center().y), Align2::RIGHT_CENTER, ("hesap-cikis", service), t!("ayarlar.cikis_yap"), Some(Icon::Logout));
+                        lx = pr2.left() - ds::S4;
+                        if out.clicked() {
+                            app.engine.send(Cmd::Logout(src));
+                        }
+                        // Dar satırda durum yazısına yer kalmaz.
+                        if lx - ctrl.left() < 120.0 {
+                            return;
+                        }
+                    }
                 }
                 let g = kit::galley(ui, label, ds::body(), ds::text2(), 160.0);
                 kit::text(ui, pos2(lx, ctrl.center().y), Align2::RIGHT_CENTER, label, ds::body(), ds::text2(), 160.0);

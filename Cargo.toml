@@ -115,3 +115,5 @@ opt-level = 3
 sysinfo = { path = "vendor/sysinfo" }
 # iPhone: pencerenin iç boyutu tam ekran (vendor/winit/src/platform_impl/ios/window.rs).
 winit = { path = "vendor/winit" }
+# iPhone: Spotify'a macOS istemcisi olarak bağlanılır (vendor/librespot-core/src/config.rs `OS`).
+librespot-core = { path = "vendor/librespot-core" }
