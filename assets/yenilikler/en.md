@@ -1,5 +1,11 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.7
+- [soz] Lyrics from audio: SoundCloud tracks are listened to; missing lyrics are written, found lyrics are fitted to the words heard, and lyrics for another song are fixed. Optional add-on: Settings → Lyrics from audio.
+- [hiz] Light and accurate: The recommended model is 195 MB, ~400 MB memory while listening, and beats the large model at line syncing. A large model (575 MB) can be added for better transcription of leaks.
+- [duzelt] Seeking fixed: On SoundCloud the progress bar and lyrics no longer jump back to the start; seeking works instantly even while downloading.
+- [sihir] The right artist: Fan-account uploads are credited to the real artist; tracks found on Spotify get the artist and lyrics from there.
+
 ## 0.2.6
 - [istatistik] Much more detailed stats: Your habits (listen per track, skips, sessions, longest session, late-night and weekend share), variety and repeat champion, a day × hour weekly rhythm.
 - [sihir] Filter everything: Filter stats by artist; search and sort the full ranking and a list of every single play, or show only skips.

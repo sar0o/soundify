@@ -2,6 +2,12 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.7
+- [soz] Sözler sesten: SoundCloud parçası dinlenir; sözü hiçbir yerde olmayanlar yazılır, bulunan sözler duyulan kelimelere oturtulur, başka şarkının sözü gelmişse düzeltilir. İsteğe bağlı eklenti: Ayarlar → Sesten söz.
+- [hiz] Hafif ve isabetli: Önerilen model 195 MB, dinlerken ~400 MB bellek; satır eşlemede büyük modeli geçiyor. Sızıntıları daha iyi yazmak için büyük model (575 MB) ayrıca indirilebilir.
+- [duzelt] İleri sarma düzeldi: SoundCloud'da atlayınca çubuk ve sözler başa dönmüyor; indirme sürerken de anında atlar.
+- [sihir] Doğru sanatçı: Hayran hesaplarının yüklemeleri asıl sanatçıya yazılır; Spotify'da bulunan parçalar oradaki sanatçı ve sözleri alır.
+
 ## 0.2.6
 - [istatistik] Çok daha ayrıntılı istatistikler: Alışkanlıkların (parça başına dinleme, atlananlar, oturumlar, en uzun oturum, gece ve hafta sonu payı), çeşitlilik ve tekrar şampiyonu, gün × saat haftalık ritim.
 - [sihir] Her şeyi süz: İstatistikleri bir sanatçıya göre süz; bütün sıralamada ve her dinlemeyi tek tek gösteren listede ara, sırala, yalnız atlananları gör.
