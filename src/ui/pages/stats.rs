@@ -45,6 +45,8 @@ const GAP: f32 = ds::S5;
 const PAD: f32 = ds::S6;
 /// Kart başlık satırı.
 const HEAD: f32 = 24.0;
+/// Parça ve albüm listeleri: önce 10, "Tümünü göster" ile en fazla bu kadar.
+const LIST_MAX: usize = 25;
 /// Takvimde gün adları sütunu.
 const LABW: f32 = 30.0;
 /// Önbellek ömrü: süren dönem ve geçmiş dönem (geçmiş değişmez; içe aktarınca önbellek boşalır).
@@ -214,6 +216,8 @@ pub(crate) struct Snap {
     elapsed: u32,
     first: Option<NaiveDate>,
     imported: u64,
+    /// Alışkanlıklar: atlananlar, oturumlar, gün × saat, tekrar şampiyonu.
+    habits: crate::db::Habits,
     /// Diskteki önbellekten sanatçı fotoğrafları (anahtar → adres).
     images: Vec<(String, String)>,
 }
@@ -549,8 +553,9 @@ fn load(db: &Db, sel: Sel, today: NaiveDate, now: i64) -> Snap {
         hours,
         weekdays,
         artists,
-        tracks: db.stats_range_top(1, since, until, src, 10).unwrap_or_default(),
-        albums: db.stats_range_top(2, since, until, src, 10).unwrap_or_default(),
+        tracks: db.stats_range_top(1, since, until, src, LIST_MAX).unwrap_or_default(),
+        albums: db.stats_range_top(2, since, until, src, LIST_MAX).unwrap_or_default(),
+        habits: db.stats_range_habits(since, until, src).unwrap_or_default(),
         sources: db.stats_range_sources(since, until, src).unwrap_or_default(),
         new_artists,
         new_tracks,
@@ -885,9 +890,22 @@ impl App {
             }
         }
 
-        // ---- parçalar ve albümler ----
-        let n = s.tracks.len().max(s.albums.len()).clamp(1, 10);
-        let h = PAD + HEAD + ds::S3 + n as f32 * 56.0 + PAD - ds::S2;
+        // ---- alışkanlıklar ve çeşitlilik ----
+        let narrow_cards = w < 760.0;
+        let hab_h = if w < 560.0 { 330.0 } else { 236.0 };
+        let var_h = 320.0;
+        let cards = if narrow_cards { vec![(12, hab_h), (12, var_h)] } else { vec![(6, var_h), (6, var_h)] };
+        let rs = grid_row(ui, &cards);
+        self.stat_card(ui, rs[0], "ist-aliskanlik", next(), |_, ui, r| habits_card(ui, r, s));
+        self.stat_card(ui, rs[1], "ist-cesitlilik", next(), |_, ui, r| variety_card(ui, r, s, fx));
+
+        // ---- parçalar ve albümler (önce 10; "Tümünü göster" ile 25) ----
+        let open_id = egui::Id::NULL.with("ist-liste-acik");
+        let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
+        let shown = |n: usize| if open { n.min(LIST_MAX) } else { n.min(10) };
+        let more = s.tracks.len().max(s.albums.len()) > 10;
+        let n = shown(s.tracks.len().max(s.albums.len())).max(1);
+        let h = PAD + HEAD + ds::S3 + n as f32 * 56.0 + PAD - ds::S2 + if more { 52.0 } else { 0.0 };
         let pair = w >= 760.0 && !s.albums.is_empty();
         let mut cards = vec![(if pair { 6 } else { 12 }, h)];
         if !s.albums.is_empty() {
@@ -895,13 +913,31 @@ impl App {
         }
         let rs = grid_row(ui, &cards);
         let accessory = count!(s.totals.2 as u64, "istatistik.farkli_parca_tek", "istatistik.farkli_parca");
-        if let Some(Some(k)) = self.stat_card(ui, rs[0], "ist-parcalar", next(), |app, ui, r| app.rank_list(ui, r, t!("istatistik.parcalar"), Some(&accessory), &s.tracks, "parca", fx)) {
-            act = Some(Act::Track(k));
+        let mut toggle = false;
+        let tracks = &s.tracks[..shown(s.tracks.len())];
+        if let Some((k, t)) = self.stat_card(ui, rs[0], "ist-parcalar", next(), |app, ui, r| {
+            let k = app.rank_list(ui, r, t!("istatistik.parcalar"), Some(&accessory), tracks, "parca", fx);
+            (k, more && list_toggle(ui, r, "ist-parca-tumu", open, s.tracks.len()))
+        }) {
+            toggle |= t;
+            if let Some(k) = k {
+                act = Some(Act::Track(k));
+            }
         }
+        let albums = &s.albums[..shown(s.albums.len())];
         if let Some(r) = rs.get(1)
-            && let Some(Some(k)) = self.stat_card(ui, *r, "ist-albumler", next(), |app, ui, r| app.rank_list(ui, r, t!("istatistik.albumler"), None, &s.albums, "album", fx))
+            && let Some((k, t)) = self.stat_card(ui, *r, "ist-albumler", next(), |app, ui, r| {
+                let k = app.rank_list(ui, r, t!("istatistik.albumler"), Some(&count!(s.habits.albums as u64, "istatistik.farkli_album_tek", "istatistik.farkli_album")), albums, "album", fx);
+                (k, more && list_toggle(ui, r, "ist-album-tumu", open, s.albums.len()))
+            })
         {
-            act = Some(Act::Artist(k));
+            toggle |= t;
+            if let Some(k) = k {
+                act = Some(Act::Artist(k));
+            }
+        }
+        if toggle {
+            ui.data_mut(|d| d.insert_temp(open_id, !open));
         }
 
         // ---- ne zaman, nereden ----
@@ -917,6 +953,15 @@ impl App {
         self.stat_card(ui, rs[0], "ist-saat", next(), |_, ui, r| clock_card(ui, r, &s.hours, fx));
         self.stat_card(ui, rs[1], "ist-hafta", next(), |_, ui, r| weekday_card(ui, r, &s.weekdays, fx));
         self.stat_card(ui, rs[2], "ist-servis", next(), |_, ui, r| sources_card(ui, r, &s.sources, fx));
+
+        // ---- haftalık ritim (gün × saat) ----
+        let inner = w - 2.0 * PAD;
+        // Dar ekranda (telefon) saatler ikişer birleşir: hücreler okunur boyda kalsın.
+        let cols = if inner < 600.0 { 12 } else { 24 };
+        let cell = ((inner - 36.0) / cols as f32 - 3.0).clamp(10.0, 26.0);
+        let h = PAD + HEAD + ds::S4 + 7.0 * (cell + 3.0) + 40.0 + PAD;
+        let r = grid_row(ui, &[(12, h)])[0];
+        self.stat_card(ui, r, "ist-ritim", next(), |_, ui, r| rhythm_card(ui, r, s, cell, fx));
 
         self.stats_import(ui, s, fx, ci);
         act
@@ -1046,7 +1091,7 @@ impl App {
             return None;
         }
         let mut out = None;
-        for (i, row) in rows.iter().take(10).enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             let y = ct - ds::S1 + i as f32 * 56.0;
             let k = fx.grow(0.05 + 0.035 * i as f64, 0.4);
             let rr = Rect::from_min_max(pos2(x - 10.0, y), pos2(right + 10.0, y + 56.0)).translate(vec2((1.0 - k) * 12.0, 0.0));
@@ -1862,6 +1907,155 @@ fn streak_card(ui: &egui::Ui, r: Rect, s: &Snap) {
         rich(ui, mx, vy, &[(v.clone(), bold(20.0), ds::text())]);
         kit::text(ui, pos2(mx, vy + if wide { 20.0 } else { 14.0 }), Align2::LEFT_CENTER, l, if wide { ds::small() } else { ds::tiny() }, ds::text2(), half - ds::S2);
     }
+}
+
+/// Listenin altında "Tümünü göster / Daha az göster". Tıklandıysa true.
+fn list_toggle(ui: &egui::Ui, r: Rect, id: &str, open: bool, n: usize) -> bool {
+    let label = if open { t!("istatistik.daha_az").to_string() } else { t!("istatistik.tumunu_goster", n = n.min(LIST_MAX)) };
+    let (_, resp) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, id, &label, Some(if open { Icon::SortUp } else { Icon::SortDown }));
+    resp.clicked()
+}
+
+/// "Alışkanlıkların": parça başına dinleme, atlananlar, oturumlar, en uzun oturum, gece ve
+/// hafta sonu payı. Geniş kartta 3 × 2, dar kartta 2 × 3.
+fn habits_card(ui: &egui::Ui, r: Rect, s: &Snap) {
+    let ct = card_title_sub(ui, r, t!("istatistik.aliskanliklar"), Some(t!("istatistik.aliskanliklar_alt")));
+    let hb = &s.habits;
+    let pct = |a: u64, b: u64| if b == 0 { 0.0 } else { a as f32 / b as f32 * 100.0 };
+    let total_h: u64 = s.hours.iter().sum();
+    let night: u64 = s.hours[0..6].iter().sum();
+    let total_w: u64 = s.weekdays.iter().sum();
+    let weekend = s.weekdays[5] + s.weekdays[6];
+    let avg = if s.totals.0 > 0 { s.totals.1 / s.totals.0 as u64 } else { 0 };
+    let longest_day = (hb.longest.1 > 0).then(|| date_of(hb.longest.0)).map(|d| day_label(d, s.today)).unwrap_or_default();
+    let avg_session = if hb.sessions > 0 { hb.session_ms / hb.sessions as u64 } else { 0 };
+    let metrics: [(String, String); 6] = [
+        (fmt_track_len(avg), t!("istatistik.parca_basina").to_string()),
+        (t!("istatistik.yuzde", n = pct(hb.skipped as u64, hb.attempts as u64).round()).to_string(), count!(hb.skipped as u64, "istatistik.atlanan_tek", "istatistik.atlanan")),
+        (grouped(hb.sessions as u64), t!("istatistik.oturum_ort", sure = fmt_short(avg_session))),
+        (fmt_short(hb.longest.1), if longest_day.is_empty() { t!("istatistik.en_uzun_oturum").to_string() } else { t!("istatistik.en_uzun_oturum_gun", gun = longest_day) }),
+        (t!("istatistik.yuzde", n = pct(night, total_h).round()).to_string(), t!("istatistik.gece_payi").to_string()),
+        (t!("istatistik.yuzde", n = pct(weekend, total_w).round()).to_string(), t!("istatistik.hafta_sonu_payi").to_string()),
+    ];
+    let cols = if r.width() >= 520.0 { 3 } else { 2 };
+    let x0 = r.left() + PAD;
+    let cw = (r.width() - 2.0 * PAD) / cols as f32;
+    let rows = metrics.len().div_ceil(cols);
+    let rh = ((r.bottom() - PAD - ct - ds::S2) / rows as f32).min(110.0);
+    for (i, (v, l)) in metrics.iter().enumerate() {
+        let (c, row) = (i % cols, i / cols);
+        let x = x0 + c as f32 * cw;
+        let y = ct + ds::S3 + row as f32 * rh;
+        rich(ui, x, y + 26.0, &[(v.clone(), bold(26.0), ds::text())]);
+        kit::text_wrapped(ui, pos2(x, y + 34.0), l, ds::small(), ds::text2(), cw - ds::S4, 2);
+    }
+}
+
+/// "Çeşitlilik": farklı parça/sanatçı/albüm, en çok dinlenen sanatçının ve ilk beşin payı, yeni
+/// parça oranı (çubuklarla) ve tekrar şampiyonu.
+fn variety_card(ui: &egui::Ui, r: Rect, s: &Snap, fx: &Fx) {
+    let ct = card_title_sub(ui, r, t!("istatistik.cesitlilik"), Some(t!("istatistik.cesitlilik_alt")));
+    let x = r.left() + PAD;
+    let right = r.right() - PAD;
+    let w = right - x;
+    // Üç sayı yan yana.
+    let nums = [(s.totals.2, t!("istatistik.parca_sayisi")), (s.totals.3, t!("istatistik.sanatci_sayisi")), (s.habits.albums, t!("istatistik.album_sayisi"))];
+    let y = ct + ds::S3;
+    for (i, (n, l)) in nums.iter().enumerate() {
+        let cx = x + i as f32 * w / 3.0;
+        rich(ui, cx, y + 24.0, &[(grouped(*n as u64), bold(24.0), ds::text())]);
+        kit::text(ui, pos2(cx, y + 34.0), Align2::LEFT_TOP, l, ds::small(), ds::text2(), w / 3.0 - ds::S2);
+    }
+    let total = s.totals.1.max(1) as f32;
+    let top1 = s.artists.first().map_or(0.0, |a| a.ms as f32 / total);
+    let top5 = s.artists.iter().take(5).map(|a| a.ms).sum::<u64>() as f32 / total;
+    let fresh = if s.totals.2 > 0 { s.new_tracks as f32 / s.totals.2 as f32 } else { 0.0 };
+    let top_name = s.artists.first().map(|a| a.name.clone()).unwrap_or_default();
+    let bars = [
+        (t!("istatistik.en_cok_sanatci_payi", ad = top_name), top1.min(1.0)),
+        (t!("istatistik.ilk_bes_payi").to_string(), top5.min(1.0)),
+        (t!("istatistik.yeni_parca_orani").to_string(), fresh.min(1.0)),
+    ];
+    let k = fx.grow(0.2, 0.7);
+    let mut y = y + 72.0;
+    for (label, f) in bars {
+        let pct = t!("istatistik.yuzde", n = (f * 100.0).round());
+        let pw = kit::galley(ui, &pct, bold(13.0), ds::text(), 80.0).size().x;
+        kit::text(ui, pos2(x, y), Align2::LEFT_CENTER, &label, ds::small(), ds::text2(), w - pw - ds::S3);
+        kit::text(ui, pos2(right, y), Align2::RIGHT_CENTER, &pct, bold(13.0), ds::text(), 80.0);
+        let bar = Rect::from_min_size(pos2(x, y + 12.0), vec2(w, 6.0));
+        ui.painter().rect_filled(bar, 3.0, ds::veil(10));
+        ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(w * f * k, 6.0)), 3.0, ds::green());
+        y += 40.0;
+    }
+    // Tekrar şampiyonu.
+    if let Some((title, artist, n, day)) = &s.habits.repeat
+        && y + 30.0 < r.bottom()
+    {
+        let d = NaiveDate::parse_from_str(day, "%Y-%m-%d").map(|d| day_label(d, s.today)).unwrap_or_default();
+        icons::paint_at(ui.painter(), pos2(x + 9.0, y + 10.0), 18.0, Icon::Repeat, ds::green());
+        let head = t!("istatistik.tekrar_sampiyonu", n = n.to_string(), gun = d);
+        kit::text(ui, pos2(x + 26.0, y + 2.0), Align2::LEFT_TOP, &head, ds::small(), ds::text2(), w - 26.0);
+        let artist = artist.split(", ").next().unwrap_or(artist);
+        kit::text(ui, pos2(x + 26.0, y + 20.0), Align2::LEFT_TOP, &format!("{title} · {artist}"), ds::title_bold(), ds::text(), w - 26.0);
+    }
+}
+
+/// "Haftalık ritim": 7 gün × 24 saat; her hücre o gün o saatte dinlenen süre (en yoğun hücreye
+/// göre ölçekli). Üzerine gelince gün, saat ve süre.
+fn rhythm_card(ui: &egui::Ui, r: Rect, s: &Snap, cell: f32, fx: &Fx) {
+    let hb = &s.habits;
+    let cols = if r.width() - 2.0 * PAD < 600.0 { 12 } else { 24 };
+    let per = 24 / cols;
+    let grid: Vec<Vec<u64>> = hb.rhythm.iter().map(|row| (0..cols).map(|c| row[c * per..(c + 1) * per].iter().sum()).collect()).collect();
+    let mut best = (0usize, 0usize, 0u64);
+    for (d, row) in hb.rhythm.iter().enumerate() {
+        for (h, ms) in row.iter().enumerate() {
+            if *ms > best.2 {
+                best = (d, h, *ms);
+            }
+        }
+    }
+    let acc = (best.2 > 0).then(|| t!("istatistik.ritim_zirve", gun = days_long()[best.0], saat = format!("{:02}:00", best.1)));
+    let ct = card_title_sub(ui, r, t!("istatistik.haftalik_ritim"), acc.as_deref());
+    let gap = 3.0;
+    // Izgara kartta ortalı (geniş kartta hücreler en fazla 26 px; boşluk iki yana dağılır).
+    let grid_w = 36.0 + cols as f32 * (cell + gap) - gap;
+    let x0 = r.left() + PAD + ((r.width() - 2.0 * PAD - grid_w) / 2.0).max(0.0) + 36.0;
+    let y0 = ct + ds::S4;
+    let max = grid.iter().flatten().copied().max().unwrap_or(1).max(1) as f32;
+    let k = fx.grow(0.1, 0.6);
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    let mut tip_at = None;
+    for (d, row) in grid.iter().enumerate() {
+        let y = y0 + d as f32 * (cell + gap);
+        kit::text(ui, pos2(x0 - 36.0, y + cell / 2.0), Align2::LEFT_CENTER, days()[d], ds::tiny(), ds::text3(), 34.0);
+        for (h, ms) in row.iter().enumerate() {
+            let c = Rect::from_min_size(pos2(x0 + h as f32 * (cell + gap), y), Vec2::splat(cell));
+            let f = (*ms as f32 / max).sqrt() * k;
+            let col = if *ms == 0 { ds::veil(7) } else { ds::mix(ds::mix(ds::item(), ds::green(), 0.25), ds::green(), f) };
+            ui.painter().rect_filled(c, (cell * 0.22).min(4.0), col);
+            if *ms > 0 && hover.is_some_and(|p| c.contains(p)) {
+                ui.painter().rect_stroke(c, (cell * 0.22).min(4.0), Stroke::new(1.5, ds::text()), egui::StrokeKind::Outside);
+                tip_at = Some((c.center_top(), d, h * per, *ms));
+            }
+        }
+    }
+    let ly = y0 + 7.0 * (cell + gap) + 8.0;
+    for h in [0usize, 6, 12, 18] {
+        let x = x0 + (h / per) as f32 * (cell + gap);
+        kit::text(ui, pos2(x, ly), Align2::LEFT_TOP, &format!("{h:02}"), ds::tiny(), ds::text3(), 30.0);
+    }
+    if let Some((at, d, h, ms)) = tip_at {
+        let head = if per == 1 { format!("{} {:02}:00", days_long()[d], h) } else { format!("{} {:02}:00–{:02}:00", days_long()[d], h, h + per) };
+        tip(ui, at, &head, &fmt_dur(ms));
+    }
+}
+
+/// Parça başına süre: "3:12" gibi dakika:saniye.
+fn fmt_track_len(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 fn artist_layout(inner: f32, len: usize) -> (usize, f32) {

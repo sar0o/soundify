@@ -1274,7 +1274,17 @@ pub(super) mod shots {
     #[test]
     #[ignore]
     fn stats_on_phone() {
-        let mut h = smooth_app(vec2(390.0, 844.0), 2.0);
+        stats_shots(vec2(390.0, 844.0), "ist-tel", 12);
+    }
+
+    #[test]
+    #[ignore]
+    fn stats_on_desktop() {
+        stats_shots(vec2(1440.0, 900.0), "ist-masa", 6);
+    }
+
+    fn stats_shots(size: egui::Vec2, name: &str, pages: usize) {
+        let mut h = smooth_app(size, if size.x < 600.0 { 2.0 } else { 1.0 });
         // Biraz geçmiş: son 60 gün, birkaç sanatçı.
         let now = chrono::Utc::now().timestamp_millis();
         let rows: Vec<crate::history::HistoryRow> = (0..400)
@@ -1286,15 +1296,15 @@ pub(super) mod shots {
             h.run_steps(2);
             std::thread::sleep(Duration::from_millis(10));
         }
-        save(&mut h, "ist-tel-1");
-        for k in 2..9 {
-            h.hover_at(egui::pos2(195.0, 500.0));
+        save(&mut h, &format!("{name}-1"));
+        for k in 2..=pages {
+            h.hover_at(egui::pos2(size.x / 2.0, size.y * 0.6));
             for _ in 0..6 {
                 h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -110.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
                 h.run_steps(2);
             }
             h.run_steps(40);
-            save(&mut h, &format!("ist-tel-{k}"));
+            save(&mut h, &format!("{name}-{k}"));
         }
     }
 }

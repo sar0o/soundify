@@ -107,6 +107,24 @@ CREATE VIEW listens AS
 /// Sanatçı dinleme özeti: (ad, sanatçı anahtarı, çalma sayısı, örnek kapak).
 pub type ArtistPlays = (String, String, u32, Option<String>);
 
+/// Dinleme alışkanlıkları (bir dönem için).
+#[derive(Debug, Clone, Default)]
+pub struct Habits {
+    /// Bütün başlatılan dinlemeler ve 30 sn'den kısa sürenler (atlananlar).
+    pub attempts: u32,
+    pub skipped: u32,
+    /// Farklı albüm sayısı.
+    pub albums: u32,
+    /// Oturum sayısı, toplam süre ve en uzun oturum (başladığı an ms, süre ms).
+    pub sessions: u32,
+    pub session_ms: u64,
+    pub longest: (i64, u64),
+    /// Gün × saat dinleme süresi (Pzt = 0).
+    pub rhythm: [[u64; 24]; 7],
+    /// Bir günde en çok dinlenen parça: (ad, sanatçı, kaç kez, gün "YYYY-AA-GG").
+    pub repeat: Option<(String, String, u32, String)>,
+}
+
 /// İstatistik satırı: ad, alt yazı (sanatçı), gruplama anahtarı, dinleme sayısı, süre, kapak.
 #[derive(Debug, Clone, Default)]
 pub struct StatRow {
@@ -684,6 +702,72 @@ impl Db {
         )?;
         let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Dinleme alışkanlıkları (istatistiklerin "Alışkanlıkların" ve "Haftalık ritim" kartları):
+    /// atlananlar (30 sn'den kısa), oturumlar (aralarında 10 dk'dan fazla boşluk yoksa aynı
+    /// oturum), farklı albüm sayısı, gün × saat süreleri ve bir günde en çok tekrarlanan parça.
+    pub fn stats_range_habits(&self, since: i64, until: i64, src: &str) -> Result<Habits> {
+        let conn = self.conn.lock().unwrap();
+        let mut h = Habits::default();
+        let (all, skipped): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(ms < 30000), 0) FROM listens WHERE ms > 0 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+            params![since, until, src],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        h.attempts = all as u32;
+        h.skipped = skipped as u32;
+        h.albums = conn.query_row(
+            "SELECT COUNT(DISTINCT lower(album) || '|' || aname) FROM listens WHERE ms >= 30000 AND album != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)",
+            params![since, until, src],
+            |r| r.get::<_, i64>(0),
+        )? as u32;
+        // Oturumlar: sıralı dinlemeler, bir öncekinin bitişinden 10 dk içinde başlayan aynı oturum.
+        let mut st = conn.prepare("SELECT ts, ms FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) ORDER BY ts")?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        let (mut start, mut end, mut sum) = (i64::MIN, i64::MIN, 0u64);
+        let close = |h: &mut Habits, start: i64, sum: u64| {
+            if start == i64::MIN {
+                return;
+            }
+            h.sessions += 1;
+            h.session_ms += sum;
+            if sum > h.longest.1 {
+                h.longest = (start, sum);
+            }
+        };
+        for (ts, ms) in rows.filter_map(|r| r.ok()) {
+            if start == i64::MIN || ts - end > 10 * 60_000 {
+                close(&mut h, start, sum);
+                start = ts;
+                sum = 0;
+            }
+            sum += ms as u64;
+            end = end.max(ts + ms);
+        }
+        close(&mut h, start, sum);
+        // Gün × saat (Pzt = 0).
+        let mut st = conn.prepare(
+            "SELECT CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS w,
+                    CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hr, SUM(ms)
+             FROM listens WHERE ms >= 30000 AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3) GROUP BY w, hr",
+        )?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? as u64)))?;
+        for (w, hr, ms) in rows.filter_map(|r| r.ok()) {
+            h.rhythm[((w + 6) % 7) as usize][(hr as usize).min(23)] += ms;
+        }
+        // Tekrar şampiyonu: bir günde en çok dinlenen parça.
+        h.repeat = conn
+            .query_row(
+                "SELECT MAX(title), MAX(artist), COUNT(*) AS c, date(ts / 1000, 'unixepoch', 'localtime') AS d FROM listens
+                 WHERE ms >= 30000 AND title != '' AND ts >= ?1 AND ts < ?2 AND (?3 = '' OR src = ?3)
+                 GROUP BY d, tkey ORDER BY c DESC, d DESC LIMIT 1",
+                params![since, until, src],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u32, r.get::<_, String>(3)?)),
+            )
+            .ok()
+            .filter(|r| r.2 >= 2);
+        Ok(h)
     }
 
     /// Keşifler: ilk kez bu dönemde dinlenen sanatçılar. Dönüş: (yeni sanatçı sayısı, yeni parça
