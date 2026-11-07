@@ -1055,6 +1055,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
     st.hidden_artists = db.get("gizli_sanatcilar").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     st.listen = crate::transcribe::Listen {
         model: if crate::transcribe::addon_ready() { crate::transcribe::ModelState::Ready } else { crate::transcribe::ModelState::Missing },
+        light: crate::transcribe::has(&crate::transcribe::LIGHT),
         full: crate::transcribe::has(&crate::transcribe::MODEL),
         job: None,
         // İsteğe bağlı: kendiliğinden dinleme kullanıcı açarsa (her parçada ~1 dk, ~1 GB).
@@ -2044,6 +2045,7 @@ impl Engine {
                 let mut st = self.st();
                 st.listen.model = crate::transcribe::ModelState::Missing;
                 st.listen.full = false;
+                st.listen.light = false;
                 st.listen.job = None;
             }
             Cmd::Listen(id) => self.listen(&id, true),
@@ -3435,7 +3437,7 @@ impl Engine {
                 move |p: i32| drop(tx.send(Ev::ListenProgress(id.clone(), p)))
             };
             // Yazıya dökme eklentinin yardımcı programında: modelin belleği orada, bitince bırakılır.
-            let result = crate::transcribe::listen_with_helper(&data, &model, guide.as_ref(), progress, cancel).map_err(|e| format!("{e:#}"));
+            let result = crate::transcribe::listen(&data, &model, guide.as_ref(), progress, cancel).map_err(|e| format!("{e:#}"));
             log::info!("sesten söz: {id} {:.1} sn", t0.elapsed().as_secs_f32());
             let _ = tx.send(Ev::Listened { id, result });
         });
@@ -3513,7 +3515,8 @@ impl Engine {
     fn download_whisper(&mut self, full: bool) {
         use crate::transcribe::ModelState;
         let ready = matches!(self.st().listen.model, ModelState::Ready);
-        if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_)) || (ready && (!full || self.st().listen.full)) {
+        let have = if full { self.st().listen.full } else { self.st().listen.light };
+        if !crate::transcribe::available() || matches!(self.st().listen.model, ModelState::Downloading(_)) || (ready && have) {
             return;
         }
         self.st().listen.model = ModelState::Downloading(0.0);
@@ -3547,6 +3550,7 @@ impl Engine {
                     let mut st = self.st();
                     st.listen.model = ModelState::Ready;
                     st.listen.full = crate::transcribe::has(&crate::transcribe::MODEL);
+                    st.listen.light = crate::transcribe::has(&crate::transcribe::LIGHT);
                 }
                 self.listen_auto();
             }

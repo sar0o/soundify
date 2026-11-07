@@ -51,11 +51,12 @@ fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
 }
 
 /// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
-pub(crate) const SECTIONS: [(&str, Icon); 11] = [
+pub(crate) const SECTIONS: [(&str, Icon); 12] = [
     ("hesaplar", Icon::User),
     ("calma", Icon::Play),
     ("esitleyici", Icon::Equalizer),
     ("kalite", Icon::Waveform),
+    ("sesten", Icon::Microphone),
     ("arayuz", Icon::Palette),
     ("performans", Icon::Cpu),
     ("oneriler", Icon::Sparkle),
@@ -72,6 +73,7 @@ pub(crate) fn section_label(id: &'static str) -> &'static str {
         "calma" => t!("ayarlar.calma"),
         "esitleyici" => t!("ayarlar.ekolayzer"),
         "kalite" => t!("ayarlar.ses_kalitesi"),
+        "sesten" => t!("sozler.sesten_baslik"),
         "arayuz" => t!("ayarlar.gorunum"),
         "performans" => t!("ayarlar.performans"),
         "oneriler" => t!("ayarlar.oneriler"),
@@ -312,6 +314,9 @@ impl App {
             if show("kalite") {
                 self.settings_quality(ui, w);
             }
+            if show("sesten") {
+                self.settings_listen(ui, w);
+            }
             if show("arayuz") {
                 self.settings_interface(ui, w);
             }
@@ -372,6 +377,60 @@ impl App {
             }
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+    }
+
+    /// Sesten söz eklentisi: hafif model (sözleri sese eşler), büyük model (sözü olmayanları
+    /// yazar), kendiliğinden dinleme, kaldırma. Hepsi isteğe bağlı; uygulama onlarsız da tam.
+    fn settings_listen(&mut self, ui: &mut egui::Ui, w: f32) {
+        use crate::transcribe::ModelState;
+        group(ui, t!("sozler.sesten_baslik"));
+        let l = self.engine.state.lock().unwrap().listen.clone();
+        if !crate::transcribe::available() {
+            row(self, ui, w, Pos::Only, 76.0, t!("sozler.sesten_baslik"), t!("sozler.bu_cihazda_yok"), |_, _, _| {});
+            return;
+        }
+        let downloading = match l.model {
+            ModelState::Downloading(f) => Some(f),
+            _ => None,
+        };
+        // Bir satır: kurulu → "Kurulu", iniyor → yüzde ve durdur, değilse indir.
+        let tier = |app: &mut App, ui: &mut egui::Ui, ctrl: Rect, installed: bool, id: &str, label: &str, full: bool| {
+            if installed {
+                kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, t!("sozler.kurulu"), ds::body(), ds::green(), ctrl.width());
+            } else if let Some(f) = downloading {
+                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, (id, "dur"), &t!("sozler.iniyor_durdur", n = (f * 100.0) as i32), Some(Icon::Close));
+                if b.clicked() {
+                    app.engine.send(Cmd::CancelWhisper);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            } else {
+                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, id, label, Some(Icon::Download));
+                if b.clicked() {
+                    app.engine.send(Cmd::DownloadWhisper { full });
+                }
+            }
+        };
+        let failed = match &l.model {
+            ModelState::Failed(e) => Some(t!("sozler.model_hata", hata = e).to_string()),
+            _ => None,
+        };
+        let light_desc = failed.clone().unwrap_or_else(|| t!("sozler.hafif_aciklama").to_string());
+        row(self, ui, w, Pos::First, 96.0, t!("sozler.hafif_baslik"), &light_desc, |app, ui, ctrl| tier(app, ui, ctrl, l.light, "sesten-hafif", t!("sozler.indir_hafif"), false));
+        row(self, ui, w, Pos::Middle, 96.0, t!("sozler.buyuk_baslik"), t!("sozler.buyuk_aciklama"), |app, ui, ctrl| tier(app, ui, ctrl, l.full, "sesten-buyuk", t!("sozler.indir_buyuk"), true));
+        let ready = l.model == ModelState::Ready;
+        row_switch(self, ui, w, if ready { Pos::Middle } else { Pos::Last }, 76.0, t!("sozler.kendiliginden"), t!("sozler.kendiliginden_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("sozler.kendiliginden"), l.auto) {
+                app.engine.send(Cmd::SetListenAuto(!l.auto));
+            }
+        });
+        if ready {
+            row(self, ui, w, Pos::Last, 76.0, t!("sozler.eklenti_kaldir"), t!("sozler.kaldir_aciklama"), |app, ui, ctrl| {
+                let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "sesten-kaldir", t!("sozler.kaldir"), Some(Icon::Trash));
+                if b.clicked() {
+                    app.engine.send(Cmd::RemoveWhisper);
+                }
+            });
+        }
     }
 
     /// Ses ayarını uygula (anında) ve kaydet.

@@ -134,6 +134,18 @@ kendiliginden_kapali = "Kendiliğinden dinleme kapalı (söz menüsünden açıl
 eklenti_kur = "Sesten söz eklentisini kur"
 eklenti_kaldir = "Eklentiyi kaldır (yer açar)"
 buyuk_model = "Büyük modeli de indir (+575 MB): sözü olmayan parçaları çok daha iyi yazar, dinlerken ~1 GB bellek"
+bu_cihazda_yok = "Bu cihazda henüz yok."
+kurulu = "Kurulu"
+iniyor_durdur = "%{n} · durdur"
+hafif_baslik = "Sözleri sese eşleme (önerilen)"
+hafif_aciklama = "Bulunan sözleri duyulan kelimelerle şarkıya oturtur, başka şarkının sözünü yakalar, sözü olmayanları yaklaşık yazar. 195 MB; dinlerken ~400 MB bellek."
+indir_hafif = "İndir (195 MB)"
+buyuk_baslik = "Sözü olmayanları yazma (büyük model)"
+buyuk_aciklama = "Sözü hiçbir yerde olmayan parçaları (sızıntılar) çok daha doğru yazar. İsteğe bağlı: 575 MB; dinlerken ~1 GB bellek."
+indir_buyuk = "İndir (575 MB)"
+kendiliginden_aciklama = "Açıkken SoundCloud parçaları çalınca bir kez dinlenir (yarım dakika kadar); kapalıyken yalnız sen isteyince."
+kaldir_aciklama = "Modeller ve yardımcı program silinir; yazılmış sözler kalır."
+kaldir = "Kaldır"
 
 [ayarlar]
 gunluk = "Günlük dosyası"

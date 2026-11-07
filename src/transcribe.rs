@@ -47,7 +47,7 @@ const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/ma
 
 /// Bu sistemde sesten söz çıkarılabilir mi.
 pub const fn available() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", all(target_os = "ios", feature = "sesten-soz")))
 }
 
 fn dir() -> PathBuf {
@@ -179,7 +179,7 @@ pub struct Transcript {
     pub guided: bool,
 }
 
-#[cfg(all(target_os = "macos", feature = "sesten-soz"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz"))]
 /// Whisper'ın şarkı arasında uydurduğu bilinen kalıplar (altyazı imzaları, "izlediğiniz için").
 const HALLUCINATIONS: &[&str] = &["thank you for watching", "thanks for watching", "subtitles by", "altyazı", "abone ol", "amara.org", "please subscribe", "transcribed by", "copyright", "www."];
 
@@ -192,9 +192,32 @@ pub struct Guide {
     pub synced: bool,
 }
 
+/// İkinci derece Butterworth yüksek geçiren (16 kHz).
+#[cfg_attr(not(feature = "sesten-soz"), allow(dead_code))]
+fn highpass(x: &[f32], fc: f32) -> Vec<f32> {
+    let w = 2.0 * std::f32::consts::PI * fc / RATE as f32;
+    let (cw, sw) = (w.cos(), w.sin());
+    let alpha = sw / std::f32::consts::SQRT_2;
+    let a0 = 1.0 + alpha;
+    let (b0, b1, b2) = ((1.0 + cw) / 2.0 / a0, -(1.0 + cw) / a0, (1.0 + cw) / 2.0 / a0);
+    let (a1, a2) = (-2.0 * cw / a0, (1.0 - alpha) / a0);
+    let (mut x1, mut x2, mut y1, mut y2) = (0f32, 0f32, 0f32, 0f32);
+    x.iter()
+        .map(|&v| {
+            let y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            (x2, x1, y2, y1) = (x1, v, y1, y);
+            y
+        })
+        .collect()
+}
+
 /// Pencere boyu: whisper'ın kendi çözüm penceresi.
 #[cfg_attr(not(feature = "sesten-soz"), allow(dead_code))]
 const WINDOW_MS: u64 = 30_000;
+/// Yönlendirmeli eşlemede pencerelerin örtüşmesi: sınırda kesilen sözcük öbür pencerenin
+/// ortasında duyulur; her sözcük kendi penceresinin orta bölgesinden alınır.
+#[cfg_attr(not(feature = "sesten-soz"), allow(dead_code))]
+const OVERLAP_MS: u64 = 10_000;
 
 impl Guide {
     /// `[from, to)` aralığında beklenen satırların sözcükleri (en çok ~70 sözcük; ipucu sınırı).
@@ -212,7 +235,7 @@ impl Guide {
 /// Sesi yazıya dök (uzun sürer; yalnız yardımcı programda derlenir). `progress` 0..100.
 /// `guide` verilirse şarkı 30 sn'lik pencerelerle, her pencereye beklenen sözler ipucu verilerek
 /// dinlenir (bilinen sözleri sese eşlemek için; küçük modellerle).
-#[cfg(all(target_os = "macos", feature = "sesten-soz"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz"))]
 pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mut progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     if !path.is_file() {
@@ -220,13 +243,40 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
     }
     // whisper.cpp'nin kendi günlüğü uygulamanın günlüğüne düşmesin.
     whisper_rs::install_logging_hooks();
-    let ctx = WhisperContext::new_with_params(path.to_str().ok_or_else(|| anyhow!("model yolu"))?, WhisperContextParameters::default()).map_err(|e| anyhow!("model açılamadı: {e}"))?;
+    // Yönlendirmeli eşlemede (ölçüldü, small: 0,7 sn içinde oturan satır 181→210/250; büyük model
+    // 194): kelime zamanları çapraz dikkatten (DTW), pencereler 10 sn örtüşür, 150 Hz altı (808,
+    // davul) kesilir. Yönlendirmesiz yazımda (büyük model) eskisi gibi.
+    let guided = guide.is_some();
+    let mut cparams = WhisperContextParameters::default();
+    if guided {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let preset = if name.contains("turbo") {
+            whisper_rs::DtwModelPreset::LargeV3Turbo
+        } else if name.contains("small") {
+            whisper_rs::DtwModelPreset::Small
+        } else if name.contains("base") {
+            whisper_rs::DtwModelPreset::Base
+        } else {
+            whisper_rs::DtwModelPreset::Tiny
+        };
+        cparams.dtw_parameters(whisper_rs::DtwParameters { mode: whisper_rs::DtwMode::ModelPreset { model_preset: preset }, ..Default::default() });
+    }
+    let ctx = WhisperContext::new_with_params(path.to_str().ok_or_else(|| anyhow!("model yolu"))?, cparams).map_err(|e| anyhow!("model açılamadı: {e}"))?;
     let mut state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
     let total = pcm.len() as u64 * 1000 / RATE as u64;
+    let filtered;
+    let pcm = if guided {
+        filtered = highpass(pcm, 150.0);
+        &filtered[..]
+    } else {
+        pcm
+    };
+    let overlap = if guided { OVERLAP_MS } else { 0 };
+    let step = WINDOW_MS - overlap;
     // Pencereler: ipucusuz tek geçiş (whisper kendisi pencereler), ipucuyla 30 sn'lik dilimler.
     let windows: Vec<(u64, u64)> = match guide {
         None => vec![(0, total)],
-        Some(_) => (0..total.div_ceil(WINDOW_MS)).map(|i| (i * WINDOW_MS, (total - i * WINDOW_MS).min(WINDOW_MS))).filter(|w| w.1 >= 1_000).collect(),
+        Some(_) => (0..total.div_ceil(step)).map(|i| (i * step, total.saturating_sub(i * step).min(WINDOW_MS))).filter(|w| w.1 >= 1_000).collect(),
     };
     let n = windows.len().max(1) as i32;
     let progress = std::rc::Rc::new(std::cell::RefCell::new(move |p: i32| progress(p)));
@@ -294,7 +344,11 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
                 if piece.is_empty() {
                     continue;
                 }
-                let (t0, t1) = ((d.t0.max(0) as u64) * 10, (d.t1.max(0) as u64) * 10);
+                let (mut t0, t1) = ((d.t0.max(0) as u64) * 10, (d.t1.max(0) as u64) * 10);
+                // DTW zamanı (yönlendirmeli eşlemede; çok kısa bölümde yok: -1).
+                if guided && d.t_dtw >= 0 {
+                    t0 = d.t_dtw as u64 * 10;
+                }
                 // Boşlukla başlayan parça yeni kelime; değilse öncekinin devamı.
                 match win_words.last_mut().filter(|_| !piece.starts_with(' ')) {
                     Some(w) => {
@@ -326,13 +380,19 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
                 w.end_ms += start;
             }
         }
+        // Örtüşen pencerelerde her kelime bir kez: pencerenin kendi orta bölgesinden.
+        if overlap > 0 && windows.len() > 1 {
+            let lo = if wi == 0 { 0 } else { start + overlap / 2 };
+            let hi = if wi + 1 == windows.len() { u64::MAX } else { start + WINDOW_MS - overlap / 2 };
+            win_words.retain(|w| (lo..hi).contains(&w.start_ms));
+        }
         words.extend(win_words);
     }
     words.retain(|w| !tokens(&w.text).is_empty());
     Ok(Transcript { lang, words, guided: guide.is_some() })
 }
 
-#[cfg(not(all(target_os = "macos", feature = "sesten-soz")))]
+#[cfg(not(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz")))]
 pub fn transcribe(_path: &std::path::Path, _pcm: &[f32], _guide: Option<&Guide>, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
     bail!("sesten söz bu derlemede yok (eklentide)")
 }
@@ -353,7 +413,8 @@ pub fn helper_path() -> Option<PathBuf> {
 
 /// Eklenti kurulu mu (yardımcı program ve en az bir model).
 pub fn addon_ready() -> bool {
-    available() && helper_path().is_some() && (has(&LIGHT) || has(&MODEL))
+    // iPhone'da ayrı program yok: dinleme uygulamanın içinde (bkz. `listen`).
+    available() && (cfg!(target_os = "ios") || helper_path().is_some()) && (has(&LIGHT) || has(&MODEL))
 }
 
 /// Dinlemede kullanılacak model: bilinen sözler varsa hafif (yönlendirmeli eşleme yeter), yoksa
@@ -366,7 +427,7 @@ pub fn pick(lyrics_known: bool) -> Option<PathBuf> {
 /// Eklentiyi kur: yardımcı program (son sürümden, imzalı) ve model (`full`: büyük, yoksa hafif).
 /// `progress` 0..1.
 pub async fn install(http: &reqwest::Client, full: bool, mut progress: impl FnMut(f32) + Send, cancel: Arc<AtomicBool>) -> Result<()> {
-    if helper_path().is_none() {
+    if !cfg!(target_os = "ios") && helper_path().is_none() {
         let bin = crate::update::fetch_signed(http, HELPER_ASSET, 64 << 20).await?.ok_or_else(|| anyhow!("eklenti henüz yayınlanmadı (bir sonraki sürümle gelecek)"))?;
         let dest = dir().join(HELPER_FILE);
         if let Some(dir) = dest.parent() {
@@ -397,6 +458,16 @@ pub fn remove() {
 
 /// Eklentiyle dinle: ses (SoundCloud verisi) yardımcı programa dosyayla verilir, ilerlemesi
 /// okunur; iptalde süreç sonlandırılır. Ayrı iş parçacığında çağır.
+/// Dinle: masaüstünde eklentinin yardımcı programında (modelin belleği orada, bitince bırakılır),
+/// iPhone'da (ayrı program çalıştırılamaz) uygulamanın içinde. Ayrı iş parçacığında çağır.
+pub fn listen(data: &[u8], model: &std::path::Path, guide: Option<&Guide>, progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
+    if cfg!(target_os = "ios") {
+        let pcm = pcm16k(data).ok_or_else(|| anyhow!("ses çözülemedi"))?;
+        return transcribe(model, &pcm, guide, progress, cancel);
+    }
+    listen_with_helper(data, model, guide, progress, cancel)
+}
+
 pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&Guide>, mut progress: impl FnMut(i32), cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use std::io::{BufRead, Read};
     let helper = helper_path().ok_or_else(|| anyhow!("eklenti kurulu değil"))?;
@@ -549,7 +620,9 @@ pub enum Job {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listen {
     pub model: ModelState,
-    /// Büyük model de kurulu (sızıntıları daha iyi yazar).
+    /// Hafif model kurulu (sözleri sese eşler).
+    pub light: bool,
+    /// Büyük model kurulu (sözü olmayanları daha iyi yazar).
     pub full: bool,
     pub job: Option<(String, Job)>,
     /// SoundCloud parçaları kendiliğinden dinlensin (kv `sesten_soz`, varsayılan açık).
@@ -838,6 +911,14 @@ mod tests {
         let u = Guide { lines, synced: false };
         assert!(u.hint(0, 30_000, 200_000).starts_with("satır0"));
         assert!(u.hint(170_000, 200_000, 200_000).ends_with("satır19"));
+    }
+
+    #[test]
+    fn highpass_removes_bass_keeps_voice() {
+        let tone = |hz: f32| -> Vec<f32> { (0..16_000).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * hz / RATE as f32).sin()).collect() };
+        let peak = |x: &[f32]| x[4000..].iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak(&highpass(&tone(50.0), 150.0)) < 0.15, "808 kesilmeli");
+        assert!(peak(&highpass(&tone(1000.0), 150.0)) > 0.95, "ses kalmalı");
     }
 
     #[test]

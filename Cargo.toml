@@ -86,6 +86,8 @@ sysinfo = { version = "0.36", default-features = false, features = ["apple-sandb
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSGeometry", "objc2-core-foundation"] }
 block2 = "0.6"
+# Sesten söz (isteğe bağlı, `sesten-soz`): telefonda ayrı program olamaz, uygulamanın içinde (Metal).
+whisper-rs = { version = "0.16", features = ["metal"], optional = true }
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }
@@ -114,6 +116,9 @@ opt-level = 3
 
 # iOS: sysinfo 0.36.1 `proc_pidinfo` ister, libc iOS'ta sunmuyor; yerel kopyada o fonksiyon iOS için boş.
 [patch.crates-io]
+# whisper.cpp: DTW kelime zamanlarında kısa bölüm süreci düşürüyordu (yama: vendor/whisper-rs-sys,
+# kullanılmayan GPU arka uçları çıkarıldı).
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
 sysinfo = { path = "vendor/sysinfo" }
 # iPhone: pencerenin iç boyutu tam ekran (vendor/winit/src/platform_impl/ios/window.rs).
 winit = { path = "vendor/winit" }

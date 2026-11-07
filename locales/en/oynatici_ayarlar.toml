@@ -134,6 +134,18 @@ kendiliginden_kapali = "Automatic listening is off (turn it on in the lyrics men
 eklenti_kur = "Install lyrics-from-audio add-on"
 eklenti_kaldir = "Remove add-on (frees space)"
 buyuk_model = "Also download the large model (+575 MB): much better transcription of tracks without lyrics, ~1 GB memory while listening"
+bu_cihazda_yok = "Not available on this device yet."
+kurulu = "Installed"
+iniyor_durdur = "{n}% · stop"
+hafif_baslik = "Sync lyrics to audio (recommended)"
+hafif_aciklama = "Fits found lyrics to the words heard, catches lyrics from another song, writes approximate lyrics when there are none. 195 MB; ~400 MB memory while listening."
+indir_hafif = "Download (195 MB)"
+buyuk_baslik = "Write missing lyrics (large model)"
+buyuk_aciklama = "Transcribes tracks whose lyrics exist nowhere (leaks) much more accurately. Optional: 575 MB; ~1 GB memory while listening."
+indir_buyuk = "Download (575 MB)"
+kendiliginden_aciklama = "When on, SoundCloud tracks are listened to once when played (about half a minute); when off, only when you ask."
+kaldir_aciklama = "Deletes the models and helper program; lyrics already written stay."
+kaldir = "Remove"
 
 [ayarlar]
 gunluk = "Log file"
