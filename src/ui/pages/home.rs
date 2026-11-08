@@ -469,7 +469,8 @@ impl App {
             kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), if playing { ds::green() } else { ds::text() }, tr.right() - img.right() - 60.0);
             if hv > 0.01 || playing {
                 let d = 34.0;
-                if button::play_fab(ui, pos2(tr.right() - 26.0, tr.center().y), d * (0.85 + 0.15 * hv.max(playing as u8 as f32)), ("son-karo-oynat", i), playing && now.playing, t!("sayfalar.cal")).clicked() {
+                let k = if playing { 1.0 } else { 1.0 - (1.0 - hv).powi(3) };
+                if button::play_fab_in(ui, pos2(tr.right() - 26.0 + (1.0 - k) * 8.0, tr.center().y), d, ("son-karo-oynat", i), playing && now.playing, t!("sayfalar.cal"), k).clicked() {
                     act = Some((i, true));
                     continue;
                 }

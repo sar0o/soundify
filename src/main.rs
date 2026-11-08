@@ -119,7 +119,8 @@ fn main() -> eframe::Result {
         .with_title("Soundify")
         .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).expect("ikon"))
         .with_inner_size(size)
-        .with_min_inner_size([360.0, 560.0])
+        // Masaüstünde arayüz hep masaüstü arayüzü: pencere telefon genişliğine indirilemez.
+        .with_min_inner_size([820.0, 560.0])
         // İstatistikler: Spotify geçmişi klasörü pencereye sürüklenip bırakılır.
         .with_drag_and_drop(true);
     // Ayrı bir sistem başlık çubuğu yok: macOS'ta trafik ışıkları içeriğin üstünde (sol üst),

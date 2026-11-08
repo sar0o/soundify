@@ -54,18 +54,29 @@ pub fn lights() -> Vec2 {
     if frame() == Frame::Mac { vec2(LIGHTS_X + 60.0, LIGHTS_CY + 12.0) } else { Vec2::ZERO }
 }
 
-/// Windows düğmelerinden birinin boyu (Windows 11: 46 geniş). Yükseklik üst çubuğun düğme
-/// satırını kaplar: düğmeler köşeye yapışık kalırken çubuktaki öğelerle aynı hizada durur.
-pub const CAPTION: Vec2 = vec2(46.0, 64.0);
+/// Windows/Linux'ta pencerenin en üstündeki kendi başlık şeridimizin yüksekliği: solda logo ve
+/// uygulama adı, sağda küçült/büyüt/kapat. Windows'ta başlık çubuğu 32–40 pt'dir; uygulamanın
+/// geri kalanı (kenar çubuğu, üst çubuk) bunun altından başlar — sistem penceresi gibi durur.
+pub const BAND_H: f32 = 38.0;
 
-/// Üst çubuktaki düğme satırının dikey ortası. Windows'ta pencere düğmeleriyle aynı hizada.
-pub fn topbar_row_y(bar: Rect) -> f32 {
-    if frame() == Frame::Own { bar.top() + CAPTION.y / 2.0 } else { bar.center().y - 2.0 }
+/// Başlık şeridinin yüksekliği (macOS ve telefonda yok).
+pub fn band() -> f32 {
+    if frame() == Frame::Own { BAND_H } else { 0.0 }
 }
 
-/// Sağ üstte pencere düğmelerinin kapladığı genişlik (üst çubuk öğeleri bunun solunda biter).
+/// Windows 11 pencere düğmesi: 46 geniş, başlık şeridi kadar yüksek.
+pub const CAPTION: Vec2 = vec2(46.0, BAND_H);
+
+/// Üst çubuktaki düğme satırının dikey ortası. Pencere düğmeleri artık başlık şeridinde:
+/// üst çubuk her sistemde kendi içinde ortalanır.
+pub fn topbar_row_y(bar: Rect) -> f32 {
+    bar.center().y - 2.0
+}
+
+/// Sağ üstte pencere düğmelerinin kapladığı genişlik. Düğmeler başlık şeridinde olduğundan
+/// üst çubuk tüm genişliği kullanır.
 pub fn caption_width() -> f32 {
-    if frame() == Frame::Own { CAPTION.x * 3.0 } else { 0.0 }
+    0.0
 }
 
 impl App {
@@ -137,6 +148,40 @@ impl App {
             }
         }
     }
+}
+
+impl App {
+    /// Windows/Linux başlık şeridi: solda logo + "Soundify", sağda pencere düğmeleri; şeritten
+    /// pencere sürüklenir, çift tıkla büyür. macOS ve telefonda çizilmez (yükseklik 0).
+    pub(crate) fn title_band(&self, ui: &mut egui::Ui, band: Rect) {
+        if frame() != Frame::Own || band.height() <= 0.0 {
+            return;
+        }
+        ui.painter().rect_filled(band, 0.0, ds::bg());
+        self.drag_strip(ui, band, "baslik-seridi");
+        let c = pos2(band.left() + 18.0, band.center().y);
+        mark(ui.painter(), c, 7.0);
+        super::kit::text(ui, pos2(c.x + 14.0, band.center().y), egui::Align2::LEFT_CENTER, "Soundify", ds::small(), ds::text2(), 200.0);
+        self.window_buttons(ui, band.right_top(), ds::text2());
+    }
+}
+
+/// Logonun küçük hâli: ortadaki noktadan sağa açılan üç dalga (uygulama simgesindeki biçim).
+fn mark(p: &egui::Painter, c: egui::Pos2, r: f32) {
+    const PALETTE: [Color32; 3] = [Color32::from_rgb(0x7b, 0x6c, 0xff), Color32::from_rgb(0x1f, 0xc6, 0xff), Color32::from_rgb(0x19, 0xe0, 0xb4)];
+    let dot = c - vec2(r * 0.7, 0.0);
+    for (k, col) in PALETTE.iter().enumerate() {
+        let rad = r * (0.5 + k as f32 * 0.45);
+        let start = -std::f32::consts::FRAC_PI_3;
+        let pts: Vec<egui::Pos2> = (0..=12)
+            .map(|i| {
+                let a = start + 2.0 * std::f32::consts::FRAC_PI_3 * i as f32 / 12.0;
+                dot + vec2(a.cos(), a.sin()) * rad
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.6, *col)));
+    }
+    p.circle_filled(dot, 1.4, Color32::WHITE);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -212,8 +257,8 @@ mod tests {
     use super::*;
     use crate::ui::tests::shots::smooth_app;
 
-    /// Windows görünümü (Mac'te de çizilir): pencere düğmeleri sağ üstte, kenar çubuğu en
-    /// üstten başlar, üst çubuk öğeleri düğmelerin solunda biter.
+    /// Windows görünümü (Mac'te de çizilir): en üstte başlık şeridi (logo + ad solda, pencere
+    /// düğmeleri sağda), uygulamanın geri kalanı şeridin altından başlar.
     /// `SOUNDIFY_TEST_SHOTS=<klasör> cargo test --lib chrome::tests -- --ignored`
     #[test]
     #[ignore]
@@ -236,13 +281,16 @@ mod tests {
         force(None);
     }
 
+    /// Windows'ta başlık şeridi var ve trafik ışıklarına yer ayrılmaz; macOS'ta tam tersi.
     #[test]
-    fn lights_only_on_mac_frame() {
+    fn band_on_windows_lights_on_mac() {
         force(Some(Frame::Own));
         assert_eq!(lights(), Vec2::ZERO);
-        assert_eq!(caption_width(), 3.0 * CAPTION.x);
+        assert_eq!(band(), BAND_H);
         force(Some(Frame::Mac));
-        assert!(lights().y > 0.0 && caption_width() == 0.0);
+        assert!(lights().y > 0.0 && band() == 0.0);
+        force(Some(Frame::Touch));
+        assert_eq!(band(), 0.0, "telefonda pencere yok");
         force(None);
     }
 }

@@ -115,6 +115,14 @@ impl<'a> IconButton<'a> {
 
 /// Yeşil daire oynat/duraklat düğmesi (liste başlıkları, kart üstü). `playing`: duraklat simgesi.
 pub(crate) fn play_fab(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui::AsIdSalt, playing: bool, name: &str) -> Response {
+    play_fab_in(ui, center, d, id, playing, name, 1.0)
+}
+
+/// Beliren çal düğmesi: `appear` 0→1 arasında düğme büyüyerek ve solarak gelir (kartın üstüne
+/// gelince aniden belirmesin). 0 ise hiç çizilmez ve tıklama almaz.
+pub(crate) fn play_fab_in(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui::AsIdSalt, playing: bool, name: &str, appear: f32) -> Response {
+    let e = appear.clamp(0.0, 1.0);
+    let d = d * (0.76 + 0.24 * e);
     let rect = Rect::from_center_size(center, Vec2::splat(d));
     let resp = ui.interact(rect, ui.scope_id().with(("oynat-fab", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     label(&resp, egui::Role::Button, name);
@@ -122,10 +130,10 @@ pub(crate) fn play_fab(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl egui:
     let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.1);
     let scale = 1.0 + 0.04 * hover - 0.05 * press;
     let r = d / 2.0 * scale;
-    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow(110));
-    ui.painter().circle_filled(center, r, ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover));
+    shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow((110.0 * e) as u8));
+    ui.painter().circle_filled(center, r, ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover).gamma_multiply(e));
     let t = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
-    super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::on_accent());
+    super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::on_accent().gamma_multiply(e));
     focus_ring(ui, &resp, rect, d / 2.0);
     resp.on_hover_text(name)
 }
@@ -182,7 +190,8 @@ pub(crate) fn toggle(ui: &egui::Ui, area: Rect, id: &str, on: bool) -> bool {
     let resp = super::click(ui, r, ("anahtar", id), id);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, id));
     let t = ds::anim(ui.ctx(), ui.make_persistent_id(("anahtar-anim", id)), on, ds::MED);
-    let bg = ds::mix(if resp.hovered() { ds::text3() } else { ds::track() }, ds::green(), t);
+    let h = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    let bg = ds::mix(ds::mix(ds::track(), ds::text3(), h), ds::green(), t);
     ui.painter().rect_filled(r, 12.0, bg);
     let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, t);
     ui.painter().circle_filled(pos2(x, r.center().y), 9.0, Color32::WHITE);
@@ -197,10 +206,14 @@ pub(crate) fn link(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl egui:
     let rect = align.anchor_size(pos, g.size());
     let w = g.size().x;
     let resp = super::click(ui, rect, ("baglanti", id), text);
-    let col = if resp.hovered() { ds::text() } else { color };
+    // Renk ve alt çizgi yumuşakça gelir (alt çizgi ayrıca ortadan iki yana açılır).
+    let h = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    let col = ds::mix(color, ds::text(), h);
     ui.painter().galley_with_override_text_color(rect.min, g, col);
-    if resp.hovered() {
-        ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
+    if h > 0.01 {
+        let half = rect.width() / 2.0 * h;
+        let y = rect.bottom() - 1.0;
+        ui.painter().line_segment([pos2(rect.center().x - half, y), pos2(rect.center().x + half, y)], Stroke::new(1.0, col.gamma_multiply(h)));
     }
     focus_ring(ui, &resp, rect, 3.0);
     (w, resp.clicked())
@@ -248,9 +261,12 @@ pub(crate) fn name_links(ui: &egui::Ui, pos: egui::Pos2, align: Align2, id: impl
         let (name, key) = links[i];
         let rect = Rect::from_min_size(pos2(x, area.top()), g.size());
         let resp = super::click(ui, rect, ("sanatci-baglanti", id, i), name);
-        let col = if resp.hovered() { ds::text() } else { color };
-        if resp.hovered() {
-            ui.painter().line_segment([rect.left_bottom() - vec2(0.0, 1.0), rect.right_bottom() - vec2(0.0, 1.0)], Stroke::new(1.0, col));
+        let h = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+        let col = ds::mix(color, ds::text(), h);
+        if h > 0.01 {
+            let half = rect.width() / 2.0 * h;
+            let y = rect.bottom() - 1.0;
+            ui.painter().line_segment([pos2(rect.center().x - half, y), pos2(rect.center().x + half, y)], Stroke::new(1.0, col.gamma_multiply(h)));
         }
         x += g.size().x;
         ui.painter().galley_with_override_text_color(rect.min, g, col);

@@ -580,7 +580,7 @@ impl App {
             let r = Align2::RIGHT_CENTER.anchor_size(pos2(x - ds::S1, cy), vec2(g.size().x + 30.0, 24.0));
             if r.left() >= min_x {
                 let resp = kit::click(ui, r, "uyku-rozet", t!("oynatici.uyku"));
-                ui.painter().rect_filled(r, 12.0, if resp.hovered() { ds::hover() } else { ds::item() });
+                ui.painter().rect_filled(r, 12.0, ds::mix(ds::item(), ds::hover(), ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST)));
                 icons::paint_at(ui.painter(), pos2(r.left() + 13.0, cy), 13.0, Icon::Moon, ds::green());
                 ui.painter().galley_with_override_text_color(pos2(r.left() + 24.0, cy - g.size().y / 2.0), g, ds::text2());
                 if resp.on_hover_text(t!("oynatici.uyku_ipucu")).clicked() {
@@ -748,8 +748,9 @@ fn device_row(ui: &mut egui::Ui, icon: Icon, label: &str, sub: Option<&str>, sel
     let h = if sub.is_some() { 48.0 } else { 36.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(300.0), h), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() {
-        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover());
+    let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    if hv > 0.01 {
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover().gamma_multiply(hv));
     }
     let col = if sel { ds::green() } else { ds::text() };
     icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 18.0, icon, if sel { ds::green() } else { ds::text2() });

@@ -23,7 +23,10 @@ use super::{App, Route, ds};
 
 /// İçerik alanı bu genişliğin altına düşecekse panel sütun olmaz, çekmece olur.
 const MIN_CONTENT: f32 = 600.0;
-/// Bu genişliğin altında telefon düzeni: kenar çubuğu yok, altta sekmeler.
+/// Telefon düzenine bu genişliğin altında GEÇİLMEZ: masaüstünde pencere ne kadar daraltılırsa
+/// daraltılsın masaüstü arayüzü kalır (kenar çubuğu raya iner, panel çekmece olur). Bu eşik
+/// yalnız testlerin ve geliştirme ekran görüntülerinin telefon düzenini seçmesi için.
+#[allow(dead_code)]
 pub(crate) const COMPACT_BELOW: f32 = 600.0;
 /// Telefon düzeninde alt sekme çubuğu ve kart oynatıcının yüksekliği.
 const TABS_H: f32 = 54.0;
@@ -38,6 +41,29 @@ pub(crate) const SIDE_MAX: f32 = 440.0;
 const SIDE_SNAP: f32 = 170.0;
 /// Bu genişliğin altında kenar çubuğu ray düzeniyle çizilir (genişlik geçişinin ortası).
 const RAIL_DRAW: f32 = 180.0;
+
+thread_local! {
+    /// Telefon düzeni masaüstünde de çizilsin (testler ve ekran görüntüleri; `SOUNDIFY_TELEFON=1`).
+    static FORCE_COMPACT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Telefon düzenini masaüstünde zorla (testler, geliştirme). Gerçek kullanımda çağrılmaz.
+#[allow(dead_code)]
+pub(crate) fn force_compact(on: bool) {
+    FORCE_COMPACT.with(|c| c.set(Some(on)));
+}
+
+fn compact_wanted() -> bool {
+    if ds::TOUCH {
+        return true;
+    }
+    if let Some(v) = FORCE_COMPACT.with(|c| c.get()) {
+        return v;
+    }
+    let v = std::env::var_os("SOUNDIFY_TELEFON").is_some_and(|v| v != "0");
+    FORCE_COMPACT.with(|c| c.set(Some(v)));
+    v
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Prefs {
@@ -76,7 +102,7 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub fn compute(screen: Rect, p: Prefs) -> Shell {
-        if ds::TOUCH || screen.width() < COMPACT_BELOW {
+        if compact_wanted() {
             return Self::compact(screen);
         }
         let side_w = if p.rail || screen.width() < RAIL_BELOW {
@@ -86,6 +112,9 @@ impl Shell {
         } else {
             ds::SIDEBAR_W
         };
+        // Pencere en küçük boyundan da dar kalırsa (mini oynatıcı penceresi, testler) içerik
+        // eksiye düşmesin: kenar çubuğu pencerenin yarısını geçmez.
+        let side_w = side_w.min(screen.width() * 0.5);
         let rail = side_w < RAIL_DRAW;
         let side = Rect::from_min_max(screen.min, pos2(screen.left() + side_w, screen.bottom()));
         let player = Rect::from_min_max(pos2(side.right(), screen.bottom() - ds::PLAYER_H), screen.max);
@@ -223,6 +252,10 @@ impl App {
         let full = ui.ctx().viewport_rect();
         let screen = ui.ctx().content_rect();
         ui.set_clip_rect(full);
+        // Windows/Linux: en üstte kendi başlık şeridimiz; uygulamanın geri kalanı altından başlar.
+        let band_h = super::chrome::band();
+        let band = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + band_h));
+        let screen = if band_h > 0.0 { Rect::from_min_max(pos2(screen.left(), band.bottom()), screen.max) } else { screen };
         // Kenar çubuğu genişliği: sürüklerken elle aynı anda, daralt/genişlet düğmesinde yumuşak.
         let target = if self.rail || screen.width() < RAIL_BELOW { ds::RAIL_W } else { self.side_w.clamp(SIDE_MIN, SIDE_MAX.min(screen.width() * 0.36)) };
         let side_w = if self.side_drag.is_some() { target } else { ease_to(ui.ctx(), "kenar-genislik", target) };
@@ -275,7 +308,7 @@ impl App {
         }
         self.player(ui, shell.player);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
-        self.window_buttons(ui, screen.right_top(), ds::text2());
+        self.title_band(ui, band);
         self.dialog(ui);
     }
 

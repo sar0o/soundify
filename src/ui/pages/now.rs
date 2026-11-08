@@ -114,9 +114,13 @@ impl App {
         let energy = if now.playing { self.energy() } else { 0.0 };
         // Vuruşlar ses iş parçacığından (sayaç): kare hızından bağımsız, kaçmaz.
         let (beats, drops) = self.audio.as_ref().map_or(((0, 0.0), 0), |a| (a.output.meter.beats(), a.output.meter.drops()));
+        // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
+        let (level, bass) = self.audio.as_ref().map_or((0.0, 0.0), |a| (a.output.meter.level(), a.output.meter.bass()));
         let beat = if self.hype_on && now.playing {
+            self.hype.feed(level, bass, dt);
             self.hype.update(beats, drops, dt)
         } else {
+            self.hype.feed(0.0, 0.0, dt);
             self.hype.idle(beats, drops, dt);
             None
         };
@@ -141,7 +145,7 @@ impl App {
             {
                 self.hype.burst(self.np_cover, b, t_now);
             }
-            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt);
+            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects());
             // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye
             // çalarken her kare çizilir.
             if now.playing || self.hype.busy() {
@@ -197,11 +201,21 @@ impl App {
             let hype_on = self.hype_on;
             // Coşku vuruşu bu cihazda çalan sesten yakalar: başka cihazda çalarken söylenir.
             let elsewhere = self.engine.state.lock().unwrap().connect.remote.as_ref().is_some_and(|r| !r.here);
+            // Açıkken düğme dolu yeşil ve vuruşlarda dışa bir halka atar: coşkunun açık olduğu
+            // ve sesi yakaladığı düğmeden de belli olur.
+            let on_k = ds::anim(ui.ctx(), egui::Id::NULL.with("cosku-dugme"), hype_on, ds::MED);
+            if on_k > 0.01 {
+                let beat = if now.playing { self.hype.punch() } else { 0.0 };
+                let r = 18.0 * on_k;
+                if beat > 0.02 && !reduced {
+                    ui.painter().circle_stroke(hb.center(), r + 7.0 * beat, egui::Stroke::new(1.5, ds::green().gamma_multiply(0.55 * beat * on_k)));
+                }
+                ui.painter().circle_filled(hb.center(), r * (1.0 + 0.06 * beat), ds::green().gamma_multiply(on_k));
+            }
             if IconButton::new(Icon::Lightning, t!("simdi.cosku"))
                 .tip(if elsewhere { t!("simdi.cosku_uzakta") } else { t!("simdi.cosku_ipucu") })
-                .active(hype_on)
-                .circle(Color32::from_white_alpha(if hype_on { 40 } else { 18 }))
-                .fg(ds::text())
+                .circle(Color32::from_white_alpha(if hype_on { 0 } else { 18 }))
+                .fg(if hype_on { ds::on_accent() } else { ds::text() })
                 .glyph(18.0)
                 .id("simdi-cosku")
                 .show(ui, hb)

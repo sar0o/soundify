@@ -224,7 +224,7 @@ impl App {
             };
             let resp = super::click(ui, rect.expand(6.0), (tl.salt.as_str(), "sirala", name), &t!("satir.sirala", ad = name));
             let on = self.sort.map(|(c, _)| c) == Some(k);
-            let c = if on || resp.hovered() { ds::text() } else { ds::text2() };
+            let c = ds::mix(ds::text2(), ds::text(), ds::anim(ui.ctx(), resp.id.with("h"), on || resp.hovered(), ds::FAST));
             ui.painter().galley_with_override_text_color(rect.min, g, c);
             if on {
                 let asc = self.sort.is_some_and(|(_, a)| a);
@@ -251,7 +251,7 @@ impl App {
         if sortable {
             let resp = super::click(ui, Rect::from_center_size(clock, Vec2::splat(24.0)), (tl.salt.as_str(), "sirala-sure"), t!("satir.sure_sirala"));
             let on = self.sort.map(|(c, _)| c) == Some(SortCol::Duration);
-            icons::paint_at(ui.painter(), clock, 16.0, Icon::Clock, if on || resp.hovered() { ds::text() } else { ds::text2() });
+            icons::paint_at(ui.painter(), clock, 16.0, Icon::Clock, ds::mix(ds::text2(), ds::text(), ds::anim(ui.ctx(), resp.id.with("h"), on || resp.hovered(), ds::FAST)));
             if resp.clicked() {
                 self.sort = match self.sort {
                     Some((SortCol::Duration, true)) => Some((SortCol::Duration, false)),

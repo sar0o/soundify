@@ -1046,11 +1046,7 @@ impl App {
         let fmt_mb = |mb: f64| if mb >= 1000.0 { format!("{:.1} GB", mb / 1000.0) } else { format!("{mb:.0} MB") };
         let usage = t!("ayarlar.onbellek_kullanim", kullanilan = fmt_mb(mb), sinir = fmt_mb(limit as f64));
         let fill = (mb / limit.max(1) as f64).clamp(0.0, 1.0) as f32;
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.onbellek_siniri"), &usage, |app, ui, ctrl| {
-            // Doluluk çubuğu (seçeneklerin altında ince).
-            let bar = Rect::from_min_max(pos2(ctrl.right() - 260.0, ctrl.center().y + 22.0), pos2(ctrl.right(), ctrl.center().y + 25.0));
-            ui.painter().rect_filled(bar, 2.0, ds::veil(20));
-            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * fill, bar.height())), 2.0, if fill > 0.9 { ds::warn() } else { ds::green() });
+        row_bar(self, ui, w, Pos::Middle, 86.0, t!("ayarlar.onbellek_siniri"), &usage, fill, |app, ui, ctrl| {
             let mut x = ctrl.right();
             for l in CACHE_LIMITS.iter().rev() {
                 let label = if *l >= 1000 { format!("{} GB", l / 1000) } else { format!("{l} MB") };
@@ -1217,17 +1213,24 @@ fn draw_group(ui: &mut egui::Ui, title: &str) {
 /// Tek satır: solda başlık + açıklama, sağda `control`'ün çizdiği denetim (alanı verilir).
 #[allow(clippy::too_many_arguments)]
 fn row(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
-    row_impl(app, ui, w, pos, h, title, desc, false, control);
+    row_impl(app, ui, w, pos, h, title, desc, false, None, control);
+}
+
+/// Açıklamasının altında doluluk çubuğu olan satır (önbellek kullanımı): çubuk başlık bloğunun
+/// bir parçası, satırın boş bir köşesinde değil.
+#[allow(clippy::too_many_arguments)]
+fn row_bar(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, fill: f32, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
+    row_impl(app, ui, w, pos, h, title, desc, false, Some(fill), control);
 }
 
 /// Yalnız aç/kapa anahtarı olan satır: dar ekranda da anahtar başlığın yanında (iOS gibi),
 /// alt satıra inmez.
 fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
-    row_impl(app, ui, w, pos, h, title, desc, true, control);
+    row_impl(app, ui, w, pos, h, title, desc, true, None, control);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, inline: bool, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
+fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, inline: bool, bar: Option<f32>, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
     // Aramada: başlığı ya da açıklaması eşleşmeyen satır çizilmez; eşleşenler tek tek kart.
     let (searching, show, head) = FILTER.with(|f| {
         let mut f = f.borrow_mut();
@@ -1282,10 +1285,32 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
     } else {
         // Başlık + açıklama bloğu satırda dikey ortalanır (açıklama iki satıra taşsa da).
         let dg = kit::galley_wrapped(ui, desc, ds::small(), ds::text2(), tw, 2);
-        let block = 20.0 + 3.0 + dg.size().y;
+        let bar_h = if bar.is_some() { 14.0 } else { 0.0 };
+        let block = 20.0 + 3.0 + dg.size().y + bar_h;
         let top = text_area.center().y - block / 2.0 + if narrow { 4.0 } else { 0.0 };
         kit::text(ui, pos2(r.left() + 18.0, top), Align2::LEFT_TOP, title, ds::title(), ds::text(), tw);
+        let desc_h = dg.size().y;
         ui.painter().galley_with_override_text_color(pos2(r.left() + 18.0, top + 23.0), dg, ds::text2());
+        // Doluluk çubuğu: açıklamanın hemen altında, yazı genişliğince; dolum yumuşakça varır.
+        if let Some(fill) = bar {
+            let y = top + 23.0 + desc_h + 8.0;
+            let bw = tw.min(320.0);
+            let track = Rect::from_min_size(pos2(r.left() + 18.0, y), vec2(bw, 6.0));
+            let id = ui.make_persistent_id(("ayar-dolum", title));
+            let shown: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+            let dt = ui.input(|i| i.unstable_dt).min(1.0 / 30.0);
+            let shown = if ds::reduced(ui.ctx()) { fill } else { shown + (fill - shown) * (1.0 - (-9.0 * dt).exp()) };
+            ui.data_mut(|d| d.insert_temp(id, shown));
+            if (fill - shown).abs() > 0.002 {
+                ui.ctx().request_repaint();
+            }
+            ui.painter().rect_filled(track, 3.0, ds::veil(14));
+            let col = if fill > 0.9 { ds::warn() } else { ds::green() };
+            let fw = (bw * shown.clamp(0.0, 1.0)).max(if shown > 0.001 { 6.0 } else { 0.0 });
+            if fw > 0.0 {
+                ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(fw, track.height())), 3.0, col);
+            }
+        }
     }
     control(app, ui, ctrl);
 }

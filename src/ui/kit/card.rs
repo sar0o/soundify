@@ -101,6 +101,11 @@ const PAD: f32 = 12.0;
 const TEXT_H: f32 = 52.0;
 
 /// Kapak boyu verilen kartın toplam boyu.
+/// Yumuşak bitiş eğrisi (hızlı başlar, yavaş oturur).
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
 pub(crate) fn card_size(art: f32) -> Vec2 {
     vec2(art + 2.0 * PAD, art + 2.0 * PAD + TEXT_H)
 }
@@ -116,6 +121,8 @@ impl App {
         let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::TOUCH && resp.is_pointer_button_down_on(), ds::FAST);
         let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.035 * press));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
+        // Üzerine gelince kart hafifçe yükselir (gölgesiyle birlikte): sayfada canlılık.
+        let rect = rect.translate(vec2(0.0, -3.0 * ease_out(hover)));
         ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
         let size = rect.width() - 2.0 * PAD;
         let img = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(size));
@@ -145,10 +152,12 @@ impl App {
         let mut play = false;
         if hover > 0.01 || c.playing {
             let d = (size * 0.26).clamp(40.0, 52.0);
-            let k = if c.playing { 1.0 } else { hover };
-            let center = img.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - (1.0 - k) * 8.0);
+            // Üzerine gelince büyüyerek, solarak ve aşağıdan yükselerek gelir; çekilince aynı
+            // yoldan gider (aniden belirip kaybolmaz).
+            let k = if c.playing { 1.0 } else { ease_out(hover) };
+            let center = img.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - (1.0 - k) * 10.0);
             let name = if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
-            play = button::play_fab(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name).clicked();
+            play = button::play_fab_in(ui, center, d, ("kart-oynat", id), c.playing && self.now().playing, name, k).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
     }
@@ -252,8 +261,9 @@ impl App {
         let mut play = false;
         if hover > 0.01 || c.playing {
             let d = 52.0;
-            let center = cover.right_bottom() - vec2(d / 2.0 + 16.0, d / 2.0 + 16.0);
-            play = button::play_fab(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") }).clicked();
+            let k = if c.playing { 1.0 } else { ease_out(hover) };
+            let center = cover.right_bottom() - vec2(d / 2.0 + 16.0, d / 2.0 + 16.0 - (1.0 - k) * 10.0);
+            play = button::play_fab_in(ui, center, d, ("buyuk-oynat", id), c.playing && self.now().playing, if c.playing { t!("ortak.duraklat") } else { t!("ortak.cal") }, k).clicked();
         }
         CardOut { open: resp.clicked() && !play, play, resp }
     }

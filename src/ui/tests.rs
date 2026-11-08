@@ -51,6 +51,7 @@ fn app_with(size: egui::Vec2, db: Arc<Db>) -> Harness<'static, App> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let (mixer, _output) = crate::audio::master();
     let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
+    crate::ui::shell::force_compact(size.x < crate::ui::shell::COMPACT_BELOW);
     let mut h = Harness::builder().with_size(size).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
     h.run_steps(3);
     h
@@ -854,6 +855,9 @@ pub(super) mod shots {
         let (mixer, _output) = crate::audio::master();
         let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(seeded_db()), ..Default::default() });
         crate::i18n::set_thread_lang(Some("tr"));
+        // Masaüstünde pencere daraltınca telefon düzenine geçilmez; telefon ekran görüntüleri
+        // için düzen burada zorlanır.
+        crate::ui::shell::force_compact(size.x < crate::ui::shell::COMPACT_BELOW);
         let mut h = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
         h.run_steps(3);
         if h.state().shell.activity.is_some() {
@@ -944,7 +948,10 @@ pub(super) mod shots {
             let (mixer, _output) = crate::audio::master();
             let handle = engine::start_with(&rt, mixer, Box::new(|| {}), engine::Options { online: false, db: Some(db), ..Default::default() });
             crate::i18n::set_thread_lang(Some("tr"));
-            let mut h = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
+            // Masaüstünde pencere daraltınca telefon düzenine geçilmez; telefon ekran görüntüleri
+        // için düzen burada zorlanır.
+        crate::ui::shell::force_compact(size.x < crate::ui::shell::COMPACT_BELOW);
+        let mut h = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 60.0).with_max_steps(400).build_eframe(move |cc| App::build(&cc.egui_ctx, handle, rt, None));
             h.run_steps(3);
             if close_panel && h.query_all_by_label("Etkinlik paneli").next().is_some() && h.state().shell.activity.is_some() {
                 click(&mut h, "Etkinlik paneli");
@@ -980,6 +987,10 @@ pub(super) mod shots {
             app.hype.update((0, 0.0), 0, 0.016);
             let b = app.hype.update((1, 1.0), 1, 0.016).unwrap();
             app.hype.burst(cover, b, now);
+            // Ses yok (test): sahnenin sese tepkisi elle beslenir.
+            for _ in 0..30 {
+                app.hype.feed(0.75, 0.9, 0.016);
+            }
         }
         h.run_steps(8);
         save(&mut h, "cosku-1-patlama");
@@ -1110,6 +1121,22 @@ pub(super) mod shots {
                     h.run_steps(1);
                 }
                 save(&mut h, &format!("sayfa-{name}-{k}"));
+            }
+        }
+    }
+
+    /// Ayarların bölümleri (masaüstü ve telefon): denetimler satırlara düzgün oturuyor mu.
+    #[test]
+    #[ignore]
+    fn settings_sections() {
+        for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
+            let mut h = smooth_app(size, ppp);
+            h.state_mut().player_glass = false;
+            for cat in ["depolama", "gorunum"] {
+                h.state_mut().settings_anchor = Some(cat);
+                h.state_mut().go(Route::Settings);
+                h.run_steps(40);
+                save(&mut h, &format!("ayar-{tag}-{cat}"));
             }
         }
     }

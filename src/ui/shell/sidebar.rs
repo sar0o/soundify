@@ -9,7 +9,7 @@ use crate::{
     model::{Context, ListId, Source},
     ui::{
         App, Route,
-        chrome::{self, lights},
+        chrome::lights,
         ds,
         kit::{self, button::IconButton, dialog::Dialog},
     },
@@ -44,11 +44,8 @@ impl App {
         // Kısa pencerede boşluklar daralır (680 px'te sıkı, 900 px ve üstünde ferah).
         let k = ((side.height() - 680.0) / 220.0).clamp(0.0, 1.0);
         let lerp = |a: f32, b: f32| a + (b - a) * k;
-        // Windows: arama, üst çubuğun düğme satırıyla (ve pencere düğmeleriyle) aynı hizada.
-        let y = match chrome::frame() {
-            chrome::Frame::Own => side.top() + chrome::CAPTION.y / 2.0 - 21.0,
-            _ => side.top() + lights().y.max(ds::S3) + ds::S3,
-        };
+        // Pencere düğmeleri artık başlık şeridinde: kenar çubuğu her sistemde aynı payla başlar.
+        let y = side.top() + lights().y.max(ds::S3) + ds::S3;
 
         let search = Rect::from_min_max(pos2(row_l, y), pos2(row_r, y + 42.0));
         self.search_field(ui, search);
@@ -173,10 +170,7 @@ impl App {
     /// parça kayar (kısa pencerede alttaki ikonlara da inilir).
     fn sidebar_rail(&mut self, ui: &mut egui::Ui, side: Rect) {
         let cx = side.center().x;
-        let y = match chrome::frame() {
-            chrome::Frame::Own => side.top() + chrome::CAPTION.y / 2.0 - 18.0,
-            _ => side.top() + lights().y.max(ds::S3) + ds::S4,
-        };
+        let y = side.top() + lights().y.max(ds::S3) + ds::S4;
         let cur = self.nav.cur.clone();
         let expand = Rect::from_center_size(pos2(cx, y + 18.0), Vec2::splat(40.0));
         if IconButton::new(Icon::Sidebar, t!("kenar.genislet")).fg(ds::text2()).show(ui, expand).clicked() {
@@ -227,8 +221,10 @@ impl App {
                 let (rect, resp) = kit::alloc(ui, vec2(area.width(), 56.0));
                 kit::label(&resp, egui::Role::Button, &r.name);
                 let art = Rect::from_center_size(rect.center(), Vec2::splat(44.0));
-                if cur == Route::List(r.id.clone()) || resp.hovered() {
-                    ui.painter().rect_filled(art.expand(4.0), ds::R_S, ds::active());
+                let on = cur == Route::List(r.id.clone());
+                let hv = ds::anim(ui.ctx(), resp.id.with("h"), on || resp.hovered(), ds::FAST);
+                if hv > 0.01 {
+                    ui.painter().rect_filled(art.expand(4.0), ds::R_S, ds::active().gamma_multiply(hv));
                 }
                 match &r.id {
                     ListId::Local(_) if r.image.is_none() => self.mosaic(ui, &r.covers, art, 6.0, Icon::Playlist),

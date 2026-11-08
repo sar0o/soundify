@@ -542,20 +542,31 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
         let f = Rect::from_min_max(rect.min, pos2(rect.left() + fade, rect.bottom()));
         round_gradient(ui, f, 0.0, ds::bg(), Color32::TRANSPARENT, false);
     }
-    if max > 1.0 && ui.rect_contains_pointer(rect) {
+    // Kaydırma okları: şeridin üstüne gelince solarak ve kenardan kayarak gelir, çıkınca aynı
+    // yoldan gider (aniden belirip kaybolmazlar).
+    let want = max > 1.0 && ui.rect_contains_pointer(rect);
+    let show = ds::anim(ui.ctx(), ui.make_persistent_id(("serit-ok", id)), want, ds::MED);
+    if show > 0.001 && max > 1.0 {
+        let e = 1.0 - (1.0 - show).powi(3);
         let step = rect.width() * 0.8;
         // Kapakların ortası (alttaki metin satırları hariç).
         let y = rect.top() + (rect.height() - 56.0).max(40.0) / 2.0;
+        let mut arrows = ui.new_child(egui::UiBuilder::new().max_rect(rect).sense(egui::Sense::hover()));
+        arrows.set_opacity(ui.opacity() * e);
+        // Yarı saydamken tıklama almasın (görünmeyen düğme tıklanmasın).
+        let live = e > 0.5;
         if offset > 1.0 {
-            let b = Rect::from_center_size(pos2(rect.left() + 22.0, y), Vec2::splat(38.0));
-            if button::IconButton::new(crate::icons::Icon::Back, t!("ortak.sola_kaydir")).id(("serit-sol", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
+            let b = Rect::from_center_size(pos2(rect.left() + 22.0 - (1.0 - e) * 10.0, y), Vec2::splat(38.0));
+            let clicked = button::IconButton::new(crate::icons::Icon::Back, t!("ortak.sola_kaydir")).id(("serit-sol", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(&arrows, b).clicked();
+            if clicked && live {
                 let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
                 ui.data_mut(|d| d.insert_temp(target_id, (from - step).max(0.0)));
             }
         }
         if offset < max - 1.0 {
-            let b = Rect::from_center_size(pos2(rect.right() - 22.0, y), Vec2::splat(38.0));
-            if button::IconButton::new(crate::icons::Icon::Forward, t!("ortak.saga_kaydir")).id(("serit-sag", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(ui, b).clicked() {
+            let b = Rect::from_center_size(pos2(rect.right() - 22.0 + (1.0 - e) * 10.0, y), Vec2::splat(38.0));
+            let clicked = button::IconButton::new(crate::icons::Icon::Forward, t!("ortak.saga_kaydir")).id(("serit-sag", id)).circle(ds::popup()).fg(ds::text()).glyph(18.0).show(&arrows, b).clicked();
+            if clicked && live {
                 let from = ui.data(|d| d.get_temp::<f32>(target_id)).unwrap_or(offset);
                 ui.data_mut(|d| d.insert_temp(target_id, (from + step).min(max)));
             }
