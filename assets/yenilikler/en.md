@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.8
+- [hiz] Always the desktop layout on a computer: Narrowing the window no longer drops you into the phone layout.
+- [guncelle] Our own title bar on Windows: Logo and name on the left, window buttons on the right; the app now sits like a system window.
+- [ses] Hype follows the song: The light breathes with the bass, every beat sends a wave out from the cover, and stage beams turn behind it.
+- [sihir] Livelier browsing: Play buttons on cards and the shelf arrows fade in and out, cards lift on hover, link underlines open up.
+- [duzelt] Cache meter in its place: In Settings → Storage the usage bar moved from the corner of the row to under the usage text.
+
 ## 0.2.7
 - [soz] Lyrics from audio: SoundCloud tracks are listened to; missing lyrics are written, found lyrics are fitted to the words heard, and lyrics for another song are fixed. Optional add-on: Settings → Lyrics from audio.
 - [hiz] Light and accurate: The recommended model is 195 MB, ~400 MB memory while listening, and beats the large model at line syncing. A large model (575 MB) can be added for better transcription of leaks.

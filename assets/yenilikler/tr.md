@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.8
+- [hiz] Bilgisayarda hep masaüstü arayüzü: Pencereyi daralttığında telefon düzenine düşmüyor.
+- [guncelle] Windows'ta kendi başlık şeridi: Solda logo ve ad, sağda pencere düğmeleri; uygulama sistem penceresi gibi duruyor.
+- [ses] Coşku şarkıyı takip ediyor: Işık sesin basıyla nefes alıyor, her vuruşta kapaktan bir dalga açılıyor, arkada sahne hüzmeleri dönüyor.
+- [sihir] Daha canlı gezinme: Kartların çal düğmesi ve şerit okları solarak gelip gidiyor, kartlar üzerine gelince yükseliyor, bağlantıların alt çizgisi açılıyor.
+- [duzelt] Önbellek çubuğu yerli yerinde: Ayarlar → Depolama'da doluluk çubuğu satırın köşesinden kullanım yazısının altına taşındı.
+
 ## 0.2.7
 - [soz] Sözler sesten: SoundCloud parçası dinlenir; sözü hiçbir yerde olmayanlar yazılır, bulunan sözler duyulan kelimelere oturtulur, başka şarkının sözü gelmişse düzeltilir. İsteğe bağlı eklenti: Ayarlar → Sesten söz.
 - [hiz] Hafif ve isabetli: Önerilen model 195 MB, dinlerken ~400 MB bellek; satır eşlemede büyük modeli geçiyor. Sızıntıları daha iyi yazmak için büyük model (575 MB) ayrıca indirilebilir.

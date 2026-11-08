@@ -223,8 +223,13 @@ fn repeated_toggles_reuse_one_toast() {
         click(&mut h, "Gizli oturum");
         h.run_steps(2);
     }
-    // Motor ayrı thread'de: yavaş makinede (CI'daki Windows) komutlar karelerden sonra işlenir.
-    until(&mut h, "gizli oturum açık bildirimi", |a| a.engine.state.lock().unwrap().private_session);
+    // Motor ayrı thread'de: yavaş makinede komutlar karelerden sonra işlenir. Durumun açılması
+    // bildirimin yazılmasından önce görülebildiği için (CI'de yarışıyordu) bildirimin son
+    // metni beklenir.
+    until(&mut h, "gizli oturum açık bildirimi", |a| {
+        let s = a.engine.state.lock().unwrap();
+        s.private_session && s.toasts.iter().filter(|t| t.alive()).next_back().is_some_and(|t| t.text.starts_with("Gizli oturum açık"))
+    });
     let alive: Vec<String> = h.state().engine.state.lock().unwrap().toasts.iter().filter(|t| t.alive()).map(|t| t.text.clone()).collect();
     assert_eq!(alive.len(), 1, "tek bildirim kalmalı: {alive:?}");
     assert!(alive[0].starts_with("Gizli oturum açık"), "son durum yazmalı: {alive:?}");
