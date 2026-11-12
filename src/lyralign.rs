@@ -790,6 +790,93 @@ pub fn fit(env: &Envelope, lines: &[(u64, String)], span_ms: u64) -> Option<Fit>
     })
 }
 
+/// Zamansız sözleri sese yay (elle eşleme yokken "sesten zamanla"): vokalin duyulduğu bölgeler
+/// bulunur, satırlar uzunluklarıyla orantılı olarak bu bölgelere dağıtılır ve satır başı
+/// yakındaki bir vokal başlangıcına oturur. Yaklaşık: satırın uzunluğu söylenişiyle orantılı
+/// varsayılır; kullanıcı sonra satıra tıklayarak düzeltebilir. Vokal çok azsa `None`.
+pub fn spread(env: &Envelope, lines: &[String]) -> Option<Vec<u64>> {
+    let n = env.v.len();
+    if n == 0 || lines.is_empty() || env.hop <= 0.0 {
+        return None;
+    }
+    let frames = |sec: f64| ((sec / env.hop).round() as usize).max(1);
+    // ~0,4 sn hareketli ortalama: hece aralarındaki çukurlar bölgeyi bölmesin.
+    let w = frames(0.4);
+    let mut acc = vec![0f64; n + 1];
+    for (i, x) in env.v.iter().enumerate() {
+        acc[i + 1] = acc[i] + *x as f64;
+    }
+    let sm: Vec<f64> = (0..n).map(|i| {
+        let (a, b) = (i.saturating_sub(w / 2), (i + w / 2 + 1).min(n));
+        (acc[b] - acc[a]) / (b - a) as f64
+    }).collect();
+    let mut sorted = sm.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let (lo, hi) = (sorted[n * 35 / 100], sorted[(n * 90 / 100).min(n - 1)]);
+    if hi - lo <= 1e-9 {
+        return None;
+    }
+    let th = lo + 0.35 * (hi - lo);
+    let mut active: Vec<bool> = sm.iter().map(|x| *x > th).collect();
+    // Kısa boşluklar (nefes) doldurulur, kısa parlamalar (davul, efekt) atılır.
+    let runs = |a: &[bool], want: bool| -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] == want {
+                let s = i;
+                while i < a.len() && a[i] == want {
+                    i += 1;
+                }
+                out.push((s, i));
+            } else {
+                i += 1;
+            }
+        }
+        out
+    };
+    for (s, e) in runs(&active, false) {
+        if s > 0 && e < n && e - s < frames(0.6) {
+            active[s..e].fill(true);
+        }
+    }
+    for (s, e) in runs(&active, true) {
+        if e - s < frames(0.8) {
+            active[s..e].fill(false);
+        }
+    }
+    let starts: Vec<usize> = runs(&active, true).into_iter().map(|(s, _)| s).collect();
+    let act: Vec<usize> = (0..n).filter(|&i| active[i]).collect();
+    if (act.len() as f64) * env.hop < 15.0 {
+        return None;
+    }
+    let weights: Vec<f64> = lines
+        .iter()
+        .map(|l| match l.chars().filter(|c| c.is_alphanumeric()).count() {
+            0 => 0.0,
+            c => (c as f64).max(8.0),
+        })
+        .collect();
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let snap = frames(1.5);
+    let (mut done, mut last, mut out) = (0.0, 0u64, Vec::with_capacity(lines.len()));
+    for wt in weights {
+        let k = ((done / total) * act.len() as f64).floor() as usize;
+        let mut f = act[k.min(act.len() - 1)];
+        if let Some(&s) = starts.iter().filter(|&&s| s.abs_diff(f) <= snap).min_by_key(|&&s| s.abs_diff(f)) {
+            f = s;
+        }
+        let ms = ((f as f64 * env.hop * 1000.0) as u64).max(last);
+        out.push(ms);
+        last = ms;
+        done += wt;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,6 +937,32 @@ mod tests {
         let dev: Vec<f32> = v.iter().map(|x| (x - m).abs()).collect();
         let mad = median(&dev) * 1.4826;
         v.iter().map(|x| ((x - m) / mad).clamp(-2.5, 3.0)).collect()
+    }
+
+    #[test]
+    fn spread_places_lines_at_vocal_phrases() {
+        // 0,05 sn kareler: 10 sn sessiz giriş, sonra 8 sn'lik dört vokal öbeği (2 sn ara).
+        let hop = 0.05;
+        let mut v = vec![0.0f32; (10.0 / hop) as usize];
+        for _ in 0..4 {
+            v.extend(std::iter::repeat_n(1.0, (8.0 / hop) as usize));
+            v.extend(std::iter::repeat_n(0.0, (2.0 / hop) as usize));
+        }
+        let env = Envelope { hop, v, feat: Vec::new() };
+        let lines: Vec<String> = ["birinci satır burada söyleniyor", "ikinci satır da aynı uzunlukta", "", "üçüncü satır gelir ve devam eder", "dördüncü satır en sonda biter"].iter().map(|s| s.to_string()).collect();
+        let t = spread(&env, &lines).expect("vokal var");
+        assert_eq!(t.len(), lines.len());
+        // Her satır kendi öbeğinin başına (10, 20, 30, 40 sn) yakın oturur; boş satır sonrakiyle.
+        for (got, want) in [(t[0], 10_000), (t[1], 20_000), (t[3], 30_000), (t[4], 40_000)] {
+            assert!(got.abs_diff(want) <= 1_500, "{got} ≈ {want}: {t:?}");
+        }
+        assert!(t.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn spread_gives_up_without_vocals() {
+        let env = Envelope { hop: 0.05, v: vec![0.0; 2000], feat: Vec::new() };
+        assert!(spread(&env, &["bir".into(), "iki".into()]).is_none());
     }
 
     #[test]

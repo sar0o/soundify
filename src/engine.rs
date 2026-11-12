@@ -297,6 +297,8 @@ pub struct State {
     pub lyrics: Option<(String, std::result::Result<Option<crate::model::Lyrics>, String>)>,
     /// Çalan SoundCloud parçasının sözlerinin sese eşlenmesi: (parça kimliği, sonuç).
     pub lyric_align: Option<(String, crate::lyralign::Auto)>,
+    /// Zamansız sözleri sesten zamanlama sürüyor: parça kimliği.
+    pub lyric_timing: Option<String>,
     /// Sesten söz: model, çalan parçanın dinlenmesi, kendiliğinden dinleme ayarı.
     pub listen: crate::transcribe::Listen,
     /// Söz kaynakları listesi: (parça, bulunanlar; `None` = aranıyor).
@@ -471,6 +473,13 @@ pub enum Cmd {
     /// Sözleri sese eşle (SoundCloud). `anchor`: kullanıcının dokunduğu (çalma konumu, söz
     /// zamanı) ms, yalnız hız aranır; yoksa tam otomatik. `force` kayıtlı sonucu yok sayar.
     AlignLyrics { id: String, anchor: Option<(u64, u64)>, force: bool },
+    /// Zamansız sözlere satır zamanları ver (elle dokunarak ya da sesten); `approx`: sesten
+    /// kestirildi. Kaydedilir, sözler her yüklendiğinde uygulanır.
+    TimeLyrics { id: String, times: Vec<u64>, approx: bool },
+    /// Zamansız sözleri çalan SoundCloud parçasının sesindeki vokal bölgelerine göre zamanla.
+    AutoTimeLyrics(String),
+    /// Elle/sesten verilen zamanları sil: sözler kaynağındaki gibi (zamansız) yeniden yüklenir.
+    ClearLyricTiming(Track),
     /// Beğenileri servislerde yokla (pencere öne gelince): dışarıda beğenilen hemen gelsin.
     SyncLikes,
     /// Sesten söz eklentisi: kur (yardımcı program + hafif model ~190 MB; `full`: büyük model
@@ -668,6 +677,8 @@ enum Ev {
     Me(std::result::Result<crate::model::MyProfile, String>),
     Lyrics(String, std::result::Result<Option<crate::model::Lyrics>, String>),
     LyricOptions(String, Vec<crate::model::Lyrics>),
+    /// Sesten zamanlama bitti: satır zamanları (bulunamadıysa `None`).
+    LyricsTimed(String, Option<Vec<u64>>),
     LyricAlign {
         id: String,
         fp: u64,
@@ -1623,6 +1634,7 @@ impl Engine {
                 }
             }
             Ev::Lyrics(id, r) => {
+                let r = self.with_saved_timing(&id, r);
                 self.lyrics_cache.retain(|(i, _)| *i != id);
                 self.lyrics_cache.push_back((id.clone(), r.clone()));
                 if self.lyrics_cache.len() > 12 {
@@ -1632,6 +1644,15 @@ impl Engine {
                 self.align_lyrics_auto();
             }
             Ev::LyricAlign { id, fp, anchor, fit, env } => self.lyric_aligned(id, fp, anchor, fit, env),
+            Ev::LyricsTimed(id, times) => {
+                if self.st().lyric_timing.as_ref() == Some(&id) {
+                    self.st().lyric_timing = None;
+                }
+                match times {
+                    Some(t) => self.time_lyrics(&id, t, true),
+                    None => self.st().notify(ToastKind::Info, t!("sozler.zamanlanamadi")),
+                }
+            }
             Ev::LikesHead(src, ids, complete) => self.likes_head(src, ids, complete),
             Ev::WhisperProgress(p) => {
                 let mut st = self.st();
@@ -2030,13 +2051,21 @@ impl Engine {
             }
             Cmd::UseLyrics(id, l) => {
                 let _ = self.db.set(&format!("soz_kaynak:{id}"), &l.provider);
-                let r = Ok(Some(*l));
+                let r = self.with_saved_timing(&id, Ok(Some(*l)));
                 self.lyrics_cache.retain(|(i, _)| *i != id);
                 self.lyrics_cache.push_back((id.clone(), r.clone()));
                 self.st().lyrics = Some((id, r));
                 self.align_lyrics_auto();
             }
             Cmd::AlignLyrics { id, anchor, force } => self.align_lyrics(&id, anchor, force),
+            Cmd::TimeLyrics { id, times, approx } => self.time_lyrics(&id, times, approx),
+            Cmd::AutoTimeLyrics(id) => self.auto_time_lyrics(&id),
+            Cmd::ClearLyricTiming(t) => {
+                let _ = self.db.delete(&format!("soz_zaman:{}", t.id));
+                self.lyrics_cache.retain(|(i, _)| *i != t.id);
+                self.st().lyrics = None;
+                self.command(Cmd::LoadLyrics(t));
+            }
             Cmd::SyncLikes => {
                 if self.likes_checked_at.elapsed() > Duration::from_secs(10) {
                     self.check_likes();
@@ -3302,6 +3331,74 @@ impl Engine {
             _ => return,
         };
         self.align_lyrics(&id, None, false);
+    }
+
+    /// Zamansız sözlere kayıtlı (elle ya da sesten verilmiş) satır zamanlarını uygula.
+    fn with_saved_timing(&self, id: &str, r: std::result::Result<Option<crate::model::Lyrics>, String>) -> std::result::Result<Option<crate::model::Lyrics>, String> {
+        let Ok(Some(mut l)) = r else { return r };
+        if l.synced {
+            return Ok(Some(l));
+        }
+        let Some(saved) = self.db.get(&format!("soz_zaman:{id}")).ok().flatten().and_then(|v| serde_json::from_str::<SavedTiming>(&v).ok()) else { return Ok(Some(l)) };
+        if saved.fp != text_fingerprint(&l.lines) || saved.times.len() != l.lines.len() {
+            return Ok(Some(l));
+        }
+        for ((at, _), t) in l.lines.iter_mut().zip(&saved.times) {
+            *at = *t;
+        }
+        l.synced = true;
+        l.approx = saved.approx;
+        Ok(Some(l))
+    }
+
+    /// Zamansız sözlere satır zamanları ver ve kaydet.
+    fn time_lyrics(&mut self, id: &str, times: Vec<u64>, approx: bool) {
+        let Some(l) = self.st().lyrics.as_ref().filter(|(i, _)| i == id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()) else { return };
+        if times.len() != l.lines.len() {
+            return;
+        }
+        let saved = SavedTiming { fp: text_fingerprint(&l.lines), times, approx };
+        if let Ok(v) = serde_json::to_string(&saved) {
+            let _ = self.db.set(&format!("soz_zaman:{id}"), &v);
+        }
+        // Bu sözler için önceki kaydırma/hız ayarı yeni zamanlara binmesin.
+        let _ = self.db.delete(&format!("soz_kayma:{id}"));
+        let _ = self.db.delete(&format!("soz_hiz:{id}"));
+        let r = self.with_saved_timing(id, Ok(Some(l)));
+        self.lyrics_cache.retain(|(i, _)| i != id);
+        self.lyrics_cache.push_back((id.to_string(), r.clone()));
+        self.st().lyrics = Some((id.to_string(), r));
+        self.st().notify(ToastKind::Success, if approx { t!("sozler.sesten_zamanlandi") } else { t!("sozler.elle_zamanlandi") });
+    }
+
+    /// Zamansız sözleri sesteki vokal bölgelerine yay (çalan SoundCloud parçası, ses inmişse).
+    fn auto_time_lyrics(&mut self, id: &str) {
+        let Some(l) = self.st().lyrics.as_ref().filter(|(i, _)| i == id).and_then(|(_, r)| r.as_ref().ok().cloned().flatten()).filter(|l| !l.synced) else { return };
+        if self.st().lyric_timing.as_deref() == Some(id) {
+            return;
+        }
+        let env = self.lyr_env.as_ref().filter(|(i, _)| i == id).map(|(_, e)| e.clone());
+        let data = match env {
+            Some(_) => None,
+            None => {
+                let deck = &self.decks[self.cur];
+                let mine = deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud);
+                match deck.sc_data.clone().filter(|_| mine) {
+                    Some(d) => Some(d),
+                    None => {
+                        self.st().notify(ToastKind::Info, t!("sozler.ses_bekleniyor_zaman"));
+                        return;
+                    }
+                }
+            }
+        };
+        self.st().lyric_timing = Some(id.to_string());
+        let (tx, id, texts) = (self.tx.clone(), id.to_string(), l.lines.into_iter().map(|(_, s)| s).collect::<Vec<_>>());
+        tokio::task::spawn_blocking(move || {
+            let env = env.or_else(|| data.and_then(crate::lyralign::analyze).map(Arc::new));
+            let times = env.as_ref().and_then(|e| crate::lyralign::spread(e, &texts));
+            let _ = tx.send(Ev::LyricsTimed(id, times));
+        });
     }
 
     fn align_lyrics(&mut self, id: &str, anchor: Option<(u64, u64)>, force: bool) {
@@ -5490,6 +5587,22 @@ impl Engine {
             let _ = tx.send(Ev::Mixes(r, fetched));
         });
     }
+}
+
+
+/// Zamansız sözlere verilen satır zamanları (kv `soz_zaman:<parça>`): sözlerin metni değişirse
+/// (başka kaynak) uygulanmaz.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedTiming {
+    fp: u64,
+    times: Vec<u64>,
+    approx: bool,
+}
+
+/// Sözlerin yalnız metninden parmak izi (zamanlar hariç).
+fn text_fingerprint(lines: &[(u64, String)]) -> u64 {
+    let texts: Vec<(u64, String)> = lines.iter().map(|(_, s)| (0, s.clone())).collect();
+    crate::lyralign::fingerprint(&texts)
 }
 
 #[cfg(test)]

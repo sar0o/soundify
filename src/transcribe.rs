@@ -13,7 +13,8 @@
 //! yardımcı program (`soundify-sesten`, imzalı özet listesiyle doğrulanır) ve model
 //! (`large-v3-turbo`, 5 bit, 574 MB, SHA-256 denetlenir) iner. Dinlerken yazıya dökme yardımcı
 //! programda yapılır: modelin ~1 GB'ı uygulamanın değil onun belleğinde, iş bitince bırakılır.
-//! Yalnız macOS'ta (Metal); diğer sistemlerde `available()` yanlış.
+//! macOS'ta Metal ile (ekran kartında), Windows'ta işlemcide (düşük öncelikle: oyun gibi önde
+//! çalışanı yavaşlatmasın); diğer sistemlerde `available()` yanlış.
 
 use std::{
     io::Cursor,
@@ -47,7 +48,7 @@ const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/ma
 
 /// Bu sistemde sesten söz çıkarılabilir mi.
 pub const fn available() -> bool {
-    cfg!(any(target_os = "macos", all(target_os = "ios", feature = "sesten-soz")))
+    cfg!(any(target_os = "macos", windows, all(target_os = "ios", feature = "sesten-soz")))
 }
 
 fn dir() -> PathBuf {
@@ -245,7 +246,7 @@ pub fn lower_priority() {
 /// Sesi yazıya dök (uzun sürer; yalnız yardımcı programda derlenir). `progress` 0..100.
 /// `guide` verilirse şarkı 30 sn'lik pencerelerle, her pencereye beklenen sözler ipucu verilerek
 /// dinlenir (bilinen sözleri sese eşlemek için; küçük modellerle).
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios", windows), feature = "sesten-soz"))]
 pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mut progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     if !path.is_file() {
@@ -274,6 +275,9 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
             whisper_rs::DtwModelPreset::Tiny
         };
         cparams.dtw_parameters(whisper_rs::DtwParameters { mode: whisper_rs::DtwMode::ModelPreset { model_preset: preset }, ..Default::default() });
+    } else {
+        // Yönlendirmesiz yazımda kelime zamanları DTW'siz: hızlı dikkat (flash attention) açılabilir.
+        cparams.flash_attn(true);
     }
     let ctx = WhisperContext::new_with_params(path.to_str().ok_or_else(|| anyhow!("model yolu"))?, cparams).map_err(|e| anyhow!("model açılamadı: {e}"))?;
     let mut state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
@@ -310,8 +314,10 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
-        // Hesabın çoğu GPU'da; işlemcide 4 iş parçacığı (verimlilik çekirdekleri yavaşlatıyor).
-        params.set_n_threads(4);
+        // Apple'da hesabın çoğu GPU'da; işlemcide 4 iş parçacığı (verimlilik çekirdekleri
+        // yavaşlatıyor). Windows'ta hepsi işlemcide: çekirdeklerin yarısı (en çok 8), süreç de
+        // düşük öncelikte (önde oyun açıksa ona yer açılır).
+        params.set_n_threads(threads());
         let hint = guide.map(|g| g.hint(start, start + dur, total)).unwrap_or_default();
         if guide.is_some() {
             params.set_offset_ms(start as i32);
@@ -334,10 +340,12 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
             params.set_abort_callback(Some(aborted));
             params.set_abort_callback_user_data(Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
         }
-        state.full(params, pcm).map_err(|e| anyhow!("çözümlenemedi: {e}"))?;
+        let r = state.full(params, pcm);
+        // İptal edilen çözümleme whisper.cpp'de "kod çözülemedi" (-9) hatası olarak döner.
         if cancel.load(Ordering::Relaxed) {
             bail!("iptal");
         }
+        r.map_err(|e| anyhow!("çözümlenemedi: {e}"))?;
         if lang.is_empty() {
             lang = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
         }
@@ -406,13 +414,28 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
     Ok(Transcript { lang, words, guided: guide.is_some() })
 }
 
-#[cfg(not(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz")))]
+#[cfg(not(all(any(target_os = "macos", target_os = "ios", windows), feature = "sesten-soz")))]
 pub fn transcribe(_path: &std::path::Path, _pcm: &[f32], _guide: Option<&Guide>, _progress: impl FnMut(i32) + 'static, _cancel: Arc<AtomicBool>) -> Result<Transcript> {
     bail!("sesten söz bu derlemede yok (eklentide)")
 }
 
+#[cfg(all(any(target_os = "macos", target_os = "ios", windows), feature = "sesten-soz"))]
+fn threads() -> i32 {
+    if cfg!(windows) {
+        std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(2, 8) as i32)
+    } else {
+        4
+    }
+}
+
 /// Eklentinin yardımcı programının sürümdeki dosya adı.
+#[cfg(windows)]
+pub const HELPER_ASSET: &str = "soundify-sesten-windows.exe";
+#[cfg(not(windows))]
 pub const HELPER_ASSET: &str = "soundify-sesten-macos";
+#[cfg(windows)]
+const HELPER_FILE: &str = "soundify-sesten.exe";
+#[cfg(not(windows))]
 const HELPER_FILE: &str = "soundify-sesten";
 
 /// Yardımcı program: geliştirmede uygulamanın yanında derlenen, yoksa indirilen.
@@ -504,7 +527,21 @@ pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&G
             std::fs::write(&guide_file, serde_json::to_vec(g)?)?;
             cmd.arg("--sozler").arg(&guide_file);
         }
+        // Windows'ta konsol penceresi açılmasın; süreç her yerde düşük öncelikte (oyun ya da
+        // başka önde iş varken işlemciyi ona bırakır, müzik çalmayı da takıltmaz).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+        }
         let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+        #[cfg(unix)]
+        // SAFETY: yalnız az önce başlatılan çocuk sürecin önceliği değişir.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, child.id() as libc::id_t, 10);
+        }
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let err = child.stderr.take().map(|e| std::thread::spawn(move || std::io::BufReader::new(e).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l)))));
         let out = child.stdout.take().map(|mut o| {

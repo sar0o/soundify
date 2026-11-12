@@ -65,6 +65,22 @@ jobs:
         with:
           name: soundify-sesten-macos
           path: soundify-sesten-macos
+      # Windows'ta whisper.cpp işlemcide (MSVC, cmake); bindgen imajdaki LLVM'in libclang'ını kullanır.
+      - name: Sesten söz eklentisi (Windows)
+        if: runner.os == 'Windows'
+        # Eklenti derlenemezse uygulamanın kendisi yine yayınlansın.
+        continue-on-error: true
+        shell: bash
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: |
+          cargo build --release --features sesten-soz --bin soundify-sesten
+          cp target/release/soundify-sesten.exe soundify-sesten-windows.exe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && hashFiles('soundify-sesten-windows.exe') != ''
+        with:
+          name: soundify-sesten-windows
+          path: soundify-sesten-windows.exe
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -150,6 +166,7 @@ jobs:
           mkdir -p out
           cp art/soundify-macos/Soundify-macos.zip out/
           cp art/soundify-sesten-macos/soundify-sesten-macos out/ 2>/dev/null || true
+          cp art/soundify-sesten-windows/soundify-sesten-windows.exe out/ 2>/dev/null || true
           cp art/soundify-windows/Soundify-Kurulum-*.exe out/
           (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --repo sar0o/soundify-releases --title "Soundify $VERSION" --notes "Soundify $VERSION"

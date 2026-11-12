@@ -263,7 +263,7 @@ impl App {
         let cmd = m.command;
         let mut todo: Vec<Action> = Vec::new();
         // Boşluk: odakta bir düğme varsa onu tıklar (erişilebilirlik); yoksa çal/duraklat.
-        if !typing && !widget_focused && !cmd && pressed(Key::Space) {
+        if !typing && !widget_focused && !cmd && self.lv.tap.is_none() && pressed(Key::Space) {
             todo.push(Action::PlayPause);
         }
         // Önceki/sonraki: ⌃⌘←/→ (Spotify'daki gibi); yazarken ⌘← satır başına gider.
