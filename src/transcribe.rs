@@ -232,6 +232,16 @@ impl Guide {
     }
 }
 
+/// Çağıran iş parçacığını "yardımcı iş" (utility QoS) önceliğine indir: macOS ve iOS işlemci ve
+/// GPU'da önce arayüzü çalıştırır, söz yazımı biraz uzar ama kare hızı düşmez.
+pub fn lower_priority() {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    // SAFETY: yalnız çağıran iş parçacığının önceliği değişir.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+}
+
 /// Sesi yazıya dök (uzun sürer; yalnız yardımcı programda derlenir). `progress` 0..100.
 /// `guide` verilirse şarkı 30 sn'lik pencerelerle, her pencereye beklenen sözler ipucu verilerek
 /// dinlenir (bilinen sözleri sese eşlemek için; küçük modellerle).
@@ -241,6 +251,10 @@ pub fn transcribe(path: &std::path::Path, pcm: &[f32], guide: Option<&Guide>, mu
     if !path.is_file() {
         bail!("model inmemiş");
     }
+    // Arayüz önce gelsin: bu iş parçacığı (ve whisper'ın açtığı, önceliği ondan alan işçi
+    // iş parçacıkları) "yardımcı iş" önceliğinde. Aynı öncelikte koşunca GPU'yu ve çekirdekleri
+    // arayüzle paylaşıyor, söz yazılırken kare hızı çöküyordu.
+    lower_priority();
     // whisper.cpp'nin kendi günlüğü uygulamanın günlüğüne düşmesin.
     whisper_rs::install_logging_hooks();
     // Yönlendirmeli eşlemede (ölçüldü, small: 0,7 sn içinde oturan satır 181→210/250; büyük model
@@ -462,6 +476,7 @@ pub fn remove() {
 /// iPhone'da (ayrı program çalıştırılamaz) uygulamanın içinde. Ayrı iş parçacığında çağır.
 pub fn listen(data: &[u8], model: &std::path::Path, guide: Option<&Guide>, progress: impl FnMut(i32) + 'static, cancel: Arc<AtomicBool>) -> Result<Transcript> {
     if cfg!(target_os = "ios") {
+        lower_priority();
         let pcm = pcm16k(data).ok_or_else(|| anyhow!("ses çözülemedi"))?;
         return transcribe(model, &pcm, guide, progress, cancel);
     }
@@ -475,7 +490,15 @@ pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&G
     let guide_file = dir().join(format!("sozler-{}.json", std::process::id()));
     std::fs::write(&tmp, data)?;
     let result = (|| {
-        let mut cmd = std::process::Command::new(&helper);
+        // macOS'ta yardımcı program bütünüyle "yardımcı iş" önceliğinde (işlemci, GPU ve disk):
+        // arayüz kare hızını korur.
+        let mut cmd = if cfg!(target_os = "macos") && std::path::Path::new("/usr/sbin/taskpolicy").exists() {
+            let mut c = std::process::Command::new("/usr/sbin/taskpolicy");
+            c.arg("-c").arg("utility").arg(&helper);
+            c
+        } else {
+            std::process::Command::new(&helper)
+        };
         cmd.arg(&tmp).arg("--model").arg(model);
         if let Some(g) = guide {
             std::fs::write(&guide_file, serde_json::to_vec(g)?)?;
