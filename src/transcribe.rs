@@ -527,7 +527,7 @@ pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&G
             std::fs::write(&guide_file, serde_json::to_vec(g)?)?;
             cmd.arg("--sozler").arg(&guide_file);
         }
-        // Windows'ta konsol penceresi açılmasın; süreç her yerde düşük öncelikte (oyun ya da
+        // Windows'ta konsol penceresi açılmasın ve süreç düşük öncelikte çalışsın (oyun ya da
         // başka önde iş varken işlemciyi ona bırakır, müzik çalmayı da takıltmaz).
         #[cfg(windows)]
         {
@@ -537,11 +537,6 @@ pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&G
             cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
         let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
-        #[cfg(unix)]
-        // SAFETY: yalnız az önce başlatılan çocuk sürecin önceliği değişir.
-        unsafe {
-            libc::setpriority(libc::PRIO_PROCESS, child.id() as libc::id_t, 10);
-        }
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let err = child.stderr.take().map(|e| std::thread::spawn(move || std::io::BufReader::new(e).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l)))));
         let out = child.stdout.take().map(|mut o| {

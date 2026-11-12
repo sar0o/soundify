@@ -74,6 +74,6 @@ impl App {
                     .tint(Color32::from_white_alpha((255.0 * alpha) as u8))
                     .paint_at(ui, rect);
             });
-        ctx.request_repaint();
+        crate::ui::ds::tick(ctx);
     }
 }
