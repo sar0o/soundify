@@ -988,6 +988,49 @@ pub(super) mod shots {
         }
     }
 
+    /// Zamansız sözler: eşitleme menüsünde elle zamanlama; dokunarak işaretlenen satırlar
+    /// motora zamanlı söz olarak gider ve kaydedilir.
+    #[test]
+    fn untimed_lyrics_can_be_tapped_into_time() {
+        for (size, name) in [(vec2(1440.0, 900.0), "genis"), (vec2(390.0, 844.0), "telefon")] {
+            let mut h = smooth_app(size, 1.0);
+            let mut l = demo_lyrics(false);
+            l.synced = false;
+            for (at, _) in &mut l.lines {
+                *at = 0;
+            }
+            let n = l.lines.len();
+            playing(&mut h, track(1), 0, Some(l));
+            h.state_mut().now_tab = 1;
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(60);
+            save(&mut h, &format!("sozler-zamansiz-{name}"));
+            click(&mut h, "Söz eşitleme");
+            h.run_steps(20);
+            save(&mut h, &format!("sozler-zamansiz-menu-{name}"));
+            click(&mut h, "Elle zamanla (satır başlarken dokun)");
+            h.run_steps(20);
+            assert!(h.state().lv.tap.is_some(), "elle zamanlama açılmalı");
+            for (k, pos) in [(0, 4_000u64), (1, 8_000), (2, 12_500)] {
+                h.state().engine.state.lock().unwrap().set_position(pos);
+                h.run_steps(2);
+                click(&mut h, "Şimdi");
+                h.run_steps(2);
+                let _ = k;
+            }
+            save(&mut h, &format!("sozler-elle-{name}"));
+            click(&mut h, "Bitir");
+            until(&mut h, "zamanlı sözler", |a| a.engine.state.lock().unwrap().lyrics.as_ref().is_some_and(|(_, r)| matches!(r, Ok(Some(l)) if l.synced)));
+            let st = h.state().engine.state.lock().unwrap();
+            let Some((_, Ok(Some(l)))) = st.lyrics.as_ref() else { panic!() };
+            assert_eq!(l.lines.len(), n);
+            assert!(l.lines[0].0 >= 3_000 && l.lines[0].0 <= 4_000, "ilk satır işaretlenen an (tepki payı düşülmüş): {:?}", l.lines[0]);
+            assert!(l.lines.windows(2).all(|w| w[0].0 <= w[1].0), "zamanlar artan");
+            drop(st);
+            assert!(h.state().engine.db.get("soz_zaman:1").ok().flatten().is_some() || h.state().engine.db.get(&format!("soz_zaman:{}", track(1).id)).ok().flatten().is_some(), "zamanlama kaydedilmeli");
+        }
+    }
+
     /// Coşku modu: patlama anından birkaç kare sonra (halka, kıvılcım, büyüyen kapak).
     #[test]
     #[ignore]

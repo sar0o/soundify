@@ -306,23 +306,20 @@ impl App {
         let w = area.width().min(760.0);
         let cx = area.center().x;
         let mut y = area.top() + ds::S4;
-        kit::text_wrapped_centered(ui, pos2(cx, y + 10.0), t!("sozler.elle_ipucu"), ds::small(), ds::text2(), w - 24.0, 2);
-        y += 44.0;
-        kit::text(ui, pos2(cx, y), Align2::CENTER_CENTER, &format!("{done} / {total}"), ds::time(), ds::text2(), w);
-        y += ds::S6;
-        // Önceki işaretlenen satır (sönük), sıradaki (büyük), sonraki iki satır (sönük).
+        y += kit::text_wrapped_centered(ui, pos2(cx, y), if ds::phone() { t!("sozler.elle_ipucu_tel") } else { t!("sozler.elle_ipucu") }, ds::small(), ds::text2(), w - 24.0, 3) + ds::S2;
+        kit::text(ui, pos2(cx, y), Align2::CENTER_TOP, &format!("{done} / {total}"), ds::time(), ds::text2(), w);
+        y += 18.0 + ds::S6;
+        // Önceki işaretlenen satır (sönük), sıradaki (büyük), sonraki iki satır (sönük); her
+        // biri kendi yazı yüksekliği kadar yer kaplar (uzun satır alttakinin üstüne binmez).
+        let dim = crate::fonts::bold(if ds::phone() { 16.0 } else { 18.0 });
         let prev = (0..tap.next.min(n)).rev().find(|&i| nonempty(i));
-        if let Some(p) = prev {
-            kit::text_wrapped_centered(ui, pos2(cx, y + 14.0), &l.lines[p].1, crate::fonts::bold(18.0), ds::text3(), w, 2);
-        }
-        y += 56.0;
+        let ph = prev.map_or(22.0, |p| kit::text_wrapped_centered(ui, pos2(cx, y), &l.lines[p].1, dim.clone(), ds::text3(), w, 2));
+        y += ph + ds::S5;
         let target = (tap.next < n).then(|| l.lines[tap.next].1.as_str()).unwrap_or("");
         let big = crate::fonts::bold(if ds::phone() { 26.0 } else { 34.0 });
-        kit::text_wrapped_centered(ui, pos2(cx, y + 30.0), target, big, ds::text(), w, 3);
-        y += 120.0;
+        y += kit::text_wrapped_centered(ui, pos2(cx, y), target, big, ds::text(), w, 3) + ds::S5;
         for i in ((tap.next + 1)..n).filter(|&i| nonempty(i)).take(2) {
-            kit::text_wrapped_centered(ui, pos2(cx, y + 12.0), &l.lines[i].1, crate::fonts::bold(18.0), ds::text3(), w, 2);
-            y += 44.0;
+            y += kit::text_wrapped_centered(ui, pos2(cx, y), &l.lines[i].1, dim.clone(), ds::text3(), w, 2) + ds::S3;
         }
         // Düğmeler: ortada büyük "Şimdi", yanlarda geri al / bitir / vazgeç.
         let by = (area.bottom() - 120.0).max(y + ds::S4);
@@ -502,8 +499,8 @@ impl App {
             } else {
                 // Zamansız sözler: elle (dokunarak) ya da sesten zamanla.
                 let w = if ui.is_sizing_pass() { 300.0 } else { ui.available_width() };
-                let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
-                kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), t!("sozler.zamansiz_ipucu"), ds::small(), ds::text2(), r.width() - 24.0, 2);
+                let (r, _) = ui.allocate_exact_size(vec2(w, 58.0), Sense::hover());
+                kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), t!("sozler.zamansiz_ipucu"), ds::small(), ds::text2(), r.width() - 24.0, 3);
                 if crate::ui::kit::menu::item(ui, Icon::Timer, t!("sozler.elle_zamanla")).clicked() {
                     self.start_tap(&l, now);
                     ui.close();
