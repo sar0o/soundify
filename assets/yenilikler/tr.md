@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.9
+- [hiz] Sesten söz yazılırken akıcı: Söz çıkarma artık arka plan önceliğinde; işlem sürerken arayüzün kare hızı düşmüyor.
+- [telefon] iPhone'da Spotify bağlanıyor: Oturum her seferinde reddediliyordu; artık açılıyor. Bağlanamazsa Ayarlar → Hesaplar'da Çıkış yap ile baştan denenebilir.
+- [duzelt] Sonsuz yüklenme yok: Spotify ya da SoundCloud bağlı değilken podcastler, künye, yorumlar ve sanatçı sekmeleri dönüp durmuyor; sebebi yazıyor.
+- [duzelt] Kuyruk sağlam: Kuyruktan çıkardığın şarkılar karıştırınca ya da uygulama yeniden açılınca geri gelmiyor.
+- [ses] Liste bitince devam: Son şarkıda Sonraki'ye basınca otomatik oynatma benzer şarkılarla sürüyor.
+
 ## 0.2.8
 - [hiz] Bilgisayarda hep masaüstü arayüzü: Pencereyi daralttığında telefon düzenine düşmüyor.
 - [guncelle] Windows'ta kendi başlık şeridi: Solda logo ve ad, sağda pencere düğmeleri; uygulama sistem penceresi gibi duruyor.

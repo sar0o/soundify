@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.9
+- [hiz] Smooth while writing lyrics from audio: Transcription now runs at background priority, so the frame rate holds while it works.
+- [telefon] Spotify connects on iPhone: The session used to be refused every time; it opens now. If it can't connect, Settings → Accounts has Log out so you can start over.
+- [duzelt] No more endless loading: With Spotify or SoundCloud not connected, podcasts, credits, comments and artist tabs no longer spin forever; they say why.
+- [duzelt] A solid queue: Songs you remove from the queue no longer come back after shuffling or restarting the app.
+- [ses] Keeps going at the end: Pressing Next on the last song lets autoplay continue with similar songs.
+
 ## 0.2.8
 - [hiz] Always the desktop layout on a computer: Narrowing the window no longer drops you into the phone layout.
 - [guncelle] Our own title bar on Windows: Logo and name on the left, window buttons on the right; the app now sits like a system window.
