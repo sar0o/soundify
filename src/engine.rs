@@ -1020,6 +1020,8 @@ struct Engine {
     /// iyimser değişikliği geri almasın).
     likes_checked_at: Instant,
     likes_quiet: HashMap<Source, Instant>,
+    /// Geçici bağlantı hatasından sonra yeniden deneme: (ne zaman, kaçıncı deneme).
+    conn_retry: HashMap<Source, (Instant, u32)>,
     /// Son güncelleme denetimi ve motorun başladığı an (ilk denetim biraz sonra).
     update_checked_at: Option<Instant>,
     /// Önceki çalışmadaki güncelleme kurulumunun sonucu bildirildi mi.
@@ -1139,6 +1141,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         whisper_dl: None,
         likes_checked_at: Instant::now(),
         likes_quiet: HashMap::new(),
+        conn_retry: HashMap::new(),
         update_checked_at: None,
         update_outcome_seen: false,
         started_at: Instant::now(),
@@ -1229,6 +1232,7 @@ impl Engine {
         match ev {
             Ev::Cmd(cmd) => self.command(cmd),
             Ev::SpotifyReady(Ok(sp)) => {
+                self.conn_retry.remove(&Source::Spotify);
                 let user = sp.session.username();
                 self.spotify = Some(Arc::new(sp));
                 {
@@ -1257,8 +1261,10 @@ impl Engine {
                 log::warn!("Spotify bağlanamadı: {e:#}");
                 self.st().spotify = Conn::Failed(format!("{e:#}"));
                 self.fail_awaiting(Source::Spotify);
+                self.schedule_reconnect(Source::Spotify);
             }
             Ev::SoundCloudReady(Ok(sc)) => {
+                self.conn_retry.remove(&Source::SoundCloud);
                 {
                     let mut st = self.st();
                     let avatar = sc.avatar.clone().filter(|u| real_photo(u));
@@ -1286,9 +1292,19 @@ impl Engine {
                     });
                 }
             }
+            // Token gerçekten reddedildi: oturum kapanmış, giriş sorulur.
+            Ev::SoundCloudReady(Err(e)) if e.downcast_ref::<crate::soundcloud::TokenRejected>().is_some() => {
+                let mut st = self.st();
+                st.soundcloud = Conn::LoggedOut;
+                st.notify(ToastKind::Info, t!("soundcloud.token_reddedildi"));
+                drop(st);
+                self.fail_awaiting(Source::SoundCloud);
+            }
             Ev::SoundCloudReady(Err(e)) => {
+                log::warn!("SoundCloud bağlanamadı: {e:#}");
                 self.st().soundcloud = Conn::Failed(format!("{e:#}"));
                 self.fail_awaiting(Source::SoundCloud);
+                self.schedule_reconnect(Source::SoundCloud);
             }
             Ev::Playlists(mut pls) => {
                 // Daha önce üretilmiş mozaik kapaklar.
@@ -2067,6 +2083,13 @@ impl Engine {
                 self.command(Cmd::LoadLyrics(t));
             }
             Cmd::SyncLikes => {
+                // Uygulama öne geldi (telefonda arka plandan dönüş): kopmuş bağlantılar hemen yeniden.
+                for src in [Source::Spotify, Source::SoundCloud] {
+                    if self.conn_retry.contains_key(&src) {
+                        self.conn_retry.insert(src, (Instant::now(), self.conn_retry[&src].1));
+                    }
+                }
+                self.retry_connections();
                 if self.likes_checked_at.elapsed() > Duration::from_secs(10) {
                     self.check_likes();
                 }
@@ -3745,6 +3768,35 @@ impl Engine {
         }
     }
 
+    /// Geçici hatayla düşen bağlantıyı sonra yeniden dene: 5 sn, 10, 20… en çok 2 dk arayla.
+    fn schedule_reconnect(&mut self, src: Source) {
+        let n = self.conn_retry.get(&src).map_or(0, |r| r.1) + 1;
+        let wait = Duration::from_secs((5u64 << (n - 1).min(5)).min(120));
+        self.conn_retry.insert(src, (Instant::now() + wait, n));
+    }
+
+    fn retry_connections(&mut self) {
+        let due: Vec<Source> = self.conn_retry.iter().filter(|(_, (at, _))| Instant::now() >= *at).map(|(s, _)| *s).collect();
+        for src in due {
+            let failed = {
+                let st = self.st();
+                matches!(if src == Source::Spotify { &st.spotify } else { &st.soundcloud }, Conn::Failed(_))
+            };
+            if !failed || !self.online {
+                if !failed {
+                    self.conn_retry.remove(&src);
+                }
+                continue;
+            }
+            // Bir sonraki deneme zamanı hata gelince yeniden kurulur; bu arada yinelenmesin.
+            if let Some(r) = self.conn_retry.get_mut(&src) {
+                r.0 = Instant::now() + Duration::from_secs(3600);
+            }
+            log::info!("{} yeniden bağlanıyor", src.label());
+            self.connect(src);
+        }
+    }
+
     /// Beğeni kümesini ve beğenilenler listesini (iyimser olarak) günceller.
     fn set_like_state(&mut self, t: &Track, liked: bool) {
         {
@@ -5034,6 +5086,7 @@ impl Engine {
 
     fn tick(&mut self) {
         self.spirc_watchdog();
+        self.retry_connections();
         if self.likes_checked_at.elapsed() > Duration::from_secs(60) {
             self.check_likes();
         }

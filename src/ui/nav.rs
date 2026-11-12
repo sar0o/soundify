@@ -78,6 +78,11 @@ impl Nav {
         }
     }
 
+    /// Geriye doğru ilk kök sayfa (telefonda hangi sekmeden gelindiği): yoksa `None`.
+    pub fn root_of(&self, is_root: impl Fn(&Route) -> bool) -> Option<&Route> {
+        std::iter::once(&self.cur).chain(self.back.iter().rev()).find(|r| is_root(r))
+    }
+
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }

@@ -92,6 +92,19 @@ fn load_token() -> Option<String> {
     read_json(dirs::home_dir()?.join(".config/sc-likes-bot/config.json")).and_then(token)
 }
 
+/// SoundCloud hesabın kendisi (`/me`) için token'ı reddetti: oturum gerçekten kapanmış, yeniden
+/// giriş gerekir. Diğer hatalar geçicidir (ağ, hız sınırı): kendiliğinden yeniden denenir.
+#[derive(Debug)]
+pub struct TokenRejected;
+
+impl std::fmt::Display for TokenRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&t!("soundcloud.token_reddedildi"))
+    }
+}
+
+impl std::error::Error for TokenRejected {}
+
 /// Kayıtlı token var mı (açılışta bağlanmayı denemeye değer mi).
 pub fn has_token() -> bool {
     load_token().is_some()
@@ -276,7 +289,7 @@ impl SoundCloud {
     /// SoundCloud'un hız sınırı ya da bot korumasıdır, oturum kapanmış değildir).
     fn failure(&self, url: &str, status: reqwest::StatusCode) -> anyhow::Error {
         if status == 401 && own_account(url) {
-            anyhow!(t!("soundcloud.token_reddedildi"))
+            anyhow::Error::new(TokenRejected)
         } else {
             anyhow!(t!("soundcloud.gecici", kod = status.as_u16().to_string()))
         }

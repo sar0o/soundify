@@ -265,8 +265,12 @@ impl App {
             Route::Settings => matches!(cur, Route::Settings | Route::Stats | Route::Profile),
             r => *r == cur,
         };
+        // Hangi sekmeden gelindiyse o sekme yanar (Ana sayfadan açılan İstatistikler "Ayarlar"ı
+        // yakıyordu); geçmişte kök sayfa yoksa sayfanın kendi sekmesi.
+        let from_root = self.nav.root_of(is_root).and_then(|root| tabs.iter().position(|(r, _, _)| r == root));
+        let active = from_root.or_else(|| tabs.iter().position(|(r, _, _)| is_on(r)));
         // Seçili sekmenin vurgusu sekmeler arasında yaylanarak kayar.
-        if let Some(sel) = tabs.iter().position(|(r, _, _)| is_on(r)) {
+        if let Some(sel) = active {
             let target = area.left() + w * (sel as f32 + 0.5);
             let x = if ds::reduced(ui.ctx()) { target } else { ui.ctx().animate_value_with_time(egui::Id::NULL.with("sekme-vurgu"), target, 0.28) };
             let moving = (x - target).abs() / w;
@@ -275,7 +279,7 @@ impl App {
         }
         for (i, (route, icon, label)) in tabs.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(area.left() + w * i as f32, area.top()), vec2(w, h));
-            let on = is_on(&route);
+            let on = active == Some(i);
             let resp = kit::click(ui, r, ("mobil-sekme", i), label);
             let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
             let ic = pos2(r.center().x, r.top() + 19.0);

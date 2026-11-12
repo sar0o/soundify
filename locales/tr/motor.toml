@@ -145,6 +145,7 @@ tur_saat = "Saat"
 tur_cihaz = "Cihaz"
 
 [spotify]
+gecici_baglanti = "Spotify'a şimdilik bağlanılamadı ({hata}); biraz sonra yeniden denenecek"
 giris_tamam = "Soundify'a bağlandın. Bu sekmeyi kapatabilirsin."
 giris_gerekli = "Spotify oturumunun yenilenmesi gerekiyor: Ayarlar → Hesaplar'dan giriş yap."
 sayfa_rozet = "İzin verildi"

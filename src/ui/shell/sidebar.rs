@@ -304,7 +304,10 @@ impl App {
             .text_color(fg)
             .align(egui::Align2::LEFT_CENTER)
             ;
-        let r = ui.put(text_rect, edit);
+        // Metin kutusu bütün yüksekliği kaplar: `ui.put` onu tek satır boyunda kutunun tepesine
+        // koyuyordu; telefonda kutunun ortasına dokunmak "dışarıya dokunmak" sayılıp odak hiç
+        // gelmiyordu (arama yazılamıyordu).
+        let r = kit::put(ui, "arama-kutusu-yeri", text_rect, edit);
         kit::label(&r, egui::Role::TextInput, t!("kenar.ara"));
         if self.search_focus {
             r.request_focus();

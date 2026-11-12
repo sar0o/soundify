@@ -136,7 +136,7 @@ impl App {
                     .hint_text(egui::RichText::new(t!("diyalog.playlist_adi")).color(ds::text3()));
                 let focused = fg.memory(|m| m.has_focus(name_id));
                 field(&fg, name_rect, focused);
-                let r = fg.put(name_rect.shrink2(vec2(12.0, 0.0)), edit);
+                let r = super::put(&mut fg, "diyalog-ad", name_rect.shrink2(vec2(12.0, 0.0)), edit);
                 super::label(&r, egui::Role::TextInput, t!("diyalog.playlist_adi"));
                 // Açılışta ada odaklan (odak gelene dek dener; ilk karede pencere hazır olmayabilir).
                 if !*opened {
@@ -164,7 +164,7 @@ impl App {
                     .char_limit(DESC_MAX)
                     .desired_rows(3)
                     .hint_text(egui::RichText::new(t!("diyalog.aciklama_ipucu")).color(ds::text3()));
-                let dr = fg.put(desc_rect.shrink2(vec2(12.0, 10.0)), de);
+                let dr = super::put(&mut fg, "diyalog-aciklama", desc_rect.shrink2(vec2(12.0, 10.0)), de);
                 super::label(&dr, egui::Role::TextInput, t!("diyalog.aciklama"));
                 y = desc_rect.bottom() + ds::S4;
                 // Başlangıç seçimi (yalnız yeni ve boş açılmış diyalogda).

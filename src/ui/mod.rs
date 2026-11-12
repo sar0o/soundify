@@ -27,6 +27,7 @@ mod macos;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod touch;
 mod vinyl;
 mod scenes;
 mod splash;
@@ -243,6 +244,8 @@ pub struct App {
     pub(crate) lsync: pages::lyrics::LyricSync,
     /// SoundCloud sözlerinde "satıra tıklayarak eşle" ipucu henüz gösterilmeli mi.
     pub(crate) tip_lyric_tap: bool,
+    /// Telefonda kaydırma dokunuşları tıklama sayılmasın.
+    tap_guard: touch::TapGuard,
     /// Pencere son karede öndeydi (öne gelişte beğeniler yoklanır).
     was_focused: bool,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
@@ -458,6 +461,7 @@ impl App {
             },
             lsync: Default::default(),
             tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
+            tap_guard: Default::default(),
             was_focused: true,
             lv: pages::lyrics::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
             find: String::new(),
@@ -1193,6 +1197,11 @@ impl eframe::App for App {
                 }
             });
             crate::ios::pump();
+            // Ses kesintisi bitti: çıkışı yeniden aç (kesintide iOS ses birimini durduruyor).
+            if crate::ios::take_audio_resume() {
+                log::info!("ses kesintisinden sonra çıkış yeniden açılıyor");
+                self.switch_output(None, None);
+            }
             if let Some(token) = crate::ios::take_soundcloud_token() {
                 self.engine.send(crate::engine::Cmd::SoundCloudLogin(token));
             }
@@ -1208,9 +1217,13 @@ impl eframe::App for App {
 
     /// Ekran görüntüsü kipinde pencere hep üstte açılır; imleç altındaki gerçek kaydırma ve
     /// tıklamalar görüntüyü bozmasın diye dış girdi yok sayılır.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.shot_mode {
             raw.events.clear();
+        }
+        // Telefonda kaydırırken dokunmak satır çalmasın (bkz. `touch`).
+        if ds::TOUCH {
+            self.tap_guard.filter(ctx, raw);
         }
         // egui yazı tipi atlasının genişliğini en büyük doku kenarına (GPU'da 16384) kuruyor:
         // %1'i dolu atlas CPU'da ve GPU'da 16'şar MB tutuyordu. Kapaklar zaten en fazla 2048 px.

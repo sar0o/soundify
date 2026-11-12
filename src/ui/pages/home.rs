@@ -466,7 +466,18 @@ impl App {
                 _ => self.image(ui, image.as_deref(), img, ds::R_M, ds::well()),
             }
             let playing = ctx_is(&now.context, &c.ctx);
-            kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), if playing { ds::green() } else { ds::text() }, tr.right() - img.right() - 60.0);
+            // Çal düğmesinin yeri yalnız düğme görünürken ayrılır (telefonda üzerine gelme yok:
+            // ad 5 harfe kısalıyordu); telefonda ad iki satıra sarılır.
+            let reserve = if hv > 0.01 || playing { 60.0 } else { ds::S3 };
+            let tw_text = (tr.right() - img.right() - ds::S3 - reserve).max(20.0);
+            let color = if playing { ds::green() } else { ds::text() };
+            if ds::phone() {
+                let font = crate::fonts::bold(14.0);
+                let h = kit::galley_wrapped(ui, &c.name, font.clone(), color, tw_text, 2).size().y;
+                kit::text_wrapped(ui, pos2(img.right() + ds::S3, tr.center().y - h / 2.0), &c.name, font, color, tw_text, 2);
+            } else {
+                kit::text(ui, pos2(img.right() + ds::S3, tr.center().y), Align2::LEFT_CENTER, &c.name, ds::title_bold(), color, tw_text);
+            }
             if hv > 0.01 || playing {
                 let d = 34.0;
                 let k = if playing { 1.0 } else { 1.0 - (1.0 - hv).powi(3) };

@@ -145,6 +145,7 @@ tur_saat = "Watch"
 tur_cihaz = "Device"
 
 [spotify]
+gecici_baglanti = "Couldn't reach Spotify right now ({hata}); will retry shortly"
 giris_tamam = "You're connected to Soundify. You can close this tab."
 giris_gerekli = "Your Spotify session needs to be renewed: sign in from Settings → Accounts."
 sayfa_rozet = "Access granted"

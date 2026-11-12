@@ -667,6 +667,9 @@ const TITLE_KEY: &str = "sayfa-basligi";
 
 /// Sayfanın ne kadar kaydırıldığı (üst çubuk zemini ve küçülen başlık için).
 pub(crate) fn note_scroll(ctx: &egui::Context, y: f32) {
+    if (page_scroll(ctx) - y.max(0.0)).abs() > 0.5 {
+        crate::ui::touch::note_scroll_moved(ctx);
+    }
     ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with(SCROLL_KEY), y.max(0.0)));
 }
 

@@ -93,9 +93,10 @@ impl App {
     fn tile_grid(&mut self, ui: &mut egui::Ui, salt: &str, tiles: &[(String, String, [u8; 3])], images: Option<&[Option<String>]>) -> Option<usize> {
         let w = ui.available_width();
         let gap = ds::S4;
-        let cols = ((w + gap) / (TILE_W + gap)).floor().max(1.0) as usize;
+        // Telefonda iki sütun, yassı kartlar (tek sütunda kart ekranın üçte birini kaplıyordu).
+        let (gap, cols) = if ds::phone() { (ds::S3, 2) } else { (gap, ((w + gap) / (TILE_W + gap)).floor().max(1.0) as usize) };
         let tw = (w - gap * (cols - 1) as f32) / cols as f32;
-        let th = (tw * 0.6).round();
+        let th = (tw * if ds::phone() { 0.56 } else { 0.6 }).round();
         let mut clicked = None;
         for (ri, row) in tiles.chunks(cols).enumerate() {
             let r = kit::space(ui, vec2(w, th));
@@ -117,7 +118,8 @@ impl App {
                     kit::shadow(&clip, ir, 4.0, 12, [0, 4], Color32::from_black_alpha(90));
                     self.image(&clip, Some(img), ir, 4.0, Color32::TRANSPARENT);
                 }
-                kit::text_wrapped(ui, rect.left_top() + vec2(ds::S4, ds::S3), title, crate::fonts::bold(18.0), Color32::WHITE, tw * 0.62, 2);
+                let (pad, size) = if ds::phone() { (ds::S3, 16.0) } else { (ds::S4, 18.0) };
+                kit::text_wrapped(ui, rect.left_top() + vec2(pad, ds::S3), title, crate::fonts::bold(size), Color32::WHITE, tw * 0.62, 2);
                 kit::focus_ring(ui, &resp, rect, ds::R_M);
                 if resp.clicked() {
                     clicked = Some(i);

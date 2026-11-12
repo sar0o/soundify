@@ -46,6 +46,61 @@ pub fn setup_audio_session() {
     }
 }
 
+/// Ses kesintisi (arama, Siri, başka uygulamanın sesi) bitti ya da ses hizmeti yeniden başladı:
+/// arayüz bir sonraki karede ses oturumunu yeniden etkinleştirip çıkışı yeniden açar (yoksa
+/// uygulama "çalıyor" görünür ama hiç ses gelmez).
+static AUDIO_RESUME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ses kesintilerini dinle (bir kez, açılışta).
+pub fn watch_audio_interruptions() {
+    // SAFETY: NSNotificationCenter'a ana kuyrukta çalışan bir blok eklenir; blok yalnız
+    // bildirimin userInfo'sunu okur ve bir bayrak kurar. Gözlemci uygulama ömrünce yaşar.
+    unsafe {
+        let Some(center): Option<Retained<AnyObject>> = msg_send![class!(NSNotificationCenter), defaultCenter] else { return };
+        let Some(queue): Option<Retained<AnyObject>> = msg_send![class!(NSOperationQueue), mainQueue] else { return };
+        let interruption = block2::RcBlock::new(|note: *mut AnyObject| {
+            let Some(note) = note.as_ref() else { return };
+            let info: Option<Retained<AnyObject>> = msg_send![note, userInfo];
+            let key = NSString::from_str("AVAudioSessionInterruptionTypeKey");
+            let kind: usize = match info {
+                Some(i) => {
+                    let v: Option<Retained<AnyObject>> = msg_send![&*i, objectForKey: &*key];
+                    v.map(|n| msg_send![&*n, unsignedIntegerValue]).unwrap_or(0)
+                }
+                None => 0,
+            };
+            // 1 = başladı, 0 = bitti.
+            log::info!("ses kesintisi {}", if kind == 1 { "başladı" } else { "bitti" });
+            if kind == 0 {
+                AUDIO_RESUME.store(true, std::sync::atomic::Ordering::Release);
+                wake();
+            }
+        });
+        let reset = block2::RcBlock::new(|_note: *mut AnyObject| {
+            log::info!("ses hizmeti yeniden başladı");
+            AUDIO_RESUME.store(true, std::sync::atomic::Ordering::Release);
+            wake();
+        });
+        for (name, block) in [("AVAudioSessionInterruptionNotification", &interruption), ("AVAudioSessionMediaServicesWereResetNotification", &reset)] {
+            let name = NSString::from_str(name);
+            let obs: Option<Retained<AnyObject>> = msg_send![&*center, addObserverForName: &*name, object: std::ptr::null::<AnyObject>(), queue: &*queue, usingBlock: &**block];
+            std::mem::forget(obs);
+        }
+        std::mem::forget(interruption);
+        std::mem::forget(reset);
+    }
+}
+
+/// Kesinti bittiyse (bir kez) true: ses oturumu yeniden etkinleştirildi, çıkış yeniden açılmalı.
+pub fn take_audio_resume() -> bool {
+    if AUDIO_RESUME.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        setup_audio_session();
+        true
+    } else {
+        false
+    }
+}
+
 /// Panodaki metin. iOS her okumada "yapıştırıldı" bildirimi gösterir: yalnız kullanıcı istediğinde
 /// (Yapıştır düğmesi) çağrılmalı, sürekli yoklanmamalı.
 pub fn clipboard_text() -> Option<String> {

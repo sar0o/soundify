@@ -265,9 +265,16 @@ async fn access_token(client_id: &str, interactive_ok: bool) -> Result<String> {
                 log::warn!("refresh başarısız ({e}), tarayıcıda giriş açılıyor");
                 interactive().await?
             }
-            Err(e) => {
-                log::warn!("refresh başarısız ({e}); giriş kullanıcıya soruluyor");
+            // Yalnız Spotify token'ı gerçekten reddettiyse giriş sorulur. Ağ yokken (telefon uyanırken,
+            // uçak kipi) yenileme de başarısız olur; bu oturumu kapatmamalı: geçici hata, motor
+            // kendiliğinden yeniden dener.
+            Err(e) if token_revoked(&format!("{e:?} {e}")) => {
+                log::warn!("refresh reddedildi ({e}); giriş kullanıcıya soruluyor");
                 return Err(NeedsLogin.into());
+            }
+            Err(e) => {
+                log::warn!("refresh şimdilik olmadı ({e}); sonra yeniden denenecek");
+                return Err(anyhow::anyhow!(t!("spotify.gecici_baglanti", hata = e.to_string())));
             }
         },
         Err(_) if interactive_ok => interactive().await?,
@@ -278,6 +285,13 @@ async fn access_token(client_id: &str, interactive_ok: bool) -> Result<String> {
         crate::write_private(&token_path(), token.refresh_token.as_bytes())?;
     }
     Ok(token.access_token)
+}
+
+/// Yenileme hatası token'ın geçersiz olduğunu mu söylüyor (OAuth `invalid_grant` vb.); ağ ya da
+/// sunucu hatası değil.
+fn token_revoked(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    ["invalid_grant", "invalid_client", "unauthorized_client", "revoked", "invalid refresh token"].iter().any(|k| e.contains(k))
 }
 
 /// Bir desteye ait librespot oynatıcısı ve onun ses şeridi.
@@ -1659,6 +1673,13 @@ fn collection_write(username: &str, set: &str, uri: &str, added_at: u32, removed
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_rejected_refresh_asks_for_login() {
+        assert!(super::token_revoked("ServerResponse { error: InvalidGrant } invalid_grant: Refresh token revoked"));
+        assert!(!super::token_revoked("Request(Reqwest(error sending request: dns error: no route to host))"));
+        assert!(!super::token_revoked("timed out"));
+    }
+
     use super::{b64url, wait_for_code};
 
     #[test]
