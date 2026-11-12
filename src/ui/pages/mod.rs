@@ -157,7 +157,7 @@ impl App {
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.32) as f32).clamp(0.0, 1.0) };
         let enter = enter * enter * (3.0 - 2.0 * enter);
         if enter < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         // Zemini koyulaştıran/açan örtü: koyu temada siyah, açıkta zemin rengi.
         let shade = |a: u8| if light { kit::with_alpha(ds::bg(), a) } else { Color32::from_black_alpha(a) };
@@ -397,7 +397,7 @@ impl App {
         let t_now = ui.input(|i| i.time);
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.3) as f32).clamp(0.0, 1.0) };
         if enter < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let fade = |c: Color32| c.gamma_multiply(enter);
         let pad = 20.0;

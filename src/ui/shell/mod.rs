@@ -165,7 +165,7 @@ fn ease_to(ctx: &egui::Context, id: &str, target: f32) -> f32 {
         if (target - v).abs() < 0.5 {
             target
         } else {
-            ctx.request_repaint();
+            crate::ui::ds::tick(&ctx);
             v
         }
     };
@@ -234,7 +234,7 @@ fn slide(ctx: &egui::Context, id: &str, open: bool) -> f32 {
         if (target - v).abs() < 0.003 {
             target
         } else {
-            ctx.request_repaint();
+            crate::ui::ds::tick(&ctx);
             v
         }
     };
@@ -331,7 +331,7 @@ impl App {
             moved.set_clip_rect(rect.intersect(ui.clip_rect()));
             moved.set_opacity(e.max(0.02));
             child = moved;
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         } else if !ds::reduced(ui.ctx()) && since < 0.24 {
             // Masaüstünde yeni sayfa solarak ve 10 pt aşağıdan yükselerek gelir.
             let k = (since / 0.24) as f32;
@@ -340,7 +340,7 @@ impl App {
             moved.set_clip_rect(rect.intersect(ui.clip_rect()));
             moved.set_opacity(e.max(0.02));
             child = moved;
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         match self.nav.cur.clone() {
             Route::Home => self.home_page(&mut child),

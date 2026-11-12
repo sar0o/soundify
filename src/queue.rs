@@ -200,6 +200,12 @@ impl Queue {
         self.current.as_ref()
     }
 
+    /// "Önceki"nin döneceği bir parça var mı (konum 3 sn'den önceyken).
+    pub fn has_prev(&self) -> bool {
+        let Some(c) = self.cursor else { return false };
+        self.from_manual || c > 0 || (self.repeat == Repeat::All && self.order.len() > 1)
+    }
+
     /// Sıradaki parça (SoundCloud ön-yükleme ve Spotify ön-yükleme için).
     pub fn peek_next(&self) -> Option<&Track> {
         if self.repeat == Repeat::One {

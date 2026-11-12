@@ -236,7 +236,7 @@ impl App {
         if (ok_resp.clicked() || cr.clicked() || scrim.clicked() || esc) && wn.closing_at.is_none() {
             wn.closing_at = Some(now);
         }
-        fg.ctx().request_repaint();
+        crate::ui::ds::tick(fg.ctx());
     }
 }
 

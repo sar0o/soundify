@@ -82,7 +82,7 @@ impl App {
             if std::env::var_os("SOUNDIFY_YENIDEN_CIZIM").is_some() {
                 log::info!("solma {url} alfa={alpha} hazır={:?}", self.images.get(&url).map(|s| (s.ready_at, s.pending, now)));
             }
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let alpha = if ds::reduced(ui.ctx()) && tex.is_some() { 1.0 } else { alpha };
         // Kare görseller için; görselin gerçek oranı biliniyorsa ona göre (geniş başlıklar).
@@ -525,7 +525,7 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
             area = area.horizontal_scroll_offset(t);
         } else {
             area = area.horizontal_scroll_offset(next);
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
     }
     let out = area.show(&mut child, |ui| add(ui));

@@ -187,7 +187,7 @@ impl Game {
                 *self = Game::new(self.best(), now);
             }
         }
-        ui.ctx().request_repaint();
+        crate::ui::ds::tick(ui.ctx());
         true
     }
 }

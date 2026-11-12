@@ -37,6 +37,8 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 pub use nav::Route;
+/// Motorun arayüzü uyandırması (pencere arkadayken kare sınırıyla).
+pub use ds::wake;
 
 use crate::{
     engine::{Cmd, Handle, ToastKind},
@@ -286,7 +288,7 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             let ctx = cc.egui_ctx.clone();
-            app.menubar = macos::MenuBar::install(move || ctx.request_repaint());
+            app.menubar = macos::MenuBar::install(move || crate::ui::ds::tick(&ctx));
         }
         app
     }
@@ -832,7 +834,7 @@ impl App {
             }
             ds::set_theme(want);
             ds::apply(ctx);
-            ctx.request_repaint();
+            crate::ui::ds::tick(&ctx);
         }
     }
 
@@ -846,7 +848,7 @@ impl App {
         }
         let a = 1.0 - k * k * (3.0 - 2.0 * k);
         ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("tema-gecisi"))).rect_filled(ctx.content_rect(), 0.0, from.gamma_multiply(a));
-        ctx.request_repaint();
+        crate::ui::ds::tick(&ctx);
     }
 
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
@@ -996,7 +998,7 @@ impl App {
                     40 => macos::probe_key_equivalents(frame, &[("v", 9)]),
                     _ => {}
                 }
-                ctx.request_repaint();
+                crate::ui::ds::tick(&ctx);
             }
             macos::traffic_lights_hidden(frame, self.mini.is_some());
             if self.mini.is_none() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
@@ -1084,6 +1086,7 @@ impl eframe::App for App {
         if self.dialog.is_none() {
             kit::dialog::reset_anim(&ctx);
         }
+        ds::note_window(&ctx);
         self.follow_theme(&ctx);
         self.memory_watch(&ctx);
         // Pencere öne gelince beğenileri yokla: telefonda beğenilen şarkı hemen gelsin.

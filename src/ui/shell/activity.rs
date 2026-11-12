@@ -170,7 +170,7 @@ impl App {
             return 0.0;
         }
         self.refresh_spin = Some((start, end));
-        ui.ctx().request_repaint();
+        crate::ui::ds::tick(ui.ctx());
         // Son tur yavaşlayarak biter.
         let turns = el / TURN;
         let eased = match end {

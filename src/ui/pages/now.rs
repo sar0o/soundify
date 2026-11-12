@@ -107,7 +107,7 @@ impl App {
         }
         kit::round_gradient(ui, stage, ds::R_XL, Color32::from_black_alpha(95), Color32::from_black_alpha(170), true);
         if live {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         // Coşku modu: vuruşlarda nabız, kıvılcım, hafif sarsıntı. Sanatçı sürprizi: süzülen simgeler.
         let dt = ui.input(|i| i.stable_dt).min(0.05);
@@ -137,7 +137,7 @@ impl App {
             // Oynatıcı çubuğunun altına taşmasın (film çizikleri çubuğun üstünde görünüyordu).
             let above_bar = stage.with_max_y(stage.bottom() - ds::bottom_inset(ui.ctx()));
             self.scenes.draw(ui.ctx(), &ui.painter().with_clip_rect(above_bar.intersect(ui.clip_rect())), scene, &frame);
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let shake = if self.hype_on && !reduced {
             if let Some(b) = beat
@@ -149,7 +149,7 @@ impl App {
             // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye
             // çalarken her kare çizilir.
             if now.playing || self.hype.busy() {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             self.hype.shake()
         } else {
@@ -278,7 +278,7 @@ impl App {
         // Sayfa açılırken içerik hafifçe yükselir.
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { cubic_out(((t_now - self.route_changed_at) / 0.5) as f32) };
         if enter < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let body = body.translate(vec2(0.0, (1.0 - enter) * 18.0) + shake);
         // Coşku kıvılcımlarının çıktığı kapak: her sekme kendi kapağını yazar (yoksa sahne ortası).
@@ -327,14 +327,14 @@ impl App {
             return;
         } else if pull > 0.0 {
             pull = if pull < 1.0 || ds::reduced(ui.ctx()) { 0.0 } else { pull * 0.7 };
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         ui.data_mut(|d| d.insert_temp(pull_id, pull));
         // Açılış: alttan kayarak gelir.
         // Açılış: kart oynatıcıdan yukarı doğru tam ekran kayarak gelir.
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { cubic_out(((t_now - self.route_changed_at) / 0.42) as f32) };
         if enter < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let off = pull + (1.0 - enter) * full.height();
         let stage = full.translate(vec2(0.0, off));
@@ -347,7 +347,7 @@ impl App {
         self.backdrop(ui, now.art.as_deref(), stage, 0.0, live.then_some(t_now));
         kit::round_gradient(ui, stage, 0.0, Color32::from_black_alpha(95), Color32::from_black_alpha(170), true);
         if live {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         if t.source == Source::SoundCloud {
             self.request_comments(&t.id);
@@ -454,7 +454,7 @@ impl App {
             crate::ui::vinyl::halo(ui.painter(), cover.center(), cover.width() * 0.47, kit::with_alpha(tint_of(now), (110.0 * enter) as u8));
             let dt = ui.input(|i| i.stable_dt).min(0.05);
             if self.vinyl.update(now.playing, dt, ds::reduced(ui.ctx())) {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.36);
             crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl);
@@ -471,7 +471,7 @@ impl App {
                     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("simdi-kapak-yeni").max_rect(cover));
                     child.set_opacity(e);
                     self.image(&child, now.art.as_deref(), Rect::from_center_size(cover.center(), cover.size() * (0.94 + 0.06 * e)), ds::R_L, ds::well());
-                    ui.ctx().request_repaint();
+                    crate::ui::ds::tick(ui.ctx());
                 }
                 None => self.image(ui, now.art.as_deref(), cover, ds::R_L, ds::well()),
             }
@@ -489,7 +489,7 @@ impl App {
                     self.engine.send(if dx < 0.0 { Cmd::Next } else { Cmd::Prev });
                 }
                 dx = if dx.abs() < 0.5 || ds::reduced(ui.ctx()) { 0.0 } else { dx * 0.72 };
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             ui.data_mut(|d| d.insert_temp(swipe_id, dx));
         }
@@ -508,7 +508,7 @@ impl App {
             let icon = if now.playing { Icon::Pause } else { Icon::Play };
             icons::paint_at(ui.painter(), cover.center(), d * 0.42, icon, Color32::from_white_alpha((255.0 * show) as u8));
             if fk < 1.0 {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
         }
 
@@ -758,7 +758,7 @@ impl App {
         }
         // Süpürme çalarken ilerler; duraklatılmışken (geçiş bittiyse) yeniden çizmeye gerek yok.
         if k < 1.0 || self.engine.state.lock().unwrap().playing {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
     }
 
@@ -1052,7 +1052,7 @@ impl App {
             draw(self, i, e, 6.0 * (1.0 - e));
         }
         if animating {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         } else if cur.is_some() || list.iter().any(|c| c.at_ms > now.pos) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
@@ -1189,7 +1189,7 @@ fn waves(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64, energy: f32, live: b
         }
     }
     if live {
-        ui.ctx().request_repaint();
+        crate::ui::ds::tick(ui.ctx());
     }
 }
 

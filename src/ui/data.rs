@@ -407,9 +407,7 @@ impl App {
     /// Karıştırma açık değilse aç, sonra listeyi çal (karıştırma ilk parçayı da karıştırır).
     pub(crate) fn play_list_shuffled(&mut self, id: &ListId) {
         let (tracks, _, _) = self.tracks_of(id);
-        if !self.now().shuffle {
-            self.engine.send(Cmd::ToggleShuffle);
-        }
+        self.engine.send(Cmd::SetShuffle(true));
         self.ensure_list(id);
         let start = if tracks.is_empty() { 0 } else { rand::random_range(0..tracks.len()) };
         self.engine.send(Cmd::PlayFrom(id.clone(), start));

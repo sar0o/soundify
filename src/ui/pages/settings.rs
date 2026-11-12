@@ -1060,7 +1060,7 @@ impl App {
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
                         images::prune_cache(bytes);
-                        ctx.request_repaint();
+                        crate::ui::ds::tick(&ctx);
                     });
                     ui.data_mut(|d| d.remove::<(f64, u64)>(id));
                 }
@@ -1306,7 +1306,7 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
             let shown = if ds::reduced(ui.ctx()) { fill } else { shown + (fill - shown) * (1.0 - (-9.0 * dt).exp()) };
             ui.data_mut(|d| d.insert_temp(id, shown));
             if (fill - shown).abs() > 0.002 {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             ui.painter().rect_filled(track, 3.0, ds::veil(14));
             let col = if fill > 0.9 { ds::warn() } else { ds::green() };

@@ -525,7 +525,7 @@ impl App {
             self.lv.lines.fill((at, 0.0));
         }
         if moving {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let painter = ui.painter().with_clip_rect(area.expand2(vec2(0.0, 8.0)).intersect(ui.clip_rect()));
         let fade = 64.0;
@@ -606,7 +606,7 @@ impl App {
                                 glow: if reduced { 0.0 } else { (0.75 * held + 0.8 * punch).min(1.0) },
                             };
                             paint_line(&painter, g, origin, atlas, &fill, &edge);
-                            ui.ctx().request_repaint();
+                            crate::ui::ds::tick(ui.ctx());
                         }
                         // Bütün satır birden (satır zamanlı, ya da çalmayan satır).
                         None => {
@@ -618,7 +618,7 @@ impl App {
                     if flash > 0.0 {
                         let r = Rect::from_min_size(origin, g.size()).expand(6.0);
                         painter.rect_filled(r, ds::R_M, kit::with_alpha(ds::green(), (40.0 * flash) as u8));
-                        ui.ctx().request_repaint();
+                        crate::ui::ds::tick(ui.ctx());
                     }
                 }
             }
@@ -708,7 +708,7 @@ impl App {
             self.lv.touched = f64::NEG_INFINITY;
         }
         if k < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((FOLLOW_AFTER - (t_now - self.lv.touched)).max(0.05)));
     }
@@ -920,7 +920,7 @@ fn source_loading(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
     states::arc_spinner(ui, pos2(r.left() + 22.0, r.center().y), 8.0, ds::text2());
     kit::text(ui, pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, t!("sozler.kaynaklar_araniyor"), ds::small(), ds::text2(), r.width() - 52.0);
-    ui.ctx().request_repaint();
+    crate::ui::ds::tick(ui.ctx());
 }
 
 /// Kaynak satırı: sağlayıcı adı, altında türü (zamanlı, kelime kelime, zamansız); seçili olanda tik.

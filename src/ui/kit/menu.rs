@@ -140,7 +140,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
         let k = if reduced { 1.0 } else { ((now - st.opened_at) / OPEN_S).clamp(0.0, 1.0) as f32 };
         let e = 1.0 - (1.0 - k).powi(3);
         if k < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         if phone {
             // Arkadaki sayfa kararır; sayfa alttan kayarak gelir. Karartmaya dokunmak kapatır.
@@ -192,7 +192,7 @@ pub(crate) fn animated<R>(popup: egui::Popup, anchor: &Response, add: impl FnOnc
                             ui.add_space(k * 6.0);
                             menu_frame(ui).show(ui, |ui| add(ui));
                         });
-                    ctx.request_repaint();
+                    crate::ui::ds::tick(&ctx);
                 } else {
                     st.closing_at = None;
                 }

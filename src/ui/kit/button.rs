@@ -291,7 +291,7 @@ pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: b
     ui.data_mut(|d| d.insert_temp(key, (liked, at)));
     let k = if ds::reduced(ui.ctx()) { 1.0 } else { ((now - at) / 0.5).clamp(0.0, 1.0) as f32 };
     if k < 1.0 {
-        ui.ctx().request_repaint();
+        crate::ui::ds::tick(ui.ctx());
     }
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
     let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.06);

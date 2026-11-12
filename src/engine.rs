@@ -520,6 +520,9 @@ pub enum Cmd {
     SetCrossfade(u32),
     SetAutoplay(bool),
     ToggleShuffle,
+    /// Yerel kuyruğun karıştırmasını aç/kapat ("karıştırarak çal"): başka cihaz yansıtılırken de
+    /// ardından gelen çalma karışık başlasın (karıştır düğmesi o cihaza gider).
+    SetShuffle(bool),
     CycleRepeat,
     PlayNext(Track),
     Enqueue(Track),
@@ -614,8 +617,10 @@ enum Ev {
     /// Spotify Connect: cihaz kaydı, Connect oynatıcısının olayları, hesabın cihaz durumu,
     /// telefondan değişen ses ve başarısız uzak komut.
     ConnectReady(std::result::Result<Box<crate::connect::Device>, String>),
-    ConnectPlayer(PlayerEvent),
-    Cluster(Box<crate::connect::Cluster>),
+    /// Connect oynatıcısının olayı; ilk alan cihazın kuşağı (kopan eski cihazın geç olayları atılır).
+    ConnectPlayer(u64, PlayerEvent),
+    /// Hesabın Connect durumu; kuşak `None` ise elle verilmiş (testler), her zaman işlenir.
+    Cluster(Option<u64>, Box<crate::connect::Cluster>),
     ConnectVolume(u16),
     ConnectFailed(String),
     ArtistPhotos(String, Vec<String>),
@@ -860,7 +865,7 @@ impl Handle {
     /// Hesabın Connect durumunu elle ver (arayüz testleri: telefonsuz "başka cihazda çalıyor").
     #[doc(hidden)]
     pub fn inject_cluster(&self, c: crate::connect::Cluster) {
-        let _ = self.tx.send(Ev::Cluster(Box::new(c)));
+        let _ = self.tx.send(Ev::Cluster(None, Box::new(c)));
     }
 
     /// Aynı anahtarlı bildirim varsa onun yerine geçer (art arda aygıt değişimi gibi).
@@ -1488,8 +1493,10 @@ impl Engine {
             }
             Ev::Sp(deck, ev) => self.spotify_event(deck, ev),
             Ev::ConnectReady(r) => self.connect_ready(r),
-            Ev::ConnectPlayer(ev) => self.connect_player_event(ev),
-            Ev::Cluster(c) => self.cluster(*c),
+            Ev::ConnectPlayer(g, ev) if g == self.connect_gen => self.connect_player_event(ev),
+            Ev::ConnectPlayer(..) => {}
+            Ev::Cluster(g, c) if g.is_none_or(|g| g == self.connect_gen) => self.cluster(*c),
+            Ev::Cluster(..) => {}
             Ev::ConnectVolume(v) => self.connect_volume(v),
             Ev::NewReleases(r) => {
                 let mut st = self.st();
@@ -2209,6 +2216,10 @@ impl Engine {
                 } else {
                     // Açılışta geri yüklenen (henüz çalmayan) parça: oynat'a basınca buradan.
                     self.resume_ms = Some(ms);
+                    // Servis yeniden bağlanırken bekleyen çalma da yeni yerden başlasın.
+                    if let Some(a) = self.awaiting_service.as_mut() {
+                        *a = ms;
+                    }
                     self.st().set_position(ms);
                 }
             }
@@ -2418,6 +2429,13 @@ impl Engine {
             Cmd::SetAutoplay(on) => {
                 self.st().autoplay = on;
                 self.settings_dirty = Some(Instant::now());
+            }
+            Cmd::SetShuffle(on) => {
+                if self.st().queue.shuffle != on {
+                    self.st().queue.toggle_shuffle();
+                    self.after_queue_change();
+                    self.settings_dirty = Some(Instant::now());
+                }
             }
             Cmd::ToggleShuffle => {
                 self.st().queue.toggle_shuffle();
@@ -4725,6 +4743,8 @@ impl Engine {
                         s.pause();
                     }
                     self.st().buffering = true;
+                    // İndirme takılırsa yükleme zaman aşımı devreye girsin ("yükleniyor"da kalmasın).
+                    self.buffering_since.get_or_insert_with(Instant::now);
                     let (tx, seq) = (self.tx.clone(), self.decks[i].seq);
                     let id = self.decks[i].track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
                     tokio::task::spawn_blocking(move || {

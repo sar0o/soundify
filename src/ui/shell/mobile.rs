@@ -190,7 +190,7 @@ impl App {
                 self.engine.send(if dx < 0.0 { Cmd::Next } else { Cmd::Prev });
             }
             dx = if dx.abs() < 1.0 || ds::reduced(ui.ctx()) { 0.0 } else { dx * 0.6 };
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         ui.data_mut(|d| d.insert_temp(id.with("dx"), dx));
         kit::shadow(ui, card, ds::R_L, 20, [0, 8], ds::shadow(120));
@@ -200,7 +200,7 @@ impl App {
         let since = (ui.input(|i| i.time) - self.fx.changed_at) as f32;
         let swap = if ds::reduced(ui.ctx()) || !(0.0..0.35).contains(&since) { 1.0 } else { 1.0 - (1.0 - since / 0.35).powi(3) };
         if swap < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let shift = vec2(dx * 0.8 + 18.0 * (1.0 - swap), 0.0);
         let cover = Rect::from_min_size(pos2(card.left() + 10.0, card.center().y - 22.0), Vec2::splat(44.0)).translate(shift);

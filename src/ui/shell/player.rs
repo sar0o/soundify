@@ -138,7 +138,7 @@ impl App {
             let next = ds::mix(cur, target, k);
             // Yakınsayınca tam hedefe otur (sonsuza dek yeniden çizmesin).
             self.fx.tint = if next == cur { target } else { next };
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         self.fx.tint
     }
@@ -161,7 +161,7 @@ impl App {
         let k = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.fx.changed_at) / SWAP) as f32).clamp(0.0, 1.0) };
         let ease = 1.0 - (1.0 - k).powi(3);
         if k < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         } else {
             self.fx.prev = None;
         }
@@ -392,7 +392,7 @@ impl App {
         let nudge = |at: f64, dir: f32| -> f32 {
             let k = ((t_now - at) / 0.28) as f32;
             if (0.0..1.0).contains(&k) {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
                 dir * 4.0 * (k * std::f32::consts::PI).sin()
             } else {
                 0.0
@@ -416,7 +416,7 @@ impl App {
         let pk = ((t_now - self.fx.pulse) / 0.45) as f32;
         if (0.0..1.0).contains(&pk) && !ds::reduced(ui.ctx()) {
             ui.painter().circle_stroke(pos2(c, cy), 20.0 + 12.0 * pk, Stroke::new(2.0 * (1.0 - pk), ds::text().gamma_multiply(0.47 * (1.0 - pk))));
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         if show_modes {
             let sh = Rect::from_center_size(pos2(c - 96.0, cy), Vec2::splat(30.0));

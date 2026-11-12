@@ -185,7 +185,7 @@ impl App {
             if r.at.is_nan() {
                 r.at = now;
             }
-            ctx.request_repaint();
+            crate::ui::ds::tick(&ctx);
             if now - r.at >= FADE_OUT {
                 let r = self.removing.take().unwrap();
                 if let Some(c) = r.cmd {
@@ -200,7 +200,7 @@ impl App {
             if now - c.at > SLIDE_UP {
                 self.collapse = None;
             } else {
-                ctx.request_repaint();
+                crate::ui::ds::tick(&ctx);
             }
         }
     }
@@ -344,7 +344,7 @@ impl App {
             let k = n.saturating_sub(first) as f64;
             let appear = if self.reduce_motion || k > 18.0 { 1.0 } else { ease((t_now - self.route_changed_at - k * STAGGER) / APPEAR) };
             if appear < 1.0 {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             let rect = slot.translate(vec2(-22.0 * gone, lift + 8.0 * (1.0 - appear)));
             let opacity = ui.opacity();
@@ -579,7 +579,7 @@ impl App {
             let appear = if self.reduce_motion || k > 14.0 { 1.0 } else { (((t_now - self.route_changed_at - k * 0.03) / 0.3).clamp(0.0, 1.0)) as f32 };
             let appear = 1.0 - (1.0 - appear).powi(3);
             if appear < 1.0 {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             let rect = slot.translate(vec2(0.0, 12.0 * (1.0 - appear)));
             let opacity = ui.opacity();

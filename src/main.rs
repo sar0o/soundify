@@ -169,7 +169,7 @@ fn main() -> eframe::Result {
             }
             let ctx = cc.egui_ctx.clone();
             let opts = engine::Options { audio_active: Some(output.active.clone()), ..Default::default() };
-            let handle = engine::start_with(&rt, mixer, Box::new(move || ctx.request_repaint()), opts);
+            let handle = engine::start_with(&rt, mixer, Box::new(move || soundify::ui::wake(&ctx)), opts);
             // Sistem kapatırken ya da `kill` ile: pencere kapanmadan da kapanış işleri yapılsın
             // (çalma kaydı, kuyruk, Spotify Connect cihazının hesaptan düşmesi).
             #[cfg(unix)]

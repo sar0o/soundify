@@ -632,7 +632,7 @@ impl App {
         let mut act = None;
         scroll(ui, "istatistik", |ui| act = self.stats_body(ui, sel, snap.as_deref(), &images, &fx));
         if fx.animating() {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         match act {
             Some(Act::Sel(s)) => {
@@ -696,7 +696,7 @@ impl App {
             std::thread::spawn(move || {
                 let s = load(&db, sel, today, now);
                 *out.lock().unwrap() = Some(s);
-                ctx2.request_repaint();
+                crate::ui::ds::tick(&ctx2);
             });
             cache.pending = Some((sel, slot));
         }
@@ -866,7 +866,7 @@ impl App {
         self.stat_card(ui, r, "ist-ozet", next(), |_, ui, r| hero(ui, r, &g, s, &rel, &rows, fx));
         if stale {
             // Yeni dönem hesaplanırken eskisi sönük durur.
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
 
         if s.totals.0 == 0 {

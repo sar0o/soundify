@@ -25,6 +25,8 @@ pub(super) enum SpircWait {
     Next,
     Prev,
     Seek(u64),
+    /// Parça Connect oynatıcısına yüklendi (başladığı an).
+    Load(u64),
 }
 
 /// Connect cihazına verilen en uzun parça listesi (beğenilenler gibi büyük listelerde başlangıç
@@ -76,7 +78,7 @@ impl Engine {
                     let mut player = streams.player;
                     tokio::spawn(async move {
                         while let Some(ev) = player.recv().await {
-                            if ptx.send(Ev::ConnectPlayer(ev)).is_err() {
+                            if ptx.send(Ev::ConnectPlayer(generation, ev)).is_err() {
                                 break;
                             }
                         }
@@ -84,7 +86,7 @@ impl Engine {
                     let mut cluster = streams.cluster;
                     tokio::spawn(async move {
                         while let Some(c) = cluster.next().await {
-                            if ctx.send(Ev::Cluster(Box::new(c))).is_err() {
+                            if ctx.send(Ev::Cluster(Some(generation), Box::new(c))).is_err() {
                                 break;
                             }
                         }
@@ -121,10 +123,10 @@ impl Engine {
                 self.connect = Some(d.clone());
                 self.apply_all_gains();
                 // Açılışta zaten açık olan cihazlar (cluster iletisi yalnız değişince gelir).
-                let tx = self.tx.clone();
+                let (tx, generation) = (self.tx.clone(), self.connect_gen);
                 tokio::spawn(async move {
                     match d.snapshot().await {
-                        Ok(c) => drop(tx.send(Ev::Cluster(Box::new(c)))),
+                        Ok(c) => drop(tx.send(Ev::Cluster(Some(generation), Box::new(c)))),
                         Err(e) => log::warn!("Spotify Connect cihaz listesi alınamadı: {e:#}"),
                     }
                 });
@@ -198,6 +200,13 @@ impl Engine {
     /// Connect cihazı koptu: uzak kipten çık, burada çalıyorsa yerelde kaldığı yerden sür ve
     /// cihazı biraz sonra yeniden kur. Denetimler bu sırada yerel destelere gider.
     pub(super) fn connect_lost(&mut self, why: &str) {
+        // Aynı kopuşun ikinci haberi (oynatıcının "oturum kesildi" olayı gibi): ilki yerel çalmayı
+        // çoktan sürdürdü; yeniden işlenince çalan parça "duraklatıldı" görünüyordu.
+        if self.connect.is_none() {
+            return;
+        }
+        // Eski cihazın geç gelen olayları bundan sonra yok sayılır.
+        self.connect_gen += 1;
         log::warn!("Spotify Connect koptu ({why}); yeniden kurulacak");
         let (remote, pos, playing) = {
             let st = self.st();
@@ -250,7 +259,8 @@ impl Engine {
             self.spirc_wait = None;
             return;
         }
-        if at.elapsed() < Duration::from_millis(1200) {
+        let wait = if matches!(w, SpircWait::Load(_)) { Duration::from_millis(5000) } else { Duration::from_millis(1200) };
+        if at.elapsed() < wait {
             return;
         }
         self.spirc_wait = None;
@@ -269,10 +279,19 @@ impl Engine {
                 c.lane.seek(ms as u32);
                 self.st().set_position(ms);
             }
-            // Bağlam Connect'te yüklenemedi: yerel kuyruğa geç (motor parçayı kendisi çalar).
+            // Bağlam Connect'te yüklenemedi: Connect yeniden kurulur, parça yerel destede çalar
+            // (yalnız uzak kipten çıkmak yetmiyordu: sonraki parça yine aynı yanıtsız Connect'e
+            // yükleniyor ve "yükleniyor"da kalıyordu).
             SpircWait::Next | SpircWait::Prev => {
-                self.leave_remote();
+                self.connect_lost("denetim yanıtsız");
                 self.command(if matches!(w, SpircWait::Next) { Cmd::Next } else { Cmd::Prev });
+            }
+            SpircWait::Load(ms) => {
+                let pos = if self.st().playing { self.st().position_ms() } else { ms };
+                self.connect_lost("yükleme yanıtsız");
+                if self.decks.iter().all(|d| d.track.is_none()) {
+                    self.play_current(pos);
+                }
             }
         }
     }
@@ -522,7 +541,10 @@ impl Engine {
         let own = self.st().connect.own_id.clone();
         let (remote, local_playing) = {
             let st = self.st();
-            (st.connect.remote.clone(), st.playing)
+            // Burada parça başlıyor ya da yükleniyorsa (sonraki/önceki, atlama) da "çalıyor"
+            // sayılır: o arada gelen bayat "başka cihazda çalıyor" iletisi denetimleri oraya
+            // kaçırıyordu (tuşlar hiçbir şey yapmıyor gibiydi).
+            (st.connect.remote.clone(), st.playing || st.buffering || self.awaiting_service.is_some())
         };
         {
             let mut st = self.st();
@@ -547,7 +569,8 @@ impl Engine {
             // Yansıtılan cihaz (ya da etkin cihaz değişti).
             (Some(_), Some(id)) => self.mirror(id, device(id), &c),
             // Burada bir şey çalmıyorken başka cihazda çalmaya başlandı: oynatıcıda göster.
-            (None, Some(id)) if !local_playing && c.playing && c.track.is_some() => self.mirror(id, device(id), &c),
+            // Listede olmayan (kapalı ya da gizli) cihazın "çalıyor" hayaleti yansıtılmaz.
+            (None, Some(id)) if !local_playing && c.playing && c.track.is_some() && device(id).is_some() => self.mirror(id, device(id), &c),
             // Uzaktaki çalma bitti ya da buraya geldi (oynatıcı olayları "burada"yı kurar).
             (Some(r), None) if !r.here => self.leave_mirror(),
             _ => {}
@@ -574,6 +597,9 @@ impl Engine {
             st.connect.remote.is_none().then(|| st.position_ms())
         };
         if let Some(p) = local_pos {
+            // Yerel desteler susar (denetimler artık o cihaza gidiyor; burada ses sürerse duraklat
+            // ve sonraki tuşları etkisiz görünüyordu). Kaldığı yer saklanır.
+            self.silence_local();
             self.resume_ms.get_or_insert(p);
         }
         {
@@ -697,7 +723,8 @@ impl Engine {
                 }
             }
             Cmd::Prev if r.here && !r.foreign => {
-                if self.st().position_ms() > 3000 {
+                // Başta değilse ya da öncesinde parça yoksa başa sar (desteler boş: motor sarmaz).
+                if self.st().position_ms() > 3000 || !self.st().queue.has_prev() {
                     if self.spirc_failed(c.spirc.set_position_ms(0)) {
                         return false;
                     }
@@ -716,7 +743,11 @@ impl Engine {
                     self.remote_command(&r.device_id, json!({ "endpoint": "skip_prev" }));
                 }
             }
-            Cmd::ToggleShuffle if r.here && !r.foreign => return false,
+            // Karıştırma yerel kuyrukta; Connect'in eski sırası parça sonunda bırakılır.
+            Cmd::ToggleShuffle if r.here && !r.foreign => {
+                self.connect_run.clear();
+                return false;
+            }
             Cmd::CycleRepeat if r.here && !r.foreign => {
                 let one = {
                     let mut st = self.st();
@@ -838,6 +869,8 @@ impl Engine {
             }
         }
         self.apply_connect_gain();
+        // Connect yüklemeyi yutarsa (bağlantı yeniden kuruluyor) yerelde çalınır.
+        self.spirc_sent(SpircWait::Load(start_ms));
         true
     }
 

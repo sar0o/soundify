@@ -435,13 +435,42 @@ pub(crate) fn set_smooth(on: bool) {
     SMOOTH.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Animasyon sürüyor: sonraki kareyi iste. Ekranın tazeleme hızında (60/120 Hz); "Hafif"
-/// profilde pil ve işlemci için saniyede 30 kare.
+/// Pencerenin durumu: 0 önde (odakta), 1 arkada ama görünür, 2 gizli (küçültülmüş ya da
+/// tamamen örtülü). Her karenin başında güncellenir; motorun uyandırmaları da buna bakar.
+static BACKGROUND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Arkadayken saniyede en çok 20 kare (ilerleme, sözler akmaya devam eder); gizliyken saniyede
+/// bir (medya denetimleri ve parça değişimi yine işlenir). Önde oyun açıkken Soundify ekran
+/// kartını ekranın tazeleme hızında (144 Hz'e dek) meşgul edip oyunun karesini düşürüyordu.
+const BG_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+const HIDDEN_FRAME: std::time::Duration = std::time::Duration::from_millis(1000);
+
+pub(crate) fn note_window(ctx: &egui::Context) {
+    let (focused, minimized, occluded) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.focused.unwrap_or(true), v.minimized.unwrap_or(false), v.occluded.unwrap_or(false))
+    });
+    let level = if minimized || occluded { 2 } else if !focused && !cfg!(target_os = "ios") { 1 } else { 0 };
+    BACKGROUND.store(level, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Motordan gelen uyandırma: önde hemen, arkadayken kare sınırıyla.
+pub fn wake(ctx: &egui::Context) {
+    match BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => ctx.request_repaint(),
+        1 => ctx.request_repaint_after(BG_FRAME),
+        _ => ctx.request_repaint_after(HIDDEN_FRAME),
+    }
+}
+
+/// Animasyon sürüyor: sonraki kareyi iste. Önde ekranın tazeleme hızında (60/120 Hz); "Hafif"
+/// profilde pil ve işlemci için saniyede 30 kare; pencere arkadayken çok daha seyrek.
 pub(crate) fn tick(ctx: &egui::Context) {
-    if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) {
-        ctx.request_repaint();
-    } else {
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    match BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
+        0 if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) => ctx.request_repaint(),
+        0 => ctx.request_repaint_after(std::time::Duration::from_millis(33)),
+        1 => ctx.request_repaint_after(BG_FRAME),
+        _ => ctx.request_repaint_after(HIDDEN_FRAME),
     }
 }
 

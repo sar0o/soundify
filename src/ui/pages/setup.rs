@@ -84,7 +84,7 @@ impl App {
             let next = if cur == tint { tint } else { ds::mix(cur, tint, 0.08) };
             ui.data_mut(|d| d.insert_temp(id, next));
             if next != tint {
-                ui.ctx().request_repaint();
+                crate::ui::ds::tick(ui.ctx());
             }
             next
         };
@@ -137,7 +137,7 @@ impl App {
         let k = ((t - changed_at) / 0.28).clamp(0.0, 1.0) as f32;
         let ease = if ds::reduced(ui.ctx()) { 1.0 } else { 1.0 - (1.0 - k).powi(3) };
         if k < 1.0 {
-            ui.ctx().request_repaint();
+            crate::ui::ds::tick(ui.ctx());
         }
         let dx = (1.0 - ease) * if forward { 28.0 } else { -28.0 };
         let inner = card.shrink(ds::S8).translate(vec2(dx, 0.0));

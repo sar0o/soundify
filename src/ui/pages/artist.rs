@@ -445,9 +445,7 @@ impl App {
             if c.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(c.playable.clone(), 0, c.play.clone()) }
         }
         if out.shuffle && !c.playable.is_empty() {
-            if !self.now().shuffle {
-                self.engine.send(Cmd::ToggleShuffle);
-            }
+            self.engine.send(Cmd::SetShuffle(true));
             let start = rand::random_range(0..c.playable.len());
             self.play_tracks(c.playable.clone(), start, c.play.clone());
         }

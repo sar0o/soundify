@@ -462,6 +462,22 @@ fn mirrors_playback_on_another_connect_device() {
     assert!(!h.state().now().playing);
 }
 
+/// Cihaz listesinde olmayan (kapalı ya da bayat) bir cihazın "çalıyor" iletisi yansıtılmaz:
+/// yoksa sonraki/önceki/atlama o cihaza gidip burada hiçbir şey yapmıyordu.
+#[test]
+fn ghost_connect_device_is_not_mirrored() {
+    let mut h = app();
+    let mut remote = Track::stub(Source::Spotify, "spotify:track:hayalet".into());
+    remote.title = "Hayalet Parça".into();
+    let cluster = crate::connect::Cluster { devices: vec![], active: Some("kapali-pc".into()), playing: true, position_ms: 10_000, track: Some(remote), ..Default::default() };
+    h.state().engine.inject_cluster(cluster);
+    h.run_steps(30);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    h.run_steps(5);
+    assert!(h.state().engine.state.lock().unwrap().connect.remote.is_none(), "listede olmayan cihaz yansıtılmamalı");
+    assert!(h.state().now().track.is_none_or(|t| t.title != "Hayalet Parça"));
+}
+
 #[test]
 fn first_run_setup_walks_through_and_finishes() {
     use crate::ui::pages::setup::{Setup, Step};
