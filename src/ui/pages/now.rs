@@ -756,7 +756,10 @@ impl App {
             let f = 1.0 - (s as f32 + 0.5) / 6.0;
             painter.with_clip_rect(Rect::from_min_max(pos2(x0, r.top() - 4.0), pos2(x0 + soft / 6.0 + 0.5, r.bottom() + 4.0))).galley_with_override_text_color(pos2(r.left(), top), g.clone(), lit.gamma_multiply((0.43 + 0.57 * f) * e));
         }
-        ui.ctx().request_repaint();
+        // Süpürme çalarken ilerler; duraklatılmışken (geçiş bittiyse) yeniden çizmeye gerek yok.
+        if k < 1.0 || self.engine.state.lock().unwrap().playing {
+            ui.ctx().request_repaint();
+        }
     }
 
     // ------------------------------------------------------------------ künye sekmesi
@@ -764,7 +767,11 @@ impl App {
     /// Künye: rol gruplarına göre (sanatçı, söz ve beste, yapım ve mühendislik) kişiler ve
     /// rolleri; Spotify'da sayfası olan kişiye tıklayınca sanatçı sayfası. Altta plak şirketi.
     fn now_credits(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track) {
-        if self.requested_pages.insert(format!("kunye:{}", t.id)) {
+        // Motor tek parçanın künyesini tutar: yuvada başka parçanınki bitmiş duruyorsa bunun
+        // isteği sürmüyor demektir (geri dönülen parçada döner durumda kalıyordu), yeniden istenir.
+        let other_done = self.engine.state.lock().unwrap().credits.as_ref().is_some_and(|(id, _)| *id != t.id);
+        if other_done || self.requested_pages.insert(format!("kunye:{}", t.id)) {
+            self.requested_pages.insert(format!("kunye:{}", t.id));
             self.engine.send(Cmd::LoadCredits(t.id.clone()));
         }
         let credits = self.engine.state.lock().unwrap().credits.clone().filter(|(id, _)| *id == t.id).map(|(_, r)| r);
@@ -827,7 +834,10 @@ impl App {
     // ------------------------------------------------------------------ yorumlar sekmesi
 
     pub(crate) fn request_comments(&mut self, id: &str) {
-        if self.requested_pages.insert(format!("yorum:{id}")) {
+        // Künyedeki gibi: yuvada başka parçanın yorumları bitmişse bunun isteği sürmüyor.
+        let other_done = self.engine.state.lock().unwrap().comments.as_ref().is_some_and(|(c, _)| c != id);
+        if other_done || self.requested_pages.insert(format!("yorum:{id}")) {
+            self.requested_pages.insert(format!("yorum:{id}"));
             self.engine.send(Cmd::LoadComments(id.to_string()));
         }
     }

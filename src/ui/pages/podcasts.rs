@@ -30,7 +30,8 @@ impl App {
         }
         let (saved, saved_loading, saved_err) = self.tracks_of(&ListId::Episodes);
         // Spotify bağlanmadan istendiyse bağlanınca motor yeniden dener: o arada "yükleniyor".
-        let saved_loading = saved_loading || saved_err.is_some_and(|e| e == t!("motor.servis_henuz_baglanmadi"));
+        let connecting = matches!(self.engine.state.lock().unwrap().spotify, crate::engine::Conn::Connecting);
+        let saved_loading = saved_loading || (connecting && saved_err.is_some_and(|e| e == t!("motor.servis_henuz_baglanmadi")));
         if saved.is_empty() && !saved_loading && self.requested_pages.insert("bolumlerin".into()) {
             self.engine.send(Cmd::LoadList(ListId::Episodes));
         }

@@ -1957,6 +1957,9 @@ impl Engine {
                 let Some(sp) = self.spotify.clone() else {
                     if self.connecting(Source::Spotify) {
                         self.deferred.push(Cmd::LoadPodcasts);
+                    } else {
+                        // Spotify yok: sayfa sonsuza dek "yükleniyor"da kalmasın.
+                        self.st().podcasts = Some(Err(t!("motor.spotify_bagli_degil").to_string()));
                     }
                     return;
                 };
@@ -1966,8 +1969,10 @@ impl Engine {
                 });
             }
             Cmd::SearchPodcasts(q) => {
-                let Some(sp) = self.spotify.clone() else { return };
+                // Arama hep kaydedilir: Spotify yoksa ya da arama başarısızsa "sonuç yok" görünür
+                // (eskiden iskelet sonsuza dek dönüyordu).
                 self.st().podcast_search = (q.clone(), Vec::new());
+                let Some(sp) = self.spotify.clone() else { return };
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     match sp.search_podcasts(&q).await {
@@ -2099,7 +2104,15 @@ impl Engine {
                     // Henüz yüklenmemiş: yükle, gelince çal.
                     self.pending_play = Some((list.clone(), idx));
                     if !loading {
-                        self.load_list(list);
+                        self.load_list(list.clone());
+                    }
+                    // Servis bağlı değilse liste hemen hatayla döner: çalma isteği bekletilmez
+                    // (eskiden basınca hiçbir şey olmuyor, servis sonradan bağlanınca kendiliğinden
+                    // çalmaya başlıyordu); sebep söylenir.
+                    let failed = self.st().lists.get(&list).and_then(|l| l.error.clone()).filter(|_| !self.st().lists.get(&list).is_some_and(|l| l.loading));
+                    if let Some(e) = failed {
+                        self.pending_play = None;
+                        self.st().error(t!("motor.liste_calinamadi", e = e));
                     }
                 }
             }
@@ -2309,7 +2322,12 @@ impl Engine {
                 }
                 let Some(sc) = self.soundcloud.clone() else {
                     if self.connecting(Source::SoundCloud) {
+                        // Yuva boşalır: arayüz isteği sürüyor bilsin, her karede yeniden istemesin.
+                        self.st().comments = None;
                         self.deferred.push(Cmd::LoadComments(id));
+                    } else {
+                        // Bağlı değil: döner durumda kalmasın, sebebi görünsün.
+                        self.st().comments = Some((id, Err(t!("motor.sc_bagli_degil").to_string())));
                     }
                     return;
                 };
@@ -2326,7 +2344,10 @@ impl Engine {
                 }
                 let Some(sp) = self.spotify.clone() else {
                     if self.connecting(Source::Spotify) {
+                        self.st().credits = None;
                         self.deferred.push(Cmd::LoadCredits(uri));
+                    } else {
+                        self.st().credits = Some((uri, Err(t!("motor.spotify_bagli_degil").to_string())));
                     }
                     return;
                 };
@@ -4543,9 +4564,9 @@ impl Engine {
             st.set_position(0);
         }
         self.buffering_since = None;
-        // Bağlam bitti: otomatik oynatma açıksa benzer parçalarla devam et.
-        if auto
-            && self.st().autoplay
+        // Bağlam bitti: otomatik oynatma açıksa benzer parçalarla devam et (son parçada elle
+        // "sonraki"ye basılınca da; eskiden çalma durup başa sarıyordu).
+        if self.st().autoplay
             && let Some(seed) = seed
         {
             self.start_radio(seed, true);
@@ -4576,7 +4597,8 @@ impl Engine {
             return;
         }
         self.st().error(t!("motor.siradakine_geciliyor", neden = why));
-        self.next(true);
+        // Elle "sonraki" gibi: "bunu tekrarla" açıkken aynı çalınamayan parçaya dönülmesin.
+        self.next(false);
     }
 
     /// Ses çıkışını uyandır (çalma başlamadan önce; boştayken musluk mikseri çekmiyor).

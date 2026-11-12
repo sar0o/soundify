@@ -303,20 +303,24 @@ impl App {
                 }
                 ScTab::Tracks | ScTab::Reposts => {
                     let id = sc_tab_list(&c.key, tab).expect("liste sekmesi");
-                    self.ensure_list(&id);
+                    // Bir kez istenir (eskiden her karede: boş ya da hatalı liste sürekli yeniden
+                    // indiriliyor, hata kutusu titriyordu). Yeniden deneme düğmesi ayrıca ister.
+                    if self.requested_pages.insert(format!("sc-sekme:{id:?}")) {
+                        self.ensure_list(&id);
+                    }
                     let (tracks, loading, error) = self.tracks_of(&id);
                     ui.add_space(ds::S3);
                     if tracks.is_empty() {
-                        if loading || error.is_none() {
+                        if loading {
                             states::skeleton_rows(ui, 6);
-                        }
-                        if let Some(e) = error
-                            && kit::states::error(ui, "sc-liste-hata", &t!("sanatci.liste_alinamadi", hata = e), true)
-                        {
-                            self.engine.send(Cmd::LoadList(id.clone()));
-                        }
-                        if !loading && tracks.is_empty() && self.tracks_of(&id).2.is_none() && tab == ScTab::Reposts {
+                        } else if let Some(e) = error {
+                            if kit::states::error(ui, "sc-liste-hata", &t!("sanatci.liste_alinamadi", hata = e), true) {
+                                self.engine.send(Cmd::LoadList(id.clone()));
+                            }
+                        } else if tab == ScTab::Reposts {
                             states::empty(ui, "repost-yok", Icon::Repeat, t!("sanatci.repost_yok"), t!("sanatci.repost_yok_ipucu"), None);
+                        } else {
+                            states::empty(ui, "parca-yok", Icon::Note, t!("liste.parca_yok"), "", None);
                         }
                     } else {
                         let tl = TrackList { album: false, source_dot: false, ..TrackList::new(format!("sc-liste-{}-{:?}", c.key, tab), PlayAs::List(id.clone())) };

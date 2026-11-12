@@ -118,12 +118,16 @@ impl Queue {
         self.shuffle = !self.shuffle;
         let Some(c) = self.cursor else { return };
         let cur = self.order[c];
+        // Yalnız sıradakiler karışır/düzelir: kullanıcının kuyruktan çıkardıkları geri gelmesin.
+        let kept: std::collections::HashSet<usize> = self.order.iter().copied().collect();
         if self.shuffle {
-            self.order = shuffle_order(&self.tracks, cur);
-            self.cursor = Some(0);
+            self.order = shuffle_order(&self.tracks, cur).into_iter().filter(|i| kept.contains(i)).collect();
+            self.cursor = self.order.iter().position(|&i| i == cur);
         } else {
-            self.order = (0..self.tracks.len()).collect();
-            self.cursor = Some(cur);
+            let mut order: Vec<usize> = kept.into_iter().collect();
+            order.sort_unstable();
+            self.cursor = order.iter().position(|&i| i == cur);
+            self.order = order;
         }
     }
 
@@ -330,7 +334,8 @@ impl Queue {
     /// Özetten kur; `resolve` kimlikten parçayı (önbellekteki meta veriyle) üretir.
     pub fn restore(&mut self, s: QueueSnapshot, resolve: impl Fn(Source, String) -> Track) {
         let n = s.tracks.len();
-        let valid = s.order.len() == n && s.order.iter().all(|&i| i < n) && s.cursor.is_none_or(|c| c < n);
+        // Sıradan parça çıkarılmışsa sıra bağlamdan kısadır: o da geçerli (eskiden başa dönüyordu).
+        let valid = s.order.len() <= n && s.order.iter().all(|&i| i < n) && s.cursor.is_none_or(|c| c < s.order.len());
         self.tracks = s.tracks.into_iter().map(|(src, id)| resolve(src, id)).collect();
         (self.order, self.cursor) = if valid { (s.order, s.cursor) } else { ((0..n).collect(), None) };
         self.manual = s.manual.into_iter().map(|(src, id)| resolve(src, id)).collect();
@@ -355,6 +360,24 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<String> {
         q.manual().map(|t| t.id.clone()).collect()
+    }
+
+    #[test]
+    fn removed_items_stay_removed_after_shuffle_and_restart() {
+        let mut q = Queue::default();
+        q.set(tracks(6), 0);
+        let gone = q.remove(QueueItem::Context(2)).unwrap().id;
+        let left = |q: &Queue| q.upcoming(10).map(|(_, t)| t.id.clone()).collect::<Vec<_>>();
+        q.toggle_shuffle();
+        assert!(!left(&q).contains(&gone), "karıştırınca çıkarılan geri gelmemeli");
+        q.toggle_shuffle();
+        assert!(!left(&q).contains(&gone), "karıştırma kapanınca da");
+        assert_eq!(q.current().map(|t| t.id.clone()), Some("0".to_string()));
+        let snap = q.snapshot();
+        let mut r = Queue::default();
+        r.restore(snap, |src, id| Track::stub(src, id));
+        assert_eq!(r.current().map(|t| t.id.clone()), Some("0".to_string()), "yeniden açılınca baştan başlamamalı");
+        assert!(!left(&r).contains(&gone));
     }
 
     #[test]

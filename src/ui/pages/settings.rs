@@ -1036,7 +1036,7 @@ impl App {
         };
         let mb = size as f64 / 1_048_576.0;
         let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
-        row(self, ui, w, Pos::First, 76.0, t!("ayarlar.kapak_onbellegi"), &format!("{mb:.1} MB"), |app, ui, ctrl| {
+        row(self, ui, w, if ds::TOUCH { Pos::Only } else { Pos::First }, 76.0, t!("ayarlar.kapak_onbellegi"), &format!("{mb:.1} MB"), |app, ui, ctrl| {
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-onbellek", t!("ayarlar.temizle"), Some(Icon::Broom));
             if resp.clicked() {
                 app.dialog = Some(Dialog::confirm(t!("ayarlar.kapak_onbellegi_sil"), t!("ayarlar.kapak_onbellegi_sil_govde"), t!("ayarlar.temizle"), Confirmed::ClearCache));
@@ -1068,6 +1068,10 @@ impl App {
             }
         });
         let dir = crate::config_dir();
+        // Telefonda klasör açılamaz (düğme hiçbir şey yapmıyordu) ve iç yol anlamsız.
+        if ds::TOUCH {
+            return;
+        }
         row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.veriler"), &t!("ayarlar.veriler_aciklama", yol = dir.display()), |_, ui, ctrl| {
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-klasor", t!("ayarlar.klasoru_ac"), Some(Icon::Folder));
             if resp.clicked() {

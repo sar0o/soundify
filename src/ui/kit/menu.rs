@@ -465,7 +465,8 @@ impl App {
             }
         }
         // Kapak: Soundify listelerinde ve servis listelerinde (servis listesinde yalnız burada görünür).
-        if let Some(key) = Self::cover_key(id) {
+        // Telefonda görsel seçici yok (düğme hiçbir şey yapmıyordu).
+        if let Some(key) = Self::cover_key(id).filter(|_| !ds::TOUCH) {
             if item(ui, Icon::Image, t!("menu.kapak_degistir")).clicked() {
                 ui.close();
                 self.pick_cover(id);
