@@ -343,7 +343,7 @@ kapat = "Close"
 
 [yenilikler]
 baslik = "What's new"
-alt = "Soundify {surum} · what came with this update"
+alt = "Soundify {surum}"
 kapat = "Close"
-tamam = "Nice"
+tamam = "Got it"
 tum_notlar = "All release notes"

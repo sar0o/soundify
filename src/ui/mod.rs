@@ -29,6 +29,7 @@ mod shell;
 mod tests;
 mod vinyl;
 mod scenes;
+mod splash;
 mod whats_new;
 mod sky;
 
@@ -1121,6 +1122,20 @@ impl eframe::App for App {
         }
         self.follow_output();
         self.apply_cover_jobs();
+        // "Yenilikler" ya da açılış ekranı açıkken arkası girdi almaz: işaretçi, kaydırma ve tuşlar
+        // sayfadan saklanır, pencere çizilmeden hemen önce geri konur (egui'nin katman sıralaması
+        // tıklamaları zaten keser; elle işaretçi okuyan yerler ve kısayollar da susar).
+        let overlay = self.whats_new.is_some() || self.splash_on(&ctx);
+        let saved_input = overlay.then(|| {
+            let saved = ctx.input(|i| i.clone());
+            ctx.input_mut(|i| {
+                i.events.clear();
+                i.keys_down.clear();
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+                i.pointer = Default::default();
+            });
+            saved
+        });
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
         self.tick_removal(&ctx);
@@ -1136,8 +1151,14 @@ impl eframe::App for App {
             if self.game.is_some() {
                 self.game_overlay(&ctx);
             }
+        }
+        if let Some(saved) = saved_input {
+            ctx.input_mut(|i| *i = saved);
+        }
+        if self.setup.is_none() && self.mini.is_none() && !self.splash_on(&ctx) {
             self.whats_new(ui);
         }
+        self.splash(&ctx);
         self.theme_fade_overlay(&ctx);
         chrome::resize_edges(ui);
         if let Some(m) = &mut self.media {

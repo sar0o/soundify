@@ -7,15 +7,13 @@
 //! renklerinden akan degrade ve açılışta bir avuç konfeti; maddeler sırayla soldan kayarak gelir.
 //! "Hareketi azalt" açıksa hepsi bir anda.
 
-use eframe::egui::{self, Align2, Color32, Mesh, Pos2, Rect, Sense, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::{
     icons::{self, Icon},
     ui::{App, ds, kit},
 };
 
-/// Logonun renkleri (mor, mavi, turkuaz).
-const PALETTE: [Color32; 3] = [Color32::from_rgb(0x7b, 0x6c, 0xff), Color32::from_rgb(0x1f, 0xc6, 0xff), Color32::from_rgb(0x19, 0xe0, 0xb4)];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Item {
@@ -122,17 +120,6 @@ impl WhatsNew {
     }
 }
 
-/// Yaylı giriş (hafif taşar): 0..1 → 0..~1.06..1.
-fn back_out(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0) - 1.0;
-    let c = 1.6;
-    1.0 + (c + 1.0) * x * x * x + c * x * x
-}
-
-fn hash(x: f32) -> f32 {
-    ((x * 12.9898).sin() * 43758.547).fract().abs()
-}
-
 impl App {
     /// "Yenilikler" penceresini çiz (açıksa). Kapanınca durum bırakılır.
     pub(crate) fn whats_new(&mut self, ui: &mut egui::Ui) {
@@ -141,7 +128,7 @@ impl App {
         let reduced = ds::reduced(ui.ctx());
         let opened = *wn.opened_at.get_or_insert(now);
         let since = (now - opened) as f32;
-        let open_k = if reduced { 1.0 } else { (since / 0.45).clamp(0.0, 1.0) };
+        let open_k = if reduced { 1.0 } else { (since / 0.22).clamp(0.0, 1.0) };
         let close_k = wn.closing_at.map_or(0.0, |c| if reduced { 1.0 } else { ((now - c) / 0.22).clamp(0.0, 1.0) as f32 });
         if close_k >= 1.0 {
             self.whats_new = None;
@@ -159,7 +146,7 @@ impl App {
         let w = 560.0f32.min(screen.width() - 32.0);
         let inner_w = w - 2.0 * ds::S6;
         let text_w = inner_w - 52.0;
-        let head_h = 128.0;
+        let head_h = 92.0;
         let foot_h = 72.0;
         let multi = wn.sections.len() > 1;
         let mut body_h = ds::S4;
@@ -179,98 +166,30 @@ impl App {
         }
         let max_h = (screen.height() * 0.84).min(720.0);
         let h = (head_h + body_h + foot_h).min(max_h);
-        let pop = if reduced { 1.0 } else { back_out(open_k) } * (1.0 - 0.06 * close_k);
-        let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - open_k) * 24.0 + close_k * 12.0), vec2(w, h) * (0.9 + 0.1 * pop));
+        let e = 1.0 - (1.0 - open_k).powi(3);
+        let pop = e * (1.0 - 0.04 * close_k);
+        let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - e) * 12.0 + close_k * 8.0), vec2(w, h) * (0.97 + 0.03 * pop));
         fg.set_opacity(vis);
-        kit::shadow(&fg, card, ds::R_XL, 40, [0, 18], Color32::from_black_alpha(140));
+        kit::shadow(&fg, card, ds::R_XL, 40, [0, 18], Color32::from_black_alpha(90));
         fg.painter().rect_filled(card, ds::R_XL, ds::surface());
         fg.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
         // Kartın kendi tıklaması (karartmaya geçmesin).
         let _ = fg.interact(card, egui::Id::NULL.with("yenilikler-kart"), Sense::click());
 
-        // ---- başlık şeridi: logonun renklerinden akan degrade ----
+        // ---- başlık: düz yazı, sağda kapat ----
         let head = Rect::from_min_size(card.min, vec2(card.width(), head_h.min(card.height())));
-        let shift = if reduced { 0.0 } else { (now as f32 * 0.12).sin() * 0.5 + 0.5 };
-        let c0 = ds::mix(PALETTE[0], PALETTE[1], shift * 0.5);
-        let c1 = ds::mix(PALETTE[1], PALETTE[2], 0.3 + 0.5 * shift);
-        // Şerit: üst köşeleri kartla aynı yuvarlak tek ağ (merkezden yelpaze), renk soldan sağa
-        // logonun renkleri, aşağı doğru kartın zeminine söner.
-        let r = ds::R_XL;
-        let fade = ds::surface();
-        let mut outline: Vec<Pos2> = Vec::new();
-        for (cx, start) in [(head.left() + r, 180.0f32), (head.right() - r, 270.0)] {
-            for k in 0..=8 {
-                let a = (start + 90.0 * k as f32 / 8.0).to_radians();
-                outline.push(pos2(cx + r * a.cos(), head.top() + r + r * a.sin()));
-            }
-        }
-        outline.push(head.right_bottom());
-        outline.push(head.left_bottom());
-        let color_at = |q: Pos2| {
-            let fx = ((q.x - head.left()) / head.width()).clamp(0.0, 1.0);
-            let fy = ((q.y - head.top()) / head.height()).clamp(0.0, 1.0);
-            ds::mix(ds::mix(c0, c1, fx), fade, fy.powf(1.6))
-        };
-        let mut m = Mesh::default();
-        let mid = head.center();
-        m.colored_vertex(mid, color_at(mid));
-        for q in &outline {
-            m.colored_vertex(*q, color_at(*q));
-        }
-        let n = outline.len() as u32;
-        for k in 0..n {
-            m.add_triangle(0, 1 + k, 1 + (k + 1) % n);
-        }
-        fg.painter().add(m);
-        // Logo rozeti: yarı saydam daire içinde logonun dalgaları (nabız gibi), sağında başlık.
-        let badge = pos2(head.left() + ds::S6 + 28.0, head.top() + head_h * 0.46);
-        fg.painter().circle_filled(badge, 28.0, Color32::from_white_alpha(38));
-        fg.painter().circle_stroke(badge, 28.0, egui::Stroke::new(1.0, Color32::from_white_alpha(70)));
-        let dot = badge - vec2(9.0, 0.0);
-        for (k, col) in PALETTE.iter().enumerate() {
-            let pulse = if reduced { 0.0 } else { ((now as f32 * 2.2) - k as f32 * 0.6).sin() * 0.5 + 0.5 };
-            let rad = 6.0 + k as f32 * 5.5 + 1.2 * pulse;
-            let start = -std::f32::consts::FRAC_PI_3;
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let a = start + 2.0 * std::f32::consts::FRAC_PI_3 * i as f32 / 16.0;
-                    dot + vec2(a.cos(), a.sin()) * rad
-                })
-                .collect();
-            fg.painter().add(egui::Shape::line(pts, egui::Stroke::new(3.0, ds::mix(*col, Color32::WHITE, 0.45))));
-        }
-        fg.painter().circle_filled(dot, 3.5, Color32::WHITE);
-        let tx = badge.x + 28.0 + ds::S4;
-        let ly = badge.y;
-        kit::text(&fg, pos2(tx, ly + 1.0), Align2::LEFT_BOTTOM, t!("yenilikler.baslik"), crate::fonts::bold(26.0), Color32::WHITE, card.width() - (tx - card.left()) - 60.0);
+        let tx = head.left() + ds::S6;
         let ver = wn.sections.first().map(|s| s.version.clone()).unwrap_or_default();
-        kit::text_wrapped(&fg, pos2(tx, ly + 5.0), &t!("yenilikler.alt", surum = ver), ds::small(), Color32::from_white_alpha(225), card.width() - (tx - card.left()) - 60.0, 2);
-        // Kapat (sağ üst).
-        let close = Rect::from_center_size(pos2(head.right() - 30.0, head.top() + 30.0), Vec2::splat(32.0));
+        kit::text(&fg, pos2(tx, head.top() + 46.0), Align2::LEFT_BOTTOM, t!("yenilikler.baslik"), crate::fonts::bold(22.0), ds::text(), card.width() - 2.0 * ds::S6 - 44.0);
+        kit::text(&fg, pos2(tx, head.top() + 52.0), Align2::LEFT_TOP, &t!("yenilikler.alt", surum = ver), ds::small(), ds::text2(), card.width() - 2.0 * ds::S6 - 44.0);
+        let close = Rect::from_center_size(pos2(head.right() - ds::S6 + 2.0, head.top() + 36.0), Vec2::splat(32.0));
         let cr = kit::click(&fg, close, "yenilikler-kapat", t!("yenilikler.kapat"));
         let ch = ds::anim(fg.ctx(), cr.id.with("h"), cr.hovered(), ds::FAST);
-        fg.painter().circle_filled(close.center(), 16.0, Color32::from_black_alpha((50.0 + 50.0 * ch) as u8));
-        icons::paint_at(fg.painter(), close.center(), 16.0, Icon::Close, Color32::WHITE);
-
-        // ---- konfeti: açılışta başlıktan saçılır, yerçekimiyle düşüp söner ----
-        if !reduced && since < 1.8 {
-            let origin = pos2(head.center().x, head.top() + 24.0);
-            let p = fg.painter().with_clip_rect(screen);
-            for i in 0..32 {
-                let fi = i as f32;
-                let a = -std::f32::consts::PI * (0.12 + 0.76 * hash(fi * 3.7));
-                let v = 260.0 + 260.0 * hash(fi * 1.3);
-                let t = since;
-                let pos = origin + vec2(a.cos() * v * t, a.sin() * v * t + 520.0 * t * t);
-                let alpha = (1.0 - t / 1.8).clamp(0.0, 1.0);
-                let col = PALETTE[i % 3];
-                let spin = t * (6.0 + 6.0 * hash(fi)) + fi;
-                let size = vec2(7.0, 3.5);
-                let rot = egui::emath::Rot2::from_angle(spin);
-                let corners = [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)].map(|c| pos + rot * (c * size * 0.5));
-                p.add(egui::Shape::convex_polygon(corners.to_vec(), Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (255.0 * alpha) as u8), egui::Stroke::NONE));
-            }
+        if ch > 0.0 {
+            fg.painter().circle_filled(close.center(), 16.0, kit::with_alpha(ds::hover(), (255.0 * ch) as u8));
         }
+        icons::paint_at(fg.painter(), close.center(), 16.0, Icon::Close, ds::text2());
+        fg.painter().line_segment([pos2(head.left() + ds::S6, head.bottom()), pos2(head.right() - ds::S6, head.bottom())], egui::Stroke::new(1.0, ds::veil(10)));
 
         // ---- maddeler (kaydırılabilir), sırayla kayarak gelir ----
         let body = Rect::from_min_max(pos2(card.left(), head.bottom()), pos2(card.right(), card.bottom() - foot_h));
@@ -287,15 +206,14 @@ impl App {
                 for (icon, tg, bg) in items {
                     let ih = (tg.size().y + 4.0 + bg.size().y).max(36.0);
                     let (r, _) = ui.allocate_exact_size(vec2(inner_w, ih + ds::S5), Sense::hover());
-                    let delay = 0.22 + 0.07 * idx as f32;
-                    let k = if reduced { 1.0 } else { ((since - delay) / 0.35).clamp(0.0, 1.0) };
+                    let delay = 0.08 + 0.03 * idx as f32;
+                    let k = if reduced { 1.0 } else { ((since - delay) / 0.25).clamp(0.0, 1.0) };
                     let e = 1.0 - (1.0 - k).powi(3);
-                    let dx = (1.0 - e) * 18.0;
-                    let col = PALETTE[idx % 3];
+                    let dx = (1.0 - e) * 6.0;
                     let a = |c: Color32| c.gamma_multiply(e);
                     let ic = pos2(r.left() + 18.0 + dx, r.top() + 18.0);
-                    ui.painter().circle_filled(ic, 18.0, a(kit::with_alpha(col, 46)));
-                    icons::paint_at(ui.painter(), ic, 18.0, *icon, a(col));
+                    ui.painter().circle_filled(ic, 18.0, a(ds::item()));
+                    icons::paint_at(ui.painter(), ic, 17.0, *icon, a(ds::text2()));
                     let x = r.left() + 52.0 + dx;
                     ui.painter().galley_with_override_text_color(pos2(x, r.top()), tg.clone(), a(ds::text()));
                     ui.painter().galley_with_override_text_color(pos2(x, r.top() + tg.size().y + 4.0), bg.clone(), a(ds::text2()));

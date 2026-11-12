@@ -1229,7 +1229,7 @@ pub(super) mod shots {
                 std::thread::sleep(Duration::from_millis(50));
                 h.run_steps(2);
             }
-            h.run_steps(20);
+            h.run_steps(4);
             save(&mut h, name);
         }
     }
@@ -1364,6 +1364,17 @@ pub(super) mod shots {
             save(&mut h, &format!("{name}-acilis"));
             h.run_steps(90);
             save(&mut h, &format!("{name}-tam"));
+        }
+    }
+
+    /// Açılış ekranı (SOUNDIFY_ACILIS=dur ile): logo belirirken ve dururken; telefon da.
+    #[test]
+    #[ignore]
+    fn splash_screen() {
+        for (size, name) in [(vec2(1440.0, 900.0), "acilis-masa"), (vec2(390.0, 844.0), "acilis-tel")] {
+            let mut h = smooth_app(size, if size.x < 600.0 { 2.0 } else { 1.0 });
+            h.run_steps(4);
+            save(&mut h, name);
         }
     }
 }

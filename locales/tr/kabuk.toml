@@ -343,7 +343,7 @@ kapat = "Kapat"
 
 [yenilikler]
 baslik = "Yenilikler"
-alt = "Soundify {surum} · bu güncellemeyle gelenler"
+alt = "Soundify {surum}"
 kapat = "Kapat"
-tamam = "Harika"
+tamam = "Tamam"
 tum_notlar = "Bütün sürüm notları"
