@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.10
+- [duzelt] Controls always respond: Seeking, next/previous and shuffle play sometimes did nothing; a stale Spotify "playing on another device" report was sending them to that device. If Connect doesn't respond, the song now plays on this device.
+- [hiz] No FPS drop while gaming: In the background Soundify draws at most 20 times a second (once a second when minimized), leaving the graphics card to the game.
+- [soz] Untimed lyrics can be timed: From the sync menu, "Time manually" (tap lines along with the song) or, on SoundCloud, "Time from audio". The timing is saved; fine-tune by clicking a line.
+- [guncelle] Lyrics from audio on Windows: The add-on now installs on Windows too; it runs on the CPU at low priority without a console window.
+- [hiz] Faster transcription: Writing with the large model takes about a third less time; skipping a song no longer shows a "couldn't decode" error.
+
 ## 0.2.9
 - [hiz] Smooth while writing lyrics from audio: Transcription now runs at background priority, so the frame rate holds while it works.
 - [telefon] Spotify connects on iPhone: The session used to be refused every time; it opens now. If it can't connect, Settings → Accounts has Log out so you can start over.

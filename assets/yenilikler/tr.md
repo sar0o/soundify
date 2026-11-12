@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.10
+- [duzelt] Tuşlar hep çalışır: İleri/geri sarma, sonraki/önceki ve karıştırarak çal bazen hiçbir şey yapmıyordu; Spotify'ın bayat "başka cihazda çalıyor" bilgisi tuşları o cihaza kaçırıyordu. Connect yanıt vermezse parça artık bu cihazda çalar.
+- [hiz] Oyunda FPS düşmez: Soundify arkadayken ekranı saniyede en çok 20, küçültülmüşken 1 kez çizer; önde açık oyuna ekran kartını bırakır.
+- [soz] Zamansız sözler zamanlanır: Eşitleme menüsünden "Elle zamanla" (şarkıyla birlikte satırlara dokun) ya da SoundCloud'da "Sesten zamanla". Zamanlama kaydedilir, sonra satıra tıklayarak ince ayar yapılır.
+- [guncelle] Sesten söz Windows'ta: Eklenti Windows'ta da kurulur; işlemcide düşük öncelikle çalışır, konsol penceresi açmaz.
+- [hiz] Daha hızlı sesten yazım: Büyük modelle yazım üçte bir daha kısa sürer; şarkı geçilince "çözümlenemedi" hatası çıkmaz.
+
 ## 0.2.9
 - [hiz] Sesten söz yazılırken akıcı: Söz çıkarma artık arka plan önceliğinde; işlem sürerken arayüzün kare hızı düşmüyor.
 - [telefon] iPhone'da Spotify bağlanıyor: Oturum her seferinde reddediliyordu; artık açılıyor. Bağlanamazsa Ayarlar → Hesaplar'da Çıkış yap ile baştan denenebilir.
