@@ -180,7 +180,7 @@ pub struct Transcript {
     pub guided: bool,
 }
 
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "sesten-soz"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios", windows), feature = "sesten-soz"))]
 /// Whisper'ın şarkı arasında uydurduğu bilinen kalıplar (altyazı imzaları, "izlediğiniz için").
 const HALLUCINATIONS: &[&str] = &["thank you for watching", "thanks for watching", "subtitles by", "altyazı", "abone ol", "amara.org", "please subscribe", "transcribed by", "copyright", "www."];
 
