@@ -185,7 +185,7 @@ impl App {
             if r.at.is_nan() {
                 r.at = now;
             }
-            crate::ui::ds::tick(&ctx);
+            crate::ui::ds::tick(ctx);
             if now - r.at >= FADE_OUT {
                 let r = self.removing.take().unwrap();
                 if let Some(c) = r.cmd {
@@ -200,7 +200,7 @@ impl App {
             if now - c.at > SLIDE_UP {
                 self.collapse = None;
             } else {
-                crate::ui::ds::tick(&ctx);
+                crate::ui::ds::tick(ctx);
             }
         }
     }

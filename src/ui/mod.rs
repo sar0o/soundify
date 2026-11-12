@@ -834,7 +834,7 @@ impl App {
             }
             ds::set_theme(want);
             ds::apply(ctx);
-            crate::ui::ds::tick(&ctx);
+            crate::ui::ds::tick(ctx);
         }
     }
 
@@ -848,7 +848,7 @@ impl App {
         }
         let a = 1.0 - k * k * (3.0 - 2.0 * k);
         ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("tema-gecisi"))).rect_filled(ctx.content_rect(), 0.0, from.gamma_multiply(a));
-        crate::ui::ds::tick(&ctx);
+        crate::ui::ds::tick(ctx);
     }
 
     pub(crate) fn set_reduce_motion(&mut self, ctx: &egui::Context, on: bool) {
@@ -998,7 +998,7 @@ impl App {
                     40 => macos::probe_key_equivalents(frame, &[("v", 9)]),
                     _ => {}
                 }
-                crate::ui::ds::tick(&ctx);
+                crate::ui::ds::tick(ctx);
             }
             macos::traffic_lights_hidden(frame, self.mini.is_some());
             if self.mini.is_none() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {

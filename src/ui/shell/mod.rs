@@ -165,7 +165,7 @@ fn ease_to(ctx: &egui::Context, id: &str, target: f32) -> f32 {
         if (target - v).abs() < 0.5 {
             target
         } else {
-            crate::ui::ds::tick(&ctx);
+            crate::ui::ds::tick(ctx);
             v
         }
     };
@@ -234,7 +234,7 @@ fn slide(ctx: &egui::Context, id: &str, open: bool) -> f32 {
         if (target - v).abs() < 0.003 {
             target
         } else {
-            crate::ui::ds::tick(&ctx);
+            crate::ui::ds::tick(ctx);
             v
         }
     };

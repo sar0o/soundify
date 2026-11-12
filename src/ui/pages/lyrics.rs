@@ -315,7 +315,7 @@ impl App {
         let prev = (0..tap.next.min(n)).rev().find(|&i| nonempty(i));
         let ph = prev.map_or(22.0, |p| kit::text_wrapped_centered(ui, pos2(cx, y), &l.lines[p].1, dim.clone(), ds::text3(), w, 2));
         y += ph + ds::S5;
-        let target = (tap.next < n).then(|| l.lines[tap.next].1.as_str()).unwrap_or("");
+        let target = if tap.next < n { l.lines[tap.next].1.as_str() } else { "" };
         let big = crate::fonts::bold(if ds::phone() { 26.0 } else { 34.0 });
         y += kit::text_wrapped_centered(ui, pos2(cx, y), target, big, ds::text(), w, 3) + ds::S5;
         for i in ((tap.next + 1)..n).filter(|&i| nonempty(i)).take(2) {
@@ -502,7 +502,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 58.0), Sense::hover());
                 kit::text_wrapped(ui, pos2(r.left() + 12.0, r.top() + 4.0), t!("sozler.zamansiz_ipucu"), ds::small(), ds::text2(), r.width() - 24.0, 3);
                 if crate::ui::kit::menu::item(ui, Icon::Timer, t!("sozler.elle_zamanla")).clicked() {
-                    self.start_tap(&l, now);
+                    self.start_tap(l, now);
                     ui.close();
                 }
                 if sc {

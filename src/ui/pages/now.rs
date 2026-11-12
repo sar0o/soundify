@@ -985,11 +985,10 @@ impl App {
         type Lane = (Option<(usize, f64)>, Option<(usize, f64)>, u64);
         let (mut cur, mut prev, last): Lane = ui.data(|d| d.get_temp(key)).unwrap_or((None, None, now.pos));
         // Atlama: geri ya da çok ileri gidildiyse şerit baştan.
-        if now.pos + 1500 < last || now.pos > last + 4000 {
-            if let Some((i, _)) = cur.take() {
+        if (now.pos + 1500 < last || now.pos > last + 4000)
+            && let Some((i, _)) = cur.take() {
                 prev = Some((i, tnow));
             }
-        }
         let due = list.iter().enumerate().filter(|(_, c)| c.at_ms <= now.pos && now.pos - c.at_ms < LINGER).max_by_key(|(_, c)| (c.at_ms, std::cmp::Reverse(c.body.len()))).map(|(i, _)| i);
         match (cur, due) {
             (None, Some(d)) => cur = Some((d, tnow)),
