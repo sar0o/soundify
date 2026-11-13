@@ -2,6 +2,15 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.11
+- [duzelt] İleri sarma düzeldi: İlerleme çubuğuna tıklayınca parça baştan başlıyordu. İnmiş SoundCloud parçasında atlama artık o anın parçasından kurulur; atlama tutmazsa kendiliğinden bir kez daha denenir.
+- [istatistik] Sıralar nasıl değişti: Parça, albüm ve sanatçı listelerinde önceki döneme göre ▲/▼ ve YENİ.
+- [istatistik] Öne çıkanlar ve parmak izi: Aştığın dinleme eşikleri, en büyük keşfin, uzun aradan dönen sanatçı, tek şarkılık tutkun; beş ölçülü dinleme parmak izi radarı.
+- [istatistik] Sanatçı yarışı: Yıl görünümünde ilk beş sanatçının ay ay sırası.
+- [ses] Ekolayzer ayrıntılı: Çalan sesin canlı spektrumu, stereo genişliği, kulaklık crossfeed, kendi hazır ayarlarını kaydet.
+- [ses] Atlama adımı: Klavye ve medya tuşlarıyla kaç saniye ileri/geri sarılacağını seç (5–30 sn).
+- [telefon] Telefonda kaydırırken parça çalmaz: Listede kaydırma dokunuşu artık tıklama sayılmıyor; arama kutusu dokunulunca açılıyor, ses kesintisinden sonra çalma geri geliyor.
+
 ## 0.2.10
 - [duzelt] Tuşlar hep çalışır: İleri/geri sarma, sonraki/önceki ve karıştırarak çal bazen hiçbir şey yapmıyordu; Spotify'ın bayat "başka cihazda çalıyor" bilgisi tuşları o cihaza kaçırıyordu. Connect yanıt vermezse parça artık bu cihazda çalar.
 - [hiz] Oyunda FPS düşmez: Soundify arkadayken ekranı saniyede en çok 20, küçültülmüşken 1 kez çizer; önde açık oyuna ekran kartını bırakır.

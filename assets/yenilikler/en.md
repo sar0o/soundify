@@ -1,5 +1,14 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.11
+- [duzelt] Seeking fixed: Clicking the progress bar restarted the song. Seeking a downloaded SoundCloud track now starts from the right segment, and a seek that doesn't take is retried once.
+- [istatistik] How ranks moved: Track, album and artist lists show ▲/▼ and NEW versus the previous period.
+- [istatistik] Highlights and fingerprint: Listening milestones, your biggest find, artists you came back to, one-song crushes; a five-measure listening fingerprint radar.
+- [istatistik] Artist race: In the year view, the monthly rank of your top five artists.
+- [ses] A more detailed equalizer: Live spectrum of what's playing, stereo width, headphone crossfeed, save your own presets.
+- [ses] Seek step: Choose how far the keyboard and media keys skip (5–30 s).
+- [telefon] Scrolling no longer plays songs on the phone: Scroll touches in lists aren't taps anymore; the search box opens on tap and playback comes back after an audio interruption.
+
 ## 0.2.10
 - [duzelt] Controls always respond: Seeking, next/previous and shuffle play sometimes did nothing; a stale Spotify "playing on another device" report was sending them to that device. If Connect doesn't respond, the song now plays on this device.
 - [hiz] No FPS drop while gaming: In the background Soundify draws at most 20 times a second (once a second when minimized), leaving the graphics card to the game.
