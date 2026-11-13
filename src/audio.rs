@@ -214,9 +214,33 @@ pub struct Meter {
     beats: std::sync::atomic::AtomicU32,
     strength: std::sync::atomic::AtomicU32,
     drops: std::sync::atomic::AtomicU32,
+    /// Spektrum (ekolayzer ekranı açıkken): `SPECTRUM` bandın gücü (dBFS, f32 bitleri).
+    spectrum: [std::sync::atomic::AtomicU32; SPECTRUM],
+    /// Spektrumu isteyen kalan dilim sayısı: arayüz her karede yeniler, kimse bakmıyorsa
+    /// hesaplanmaz.
+    spectrum_want: std::sync::atomic::AtomicU32,
+}
+
+/// Spektrum bandı sayısı (25 Hz – 20 kHz, log aralıklı).
+pub const SPECTRUM: usize = 30;
+const FFT_N: usize = 2048;
+
+/// Spektrum bandının merkez frekansı (Hz).
+pub fn spectrum_freq(i: usize) -> f32 {
+    25.0 * (20_000.0f32 / 25.0).powf((i as f32 + 0.5) / SPECTRUM as f32)
 }
 
 impl Meter {
+    /// Spektrumu iste (yaklaşık yarım saniye geçerli); son hesaplanan bant güçleri (dBFS).
+    pub fn spectrum(&self) -> [f32; SPECTRUM] {
+        self.spectrum_want.store(40, Relaxed);
+        // 0 bit: henüz hesaplanmadı (sessiz say; ilk karede çubuklar dolu görünmesin).
+        std::array::from_fn(|i| match self.spectrum[i].load(Relaxed) {
+            0 => -120.0,
+            b => f32::from_bits(b),
+        })
+    }
+
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Relaxed))
     }
@@ -356,6 +380,8 @@ impl Output {
             beat: BeatDetector::new(CHUNK_MS),
             beat_hi: BeatDetector::high(CHUNK_MS),
             since_beat: 0,
+            ring: vec![0.0; FFT_N],
+            ring_pos: 0,
         });
     }
 }
@@ -377,6 +403,72 @@ struct Tap {
     beat_hi: BeatDetector,
     /// Son yayımlanan vuruştan bu yana dilim (iki bant aynı vuruşu iki kez saymasın).
     since_beat: u32,
+    /// Spektrum için son `FFT_N` tek kanal örnek (halka).
+    ring: Vec<f32>,
+    ring_pos: usize,
+}
+
+impl Tap {
+    /// Halkadaki son `FFT_N` örneğin spektrumu (Hann pencereli), bantlara toplanır.
+    fn spectrum(&mut self) {
+        let n = FFT_N;
+        let mut re: Vec<f32> = (0..n)
+            .map(|k| {
+                let w = 0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / (n - 1) as f32).cos();
+                self.ring[(self.ring_pos + k) % n] * w
+            })
+            .collect();
+        let mut im = vec![0.0f32; n];
+        fft(&mut re, &mut im);
+        let hz = MASTER_RATE as f32 / n as f32;
+        let edge = |i: usize| 25.0 * (20_000.0f32 / 25.0).powf(i as f32 / SPECTRUM as f32);
+        for b in 0..SPECTRUM {
+            let (lo, hi) = (((edge(b) / hz) as usize).max(1), ((edge(b + 1) / hz) as usize).max(1));
+            let bins = lo..=hi.max(lo).min(n / 2 - 1);
+            let count = bins.clone().count().max(1) as f32;
+            // Hann penceresinin genlik kaybı (×2) ve tek yanlı spektrum (×2) düzeltilir.
+            let p: f32 = bins.map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f32>() / count;
+            let amp = 4.0 * p.sqrt() / n as f32;
+            let db = 20.0 * amp.max(1e-7).log10();
+            self.meter.spectrum[b].store(db.to_bits(), Relaxed);
+        }
+    }
+}
+
+/// Yerinde radix-2 FFT (uzunluk 2'nin kuvveti).
+fn fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -std::f32::consts::TAU / len as f32;
+        let (wr, wi) = (ang.cos(), ang.sin());
+        for start in (0..n).step_by(len) {
+            let (mut cr, mut ci) = (1.0f32, 0.0f32);
+            for k in 0..len / 2 {
+                let (a, b) = (start + k, start + k + len / 2);
+                let (tr, ti) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+                (cr, ci) = (cr * wr - ci * wi, cr * wi + ci * wr);
+            }
+        }
+        len <<= 1;
+    }
 }
 
 impl Iterator for Tap {
@@ -401,12 +493,21 @@ impl Iterator for Tap {
                 self.state.process(&self.dsp, &mut self.buf);
                 // Güç ölçümü: dilimin RMS'i ve ~150 Hz altının RMS'i (vuruşu bas daha iyi taşır).
                 let (mut sum, mut low_sum, mut hi_sum) = (0.0f32, 0.0f32, 0.0f32);
+                let want = self.meter.spectrum_want.load(Relaxed) > 0;
                 for [l, r] in self.buf.as_chunks::<2>().0 {
                     let m = (l + r) * 0.5;
+                    if want {
+                        self.ring[self.ring_pos] = m;
+                        self.ring_pos = (self.ring_pos + 1) % FFT_N;
+                    }
                     sum += m * m;
                     self.low += 0.02 * (m - self.low);
                     low_sum += self.low * self.low;
                     hi_sum += (m - self.low) * (m - self.low);
+                }
+                if want {
+                    self.meter.spectrum_want.fetch_sub(1, Relaxed);
+                    self.spectrum();
                 }
                 let n = (self.buf.len() / 2).max(1) as f32;
                 self.meter.store(((sum / n).sqrt() * 2.2).min(1.0), ((low_sum / n).sqrt() * 3.0).min(1.0));
@@ -550,6 +651,19 @@ pub fn perceptual(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fft_finds_a_tone() {
+        let n = 2048;
+        let f = 1000.0;
+        let mut re: Vec<f32> = (0..n).map(|i| (std::f32::consts::TAU * f * i as f32 / MASTER_RATE as f32).sin()).collect();
+        let mut im = vec![0.0; n];
+        fft(&mut re, &mut im);
+        let peak = (1..n / 2).max_by(|a, b| (re[*a].hypot(im[*a])).total_cmp(&re[*b].hypot(im[*b]))).unwrap();
+        let hz = peak as f32 * MASTER_RATE as f32 / n as f32;
+        assert!((hz - f).abs() < 25.0, "tepe 1 kHz'de olmalı: {hz}");
+        assert!(spectrum_freq(0) > 25.0 && spectrum_freq(SPECTRUM - 1) < 20_000.0);
+    }
 
     #[test]
     fn tap_moves_between_mixers_without_double_pull() {

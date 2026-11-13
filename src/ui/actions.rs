@@ -275,7 +275,7 @@ impl App {
         }
         let now = self.now();
         if m.shift && !cmd && !typing && now.dur > 0 {
-            let step = 5000;
+            let step = crate::ui::seek_step();
             if pressed(Key::ArrowRight) {
                 self.engine.send(Cmd::Seek((now.pos + step).min(now.dur.saturating_sub(500))));
             }

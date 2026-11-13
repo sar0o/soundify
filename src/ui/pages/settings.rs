@@ -462,6 +462,36 @@ impl App {
                         ui.close();
                     }
                 }
+                // Kullanıcının kaydettikleri.
+                if !s.custom.is_empty() {
+                    menu::sep(ui);
+                    menu::heading(ui, t!("ayarlar.eq_kayitli"));
+                    for (name, gains) in &s.custom {
+                        if menu::item(ui, if s.preset == *name { Icon::Check } else { Icon::Sliders }, name).clicked() {
+                            app.set_sound(crate::dsp::Settings { eq: true, gains: *gains, preset: name.clone(), ..s.clone() });
+                            ui.close();
+                        }
+                    }
+                }
+                menu::sep(ui);
+                let builtin = crate::dsp::PRESETS.iter().any(|(n, _)| *n == s.preset);
+                let saved = s.custom.iter().any(|(n, _)| *n == s.preset);
+                if !builtin && !saved && menu::item(ui, Icon::Plus, t!("ayarlar.eq_kaydet")).clicked() {
+                    let mut k = s.custom.len() + 1;
+                    while s.custom.iter().any(|(n, _)| *n == t!("ayarlar.eq_ayarim", n = k)) {
+                        k += 1;
+                    }
+                    let name = t!("ayarlar.eq_ayarim", n = k).to_string();
+                    let mut custom = s.custom.clone();
+                    custom.push((name.clone(), s.gains));
+                    app.set_sound(crate::dsp::Settings { custom, preset: name, ..s.clone() });
+                    ui.close();
+                }
+                if saved && menu::item(ui, Icon::Trash, &t!("ayarlar.eq_sil", ad = s.preset.as_str())).clicked() {
+                    let custom = s.custom.iter().filter(|(n, _)| *n != s.preset).cloned().collect();
+                    app.set_sound(crate::dsp::Settings { custom, preset: "Özel".into(), ..s.clone() });
+                    ui.close();
+                }
             });
         });
         // Eğri + bantlar.
@@ -477,9 +507,30 @@ impl App {
             ui.painter().line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], egui::Stroke::new(1.0, if db == 0.0 { ds::border() } else { ds::divider() }));
             kit::text(ui, pos2(plot.left() - 12.0, y), Align2::RIGHT_CENTER, &format!("{db:+.0}"), ds::tiny(), ds::text3(), 40.0);
         }
+        let x_of = |f: f32| plot.left() + plot.width() * ((f / 20.0).ln() / (20_000.0f32 / 20.0).ln()).clamp(0.0, 1.0);
+        // Çalan sesin canlı spektrumu (eğrinin arkasında, sönük çubuklar): ekolayzerin neye
+        // dokunduğu görünsün. Yalnız bu ekran açıkken hesaplanır.
+        if let Some(a) = &self.audio
+            && self.engine.state.lock().unwrap().playing
+        {
+            let spec = a.output.meter.spectrum();
+            let n = crate::audio::SPECTRUM;
+            let step = plot.width() / n as f32;
+            for (i, db) in spec.iter().enumerate() {
+                // −72..−12 dBFS → 0..1; kare kare yumuşatılır (inerken yavaş).
+                let target = ((db + 72.0) / 60.0).clamp(0.0, 1.0);
+                let id = egui::Id::NULL.with(("eq-spektrum", i));
+                let prev: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+                let v = if target > prev { prev + (target - prev) * 0.5 } else { prev + (target - prev) * 0.12 };
+                ui.data_mut(|d| d.insert_temp(id, v));
+                let x = x_of(crate::audio::spectrum_freq(i));
+                let bar = Rect::from_min_max(pos2(x - step * 0.36, plot.bottom() - plot.height() * v), pos2(x + step * 0.36, plot.bottom()));
+                ui.painter().rect_filled(bar, 2.0, kit::with_alpha(ds::text(), (14.0 + 26.0 * v) as u8));
+            }
+            crate::ui::ds::tick(ui.ctx());
+        }
         // Frekans yanıtı (log ölçek): dolgu + çizgi.
         let curve = crate::dsp::response(&s, 160, 44_100.0);
-        let x_of = |f: f32| plot.left() + plot.width() * ((f / 20.0).ln() / (20_000.0f32 / 20.0).ln()).clamp(0.0, 1.0);
         let pts: Vec<egui::Pos2> = curve.iter().map(|(f, db)| pos2(x_of(*f), y_of(*db))).collect();
         let zero = y_of(0.0);
         let mut mesh = egui::Mesh::default();
@@ -549,6 +600,25 @@ impl App {
         row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.mono"), t!("ayarlar.mono_aciklama"), |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.mono"), s.mono) {
                 app.set_sound(crate::dsp::Settings { mono: !s.mono, ..s.clone() });
+            }
+        });
+        let s = self.sound.clone();
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.genislik"), t!("ayarlar.genislik_aciklama"), |app, ui, ctrl| {
+            kit::text(ui, ctrl.right_center(), Align2::RIGHT_CENTER, &t!("ortak.yuzde", n = (s.width * 100.0).round()), ds::title_bold(), ds::text(), 80.0);
+            let bar = Rect::from_min_max(pos2(ctrl.left() + 40.0, ctrl.center().y - 8.0), pos2(ctrl.right() - 90.0, ctrl.center().y + 8.0));
+            ui.painter().line_segment([pos2(bar.center().x, bar.top() - 4.0), pos2(bar.center().x, bar.bottom() + 4.0)], egui::Stroke::new(1.0, ds::text3()));
+            if let Some(f) = slider::plain(ui, bar, "ayar-genislik", t!("ayarlar.genislik"), s.width / 2.0, 0.05) {
+                let mut v = f * 2.0;
+                if (v - 1.0).abs() < 0.04 {
+                    v = 1.0; // özgüne yapışır
+                }
+                app.set_sound(crate::dsp::Settings { width: v, ..s.clone() });
+            }
+        });
+        let s = self.sound.clone();
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.crossfeed"), t!("ayarlar.crossfeed_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("ayarlar.crossfeed"), s.crossfeed) {
+                app.set_sound(crate::dsp::Settings { crossfeed: !s.crossfeed, ..s.clone() });
             }
         });
         let s = self.sound.clone();
@@ -736,6 +806,19 @@ impl App {
                 }
             });
         }
+        let step = crate::ui::seek_step();
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.atlama_adimi"), t!("ayarlar.atlama_adimi_aciklama"), |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-atlama", &t!("ayarlar.sn", n = step / 1000), Some(Icon::Forward));
+            crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
+                for s in [5u64, 10, 15, 30] {
+                    if menu::item(ui, if s * 1000 == step { Icon::Check } else { Icon::Clock }, &t!("ayarlar.sn", n = s)).clicked() {
+                        crate::ui::SEEK_STEP_MS.store(s * 1000, std::sync::atomic::Ordering::Relaxed);
+                        let _ = app.engine.db.set("atlama_adimi", &(s * 1000).to_string());
+                        ui.close();
+                    }
+                }
+            });
+        });
         let left = sleep.and_then(|s| s.remaining()).map(|d| t!("ayarlar.dk_kaldi", n = d.as_secs().div_ceil(60)));
         let desc = match (sleep.map(|s| s.choice), left) {
             (Some(crate::engine::Sleep::EndOfTrack), _) => t!("ayarlar.uyku_parca_sonu").to_string(),

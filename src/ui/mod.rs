@@ -38,6 +38,13 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 pub use nav::Route;
+
+/// İleri/geri sarma adımı (ms): klavye (⇧ ←/→) ve medya tuşları; Ayarlar → Çalma.
+pub(crate) static SEEK_STEP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10_000);
+
+pub(crate) fn seek_step() -> u64 {
+    SEEK_STEP_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// Motorun arayüzü uyandırması (pencere arkadayken kare sınırıyla).
 pub use ds::wake;
 
@@ -463,7 +470,12 @@ impl App {
             tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
             tap_guard: Default::default(),
             was_focused: true,
-            lv: pages::lyrics::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1)),
+            lv: {
+                if let Some(v) = kv("atlama_adimi").and_then(|v| v.parse::<u64>().ok()) {
+                    SEEK_STEP_MS.store(v.clamp(1_000, 60_000), std::sync::atomic::Ordering::Relaxed);
+                }
+                pages::lyrics::LyricsView::new(kv("soz_boyutu").and_then(|v| v.parse().ok()).unwrap_or(1))
+            },
             find: String::new(),
             find_edit_at: None,
             find_sent: String::new(),

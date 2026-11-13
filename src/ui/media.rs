@@ -39,8 +39,8 @@ impl MediaKeys {
                     MediaControlEvent::Seek(dir) | MediaControlEvent::SeekBy(dir, _) => {
                         let pos = h.state.lock().unwrap().position_ms();
                         Some(Cmd::Seek(match dir {
-                            SeekDirection::Forward => pos + 10_000,
-                            SeekDirection::Backward => pos.saturating_sub(10_000),
+                            SeekDirection::Forward => pos + crate::ui::seek_step(),
+                            SeekDirection::Backward => pos.saturating_sub(crate::ui::seek_step()),
                         }))
                     }
                     _ => None,

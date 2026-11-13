@@ -2,7 +2,9 @@
 //!
 //! - **Ekolayzer:** 10 bant (32 Hz – 16 kHz), ±12 dB. Uçlarda raf (shelf), aradakiler tepe
 //!   (peaking) süzgeci; RBJ "Audio EQ Cookbook" katsayıları. Sıfırdaki bant hiç hesaplanmaz.
-//! - **Ön kazanç**, **denge** (sol/sağ), **mono**.
+//! - **Ön kazanç**, **denge** (sol/sağ), **mono**, **stereo genişliği** (orta/yan), **crossfeed**
+//!   (kulaklıkta sert stereo ayrımını yumuşatır: her kanala diğerinin alçak frekanslı, gecikmeli
+//!   bir kopyası karışır, hoparlörden dinler gibi).
 //! - **Sınırlayıcı:** −1 dBFS'nin üstünü yumuşakça bastırır (EQ yükseltince cızırtı olmasın).
 //!
 //! Ayarlar arayüzden atomik değerlerle değişir; ses iş parçacığı sürüm numarası değişince
@@ -29,11 +31,16 @@ pub struct Settings {
     pub limiter: bool,
     /// Seçili hazır ayarın adı (elle değişince "Özel").
     pub preset: String,
+    /// Stereo genişliği: 0 tek kanal, 1 özgün, 2 iki kat geniş.
+    pub width: f32,
+    pub crossfeed: bool,
+    /// Kullanıcının kaydettiği hazır ayarlar: (ad, bant kazançları).
+    pub custom: Vec<(String, [f32; 10])>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { eq: false, gains: [0.0; 10], preamp: 0.0, balance: 0.0, mono: false, limiter: true, preset: "Düz".into() }
+        Self { eq: false, gains: [0.0; 10], preamp: 0.0, balance: 0.0, mono: false, limiter: true, preset: "Düz".into(), width: 1.0, crossfeed: false, custom: Vec::new() }
     }
 }
 
@@ -79,6 +86,8 @@ pub struct Dsp {
     balance: AtomicU32,
     mono: AtomicBool,
     limiter: AtomicBool,
+    width: AtomicU32,
+    crossfeed: AtomicBool,
     version: AtomicU64,
 }
 
@@ -91,6 +100,8 @@ impl Default for Dsp {
             balance: AtomicU32::new(0f32.to_bits()),
             mono: AtomicBool::new(false),
             limiter: AtomicBool::new(true),
+            width: AtomicU32::new(1f32.to_bits()),
+            crossfeed: AtomicBool::new(false),
             version: AtomicU64::new(1),
         }
     }
@@ -106,6 +117,8 @@ impl Dsp {
         self.balance.store(s.balance.clamp(-1.0, 1.0).to_bits(), Relaxed);
         self.mono.store(s.mono, Relaxed);
         self.limiter.store(s.limiter, Relaxed);
+        self.width.store(s.width.clamp(0.0, 2.0).to_bits(), Relaxed);
+        self.crossfeed.store(s.crossfeed, Relaxed);
         self.version.fetch_add(1, Relaxed);
     }
 
@@ -191,11 +204,23 @@ pub struct State {
     right: f32,
     mono: bool,
     limiter: bool,
+    width: f32,
+    crossfeed: bool,
+    /// Crossfeed: karşı kanalın alçak geçiren durumu ve kısa gecikme halkası (~0,3 ms).
+    cf_lp: [f32; 2],
+    cf_delay: [[f32; 16]; 2],
+    cf_pos: usize,
+    cf_len: usize,
+    cf_alpha: f32,
 }
 
 impl State {
     pub fn new(rate: u32) -> Self {
-        Self { rate: rate as f32, seen: 0, on: false, filters: Vec::new(), pre: 1.0, left: 1.0, right: 1.0, mono: false, limiter: true }
+        let r = rate as f32;
+        // ~700 Hz tek kutuplu alçak geçiren, ~0,3 ms gecikme (kafanın genişliği).
+        let cf_alpha = 1.0 - (-std::f32::consts::TAU * 700.0 / r).exp();
+        let cf_len = ((0.0003 * r).round() as usize).clamp(1, 15);
+        Self { rate: r, seen: 0, on: false, filters: Vec::new(), pre: 1.0, left: 1.0, right: 1.0, mono: false, limiter: true, width: 1.0, crossfeed: false, cf_lp: [0.0; 2], cf_delay: [[0.0; 16]; 2], cf_pos: 0, cf_len, cf_alpha }
     }
 
     fn sync(&mut self, d: &Dsp) {
@@ -219,12 +244,14 @@ impl State {
         self.right = if b < 0.0 { 1.0 + b } else { 1.0 };
         self.mono = d.mono.load(Relaxed);
         self.limiter = d.limiter.load(Relaxed);
+        self.width = Dsp::f(&d.width);
+        self.crossfeed = d.crossfeed.load(Relaxed);
     }
 
     /// Bir tampon stereo örneği (L,R,L,R…) yerinde işle.
     pub fn process(&mut self, d: &Dsp, buf: &mut [f32]) {
         self.sync(d);
-        let neutral = !self.on && !self.mono && self.left == 1.0 && self.right == 1.0;
+        let neutral = !self.on && !self.mono && self.left == 1.0 && self.right == 1.0 && self.width == 1.0 && !self.crossfeed;
         if neutral {
             // Çoğu tamponda eşiği aşan örnek yok: tek geçişte tepeye bak (vektörleşir).
             if self.limiter && buf.iter().fold(0.0f32, |m, x| m.max(x.abs())) > 0.891 {
@@ -237,6 +264,21 @@ impl State {
             if self.mono {
                 let m = 0.5 * (l + r);
                 (l, r) = (m, m);
+            } else if self.width != 1.0 {
+                let (m, sd) = (0.5 * (l + r), 0.5 * (l - r) * self.width);
+                (l, r) = (m + sd, m - sd);
+            }
+            if self.crossfeed && !self.mono {
+                // Karşı kanalın alçak frekansları gecikmeyle −6 dB karışır; toplam ses yükselmesin
+                // diye ikisi birlikte biraz kısılır.
+                self.cf_lp[0] += self.cf_alpha * (l - self.cf_lp[0]);
+                self.cf_lp[1] += self.cf_alpha * (r - self.cf_lp[1]);
+                let k = self.cf_pos;
+                let (dl, dr) = (self.cf_delay[0][k], self.cf_delay[1][k]);
+                self.cf_delay[0][k] = self.cf_lp[0];
+                self.cf_delay[1][k] = self.cf_lp[1];
+                self.cf_pos = (k + 1) % self.cf_len;
+                (l, r) = ((l + 0.5 * dr) * 0.75, (r + 0.5 * dl) * 0.75);
             }
             if self.on {
                 l *= self.pre;
@@ -337,6 +379,20 @@ mod tests {
         let mut buf = vec![1.0, 0.0];
         st.process(&d, &mut buf);
         assert_eq!(buf, [0.5, 0.5]);
+        // Genişlik 0 tek kanala indirir; 2 yan bileşeni ikiye katlar.
+        d.apply(&Settings { width: 0.0, ..Default::default() });
+        let mut buf = vec![1.0, 0.0];
+        st.process(&d, &mut buf);
+        assert_eq!(buf, [0.5, 0.5]);
+        d.apply(&Settings { width: 2.0, limiter: false, ..Default::default() });
+        let mut buf = vec![0.5, 0.1];
+        st.process(&d, &mut buf);
+        assert!((buf[0] - 0.7).abs() < 1e-6 && (buf[1] + 0.1).abs() < 1e-6, "{buf:?}");
+        // Crossfeed: yalnız solda çalan bas, biraz sonra sağda da duyulur.
+        d.apply(&Settings { crossfeed: true, ..Default::default() });
+        let mut buf: Vec<f32> = (0..2000).flat_map(|_| [0.5, 0.0]).collect();
+        st.process(&d, &mut buf);
+        assert!(buf[1999 * 2 + 1] > 0.1, "sağ kanala karışmalı: {}", buf[1999 * 2 + 1]);
         assert!(soft_clip(1.8) <= 1.0 && soft_clip(1.8) > 0.95 && soft_clip(0.95) < 0.95 && soft_clip(0.5) == 0.5);
     }
 }
