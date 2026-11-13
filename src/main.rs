@@ -96,8 +96,10 @@ fn main() -> eframe::Result {
     // taşınamıyor; burada açıp pencereyle birlikte yaşatıyoruz.
     // iPhone: müzik çalar ses oturumu (sessiz anahtarında ve kilit ekranında çalmaya devam).
     #[cfg(target_os = "ios")]
-    soundify::ios::setup_audio_session();
-    soundify::ios::watch_audio_interruptions();
+    {
+        soundify::ios::setup_audio_session();
+        soundify::ios::watch_audio_interruptions();
+    }
     let (mixer, output) = audio::master();
     // Ses aygıtı yoksa (kapalı, sürücü sorunu) uygulama yine açılır; ses olmadan.
     let stream = match audio::open_stream(None) {

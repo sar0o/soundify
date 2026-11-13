@@ -774,6 +774,9 @@ struct Deck {
     sc_data: Option<Arc<Vec<u8>>>,
     /// İndirme sürerken akıştan çalınıyor: inen veri ve indirme bitince uygulanacak atlama.
     sc_dl: Option<Arc<crate::scstream::Download>>,
+    /// İndirmesi bitmiş parçanın HLS parçaları: atlama o anın parçasından yeniden kurulur
+    /// (bütün veride çözücünün kendi atlaması parçalı MP4'te bazen baştan çalıyordu).
+    sc_parts: Option<Arc<crate::scstream::Download>>,
     sc_seek: Option<u64>,
     /// Çalan SoundCloud/yerel sesin başladığı an (ms): rodio konumu kaynağın eklendiği andan
     /// sayar, atlamadan sonra gerçek konum = bu + `get_pos`.
@@ -1009,6 +1012,9 @@ struct Engine {
     /// Söz eşleme: son parçanın vokal eğrisi (başka kaynaktan sözler ya da dokunuşlu eşleme sesi
     /// yeniden çözmeden yapılsın) ve sürmekte olan istek (parça, sözlerin parmak izi, dokunuş).
     lyr_env: Option<(String, Arc<crate::lyralign::Envelope>)>,
+    /// Son atlama (hedef, an, yinelendi mi): birkaç saniye içinde parça başa dönmüşse atlama
+    /// bir kez doğrudan yoldan yinelenir (Windows'ta atlayınca parça baştan çalıyordu).
+    seek_check: Option<(u64, Instant, bool)>,
     lyr_aligning: Option<AlignRequest>,
     /// Sesten söz: dinlenen parça (aynı anda bir tane) ve iptal bayrağı, sıradaki istek, model
     /// inişinin iptal bayrağı.
@@ -1135,6 +1141,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         health_at: Instant::now(),
         lyrics_skip: (String::new(), Vec::new()),
         lyr_env: None,
+        seek_check: None,
         lyr_aligning: None,
         listening: None,
         listen_next: None,
@@ -1927,6 +1934,9 @@ impl Engine {
     }
 
     fn command(&mut self, cmd: Cmd) {
+        if let Cmd::Seek(ms) = &cmd {
+            self.seek_check = Some((*ms, Instant::now(), false));
+        }
         // Connect üzerinden çalarken oynatıcı denetimleri o cihaza.
         if self.remote_control(&cmd) {
             return;
@@ -4542,8 +4552,21 @@ impl Engine {
         }
         let src = match src {
             Ok(s) => s,
-            // Akış kurulamadı: atlama indirme bitince bütün veriden yapılır (`sc_stream_done`).
-            Err(e) => return log::warn!("SoundCloud atlama akışı: {e}"),
+            // Akış kurulamadı: veri inmişse bütün veriden atla; inmediyse indirme bitince
+            // (`sc_stream_done`).
+            Err(e) => {
+                log::warn!("SoundCloud atlama akışı: {e}");
+                if let Some(data) = self.decks[deck].sc_data.clone() {
+                    self.decks[deck].sc_seek = None;
+                    self.seek_whole(deck, &data, at);
+                    if deck == self.cur {
+                        let mut st = self.st();
+                        st.buffering = false;
+                        st.set_position(at);
+                    }
+                }
+                return;
+            }
         };
         let sink = Sink::connect_new(&self.mixer);
         sink.append(src);
@@ -4593,6 +4616,7 @@ impl Engine {
             let _ = std::fs::write(p, &data);
         }
         self.decks[deck].sc_dl = None;
+        self.decks[deck].sc_parts = Some(dl.clone());
         if self.decks[deck].sc.is_none() {
             return self.sc_audio_ready(deck, seq, id, Ok(data));
         }
@@ -4882,9 +4906,9 @@ impl Engine {
                 // Çözücü indirilmiş veriden o noktada yeniden kurulur: parçalı MP4'te yerinde
                 // atlama bazen başarısız olup sesi takılı bırakıyordu (yoruma tıklayınca parça bir
                 // daha çalmıyordu).
-                if self.decks[i].sc_data.is_none()
-                    && let Some(dl) = self.decks[i].sc_dl.clone()
-                {
+                // İniyorsa indirmenin, inmişse saklanan parçaların o ana düşen HLS parçasından.
+                let parts = if self.decks[i].sc_data.is_none() { self.decks[i].sc_dl.clone() } else { self.decks[i].sc_parts.clone() };
+                if let Some(dl) = parts {
                     // Hâlâ iniyor: o anın düştüğü HLS parçasından yeni akış kurulur (indirme oradan
                     // sürer). Hazır olana dek eski yerden çalmasın: ses durur, "yükleniyor" görünür.
                     self.decks[i].sc_seek = Some(ms);
@@ -4901,26 +4925,77 @@ impl Engine {
                         let _ = tx.send(Ev::AudioSeek { deck: i, seq, id, at: ms, src });
                     });
                 } else if let Some(data) = self.decks[i].sc_data.clone() {
-                    let paused = self.decks[i].sc.as_ref().is_some_and(|s| s.is_paused());
-                    match sc_sink(&self.mixer, &data, ms) {
-                        Ok(sink) => {
-                            if paused {
-                                sink.pause();
-                            }
-                            if let Some(old) = self.decks[i].sc.replace(sink) {
-                                old.stop();
-                            }
-                            self.decks[i].sc_base = ms;
-                            self.decks[i].sc_seek = None;
-                            self.apply_gain(i);
-                        }
-                        Err(e) => log::warn!("SoundCloud atlama: {e}"),
-                    }
+                    self.seek_whole(i, &data, ms);
                 }
             }
             None => {}
         }
         self.st().set_position(ms);
+    }
+
+    /// Atlama tuttu mu: 1,5 sn sonra konum hedefin çok gerisinde ve parçanın başındaysa (atlama
+    /// parçayı baştan başlattı) bir kez başka yoldan yinele, günlüğe yaz.
+    fn check_seek(&mut self) {
+        let Some((target, at, retried)) = self.seek_check else { return };
+        if at.elapsed() < Duration::from_millis(1500) {
+            return;
+        }
+        let (pos, busy) = {
+            let st = self.st();
+            (st.position_ms(), st.buffering)
+        };
+        if busy && at.elapsed() < Duration::from_secs(8) {
+            return;
+        }
+        self.seek_check = None;
+        let restarted = target >= 5_000 && pos + 3_000 < target && pos < 4_000;
+        if !restarted {
+            return;
+        }
+        let source = self.decks[self.cur].source();
+        let here = self.st().connect.remote.as_ref().is_some_and(|r| r.here);
+        log::warn!("atlama tutmadı: hedef {target} ms, konum {pos} ms ({source:?}, connect burada {here}){}", if retried { "" } else { "; yineleniyor" });
+        if retried {
+            return;
+        }
+        self.seek_check = Some((target, Instant::now(), true));
+        if here && let Some(c) = &self.connect {
+            c.lane.seek(target as u32);
+            self.st().set_position(target);
+            return;
+        }
+        match source {
+            // Diğer yol: parça listesinden kurulduysa bu kez bütün veriden (ya da tersi).
+            Some(Source::SoundCloud) => match self.decks[self.cur].sc_data.clone() {
+                Some(data) if self.decks[self.cur].sc_parts.is_some() => {
+                    let i = self.cur;
+                    self.seek_whole(i, &data, target);
+                    self.st().set_position(target);
+                }
+                _ => self.seek(target),
+            },
+            Some(_) => self.seek(target),
+            None => {}
+        }
+    }
+
+    /// Bütün SoundCloud verisinden `ms`'e atla (parça listesi yoksa).
+    fn seek_whole(&mut self, i: usize, data: &Arc<Vec<u8>>, ms: u64) {
+        let paused = self.decks[i].sc.as_ref().is_some_and(|s| s.is_paused()) || !self.st().playing;
+        match sc_sink(&self.mixer, data, ms) {
+            Ok(sink) => {
+                if paused {
+                    sink.pause();
+                }
+                if let Some(old) = self.decks[i].sc.replace(sink) {
+                    old.stop();
+                }
+                self.decks[i].sc_base = ms;
+                self.decks[i].sc_seek = None;
+                self.apply_gain(i);
+            }
+            Err(e) => log::warn!("SoundCloud atlama: {e}"),
+        }
     }
 
     fn spotify_event(&mut self, deck: usize, ev: PlayerEvent) {
@@ -5178,6 +5253,8 @@ impl Engine {
                 self.st().set_position(pos);
             }
         }
+
+        self.check_seek();
 
         // Crossfade: sona `crossfade` kadar kala sıradakini diğer destede başlat.
         let other_busy = self.decks[(cur + 1) % DECKS].track.is_some();
