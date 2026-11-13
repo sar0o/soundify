@@ -169,8 +169,6 @@ fn artist_slot(aname: &str, display: &str) -> u16 {
     v.len() as u16
 }
 
-/// Testler: istatistik seçimini sanatçıya süzülmüş olarak ayarla.
-
 /// Sıra değişimi işareti: ▲n yeşil, ▼n sönük, YENİ yeşil.
 fn move_mark(ui: &egui::Ui, at: Pos2, align: Align2, m: Move) {
     let (icon, text, col) = match m {
@@ -331,6 +329,7 @@ fn sprint_card(ui: &egui::Ui, r: Rect, s: &Snap, fx: &Fx) {
     let palette = [ds::green(), Color32::from_rgb(76, 201, 240), Color32::from_rgb(157, 124, 255), Color32::from_rgb(255, 159, 67), Color32::from_rgb(255, 92, 138)];
     let k = fx.grow(0.2, 0.9);
     let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| r.contains(*p));
+    let mut labels: Vec<(f32, &str, Color32)> = Vec::new();
     for (li, (name, ranks)) in lines.iter().enumerate().rev() {
         let col = palette[li % palette.len()];
         // Kesintisiz parçalar (dinlenmeyen ayda çizgi kopar); soldan sağa açılarak çizilir.
@@ -359,11 +358,29 @@ fn sprint_card(ui: &egui::Ui, r: Rect, s: &Snap, fx: &Fx) {
         }
         flush(&mut seg);
         if let Some(p) = last.filter(|_| k >= 0.99) {
-            kit::text(ui, pos2(plot.right() + 14.0, p.y), Align2::LEFT_CENTER, name, ds::small(), col, names_w - 16.0);
+            labels.push((p.y, name.as_str(), col));
         }
+    }
+    // Adlar son noktalarının hizasında; yakın bitenler üst üste binmesin diye aralanır.
+    labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let gap = 17.0;
+    for i in 1..labels.len() {
+        labels[i].0 = labels[i].0.max(labels[i - 1].0 + gap);
+    }
+    if let Some(over) = labels.last().map(|l| l.0 - (plot.bottom() + 6.0)).filter(|o| *o > 0.0) {
+        for l in &mut labels {
+            l.0 -= over;
+        }
+        for i in (0..labels.len().saturating_sub(1)).rev() {
+            labels[i].0 = labels[i].0.min(labels[i + 1].0 - gap);
+        }
+    }
+    for (y, name, col) in labels {
+        kit::text(ui, pos2(plot.right() + 14.0, y), Align2::LEFT_CENTER, name, ds::small(), col, names_w - 16.0);
     }
 }
 
+/// Testler: istatistik seçimini sanatçıya süzülmüş olarak ayarla.
 #[cfg(test)]
 pub(crate) fn dev_filter(ctx: &egui::Context, aname: &str, display: &str) {
     let id = egui::Id::NULL.with("ist-secim");
@@ -464,7 +481,7 @@ pub(crate) struct Snap {
     /// Öne çıkanlar ve parmak izinin yoğunlaşma payı.
     highlights: crate::db::Highlights,
     /// Sanatçı yarışı (yıl): aylar ve ilk beş sanatçının ay ay sırası.
-    sprint: (Vec<String>, Vec<(String, Vec<Option<u32>>)>),
+    sprint: crate::db::Sprint,
 }
 
 /// Listede önceki döneme göre yer değişimi.

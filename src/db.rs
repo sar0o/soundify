@@ -138,6 +138,9 @@ pub struct Habits {
     pub repeat: Option<(String, String, u32, String)>,
 }
 
+/// Sanatçı yarışı: aylar ("YYYY-AA") ve sanatçı başına ay ay sıra.
+pub type Sprint = (Vec<String>, Vec<(String, Vec<Option<u32>>)>);
+
 /// Dönemin öne çıkanları (`stats_highlights`).
 #[derive(Debug, Clone, Default)]
 pub struct Highlights {
@@ -903,6 +906,7 @@ impl Db {
 
     /// Dönemin öne çıkanları: geri dönen sanatçı, tek şarkılık tutku, aşılan saat eşiği ve
     /// sayısı eşiği geçen parça.
+    #[allow(clippy::field_reassign_with_default)]
     pub fn stats_highlights(&self, since: i64, until: i64, src: &str) -> Result<Highlights> {
         const F: &str = "(?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)";
         const DISP: &str = "MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END)";
@@ -964,7 +968,7 @@ impl Db {
 
     /// Sanatçı yarışı: dönemin en çok dinlenen `n` sanatçısının ay ay sırası (o aydaki bütün
     /// sanatçılar arasında, süreye göre; dinlenmediği ayda `None`). Aylar "YYYY-MM".
-    pub fn stats_sprint(&self, since: i64, until: i64, src: &str, n: usize) -> Result<(Vec<String>, Vec<(String, Vec<Option<u32>>)>)> {
+    pub fn stats_sprint(&self, since: i64, until: i64, src: &str, n: usize) -> Result<Sprint> {
         const F: &str = "(?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)";
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(&format!(
