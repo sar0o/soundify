@@ -138,6 +138,21 @@ pub struct Habits {
     pub repeat: Option<(String, String, u32, String)>,
 }
 
+/// Dönemin öne çıkanları (`stats_highlights`).
+#[derive(Debug, Clone, Default)]
+pub struct Highlights {
+    /// Uzun aradan sonra dönen sanatçı: (ad, ara gün).
+    pub comeback: Option<(String, u32)>,
+    /// Tek şarkılık tutku: (sanatçı, parça, parçanın dinlemesi, sanatçının dinlemesi).
+    pub crush: Option<(String, String, u32, u32)>,
+    /// Bütün zamanların toplamının dönemde geçtiği saat eşiği.
+    pub hours_milestone: Option<u32>,
+    /// Dönemde dinleme sayısı eşiğini geçen parça: (ad, sanatçı, eşik).
+    pub track_milestone: Option<(String, String, u32)>,
+    /// En çok dinlenen 10 sanatçının dinlemelerdeki payı (0..1).
+    pub top10_share: f32,
+}
+
 /// İstatistik satırı: ad, alt yazı (sanatçı), gruplama anahtarı, dinleme sayısı, süre, kapak.
 #[derive(Debug, Clone, Default)]
 pub struct StatRow {
@@ -884,6 +899,107 @@ impl Db {
             Ok(StatRow { name: r.get(0)?, sub: String::new(), key: r.get(1)?, plays: r.get::<_, i64>(2)? as u32, ms: r.get::<_, i64>(3)? as u64, art: r.get(4)? })
         })?;
         Ok((artists as u32, tracks as u32, rows.filter_map(|r| r.ok()).collect()))
+    }
+
+    /// Dönemin öne çıkanları: geri dönen sanatçı, tek şarkılık tutku, aşılan saat eşiği ve
+    /// sayısı eşiği geçen parça.
+    pub fn stats_highlights(&self, since: i64, until: i64, src: &str) -> Result<Highlights> {
+        const F: &str = "(?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)";
+        const DISP: &str = "MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END)";
+        let conn = self.conn.lock().unwrap();
+        let mut h = Highlights::default();
+        // Geri dönüş: dönemde dinlenen ve ondan önceki son dinlemesi en az 90 gün önce olan
+        // sanatçılardan dönemde en çok dinleneni (ara gün olarak).
+        h.comeback = conn
+            .query_row(
+                &format!(
+                    "WITH cur AS (SELECT aname, {DISP} AS name, MIN(ts) AS f, SUM(ms) AS m FROM listens WHERE ms >= 30000 AND artist != '' AND ts >= ?1 AND ts < ?2 AND {F} GROUP BY aname),
+                          bef AS (SELECT aname, MAX(ts) AS l FROM listens WHERE ms >= 30000 AND ts < ?1 AND {F} GROUP BY aname)
+                     SELECT cur.name, (cur.f - bef.l) / 86400000 AS gap FROM cur JOIN bef ON bef.aname = cur.aname
+                     WHERE cur.f - bef.l >= 90 * 86400000 ORDER BY cur.m DESC LIMIT 1"
+                ),
+                params![since, until, src],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)),
+            )
+            .ok();
+        // Tek şarkılık tutku: en az 5 dinlemenin %80'i ve fazlası tek parçadan.
+        h.crush = conn
+            .query_row(
+                &format!(
+                    "WITH t AS (SELECT aname, tkey, {DISP} AS name, MAX(title) AS title, COUNT(*) AS c FROM listens WHERE ms >= 30000 AND artist != '' AND title != '' AND ts >= ?1 AND ts < ?2 AND {F} GROUP BY aname, tkey),
+                          a AS (SELECT aname, SUM(c) AS total, MAX(c) AS top FROM t GROUP BY aname)
+                     SELECT t.name, t.title, t.c, a.total FROM t JOIN a ON a.aname = t.aname AND t.c = a.top
+                     WHERE a.total >= 5 AND t.c * 5 >= a.total * 4 ORDER BY t.c DESC LIMIT 1"
+                ),
+                params![since, until, src],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)),
+            )
+            .ok();
+        // Saat eşiği: bütün zamanların toplamı dönemde hangi eşiği geçti.
+        let before: i64 = conn.query_row(&format!("SELECT COALESCE(SUM(ms), 0) FROM listens WHERE ms >= 30000 AND ts < ?1 AND {F}"), params![since, until, src], |r| r.get(0))?;
+        let after: i64 = conn.query_row(&format!("SELECT COALESCE(SUM(ms), 0) FROM listens WHERE ms >= 30000 AND ts < ?2 AND {F}"), params![since, until, src], |r| r.get(0))?;
+        let hours = |ms: i64| (ms / 3_600_000) as u32;
+        h.hours_milestone = [10u32, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000].into_iter().rev().find(|m| hours(before) < *m && hours(after) >= *m);
+        // Dinleme sayısı eşiği geçen parça (25, 50, 100, 250, 500): en büyük eşik.
+        let mut st = conn.prepare(&format!(
+            "SELECT MAX(title), MAX(artist), SUM(ts < ?1) AS b, COUNT(*) AS a FROM listens WHERE ms >= 30000 AND title != '' AND ts < ?2 AND {F} GROUP BY tkey HAVING a >= 25 ORDER BY a DESC LIMIT 200"
+        ))?;
+        let rows = st.query_map(params![since, until, src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)))?;
+        for (title, artist, b, a) in rows.filter_map(|r| r.ok()) {
+            if let Some(m) = [500u32, 250, 100, 50, 25].into_iter().find(|m| b < *m && a >= *m)
+                && h.track_milestone.as_ref().is_none_or(|x| x.2 < m)
+            {
+                h.track_milestone = Some((title, artist, m));
+            }
+        }
+        // Yoğunlaşma: en çok dinlenen 10 sanatçının dinlemelerdeki payı.
+        let (top10, all): (i64, i64) = conn.query_row(
+            &format!("WITH a AS (SELECT COUNT(*) AS c FROM listens WHERE ms >= 30000 AND artist != '' AND ts >= ?1 AND ts < ?2 AND {F} GROUP BY aname ORDER BY c DESC) SELECT COALESCE((SELECT SUM(c) FROM (SELECT c FROM a LIMIT 10)), 0), COALESCE(SUM(c), 0) FROM a"),
+            params![since, until, src],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        h.top10_share = if all > 0 { top10 as f32 / all as f32 } else { 0.0 };
+        Ok(h)
+    }
+
+    /// Sanatçı yarışı: dönemin en çok dinlenen `n` sanatçısının ay ay sırası (o aydaki bütün
+    /// sanatçılar arasında, süreye göre; dinlenmediği ayda `None`). Aylar "YYYY-MM".
+    pub fn stats_sprint(&self, since: i64, until: i64, src: &str, n: usize) -> Result<(Vec<String>, Vec<(String, Vec<Option<u32>>)>)> {
+        const F: &str = "(?3 = '' OR ?3 = src OR ?3 = '|' || aname OR ?3 = src || '|' || aname)";
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(&format!(
+            "SELECT strftime('%Y-%m', ts / 1000, 'unixepoch', 'localtime') AS m, aname,
+                    MAX(CASE WHEN instr(artist, ', ') > 0 THEN substr(artist, 1, instr(artist, ', ') - 1) ELSE artist END), SUM(ms) AS s
+             FROM listens WHERE ms >= 30000 AND artist != '' AND ts >= ?1 AND ts < ?2 AND {F} GROUP BY m, aname ORDER BY m, s DESC"
+        ))?;
+        let rows: Vec<(String, String, String, i64)> = st.query_map(params![since, until, src], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.filter_map(|r| r.ok()).collect();
+        let mut months: Vec<String> = Vec::new();
+        let mut totals: HashMap<String, (String, i64)> = HashMap::new();
+        for (m, a, name, ms) in &rows {
+            if months.last() != Some(m) {
+                months.push(m.clone());
+            }
+            let e = totals.entry(a.clone()).or_insert_with(|| (name.clone(), 0));
+            e.1 += ms;
+        }
+        let mut top: Vec<(String, String, i64)> = totals.into_iter().map(|(a, (name, ms))| (a, name, ms)).collect();
+        top.sort_by(|x, y| y.2.cmp(&x.2).then(x.0.cmp(&y.0)));
+        top.truncate(n);
+        let mut out: Vec<(String, Vec<Option<u32>>)> = top.iter().map(|(_, name, _)| (name.clone(), vec![None; months.len()])).collect();
+        let (mut mi, mut rank) = (usize::MAX, 0u32);
+        let mut cur_month = String::new();
+        for (m, a, _, _) in &rows {
+            if *m != cur_month {
+                cur_month = m.clone();
+                mi = months.iter().position(|x| x == m).unwrap_or(0);
+                rank = 0;
+            }
+            rank += 1;
+            if let Some(k) = top.iter().position(|t| t.0 == *a) {
+                out[k].1[mi] = Some(rank);
+            }
+        }
+        Ok((months, out))
     }
 
     /// Servis süzgeciyle ilk dinlemenin zamanı (ms).
