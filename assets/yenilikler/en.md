@@ -1,14 +1,17 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
-## 0.3.0
+## 0.3.1
 - [hiz] Lyrics-from-audio waits while you game: The add-on used to start listening the moment a SoundCloud track finished downloading, eating CPU and hundreds of MB of memory mid-game. It now waits while the window is in the background or a fullscreen game is up, and resumes when Soundify comes to the front (can be turned off in Settings → Lyrics). On Windows the listening process is also pushed onto efficiency cores.
 - [hiz] One copy of SoundCloud audio in memory: Since 0.2.11 a downloaded track was kept in memory twice (5-10 MB per song, tens of MB for long mixes); now it's one.
 - [hiz] Memory is logged: Usage is written to `soundify.log` every five minutes, so real usage during a game can be checked there.
 - [hiz] Windowed games are detected too: Unity/Unreal/Source-based games slow Soundify down even when they're not fullscreen.
+- [ses] The record is new: the old low-res, pixelated photo is replaced by a clean 2048 px render with a light star and micro-grooves (sharp on big screens); shuffle no longer plays the same artist back to back.
+
+## 0.3.0
 - [hiz] Smooth lyrics: Lyrics no longer stutter while flowing and scrolling. The "Light" memory profile animates at 60 instead of 30 fps, and an unfocused window (lyrics on a side screen) runs at 60 fps too. Gaming protection is unchanged: with a fullscreen game the frame rate still drops.
 - [hiz] Less memory in the background: On Windows, when the window hides in the notification area or sits under a fullscreen game, artwork is released and freed memory goes back to the system, leaving the RAM to your game.
 - [sihir] Hype mode, renewed: Instead of spinning beams, soft colours drift across the stage like concert lights; on a beat the cover springs forward and settles, a misty wave spreads from it, bass deepens the edges and dust rises like warm air.
-- [ses] New vinyl look: Like SoundCloud, the cover is the record sleeve; the record peeks out to the right and spins, sliding out a little more when playback starts. The record itself is new too: the old low-res, pixelated photo is replaced by a clean 2048 px render with a light star and micro-grooves (sharp on big screens).
+- [ses] New vinyl look: Like SoundCloud, the cover is the record sleeve; the record peeks out to the right and spins, sliding out a little more when playback starts.
 - [soz] Centred lyric times: The time shown at the left when hovering a lyric line is now centred in its gap.
 - [istatistik] Spotify history coverage: The imported history card shows the date range it covers; if the package only spans the last year, a link to request the extended history appears.
 

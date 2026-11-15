@@ -2,15 +2,18 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
-## 0.3.0
+## 0.3.1
 - [hiz] Oyundayken sesten söz beklemede: Sesten söz eklentisi her SoundCloud parçası inince hemen dinlemeye başlıyordu; oyun sırasında işlemciyi ve yüzlerce MB belleği bu yiyordu. Artık pencere arkadayken ya da tam ekran oyun açıkken dinleme bekler, Soundify öne gelince kaldığı yerden sürer (Ayarlar → Sözler'den kapatılabilir). Windows'ta dinleme süreci ayrıca verimlilik çekirdeklerine itilir.
 - [hiz] SoundCloud parçaları bellekte tek kopya: İnen şarkı 0.2.11'den beri bellekte iki kopya tutuluyordu (şarkı başına 5-10 MB, uzun kayıtlarda onlarca MB); artık tek kopya.
 - [hiz] Bellek günlüğe yazılır: Beş dakikada bir kullanım `soundify.log`'a düşer; oyun sırasında gerçek kullanım oradan görülebilir.
 - [hiz] Pencereli oyunlar da algılanır: Unity/Unreal/Source tabanlı oyunlar tam ekran olmasa da öndeyken Soundify kare hızını kısar.
+- [ses] Plak yenilendi: eski düşük çözünürlüklü, pikselli fotoğraf yerine 2048 px, ışık yıldızlı, mikro oluklu temiz bir plak görseli (büyük ekranda da keskin); karıştırma artık aynı sanatçıyı art arda getirmez.
+
+## 0.3.0
 - [hiz] Sözler akıcı: Sözlerin akışı ve kaydırması artık takılmıyor. "Hafif" bellek profilinde animasyonlar saniyede 30 yerine 60 karede; pencere öndeyken değilken de (yan ekranda sözleri izlerken) 60 kare. Oyun koruması aynı: tam ekran oyun varken kare yine kısılır.
 - [hiz] Arkadayken daha az bellek: Windows'ta pencere bildirim alanına gizlenince ya da tam ekran oyunun altında kalınca kapaklar bırakılır ve boşalan bellek sisteme geri verilir; RAM öndeki oyuna kalır.
 - [sihir] Coşku modu yenilendi: Dönen hüzmeler yerine konser ışığı gibi sahnede dolaşan yumuşak renkler; vuruşta kapak yaylı bir esnemeyle öne gelip oturur, kapaktan sis gibi bir dalga yayılır, bas kenarları derinleştirir, toz zerreleri sıcak havada yükselir gibi süzülür.
-- [ses] Yeni plak görünümü: SoundCloud'daki gibi kapak plağın kılıfı; plak arkasından sağa taşar ve döner, çalmaya başlayınca biraz daha dışarı kayar. Plağın kendisi de yenilendi: eski düşük çözünürlüklü, pikselli fotoğraf yerine 2048 px, ışık yıldızlı, mikro oluklu temiz bir görsel (büyük ekranda da keskin).
+- [ses] Yeni plak görünümü: SoundCloud'daki gibi kapak plağın kılıfı; plak arkasından sağa taşar ve döner, çalmaya başlayınca biraz daha dışarı kayar.
 - [soz] Sözlerde zaman ortalı: Satırın üzerine gelince solda çıkan zaman artık boşluğa tam ortalı.
 - [istatistik] Spotify geçmişinin kapsamı: İçe aktarılan geçmiş kartı hangi tarih aralığını kapsadığını gösterir; paket yalnız son bir yılsa genişletilmiş geçmişi isteme bağlantısı çıkar.
 
