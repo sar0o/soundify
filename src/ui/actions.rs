@@ -222,7 +222,11 @@ impl App {
                 self.trim_memory(ctx);
                 #[cfg(target_os = "macos")]
                 super::macos::hide_app();
-                #[cfg(not(target_os = "macos"))]
+                // Windows: bildirim alanı simgesi varsa pencere tamamen gizlenir (görev çubuğunda ve
+                // Alt+Tab'da görünmez; simgeden açılır), yoksa küçülür.
+                #[cfg(windows)]
+                ctx.send_viewport_cmd(if self.has_tray() { ViewportCommand::Visible(false) } else { ViewportCommand::Minimized(true) });
+                #[cfg(not(any(target_os = "macos", windows)))]
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             }
             Action::Quit => {

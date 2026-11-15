@@ -668,13 +668,24 @@ pub(crate) fn scroll<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl Fn
 
 const SCROLL_KEY: &str = "sayfa-kaydirma";
 const TITLE_KEY: &str = "sayfa-basligi";
+/// Son karede bildirilen kaydırma (her karede silinmez).
+const LAST_SCROLL_KEY: &str = "sayfa-kaydirma-son";
 
 /// Sayfanın ne kadar kaydırıldığı (üst çubuk zemini ve küçülen başlık için).
 pub(crate) fn note_scroll(ctx: &egui::Context, y: f32) {
-    if (page_scroll(ctx) - y.max(0.0)).abs() > 0.5 {
+    let y = y.max(0.0);
+    // Kabuk her karede SCROLL_KEY'i sıfırlıyor (`clear_page_marks`); kaydırmanın gerçekten oynayıp
+    // oynamadığı ancak silinmeyen bir önceki değerle karşılaştırılarak anlaşılır. (0.2.11'de sıfırlanan
+    // değerle karşılaştırılıyordu: aşağı kaydırılmış her sayfa "kayıyor" sayılıp telefonda bütün
+    // dokunuşlar yutuluyordu.)
+    let last: Option<f32> = ctx.data(|d| d.get_temp(egui::Id::NULL.with(LAST_SCROLL_KEY)));
+    if last.is_some_and(|l| (l - y).abs() > 0.5) {
         crate::ui::touch::note_scroll_moved(ctx);
     }
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with(SCROLL_KEY), y.max(0.0)));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL.with(SCROLL_KEY), y);
+        d.insert_temp(egui::Id::NULL.with(LAST_SCROLL_KEY), y);
+    });
 }
 
 pub(crate) fn page_scroll(ctx: &egui::Context) -> f32 {

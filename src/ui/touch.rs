@@ -30,12 +30,18 @@ fn scroll_moved_at(ctx: &egui::Context) -> f64 {
     ctx.data(|d| d.get_temp(egui::Id::NULL.with(MOVED_KEY))).unwrap_or(f64::NEG_INFINITY)
 }
 
-#[derive(Default)]
 pub(crate) struct TapGuard {
     /// Basış: başladığı an, başladığı yer, en uzak hareket, başta yok sayılacak mı.
     press: Option<(f64, egui::Pos2, f32, bool)>,
     /// Son savurmanın (sürükleyip bırakmanın) bittiği an.
     fling_at: f64,
+}
+
+impl Default for TapGuard {
+    fn default() -> Self {
+        // 0 olsaydı açılıştan sonraki ilk 0,6 sn'deki dokunuşlar savurma sanılırdı.
+        Self { press: None, fling_at: f64::NEG_INFINITY }
+    }
 }
 
 impl TapGuard {
@@ -109,5 +115,22 @@ mod tests {
         // Savurma bitince dokunuş yine dokunuştur.
         frame(&mut g, &ctx, 32.0, vec![press(60.0, 60.0, true)]);
         assert_eq!(frame(&mut g, &ctx, 32.1, vec![press(60.0, 60.0, false)]).len(), 1);
+    }
+
+    /// 0.2.11 hatası: kabuk her karede kaydırma işaretini sıfırlıyor, sayfa yeniden yazıyordu;
+    /// aşağı kaydırılmış (ama duran) sayfada her kare "kaydı" sayılıp bütün dokunuşlar yutuluyordu.
+    #[test]
+    fn tap_on_scrolled_but_still_page_passes() {
+        let ctx = egui::Context::default();
+        let mut g = TapGuard::default();
+        // Bağlam dışında `i.time` 0: kaydırma bildirimi olursa an 0 sayılır, 0,1 sn sonraki dokunuş yutulur.
+        for _ in 0..30 {
+            crate::ui::pages::clear_page_marks(&ctx);
+            crate::ui::pages::note_scroll(&ctx, 640.0);
+        }
+        assert_eq!(frame(&mut g, &ctx, 0.1, vec![press(50.0, 50.0, true)]).len(), 1);
+        crate::ui::pages::clear_page_marks(&ctx);
+        crate::ui::pages::note_scroll(&ctx, 640.0);
+        assert_eq!(frame(&mut g, &ctx, 0.15, vec![press(50.0, 50.0, false)]).len(), 1, "duran sayfada dokunuş tıklamadır");
     }
 }

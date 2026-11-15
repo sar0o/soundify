@@ -159,29 +159,35 @@ impl App {
         }
         ui.painter().rect_filled(band, 0.0, ds::bg());
         self.drag_strip(ui, band, "baslik-seridi");
-        let c = pos2(band.left() + 18.0, band.center().y);
-        mark(ui.painter(), c, 7.0);
-        super::kit::text(ui, pos2(c.x + 14.0, band.center().y), egui::Align2::LEFT_CENTER, "Soundify", ds::small(), ds::text2(), 200.0);
+        // Uygulamanın kendi logosu (simgedeki işaret), Windows'taki başlık simgesi boyunda.
+        let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
+        let side = 18.0;
+        let logo = Rect::from_center_size(pos2(band.left() + 12.0 + side / 2.0, band.center().y), Vec2::splat(side));
+        let tint = if focused { Color32::WHITE } else { Color32::from_white_alpha(150) };
+        ui.painter().image(mark_texture(ui.ctx()).id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        let name = egui::RichText::new("Soundify").font(crate::fonts::bold(13.0)).extra_letter_spacing(0.2);
+        let g = egui::WidgetText::from(name).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+        let col = if focused { ds::text() } else { ds::text2() };
+        ui.painter().galley_with_override_text_color(pos2(logo.right() + 9.0, band.center().y - g.size().y / 2.0), g, col);
         self.window_buttons(ui, band.right_top(), ds::text2());
     }
 }
 
-/// Logonun küçük hâli: ortadaki noktadan sağa açılan üç dalga (uygulama simgesindeki biçim).
-fn mark(p: &egui::Painter, c: egui::Pos2, r: f32) {
-    const PALETTE: [Color32; 3] = [Color32::from_rgb(0x7b, 0x6c, 0xff), Color32::from_rgb(0x1f, 0xc6, 0xff), Color32::from_rgb(0x19, 0xe0, 0xb4)];
-    let dot = c - vec2(r * 0.7, 0.0);
-    for (k, col) in PALETTE.iter().enumerate() {
-        let rad = r * (0.5 + k as f32 * 0.45);
-        let start = -std::f32::consts::FRAC_PI_3;
-        let pts: Vec<egui::Pos2> = (0..=12)
-            .map(|i| {
-                let a = start + 2.0 * std::f32::consts::FRAC_PI_3 * i as f32 / 12.0;
-                dot + vec2(a.cos(), a.sin()) * rad
-            })
-            .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(1.6, *col)));
+/// Logonun dokusu: temaya göre açık ya da koyu işaret, bir kez çözülür; 96 px'lik görsel küçük
+/// boyda keskin kalsın diye mipmap'li.
+fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    let light = ds::is_light();
+    let id = egui::Id::NULL.with(("baslik-logo", light));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
     }
-    p.circle_filled(dot, 1.4, Color32::WHITE);
+    let bytes: &[u8] = if light { include_bytes!("../../assets/mark-dark-96.png") } else { include_bytes!("../../assets/mark-96.png") };
+    let img = image::load_from_memory(bytes).map(|i| i.to_rgba8()).unwrap_or_default();
+    let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    let t = ctx.load_texture("baslik-logo", ci, opts);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.13
+- [telefon] Telefonda dokunuşlar yeniden çalışıyor: Sayfa biraz aşağı kaydırılınca bütün dokunuşlar kaydırma sanılıp yutuluyordu; playlist'te parça çalma, atlama, ileri sarma ve düğmeler çalışmıyordu.
+- [telefon] Dokununca daha doğal tepki: Satır ve kartlar iOS gibi kısa bir gecikmeyle basılı görünür; kaydırmaya başlayan parmak altındaki satırı yakmaz.
+- [hiz] Oyun oynarken FPS düşmüyor: Önde tam ekran oyun varken Soundify kendini gizli sayar, saniyede bir kare çizer; arkadayken kare hızı sınırı egui animasyonlarına da uygulanır, arayüz iş parçacığı oyuna yol verir.
+- [sihir] Kapatınca bildirim alanına: "Kapatınca arka planda çal" açıkken pencere tamamen kaybolur (görev çubuğu ve Alt+Tab'da yok), müzik sürer; sağ alttaki simgeden aç, çal/duraklat, sonraki, önceki ya da çık.
+- [duzelt] Medya tuşları pencere küçükken de: Sistemin "Şimdi çalıyor" bilgisi ve medya tuşları pencere küçültülmüş ya da gizliyken de güncel kalır.
+- [sihir] Yeni başlık çubuğu: Windows'ta sol üstte uygulamanın kendi logosu ve daha okunaklı yazı.
+
 ## 0.2.12
 - [sihir] Listede ara: Beğenilen şarkılarda ve albümlerde artık süzgeç kutusu var; ⌘F (Windows'ta Ctrl+F) açık listede arar, ⇧⌘F ya da / genel aramayı açar.
 - [sihir] Orta tuşla kaydırma: Tarayıcıdaki gibi farenin orta tuşuna bas, imleci yukarı aşağı götür; liste o yöne akar. Basılı tutup sürükleyince bırakınca durur.

@@ -281,7 +281,7 @@ impl App {
             let r = Rect::from_min_size(pos2(area.left() + w * i as f32, area.top()), vec2(w, h));
             let on = active == Some(i);
             let resp = kit::click(ui, r, ("mobil-sekme", i), label);
-            let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
+            let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::pressed(&resp), ds::FAST);
             let ic = pos2(r.center().x, r.top() + 19.0);
             let c = if on { ds::text() } else { ds::text2() };
             // Seçilince simge kısa bir sıçrama yapar.

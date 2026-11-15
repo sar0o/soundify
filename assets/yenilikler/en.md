@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.13
+- [telefon] Taps work again on the phone: Once a page was scrolled a little, every tap was mistaken for scrolling and swallowed; playing, skipping, seeking and buttons in playlists did nothing.
+- [telefon] More natural touch feedback: Rows and cards show the pressed state after a short iOS-like delay and no longer flash under a finger that starts scrolling.
+- [hiz] No FPS drop while gaming: With a fullscreen game in front, Soundify treats itself as hidden and draws once a second; in the background the frame cap now also covers egui animations and the UI thread yields to the game.
+- [sihir] Close to the notification area: With "Keep playing when closed" on, the window disappears entirely (not in the taskbar or Alt+Tab) and music keeps going; open, play/pause, skip or quit from the tray icon.
+- [duzelt] Media keys while minimized: The system "Now playing" info and media keys stay up to date while the window is minimized or hidden.
+- [sihir] New title bar: The app's own logo and a more readable font at the top left on Windows.
+
 ## 0.2.12
 - [sihir] Search inside lists: Liked Songs and albums now have a filter box; ⌘F (Ctrl+F on Windows) searches the open list, ⇧⌘F or / opens global search.
 - [sihir] Middle-click scrolling: Like in a browser, press the middle mouse button and move up or down; the list flows that way. Hold and drag to scroll until you let go.

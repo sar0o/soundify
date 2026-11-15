@@ -439,19 +439,89 @@ pub(crate) fn set_smooth(on: bool) {
 /// tamamen örtülü). Her karenin başında güncellenir; motorun uyandırmaları da buna bakar.
 static BACKGROUND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Arkadayken saniyede en çok 20 kare (ilerleme, sözler akmaya devam eder); gizliyken saniyede
+/// Arkadayken saniyede en çok 15 kare (ilerleme, sözler akmaya devam eder); gizliyken saniyede
 /// bir (medya denetimleri ve parça değişimi yine işlenir). Önde oyun açıkken Soundify ekran
 /// kartını ekranın tazeleme hızında (144 Hz'e dek) meşgul edip oyunun karesini düşürüyordu.
-const BG_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+const BG_FRAME: std::time::Duration = std::time::Duration::from_millis(66);
 const HIDDEN_FRAME: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// Windows: pencere tutamacı (öndeki tam ekran uygulamayı Soundify'ın ekranıyla karşılaştırmak için).
+#[cfg(windows)]
+static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+pub(crate) fn set_hwnd(h: isize) {
+    HWND.store(h, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub(crate) fn note_window(ctx: &egui::Context) {
     let (focused, minimized, occluded) = ctx.input(|i| {
         let v = i.viewport();
         (v.focused.unwrap_or(true), v.minimized.unwrap_or(false), v.occluded.unwrap_or(false))
     });
-    let level = if minimized || occluded { 2 } else if !focused && !cfg!(target_os = "ios") { 1 } else { 0 };
-    BACKGROUND.store(level, std::sync::atomic::Ordering::Relaxed);
+    #[allow(unused_mut)]
+    let mut level = if minimized || occluded { 2 } else if !focused && !cfg!(target_os = "ios") { 1 } else { 0 };
+    // Windows örtülmeyi bildirmiyor: Soundify'ın ekranını tam ekran oyun kaplıyorsa gizli say;
+    // başka ekranda tam ekran oyun varken de arkada say (ikinci ekrandaki hareket oyunu yavaşlatır).
+    #[cfg(windows)]
+    if level < 2 {
+        let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if hwnd != 0 {
+            match super::win::foreground(hwnd) {
+                super::win::Foreground::FullscreenOver => level = 2,
+                super::win::Foreground::FullscreenElsewhere => level = level.max(1),
+                super::win::Foreground::Normal => {}
+            }
+        }
+    }
+    let _old = BACKGROUND.swap(level, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    if (_old == 0) != (level == 0) {
+        super::win::set_ui_priority(level > 0);
+    }
+}
+
+/// Pencere arkadayken kesin kare sınırı: egui'nin kendi animasyonları (üzerine gelme, kaydırma,
+/// açılır menüler) yeniden çizimi doğrudan istiyor, `tick`/`wake` sınırını atlıyordu. Arkadayken
+/// iki kare arası en az `BG_FRAME`; ardışık kare kalmadıysa beklemez.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn throttle() {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if background() > 0
+        && let Some(prev) = *last
+    {
+        let since = prev.elapsed();
+        if since < BG_FRAME {
+            std::thread::sleep(BG_FRAME - since);
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
+/// Basılı görünüm: dokunmatikte iOS gibi kısa bir gecikmeyle ve parmak kaymadıysa (kaydırmaya
+/// başlayan parmak altındaki satırı bir an "basılı" yakmasın). Fareyle hemen.
+pub(crate) fn pressed(resp: &egui::Response) -> bool {
+    if !resp.is_pointer_button_down_on() {
+        return false;
+    }
+    if !TOUCH {
+        return true;
+    }
+    resp.ctx.input(|i| {
+        let held = i.pointer.press_start_time().is_some_and(|t0| i.time - t0 > 0.07);
+        if !held {
+            // Gecikme bitince basılı görünüm gelsin diye bir kare daha.
+            resp.ctx.request_repaint_after(std::time::Duration::from_millis(75));
+        }
+        held && !i.pointer.is_decidedly_dragging()
+    })
+}
+
+/// 0 önde, 1 arkada ama görünür, 2 görünmüyor.
+pub(crate) fn background() -> u8 {
+    BACKGROUND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Motordan gelen uyandırma: önde hemen, arkadayken kare sınırıyla.

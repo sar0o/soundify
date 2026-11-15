@@ -587,7 +587,7 @@ impl App {
             if this {
                 ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, super::with_alpha(ds::green(), 14));
             }
-            let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on() || resp.context_menu_opened(), ds::FAST);
+            let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::pressed(&resp) || resp.context_menu_opened(), ds::FAST);
             if press > 0.0 {
                 ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), 8.0, kit_mix_alpha(ds::hover(), press));
             }

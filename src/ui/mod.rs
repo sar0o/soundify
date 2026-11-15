@@ -29,6 +29,10 @@ mod autoscroll;
 #[cfg(test)]
 mod tests;
 mod touch;
+#[cfg(windows)]
+mod tray;
+#[cfg(windows)]
+mod win;
 mod vinyl;
 mod scenes;
 mod splash;
@@ -273,6 +277,9 @@ pub struct App {
     pub(crate) setup: Option<pages::setup::Setup>,
     /// Pencere kapatılınca: true → gizle, müzik sürsün; false → çık.
     pub(crate) close_to_background: bool,
+    /// Windows: bildirim alanı simgesi ("kapatınca arka planda çal" açıkken).
+    #[cfg(windows)]
+    tray: Option<tray::Tray>,
     #[cfg(target_os = "macos")]
     menubar: Option<macos::MenuBar>,
     #[cfg(target_os = "macos")]
@@ -291,6 +298,7 @@ impl App {
                 && let RawWindowHandle::Win32(w) = h.as_raw()
             {
                 let hwnd = w.hwnd.get() as *mut std::ffi::c_void;
+                ds::set_hwnd(w.hwnd.get());
                 // Çerçevesiz pencere Windows 11'de de yuvarlak köşeli olsun (Windows 10 yok sayar).
                 use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
                 let pref = DWMWCP_ROUND;
@@ -499,6 +507,8 @@ impl App {
                 (!skip && (pages::setup::needed(kv("kurulum").as_deref() == Some("tamam"), &st.spotify, &st.soundcloud) || forced.is_some())).then(|| pages::setup::Setup::at(forced.unwrap_or(0)))
             },
             close_to_background: kv("kapatinca").map_or(cfg!(target_os = "macos"), |v| v == "arka"),
+            #[cfg(windows)]
+            tray: None,
             #[cfg(target_os = "macos")]
             menubar: None,
             #[cfg(target_os = "macos")]
@@ -989,7 +999,7 @@ impl App {
 impl App {
     /// Pencereyle ilgili her kare işleri: menü eylemleri ve işaretleri, trafik ışıklarının yeri,
     /// kapatma isteği (ayara göre arka planda çalmaya devam).
-    fn window_hooks(&mut self, ctx: &egui::Context, #[allow(unused_variables)] frame: &eframe::Frame) {
+    fn window_hooks(&mut self, #[allow(unused_variables)] ctx: &egui::Context, #[allow(unused_variables)] frame: &eframe::Frame) {
         #[cfg(target_os = "macos")]
         {
             let actions = self.menubar.as_ref().map(|m| m.actions()).unwrap_or_default();
@@ -1029,10 +1039,51 @@ impl App {
                 macos::place_traffic_lights(frame, chrome::LIGHTS_X as f64 * z, chrome::LIGHTS_CY as f64 * z);
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.close_to_background && !self.quitting {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.act(ctx, actions::Action::HideWindow);
+    }
+}
+
+#[cfg(windows)]
+impl App {
+    /// Bildirim alanı simgesi: ayar açıkken kurulur, kapalıyken gizlenir; komutları işlenir.
+    fn tray_tick(&mut self, ctx: &egui::Context) {
+        if self.close_to_background && self.tray.is_none() && self.audio.is_some() {
+            self.tray = tray::Tray::new(ctx);
         }
+        let Some(tray) = &mut self.tray else { return };
+        if !self.close_to_background {
+            // Ayar kapatıldı: simge kalkar (pencere gizliyse önce geri gelir).
+            self.tray = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            return;
+        }
+        let (now, playing) = {
+            let st = self.engine.state.lock().unwrap();
+            (st.now_track().map(|t| (t.title.clone(), t.artist.clone())), st.playing)
+        };
+        tray.sync(now.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), playing);
+        for cmd in tray.poll() {
+            match cmd {
+                tray::TrayCmd::Show => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                tray::TrayCmd::PlayPause => self.engine.send(crate::engine::Cmd::TogglePlay),
+                tray::TrayCmd::Next => self.engine.send(crate::engine::Cmd::Next),
+                tray::TrayCmd::Prev => self.engine.send(crate::engine::Cmd::Prev),
+                tray::TrayCmd::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    // Gizli pencerede kapanış bir sonraki `logic`te işlenir.
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    /// Pencere bildirim alanına gizlenebilir mi (simge kurulu).
+    pub(crate) fn has_tray(&self) -> bool {
+        self.tray.is_some()
     }
 }
 
@@ -1096,6 +1147,25 @@ fn system_reduce_motion() -> bool {
 }
 
 impl eframe::App for App {
+    /// Pencere gizliyken ya da küçültülmüşken de çalışır (arayüz çizilmez): medya tuşları ve
+    /// sistemin "Şimdi çalıyor" bilgisi, bildirim alanı simgesi, kapanış ve güncelleme.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(m) = &mut self.media {
+            m.sync(&self.engine);
+        }
+        #[cfg(windows)]
+        self.tray_tick(ctx);
+        // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
+        if !self.quitting && self.engine.state.lock().unwrap().update.restart {
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && self.close_to_background && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.act(ctx, actions::Action::HideWindow);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.route_changed_at.is_infinite() {
@@ -1110,6 +1180,8 @@ impl eframe::App for App {
             kit::dialog::reset_anim(&ctx);
         }
         ds::note_window(&ctx);
+        #[cfg(not(target_os = "ios"))]
+        ds::throttle();
         self.follow_theme(&ctx);
         self.memory_watch(&ctx);
         // Pencere öne gelince beğenileri yokla: telefonda beğenilen şarkı hemen gelsin.
@@ -1118,11 +1190,6 @@ impl eframe::App for App {
             self.engine.send(crate::engine::Cmd::SyncLikes);
         }
         self.was_focused = focused;
-        // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
-        if !self.quitting && self.engine.state.lock().unwrap().update.restart {
-            self.quitting = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
         self.screenshot_hook(&ctx);
         // Geliştirme: yazı tipi atlasının boyu (bellek ölçümü için), birkaç saniyede bir.
         let t = ctx.input(|i| i.time);
@@ -1188,9 +1255,6 @@ impl eframe::App for App {
         self.splash(&ctx);
         self.theme_fade_overlay(&ctx);
         chrome::resize_edges(ui);
-        if let Some(m) = &mut self.media {
-            m.sync(&self.engine);
-        }
         // Dış bağlantılar yalnız http(s): sanatçı profillerindeki bağlantıları herkes yazabiliyor;
         // `file:`, `smb:` ya da özel şemalı bir adres tarayıcıya/sisteme verilmez.
         ctx.output_mut(|o| o.commands.retain(|c| !matches!(c, egui::OutputCommand::OpenUrl(u) if !safe_link(&u.url))));
@@ -1229,9 +1293,10 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(300));
             }
         }
-        // Çalarken ilerleme akıcı kalsın; dururken hiç yeniden çizme (CPU ~0).
+        // Çalarken ilerleme akıcı kalsın; dururken hiç yeniden çizme (CPU ~0). Pencere
+        // görünmüyorken (oyunun arkasında) saniyede bir.
         if self.engine.state.lock().unwrap().playing {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            ctx.request_repaint_after(std::time::Duration::from_millis(if ds::background() >= 2 { 1000 } else { 250 }));
         }
     }
 
