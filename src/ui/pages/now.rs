@@ -458,7 +458,7 @@ impl App {
                 crate::ui::ds::tick(ui.ctx());
             }
             let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.74);
-            crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl);
+            crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl, !self.mem.effects());
         } else {
             // Kapağın arkasında kendi renginde yumuşak parıltı, altında gölge.
             kit::glow(ui, cover.shrink(size * 0.06), ds::R_L, kit::with_alpha(tint_of(now), (110.0 * enter) as u8), size * 0.22);

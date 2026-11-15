@@ -10,7 +10,7 @@
 - [hiz] Sözler akıcı: Sözlerin akışı ve kaydırması artık takılmıyor. "Hafif" bellek profilinde animasyonlar saniyede 30 yerine 60 karede; pencere öndeyken değilken de (yan ekranda sözleri izlerken) 60 kare. Oyun koruması aynı: tam ekran oyun varken kare yine kısılır.
 - [hiz] Arkadayken daha az bellek: Windows'ta pencere bildirim alanına gizlenince ya da tam ekran oyunun altında kalınca kapaklar bırakılır ve boşalan bellek sisteme geri verilir; RAM öndeki oyuna kalır.
 - [sihir] Coşku modu yenilendi: Dönen hüzmeler yerine konser ışığı gibi sahnede dolaşan yumuşak renkler; vuruşta kapak yaylı bir esnemeyle öne gelip oturur, kapaktan sis gibi bir dalga yayılır, bas kenarları derinleştirir, toz zerreleri sıcak havada yükselir gibi süzülür.
-- [ses] Yeni plak görünümü: SoundCloud'daki gibi kapak plağın kılıfı; plak arkasından sağa taşar ve döner, çalmaya başlayınca biraz daha dışarı kayar.
+- [ses] Yeni plak görünümü: SoundCloud'daki gibi kapak plağın kılıfı; plak arkasından sağa taşar ve döner, çalmaya başlayınca biraz daha dışarı kayar. Plağın kendisi de yenilendi: eski düşük çözünürlüklü, pikselli fotoğraf yerine 2048 px, ışık yıldızlı, mikro oluklu temiz bir görsel (büyük ekranda da keskin).
 - [soz] Sözlerde zaman ortalı: Satırın üzerine gelince solda çıkan zaman artık boşluğa tam ortalı.
 - [istatistik] Spotify geçmişinin kapsamı: İçe aktarılan geçmiş kartı hangi tarih aralığını kapsadığını gösterir; paket yalnız son bir yılsa genişletilmiş geçmişi isteme bağlantısı çıkar.
 

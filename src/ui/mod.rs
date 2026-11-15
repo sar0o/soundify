@@ -793,6 +793,8 @@ impl App {
         self.mem = p;
         ds::set_smooth(p.effects());
         let _ = self.engine.db.set("bellek_profili", p.key());
+        // Plak dokusu profile göre (1024/2048) yüklenir: yeni profilde yeniden çözülsün.
+        self.vinyl.release();
         // Daha sıkı profile geçilince fazlası hemen bırakılsın.
         self.trim_memory(ctx);
     }

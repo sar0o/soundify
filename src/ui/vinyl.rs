@@ -2,10 +2,11 @@
 //! arkasından sağa taşar ve döner. Çalmaya başlayınca plak kılıftan biraz daha dışarı kayar,
 //! duraklayınca yavaşlayıp içeri döner.
 //!
-//! Plak gerçek bir fotoğraftan (`assets/plak.png`, üstten çekilmiş plak): oluklar ve ışık
-//! yansıması fotoğrafın kendisi. Gerçek plakta oluklar eş merkezli olduğundan dönerken plak aynı
-//! görünür, ışık yerinde durur; bu yüzden fotoğraf döndürülmez, yalnız etiket (kapak) 33⅓ devirle
-//! döner. Duraklayınca ataletle yavaşlar, çalınca hızlanır.
+//! Plak görseli `assets/plak.png` (2048 px, `design/plak/gen.py` üretir: mikro oluklar, parça
+//! ayırıcı halkalar, iki loblu ışık yıldızı, kenar pahı; lisans bizim). Gerçek plakta oluklar eş
+//! merkezli olduğundan dönerken plak aynı görünür, ışık yerinde durur; bu yüzden görsel
+//! döndürülmez, yalnız etiket (kapak) 33⅓ devirle döner. Duraklayınca ataletle yavaşlar, çalınca
+//! hızlanır.
 
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Stroke, TextureId, epaint::Vertex, pos2, vec2};
 use std::f32::consts::TAU;
@@ -37,13 +38,19 @@ impl Vinyl {
         self.speed > 0.0
     }
 
-    fn texture(&mut self, ctx: &egui::Context) -> TextureId {
+    fn texture(&mut self, ctx: &egui::Context, small: bool) -> TextureId {
         self.tex
             .get_or_insert_with(|| {
-                let img = image::load_from_memory(include_bytes!("../../assets/plak.png")).map(|i| i.to_rgba8()).unwrap_or_default();
+                let mut img = image::load_from_memory(include_bytes!("../../assets/plak.png")).map(|i| i.to_rgba8()).unwrap_or_default();
+                // "Hafif" profil dokuları 1024 ile sınırlar (`mem::texture_side`): plak yarıya iner.
+                if small && img.width() > 1024 {
+                    img = image::imageops::resize(&img, 1024, 1024, image::imageops::FilterType::Triangle);
+                }
                 let (w, h) = (img.width() as usize, img.height() as usize);
                 let ci = egui::ColorImage::from_rgba_unmultiplied([w.max(1), h.max(1)], if w * h > 0 { img.as_raw() } else { &[0, 0, 0, 0] });
-                ctx.load_texture("plak", ci, egui::TextureOptions::LINEAR)
+                // Mipmap: plak ekranda hep 2048'den küçük çizilir; süzmesiz küçülme olukları titretir.
+                let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+                ctx.load_texture("plak", ci, opts)
             })
             .id()
     }
@@ -71,7 +78,7 @@ pub(crate) fn sleeve_rect(rect: Rect) -> Rect {
 
 /// Plağı ve kılıfı `rect`'in (kare) içine çiz: plak (fotoğraf sabit, `label` döner) kılıfın
 /// arkasından sağa taşar; kılıf `label` kapağıdır.
-pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: Option<TextureId>, tint: Color32, v: &mut Vinyl) {
+pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: Option<TextureId>, tint: Color32, v: &mut Vinyl, small: bool) {
     let sleeve = sleeve_rect(rect);
     let w = sleeve.width();
     // Dönmeye başladıkça plak dışarı kayar (yumuşak: hız oranının karesi değil, kendisi).
@@ -84,7 +91,7 @@ pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: O
         let k = i as f32 / 8.0;
         p.circle_filled(c + vec2(0.0, r * 0.03), r * (1.0 + 0.04 * k), Color32::from_black_alpha((20.0 * (1.0 - k)) as u8));
     }
-    let tex = v.texture(ctx);
+    let tex = v.texture(ctx, small);
     let mut m = Mesh::with_texture(tex);
     m.add_rect_with_uv(Rect::from_center_size(c, egui::Vec2::splat(r * 2.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     p.add(m);
