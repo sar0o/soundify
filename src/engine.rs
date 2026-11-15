@@ -3157,13 +3157,18 @@ impl Engine {
         let tx = self.tx.clone();
         let (sp, sc) = (self.spotify.clone(), self.soundcloud.clone());
         tokio::spawn(async move {
-            let r = match (key.strip_prefix("sc-user:"), sp, sc) {
-                (Some(id), _, Some(sc)) => sc.artist_page(id).await,
-                (Some(_), _, None) => Err(anyhow::anyhow!(t!("motor.sc_bagli_degil"))),
-                (None, Some(sp), _) if key.starts_with("spotify:artist:") => sp.artist_page(&key).await,
-                (None, None, _) if key.starts_with("spotify:artist:") => Err(anyhow::anyhow!(t!("motor.spotify_bagli_degil"))),
-                _ => Err(anyhow::anyhow!(t!("motor.sanatci_sayfasi_yok"))),
-            };
+            // Süre sınırı: bayat oturumda (uykudan dönüş) librespot isteği hiç dönmeyebiliyor;
+            // sayfa sonsuza dek "yükleniyor"da kalıyordu. Süre dolunca hata ve yeniden dene.
+            let r = with_page_timeout(async {
+                match (key.strip_prefix("sc-user:"), sp, sc) {
+                    (Some(id), _, Some(sc)) => sc.artist_page(id).await,
+                    (Some(_), _, None) => Err(anyhow::anyhow!(t!("motor.sc_bagli_degil"))),
+                    (None, Some(sp), _) if key.starts_with("spotify:artist:") => sp.artist_page(&key).await,
+                    (None, None, _) if key.starts_with("spotify:artist:") => Err(anyhow::anyhow!(t!("motor.spotify_bagli_degil"))),
+                    _ => Err(anyhow::anyhow!(t!("motor.sanatci_sayfasi_yok"))),
+                }
+            })
+            .await;
             let _ = tx.send(Ev::ArtistPage(key, r.map_err(|e| format!("{e:#}"))));
         });
     }
@@ -3191,11 +3196,14 @@ impl Engine {
         let tx = self.tx.clone();
         let (sp, sc) = (self.spotify.clone(), self.soundcloud.clone());
         tokio::spawn(async move {
-            let r = match (key.strip_prefix("sc-user:"), sp, sc) {
-                (Some(id), _, Some(sc)) => sc.user_releases(id).await,
-                (None, Some(sp), _) if key.starts_with("spotify:artist:") => sp.discography(&key).await,
-                _ => Err(anyhow::anyhow!(t!("motor.servis_bagli_degil"))),
-            };
+            let r = with_page_timeout(async {
+                match (key.strip_prefix("sc-user:"), sp, sc) {
+                    (Some(id), _, Some(sc)) => sc.user_releases(id).await,
+                    (None, Some(sp), _) if key.starts_with("spotify:artist:") => sp.discography(&key).await,
+                    _ => Err(anyhow::anyhow!(t!("motor.servis_bagli_degil"))),
+                }
+            })
+            .await;
             let _ = tx.send(Ev::Discography(key, r.map_err(|e| format!("{e:#}"))));
         });
     }
@@ -3223,14 +3231,14 @@ impl Engine {
             return;
         };
         tokio::spawn(async move {
-            let r = async {
+            let r = with_page_timeout(async {
                 let uri = match (&track, key.starts_with("spotify:album:")) {
                     (_, true) => key.clone(),
                     (Some(t), false) => sp.album_of_track(t).await?,
                     (None, false) => anyhow::bail!(t!("motor.album_bulunamadi")),
                 };
                 sp.album_page(&uri).await
-            }
+            })
             .await;
             let _ = tx.send(Ev::AlbumPage(key, r.map_err(|e| format!("{e:#}"))));
         });
@@ -5467,6 +5475,14 @@ fn set_mixes(st: &mut State, mixes: Vec<crate::model::Mix>) {
 }
 
 /// Sanatçı sayfasını servisinden çek (anahtar `spotify:artist:…` ya da `sc-user:…`).
+/// Sayfa yüklemelerine üst süre (sanatçı, diskografi, albüm): 25 sn'de dönmeyen istek hata olur.
+async fn with_page_timeout<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    match tokio::time::timeout(Duration::from_secs(25), f).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::anyhow!(t!("motor.sayfa_zaman_asimi"))),
+    }
+}
+
 async fn fetch_artist(sp: Option<Arc<Spotify>>, sc: Option<Arc<SoundCloud>>, key: String) -> (String, Option<ArtistPage>) {
     let r = match key.strip_prefix("sc-user:") {
         Some(id) => match &sc {

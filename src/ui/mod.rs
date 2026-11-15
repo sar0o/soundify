@@ -25,6 +25,7 @@ mod pages;
 #[cfg(target_os = "macos")]
 mod macos;
 mod shell;
+mod autoscroll;
 #[cfg(test)]
 mod tests;
 mod touch;
@@ -253,6 +254,10 @@ pub struct App {
     pub(crate) tip_lyric_tap: bool,
     /// Telefonda kaydırma dokunuşları tıklama sayılmasın.
     tap_guard: touch::TapGuard,
+    /// Farenin orta tuşuyla kaydırma.
+    autoscroll: autoscroll::AutoScroll,
+    /// ⌘F: sayfadaki liste içi arama kutusu odaklansın (kutu çizilince alır).
+    pub(crate) find_focus: bool,
     /// Pencere son karede öndeydi (öne gelişte beğeniler yoklanır).
     was_focused: bool,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
@@ -469,6 +474,8 @@ impl App {
             lsync: Default::default(),
             tip_lyric_tap: kv("ipucu_soz_esle").is_none(),
             tap_guard: Default::default(),
+            autoscroll: Default::default(),
+            find_focus: false,
             was_focused: true,
             lv: {
                 if let Some(v) = kv("atlama_adimi").and_then(|v| v.parse::<u64>().ok()) {
@@ -1140,6 +1147,7 @@ impl eframe::App for App {
             self.go(Route::List(ListId::Local(id)));
         }
         self.follow_output();
+        self.autoscroll.paint(&ctx);
         self.apply_cover_jobs();
         // "Yenilikler" ya da açılış ekranı açıkken arkası girdi almaz: işaretçi, kaydırma ve tuşlar
         // sayfadan saklanır, pencere çizilmeden hemen önce geri konur (egui'nin katman sıralaması
@@ -1236,6 +1244,10 @@ impl eframe::App for App {
         // Telefonda kaydırırken dokunmak satır çalmasın (bkz. `touch`).
         if ds::TOUCH {
             self.tap_guard.filter(ctx, raw);
+        }
+        if !ds::TOUCH {
+            self.autoscroll.filter(raw);
+            autoscroll::page_keys(raw, ctx.text_edit_focused());
         }
         // egui yazı tipi atlasının genişliğini en büyük doku kenarına (GPU'da 16384) kuruyor:
         // %1'i dolu atlas CPU'da ve GPU'da 16'şar MB tutuyordu. Kapaklar zaten en fazla 2048 px.

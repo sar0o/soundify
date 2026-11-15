@@ -121,7 +121,7 @@ impl App {
                     }
                     ui.close();
                 }
-                if !tracks.is_empty() && menu::item(ui, Icon::Plus, t!("album.playliste_ekle")).clicked() {
+                if !tracks.is_empty() && menu::item(ui, Icon::ListPlus, t!("album.playliste_ekle")).clicked() {
                     self.dialog = Some(kit::dialog::Dialog::new_playlist(name.clone(), tracks.clone()));
                     ui.close();
                 }
@@ -144,8 +144,19 @@ impl App {
                 kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::text2(), w);
             }
             let tl = TrackList { cover: false, album: false, source_dot: false, ..TrackList::new(format!("album-{key}"), PlayAs::Tracks(ctx.clone())) };
+            // Uzun albümde (derleme, deluxe) albüm içinde arama.
+            if tracks.len() > 8 {
+                let w = ui.available_width();
+                let r = kit::space(ui, vec2(w, 40.0));
+                self.filter_box(ui, r.right_center(), (w * 0.4).clamp(160.0, 240.0));
+            }
             self.track_header(ui, &tl, false);
-            let rows: Vec<usize> = (0..tracks.len()).collect();
+            let rows: Vec<usize> = self.visible_rows(&tracks);
+            if rows.is_empty() && !tracks.is_empty() {
+                let w = ui.available_width();
+                let r = kit::space(ui, vec2(w, 40.0));
+                kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &t!("liste.eslesme_yok", q = self.filter.trim()), ds::body(), ds::text2(), w);
+            }
             self.track_rows(ui, &tl, &tracks, &rows, None);
             if let Some(p) = &page {
                 ui.add_space(ds::S4);

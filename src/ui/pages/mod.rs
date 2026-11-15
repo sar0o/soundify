@@ -609,6 +609,10 @@ impl App {
             .hint_text(egui::RichText::new(t!("sahne.listede_ara")).color(ds::text2()));
         let r = kit::put(ui, "liste-suzgec", Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
         kit::label(&r, egui::Role::TextInput, t!("sahne.listede_ara"));
+        // ⌘F / Ctrl+F: bu sayfada liste içi arama.
+        if std::mem::take(&mut self.find_focus) {
+            r.request_focus();
+        }
         if r.has_focus() {
             ui.painter().rect_stroke(rect, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

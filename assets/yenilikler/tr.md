@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.2.12
+- [sihir] Listede ara: Beğenilen şarkılarda ve albümlerde artık süzgeç kutusu var; ⌘F (Windows'ta Ctrl+F) açık listede arar, ⇧⌘F ya da / genel aramayı açar.
+- [sihir] Orta tuşla kaydırma: Tarayıcıdaki gibi farenin orta tuşuna bas, imleci yukarı aşağı götür; liste o yöne akar. Basılı tutup sürükleyince bırakınca durur.
+- [hiz] Klavyeyle gezinme: Home/End listenin başına ve sonuna, Page Up/Page Down bir ekran kaydırır.
+- [duzelt] Sanatçı sayfaları takılmaz: Yanıt vermeyen istek artık sonsuza dek beklemiyor; 25 sn sonra "tekrar dene" çıkar. Spotify'ın yoğunluk (429) yanıtları kendiliğinden yeniden denenir.
+- [duzelt] Doğru simgeler: Sıralama menüsünde her seçeneğin kendi simgesi var; arka plan, gizle/göster ve kuyruğa ekle menülerindeki karışık simgeler düzeldi.
+
 ## 0.2.11
 - [duzelt] İleri sarma düzeldi: İlerleme çubuğuna tıklayınca parça baştan başlıyordu. İnmiş SoundCloud parçasında atlama artık o anın parçasından kurulur; atlama tutmazsa kendiliğinden bir kez daha denenir.
 - [istatistik] Sıralar nasıl değişti: Parça, albüm ve sanatçı listelerinde önceki döneme göre ▲/▼ ve YENİ.

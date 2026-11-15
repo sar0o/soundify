@@ -201,15 +201,21 @@ impl App {
                     }
                     left += 330.0;
                 }
-                // Önce sıralama hapı (sabit ~170), kalan yere süzgeç kutusu (140–220).
+                // Önce listede arama kutusu (140–220), yanına sıralama: yer darsa sıralama yalnız
+                // simge olur. (Eskiden önce sıralama yer alıyordu; Beğenilenler'de kaynak seçicisiyle
+                // birlikte arama kutusu çoğu pencere boyunda hiç çıkmıyordu.)
                 let room = tr.right() - left;
-                let sort_w = if sortable_list(id) { 170.0 + ds::S3 } else { 0.0 };
+                let sortable = sortable_list(id);
+                let full_sort = if sortable { 170.0 + ds::S3 } else { 0.0 };
+                let icon_sort = if sortable { 40.0 + ds::S3 } else { 0.0 };
+                let compact = room - 140.0 < full_sort;
+                let sort_w = if compact { icon_sort } else { full_sort };
                 let fw = (room - sort_w).min(220.0);
                 if fw >= 140.0 {
                     self.filter_box(ui, tr.right_center(), fw);
                 }
-                if sort_w > 0.0 && room >= sort_w {
-                    self.sort_menu(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0));
+                if sortable && room >= sort_w {
+                    self.sort_menu(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0), compact);
                 }
             }
 
@@ -462,23 +468,29 @@ impl App {
     }
 
     /// Sıralama menüsü ("Sırala: Özel sıra ▾"): sağ kenarı `right_center`'a yaslı.
-    fn sort_menu(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2) {
-        let options: [(Option<SortCol>, &str); 6] = [
-            (None, t!("sayfalar.ozel_sira")),
-            (Some(SortCol::Title), t!("liste.baslik")),
-            (Some(SortCol::Artist), t!("sayfalar.sanatci")),
-            (Some(SortCol::Album), t!("sayfalar.album")),
-            (Some(SortCol::Added), t!("liste.eklenme")),
-            (Some(SortCol::Duration), t!("liste.sure")),
+    /// `compact`: yer dar, yalnız simge (yuvarlak düğme).
+    fn sort_menu(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, compact: bool) {
+        // Her seçeneğin kendi simgesi (hepsi aynı satır simgesiydi).
+        let options: [(Option<SortCol>, Icon, &str); 6] = [
+            (None, Icon::Rows, t!("sayfalar.ozel_sira")),
+            (Some(SortCol::Title), Icon::Note, t!("liste.baslik")),
+            (Some(SortCol::Artist), Icon::User, t!("sayfalar.sanatci")),
+            (Some(SortCol::Album), Icon::Disc, t!("sayfalar.album")),
+            (Some(SortCol::Added), Icon::Calendar, t!("liste.eklenme")),
+            (Some(SortCol::Duration), Icon::Timer, t!("liste.sure")),
         ];
-        let cur = options.iter().find(|(c, _)| *c == self.sort.map(|s| s.0)).map_or(options[0].1, |o| o.1);
+        let cur = options.iter().find(|(c, _, _)| *c == self.sort.map(|s| s.0)).map_or(options[0].2, |o| o.2);
         let asc = self.sort.is_none_or(|s| s.1);
         let icon = if self.sort.is_none() { Icon::List } else if asc { Icon::SortUp } else { Icon::SortDown };
-        let (_, resp) = button::pill(ui, right_center, Align2::RIGHT_CENTER, "siralama", cur, Some(icon));
+        let resp = if compact {
+            button::IconButton::new(icon, &format!("{}: {cur}", t!("sayfalar.sirala_ipucu"))).circle(ds::circle()).fg(ds::text()).glyph(18.0).id("siralama-dar").show(ui, egui::Rect::from_center_size(right_center - vec2(20.0, 0.0), egui::Vec2::splat(36.0)))
+        } else {
+            button::pill(ui, right_center, Align2::RIGHT_CENTER, "siralama", cur, Some(icon)).1.on_hover_text(t!("sayfalar.sirala_ipucu"))
+        };
         crate::ui::kit::menu::animated(egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END), &resp, |ui| {
-            for (col, label) in options {
+            for (col, item_icon, label) in options {
                 let on = self.sort.map(|s| s.0) == col;
-                if kit::menu::item(ui, if on { Icon::Check } else { Icon::Rows }, label).clicked() {
+                if kit::menu::item(ui, if on { Icon::Check } else { item_icon }, label).clicked() {
                     // Aynı kolon ikinci kez seçilince yön değişir.
                     self.sort = match (col, self.sort) {
                         (None, _) => None,

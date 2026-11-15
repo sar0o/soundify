@@ -236,13 +236,13 @@ impl App {
                 let groups: [Group; 4] = [
                     (
                         t!("simdi.zemin_kapak"),
-                        &[(Backdrop::Cover, Icon::Disc, t!("simdi.zemin_bulanik")), (Backdrop::Mesh, Icon::Palette, t!("simdi.zemin_renk_agi")), (Backdrop::Pixel, Icon::Image, t!("simdi.zemin_pikselli"))],
+                        &[(Backdrop::Cover, Icon::Disc, t!("simdi.zemin_bulanik")), (Backdrop::Mesh, Icon::Palette, t!("simdi.zemin_renk_agi")), (Backdrop::Pixel, Icon::Grid, t!("simdi.zemin_pikselli"))],
                     ),
                     (t!("simdi.zemin_sanatci"), &[(Backdrop::Artist, Icon::User, t!("simdi.zemin_fotograflar"))]),
                     (t!("simdi.zemin_muzik"), &[(Backdrop::Waves, Icon::Waveform, t!("simdi.zemin_dalgalar")), (Backdrop::Stars, Icon::Sparkle, t!("simdi.zemin_yildizlar"))]),
                     (
                         t!("simdi.zemin_temalar"),
-                        &[(Backdrop::Fluid, Icon::Sparkle, t!("simdi.zemin_akiskan")), (Backdrop::Aurora, Icon::Sparkle, t!("simdi.zemin_aurora")), (Backdrop::Plain, Icon::Close, t!("simdi.zemin_duz"))],
+                        &[(Backdrop::Fluid, Icon::Drop, t!("simdi.zemin_akiskan")), (Backdrop::Aurora, Icon::Moon, t!("simdi.zemin_aurora")), (Backdrop::Plain, Icon::Square, t!("simdi.zemin_duz"))],
                     ),
                 ];
                 for (gi, (head, items)) in groups.iter().enumerate() {
@@ -261,7 +261,7 @@ impl App {
                 // Kapak stili: kare kapak ya da dönen plak.
                 ui.separator();
                 crate::ui::kit::menu::heading(ui, t!("simdi.kapak_stili"));
-                for (vinyl, icon, label) in [(false, Icon::Image, t!("simdi.kapak_kare")), (true, Icon::Vinyl, t!("simdi.kapak_plak"))] {
+                for (vinyl, icon, label) in [(false, Icon::Square, t!("simdi.kapak_kare")), (true, Icon::Vinyl, t!("simdi.kapak_plak"))] {
                     if crate::ui::kit::menu::item(ui, if vinyl == self.cover_vinyl { Icon::Check } else { icon }, label).clicked() {
                         self.cover_vinyl = vinyl;
                         if !vinyl {

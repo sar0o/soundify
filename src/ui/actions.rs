@@ -79,6 +79,8 @@ pub(crate) enum Action {
     Sleep(Option<Sleep>),
     PrivateSession,
     Search,
+    /// ⌘F: sayfada liste içi arama varsa ona, yoksa genel aramaya.
+    Find,
     NewPlaylist,
     SaveQueue,
     Settings,
@@ -141,6 +143,19 @@ impl App {
             Action::PrivateSession => {
                 let on = self.engine.state.lock().unwrap().private_session;
                 self.engine.send(Cmd::SetPrivate(!on));
+            }
+            Action::Find => {
+                // Liste içi arama kutusu olan sayfalar: listeler (arama sonuçları hariç) ve albümler.
+                let has_box = match &self.nav.cur {
+                    Route::List(id) => *id != crate::model::ListId::Search,
+                    Route::Album(_) => true,
+                    _ => false,
+                };
+                if has_box {
+                    self.find_focus = true;
+                } else {
+                    self.act(ctx, Action::Search);
+                }
             }
             Action::Search => {
                 self.search_focus = true;
@@ -293,7 +308,9 @@ impl App {
             (cmd && !m.alt, Key::R, Action::Repeat),
             (cmd, Key::L, Action::Like),
             (cmd, Key::K, Action::Search),
-            (cmd, Key::F, Action::Search),
+            (cmd && !m.shift, Key::F, Action::Find),
+            (cmd && m.shift, Key::F, Action::Search),
+            (!typing && !cmd && !m.alt, Key::Slash, Action::Search),
             (cmd && !m.alt, Key::N, Action::NewPlaylist),
             (cmd, Key::Comma, Action::Settings),
             (cmd && m.shift, Key::P, Action::Profile),

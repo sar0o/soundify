@@ -3,6 +3,7 @@
 
 # Sayfaların ortak sözcükleri.
 [sayfalar]
+sirala_ipucu = "Sırala (aynı seçeneğe yeniden tıklamak yönü çevirir)"
 album = "Albüm"
 albumler = "Albümler"
 baglanti_kopyala = "Bağlantıyı kopyala"

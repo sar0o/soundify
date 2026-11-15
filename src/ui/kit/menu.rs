@@ -397,7 +397,7 @@ impl App {
             let key = t.artist_key();
             let name = t.artist.split(", ").next().unwrap_or(&t.artist).to_string();
             let hidden = self.engine.state.lock().unwrap().hidden_artists.contains_key(&key);
-            if item(ui, Icon::EyeSlash, &if hidden { t!("menu.sanatci_ac", ad = name) } else { t!("menu.sanatci_gizle", ad = name) }).clicked() {
+            if item(ui, if hidden { Icon::Eye } else { Icon::EyeSlash }, &if hidden { t!("menu.sanatci_ac", ad = name) } else { t!("menu.sanatci_gizle", ad = name) }).clicked() {
                 self.engine.send(Cmd::HideArtist(key, name, !hidden));
                 ui.close();
             }
@@ -478,7 +478,7 @@ impl App {
         }
         let (tracks, _, _) = self.tracks_of(id);
         if !tracks.is_empty() {
-            if item(ui, Icon::Queue, t!("menu.tumunu_kuyruga")).clicked() {
+            if item(ui, Icon::List, t!("menu.tumunu_kuyruga")).clicked() {
                 for t in tracks.iter().filter(|t| t.is_loaded()) {
                     self.engine.send(Cmd::Enqueue(t.clone()));
                 }

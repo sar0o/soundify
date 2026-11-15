@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.2.12
+- [sihir] Search inside lists: Liked Songs and albums now have a filter box; ⌘F (Ctrl+F on Windows) searches the open list, ⇧⌘F or / opens global search.
+- [sihir] Middle-click scrolling: Like in a browser, press the middle mouse button and move up or down; the list flows that way. Hold and drag to scroll until you let go.
+- [hiz] Keyboard navigation: Home/End jump to the top and bottom of a list, Page Up/Page Down scroll a screen.
+- [duzelt] Artist pages don't get stuck: A request that never answers no longer waits forever; after 25 s you get "try again". Spotify's busy (429) responses are retried automatically.
+- [duzelt] The right icons: Every sort option has its own icon; mixed-up icons in the backdrop, hide/show and queue menus are fixed.
+
 ## 0.2.11
 - [duzelt] Seeking fixed: Clicking the progress bar restarted the song. Seeking a downloaded SoundCloud track now starts from the right segment, and a seek that doesn't take is retried once.
 - [istatistik] How ranks moved: Track, album and artist lists show ▲/▼ and NEW versus the previous period.

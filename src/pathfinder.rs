@@ -38,16 +38,30 @@ pub async fn query(session: &Session, http: &reqwest::Client, q: &Query, variabl
         "operationName": q.name,
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": q.hash } },
     });
-    let resp = http
-        .post(URL)
-        .bearer_auth(token)
-        .header("client-token", client_token)
-        .header("app-platform", if cfg!(target_os = "macos") { "OSX" } else { "Win32" })
-        .header("spotify-app-version", APP_VERSION)
-        .header("accept", "application/json")
-        .json(&body)
-        .send()
-        .await?;
+    // Spotify yoğunken (429) ya da geçici sunucu hatasında kısa bekleyip iki kez daha denenir:
+    // sanatçı sayfaları bazen hiç gelmiyordu.
+    let mut tries = 0;
+    let resp = loop {
+        let resp = http
+            .post(URL)
+            .bearer_auth(&token)
+            .header("client-token", &client_token)
+            .header("app-platform", if cfg!(target_os = "macos") { "OSX" } else { "Win32" })
+            .header("spotify-app-version", APP_VERSION)
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await?;
+        let st = resp.status();
+        if tries < 2 && (st.as_u16() == 429 || st.is_server_error()) {
+            tries += 1;
+            let wait = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).unwrap_or(2).min(6);
+            log::info!("pathfinder {} HTTP {st}: {wait} sn sonra yeniden", q.name);
+            tokio::time::sleep(std::time::Duration::from_secs(wait.max(1) * tries)).await;
+            continue;
+        }
+        break resp;
+    };
     let status = resp.status();
     let v: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {

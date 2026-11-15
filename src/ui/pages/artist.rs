@@ -468,7 +468,7 @@ impl App {
                 self.go(Route::Discography(c.key.clone()));
                 ui.close();
             }
-            if !c.playable.is_empty() && menu::item(ui, Icon::Queue, t!("sanatci.populerleri_kuyruga")).clicked() {
+            if !c.playable.is_empty() && menu::item(ui, Icon::List, t!("sanatci.populerleri_kuyruga")).clicked() {
                 for t in c.playable.iter().take(10) {
                     self.engine.send(Cmd::Enqueue(t.clone()));
                 }

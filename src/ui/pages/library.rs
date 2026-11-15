@@ -60,10 +60,13 @@ impl App {
                 let r2 = kit::space(ui, vec2(w, 36.0));
                 (r2.left_center(), Align2::LEFT_CENTER)
             };
-            let (_, sresp) = button::pill(ui, at.0, at.1, "kutuphane-sirala", labels[sort as usize % 3], Some(Icon::SortDown));
+            // Her seçeneğin kendi simgesi (hepsi aynı ok simgesiydi).
+            let icons = [Icon::Rows, Icon::Note, Icon::Stack];
+            let (_, sresp) = button::pill(ui, at.0, at.1, "kutuphane-sirala", labels[sort as usize % 3], Some(icons[sort as usize % 3]));
+            let sresp = sresp.on_hover_text(t!("sayfalar.sirala_ipucu"));
             kit::menu::popup_menu(&sresp, egui::RectAlign::BOTTOM_END, |ui| {
                 for (i, l) in labels.iter().enumerate() {
-                    if kit::menu::item(ui, if i as u8 == sort { Icon::Check } else { Icon::SortDown }, l).clicked() {
+                    if kit::menu::item(ui, if i as u8 == sort { Icon::Check } else { icons[i] }, l).clicked() {
                         ui.data_mut(|d| d.insert_temp(sort_id, i as u8));
                         let _ = self.engine.db.set("kutuphane_sira", &i.to_string());
                         ui.close();

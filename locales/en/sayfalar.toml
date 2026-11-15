@@ -3,6 +3,7 @@
 
 # Words shared by the pages.
 [sayfalar]
+sirala_ipucu = "Sort (pick the same option again to reverse)"
 album = "Album"
 albumler = "Albums"
 baglanti_kopyala = "Copy link"

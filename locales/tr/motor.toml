@@ -2,6 +2,7 @@
 # soundcloud, update, dsp, model, main).
 
 [motor]
+sayfa_zaman_asimi = "Sayfa zamanında yüklenemedi (bağlantı yavaş ya da Spotify yanıt vermiyor); yeniden dene."
 liste_begenilen = "Beğenilen Şarkılar"
 liste_begeni_spotify = "Spotify beğenileri"
 liste_begeni_sc = "SoundCloud beğenileri"

@@ -1670,7 +1670,7 @@ impl App {
                 }
             }
             if has_more {
-                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-sira-daha", t!("istatistik.daha_fazla"), Some(Icon::SortDown));
+                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-sira-daha", t!("istatistik.daha_fazla"), Some(Icon::ChevronDown));
                 if more.clicked() {
                     shown += 50;
                 }
@@ -1781,7 +1781,7 @@ impl App {
                 }
             }
             if has_more {
-                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-din-daha", t!("istatistik.daha_fazla"), Some(Icon::SortDown));
+                let (_, more) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, "ist-din-daha", t!("istatistik.daha_fazla"), Some(Icon::ChevronDown));
                 if more.clicked() {
                     shown += 50;
                 }
@@ -2579,7 +2579,7 @@ fn search_input(ui: &mut egui::Ui, rect: Rect, id: &str, text: &mut String, hint
 /// Listenin altında "Tümünü göster / Daha az göster". Tıklandıysa true.
 fn list_toggle(ui: &egui::Ui, r: Rect, id: &str, open: bool, n: usize) -> bool {
     let label = if open { t!("istatistik.daha_az").to_string() } else { t!("istatistik.tumunu_goster", n = n.min(LIST_MAX)) };
-    let (_, resp) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, id, &label, Some(if open { Icon::SortUp } else { Icon::SortDown }));
+    let (_, resp) = button::pill(ui, pos2(r.center().x, r.bottom() - PAD + 4.0), Align2::CENTER_BOTTOM, id, &label, Some(if open { Icon::ChevronUp } else { Icon::ChevronDown }));
     resp.clicked()
 }
 
