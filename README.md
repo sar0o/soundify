@@ -20,19 +20,19 @@ Electron yok, tarayıcı yok: Rust + egui, açılışı anında, belleği küç�
 
 ---
 
-## ✦ Öne çıkanlar
+## Öne çıkanlar
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### 🎧 İki servis, tek kuyruk
+### İki servis, tek kuyruk
 Spotify ve SoundCloud parçaları aynı listede, aynı kuyrukta; aralarında **geçiş (crossfade)** bile var. Beğeniler, playlist'ler, albümler, sanatçılar, radyolar ve **podcast'ler** tek kütüphanede. SoundCloud'daki hayran yüklemelerinin asıl sanatçısı başlıktan çıkarılır.
 
 </td>
 <td width="50%" valign="top">
 
-### 📱 Spotify Connect
+### Spotify Connect
 Soundify hesabında bir Connect cihazı olur: telefondaki Spotify onu görür, çalmayı aktarır, yönetir. Hoparlör ve TV'ler çıkış menüsünde. Bağlantı koparsa kendiliğinden yeniden kurulur, çalma yerelde sürer.
 
 </td>
@@ -40,13 +40,13 @@ Soundify hesabında bir Connect cihazı olur: telefondaki Spotify onu görür, �
 <tr>
 <td valign="top">
 
-### 🎤 Apple Music tarzı sözler
+### Apple Music tarzı sözler
 Söylenen her kelime aydınlanıp hafifçe yükselir, uzaktaki satırlar bulanıklaşır; **coşku modunda** vuruşlarla ışık, kıvılcım ve parlayan sözler. Spotify'ın hece eşitlemesi, LRCLIB, NetEase (kelime zamanlı) ve Genius. SoundCloud başlıklarındaki süslü harfler, yazım farkları ve başa yazılmış sanatçı adları eşleşmeyi bozmaz; hızlandırılmış sürümlerde zamanlama ölçeklenir.
 
 </td>
 <td valign="top">
 
-### 🪟 Mat cam ve zeminler
+### Mat cam ve zeminler
 Oynatıcı çubuğu gerçek GPU bulanıklığıyla **mat cam**: kenarda mercek kırılması ve üstten ışık (ya da klasik düz görünüm). Büyük oynatıcıda zemin: bulanık ya da pikselli kapak, sanatçı fotoğraflarından slayt, akışkan mermer, kutup ışıkları, renk ağı, dalgalar, yıldızlar.
 
 </td>
@@ -54,27 +54,27 @@ Oynatıcı çubuğu gerçek GPU bulanıklığıyla **mat cam**: kenarda mercek k
 <tr>
 <td valign="top">
 
-### 📊 Ayrıntılı istatistikler
-Dönem dönem geçmişe dönülen, Apple tarzı istatistik sayfası. Spotify'dan indirilen eski dinleme geçmişi de içe aktarılır. Parça menüsünde "N kez dinledin".
+### Ayrıntılı istatistikler
+Hafta, ay, yıl ya da tümü: süre, seriler, keşifler, alışkanlıkların (oturumlar, atlananlar, gece payı) ve gün × saat haftalık ritim. Sanatçıya göre süzülür, her dinleme tek tek listelenir. Spotify'dan indirilen eski geçmiş içe aktarılır ("Hesap verileri" paketi yalnız son 1 yıldır; uygulama bunu söyleyip genişletilmişini istemeye yönlendirir). Parça menüsünde "N kez dinledin".
 
 </td>
 <td valign="top">
 
-### ⚙️ Her şey senin elinde
-Koyu / açık tema, Türkçe / English, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif · Dengeli · Tam), "bu sanatçıyı çalma", playlist'i CSV'ye aktar, otomatik güncelleme.
+### Her şey senin elinde
+Koyu / açık tema, Türkçe / English, arayüz ölçeği, ekolayzer, uyku zamanlayıcısı, **bellek profilleri** (Hafif · Dengeli · Tam), "bunu önerme" ve "bu sanatçı çalınmasın", playlist'i CSV'ye aktar, otomatik güncelleme.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 💿 Kayıpsız yerel dosyalar
+### Kayıpsız yerel dosyalar
 Müzik klasörünü ekle: FLAC, ALAC, WAV ve AIFF dosyaları dokunulmadan çalar (oynatıcıda altın "KAYIPSIZ · FLAC · 24 bit · 96 kHz"). Etiketler ve gömülü kapaklar okunur; sözler de gelir.
 
 </td>
 <td valign="top">
 
-### 🪄 Mini oynatıcı ve sürprizler
+### Mini oynatıcı ve sürprizler
 Pencere büyüdükçe denetimleri artan mini oynatıcı; **Hextech** (League of Legends) görünümü. Bazı sanatçılara özel dokunuşlar ve gizli bir oyun (↑↑↓↓←→←→BA).
 
 </td>
@@ -86,18 +86,18 @@ Pencere büyüdükçe denetimleri artan mini oynatıcı; **Hextech** (League of 
   <img src="docs/ekran/acik-tema.png" alt="Açık tema" width="49%">
 </p>
 
-## ⬇️ Kurulum
+## Kurulum
 
-1. [Son sürümü indir](https://github.com/sar0o/soundify-releases/releases/latest):
-   - **Windows:** `Soundify-Kurulum-<sürüm>.exe`. Yönetici izni istemez. İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" der.
-   - **macOS:** `Soundify-macos.zip`. Açıp `Soundify.app`'i Uygulamalar'a sürükle.
+1. Kur:
+   - **macOS (Apple Silicon):** `brew install --cask sar0o/soundify/soundify`. Homebrew yoksa [son sürümden](https://github.com/sar0o/soundify-releases/releases/latest) `Soundify-macos.zip` indir, `Soundify.app`'i Uygulamalar'a taşı; imzasız olduğu için ilk açılışta Sistem Ayarları → Gizlilik ve Güvenlik → "Yine de aç" gerekir (Homebrew'da gerekmez, cask karantina etiketini siler).
+   - **Windows:** [Son sürümden](https://github.com/sar0o/soundify-releases/releases/latest) `Soundify-Kurulum-<sürüm>.exe`. Yönetici izni istemez. İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" der.
 2. İlk açılışta kurulum ekranı hesapları adım adım bağlar:
    - **Spotify (Premium):** tarayıcıda Spotify'ın kendi izin sayfası açılır. Şifren Soundify'a hiç gelmez.
    - **SoundCloud:** "Komutu kopyala"ya bas, soundcloud.com'da F12 → Konsol'a yapıştır. Soundify panodaki oturumu tanıyıp kendisi bağlanır.
 
 **Güncellemeler kendiliğinden gelir.** Yeni sürüm çıkınca üst çubukta "Güncelle" belirir. Tek tıkla indirilir, SHA-256 ile doğrulanır, kurulur ve yeniden açılır.
 
-## 🧭 Mimari
+## Mimari
 
 ```mermaid
 flowchart LR
@@ -126,7 +126,7 @@ cargo test --lib
 - Sürüm yayınlama:
   1. `Cargo.toml`'da sürümü artır.
   2. `v<sürüm>` etiketini push et.
-  3. CI bitince `./scripts/release.sh` çalıştır. Kurulum dosyaları herkese açık `sar0o/soundify-releases`'e gider; kurulu uygulamalar oradan güncellenir.
+  3. CI bitince `./scripts/release.sh` çalıştır. Kurulum dosyaları herkese açık `sar0o/soundify-releases`'e gider; kurulu uygulamalar oradan güncellenir. Betik ayrıca `sar0o/homebrew-soundify` deposundaki Homebrew cask'ini yeni sürüme çeker.
 - CI her push'ta macOS ve Windows'ta derler ve testleri koşar. Windows'ta uygulamayı yazılım OpenGL'iyle açıp sayfaların koyu/açık, iki ölçekte ekran görüntülerini alır (Actions → `windows-screens`).
 - Arayüz testleri (`src/ui/tests.rs`) gerçek uygulamayı başsız açar. Bir test her sayfayı üç pencere boyunda, iki ölçekte, iki temada çizer ve üst üste binen yazı arar.
 - Uçtan uca deneme (`cargo run --release --bin e2e`) gerçek hesaplarla Spotify ↔ SoundCloud geçişini, Connect'i ve aramayı kısık seste dener.

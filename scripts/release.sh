@@ -65,4 +65,25 @@ if [[ -n "$NOTES" ]]; then
 else
   gh release create "$TAG" "$OUT"/pub/* --repo "$REPO_PUB" --title "Soundify $VERSION" --notes "Soundify $VERSION"
 fi
+
+# Homebrew cask'ini yeni sürüme çek (brew install --cask sar0o/soundify/soundify).
+# Tap ayrı bir depo; yoksa adım atlanır, yayın yine de tamamdır.
+REPO_TAP=sar0o/homebrew-soundify
+CASK=Casks/soundify.rb
+MAC_SHA=$(awk '/Soundify-macos.zip$/ {print $1}' "$OUT/pub/SHA256SUMS.txt")
+if [[ -n "$MAC_SHA" ]] && gh repo view "$REPO_TAP" >/dev/null 2>&1; then
+  TAP=$(mktemp -d)
+  git clone -q "https://github.com/$REPO_TAP.git" "$TAP"
+  sed -i '' -e "s/^  version \".*\"$/  version \"$VERSION\"/" -e "s/^  sha256 \".*\"$/  sha256 \"$MAC_SHA\"/" "$TAP/$CASK"
+  if git -C "$TAP" diff --quiet; then
+    echo "cask zaten $VERSION"
+  else
+    git -C "$TAP" commit -qam "soundify $VERSION" && git -C "$TAP" push -q origin HEAD
+    echo "cask güncellendi: $REPO_TAP"
+  fi
+  rm -rf "$TAP"
+else
+  echo "uyarı: Homebrew cask'i güncellenmedi ($REPO_TAP)" >&2
+fi
+
 echo "yayınlandı: https://github.com/$REPO_PUB/releases/tag/$TAG"
