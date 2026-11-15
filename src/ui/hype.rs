@@ -12,6 +12,7 @@
 //!
 //! Vuruş sesin kendisinden yakalanır: yalnız bu cihazda çalan ses için çalışır.
 
+use crate::ui::sense::Pulse;
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Vec2, vec2};
 
 #[derive(Default)]
@@ -40,6 +41,10 @@ pub(crate) struct Hype {
     kick_v: f32,
     /// Toz zerrelerinin yükselişi (bas güçlüyken hızlanır).
     rise: f32,
+    /// Son karede algıdan gelen hi-hat zarfı (tozun hızına karışır).
+    hats: f32,
+    /// Dolaşan ışık alanlarının kendi saati: tempoyla hızlanır (120 BPM = gerçek zaman).
+    drift: f32,
 }
 
 impl Hype {
@@ -97,7 +102,8 @@ impl Hype {
         };
         self.level = follow(self.level, level.clamp(0.0, 1.0), 0.05, 0.25);
         self.bass = follow(self.bass, bass.clamp(0.0, 1.0), 0.04, 0.18);
-        self.rise += dt * (6.0 + 22.0 * self.bass + 30.0 * self.punch);
+        // Hi-hat'ler tozu kaldırır: tiz vuruşlu şarkıda zerreler telaşlı, sakin şarkıda süzülür.
+        self.rise += dt * (6.0 + 16.0 * self.bass + 26.0 * self.hats + 24.0 * self.punch);
     }
 
     /// Duraklayınca ya da coşku kapanınca: sayaçları izlemeye devam et ama etki üretme.
@@ -140,23 +146,36 @@ impl Hype {
 
     /// Sahne ışığı ve toz zerreleri. `cover`: kapak (ışık onun arkasından), `tint`: kapağın rengi.
     /// `rich`: dolaşan ışık alanları ve toz zerreleri (bellek profili "Hafif" iken kapalı; kapak
-    /// ışığı ve vuruş dalgaları her profilde çizilir).
+    /// ışığı ve vuruş dalgaları her profilde çizilir). `pulse`: müzik algısı (`ui::sense`) —
+    /// ışığın sıcaklığı parlaklığa ve vokale, dolaşma hızı tempoya, karartma kick'e, tozun telaşı
+    /// hi-hat'lere bağlanır; sözsüz köprülerde sahne toparlanır, satır başında ışık vurur.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32, rich: bool) {
+    pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32, rich: bool, pulse: &Pulse) {
+        self.hats = pulse.hats;
         // Hızlı yükseliş (~60 ms), sönüş `punch` ile.
         let target = self.punch();
         self.glow = if target > self.glow { self.glow + (target - self.glow) * (1.0 - (-dt / 0.06).exp()) } else { target };
         let focus = if cover.is_positive() { cover.center() } else { stage.center() };
         let base = if cover.is_positive() { cover.width() * 0.5 } else { stage.height() * 0.3 };
-        let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), 0.35);
+        // Spektrum yoksa (uzak cihaz, ilk kareler) kick yerine ölçülen bas kullanılır.
+        let kick = pulse.kick.max(self.bass * 0.85).min(1.0);
+        // Işığın sıcaklığı şarkıya göre: karanlık/bas ağırlıklı parça sıcak, tiz/parlak parça
+        // serin; vokal girince sahne bir tık daha ısınır.
+        let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), (0.22 + 0.26 * (1.0 - pulse.bright) + 0.14 * pulse.vocal_now).min(0.60));
         // Kapağın renginden biraz kaymış ikinci ton: tek renk ışık düz görünür, sahnede ışıklar
         // hiçbir zaman tam aynı renkte değildir.
-        let cool = crate::ui::ds::mix(tint, Color32::from_rgb(150, 170, 255), 0.30);
-        // Sesin kendisi: vuruş aralarında da ışık bas enerjisiyle nefes alır.
-        let live = (self.glow + 0.55 * self.bass + 0.25 * self.level).min(1.4);
+        let cool = crate::ui::ds::mix(tint, Color32::from_rgb(150, 170, 255), 0.16 + 0.30 * pulse.bright);
+        // Sözsüz köprü/intro: sahne toparlanır (ışık ve toz çekilir), nakaratta geri açılır.
+        let calm = 1.0 - 0.35 * pulse.instrumental;
+        // Sesin kendisi: vuruş aralarında da ışık bas enerjisiyle nefes alır; spektral akı
+        // (trampet/efekt girişleri) kısa parlamalar ekler.
+        let live = ((self.glow + 0.50 * kick + 0.22 * self.level + 0.20 * pulse.onset) * calm).min(1.4);
         let t = now as f32;
-        // Bas kenarları karartır: ışık ortada toplanır.
-        let dark = 0.10 + 0.22 * self.bass.min(1.0) + 0.08 * self.glow;
+        // Dolaşan ışıkların kendi saati: tempo hızlandıkça ışıklar da hızlanır (120 BPM = 1×).
+        let tempo = if pulse.bpm > 1.0 { (pulse.bpm / 120.0).clamp(0.6, 1.6) } else { 1.0 };
+        self.drift += dt * tempo;
+        // Bas (kick) kenarları karartır: ışık ortada toplanır.
+        let dark = 0.08 + 0.24 * kick + 0.08 * self.glow;
         if live > 0.02 {
             let half = stage.size() * 0.5;
             let inner = vec2(half.x * 0.55, half.y * 0.6);
@@ -166,19 +185,25 @@ impl Hype {
         // Dolaşan ışık alanları: düşük frekanslı, birbirinden bağımsız salınımlar (hiçbir şey
         // dönmüyor, tekrar ediyor gibi görünmesin diye oranlar ölçüşmez).
         if rich && live > 0.03 {
+            let d = self.drift;
             for (i, col) in [tint, warm, cool].into_iter().enumerate() {
                 let fi = i as f32;
-                let ang = fi * 2.094 + 0.9 * (t * (0.061 + 0.017 * fi) + fi * 1.3).sin() + 0.4 * (t * 0.023 + fi).cos();
-                let dist = base * (1.15 + 0.45 * (t * (0.043 + 0.011 * fi) + fi * 2.7).sin());
+                let ang = fi * 2.094 + 0.9 * (d * (0.061 + 0.017 * fi) + fi * 1.3).sin() + 0.4 * (d * 0.023 + fi).cos();
+                let dist = base * (1.15 + 0.45 * (d * (0.043 + 0.011 * fi) + fi * 2.7).sin());
                 let at = focus + vec2(ang.cos(), ang.sin() * 0.72) * dist;
-                let r = base * (1.5 + 0.35 * (t * 0.09 + fi).sin() + 0.55 * live);
-                light(p, at, r, alpha(col, (0.04 + 0.10 * live) * if i == 2 { 0.7 } else { 1.0 }));
+                let r = base * (1.5 + 0.35 * (d * 0.09 + fi).sin() + 0.55 * live);
+                light(p, at, r, alpha(col, (0.04 + 0.10 * live + 0.05 * pulse.onset) * calm * if i == 2 { 0.7 } else { 1.0 }));
             }
         }
         // Kapağın arkasında kabaran ışık.
         if live > 0.01 {
             light(p, focus, base * (1.3 + 0.45 * live), alpha(warm, 0.24 * live));
             light(p, focus, base * (2.1 + 0.8 * live), alpha(tint, 0.12 * live));
+        }
+        // Vokal: söz satırı başlarken sahneye sıcak bir vuruş, satır sürerken hafif sıcak dolgu.
+        let sing = 0.12 * pulse.line_pulse + 0.07 * pulse.vocal_now;
+        if sing > 0.01 {
+            light(p, focus, base * 1.6, alpha(warm, sing * calm));
         }
         // Vuruş dalgaları: kapaktan havayı iten yumuşak ışık halkası (çizgi değil, sis gibi);
         // genişledikçe incelir ve söner.
@@ -220,7 +245,7 @@ impl Hype {
             // Alt ve üst uçta belirip söner; ışığın merkezine yakın olanlar daha parlak.
             let life = (climb / span * std::f32::consts::PI).sin();
             let near = 1.0 - ((at - focus).length() / (base * 2.4)).min(1.0) * 0.7;
-            let a = (0.06 + 0.45 * self.glow + 0.22 * self.bass) * life * near * (0.6 + 0.4 * h(fi * 5.3));
+            let a = (0.06 + 0.45 * self.glow + 0.16 * self.bass + 0.22 * self.hats) * calm * life * near * (0.6 + 0.4 * h(fi * 5.3));
             if a < 0.02 {
                 continue;
             }

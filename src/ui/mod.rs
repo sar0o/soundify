@@ -13,7 +13,9 @@ mod gfx;
 #[cfg(target_os = "ios")]
 #[path = "gfx_stub.rs"]
 mod gfx;
+mod anim;
 mod hype;
+mod sense;
 pub(crate) mod lol;
 pub(crate) mod mem;
 pub(crate) mod ds;
@@ -172,6 +174,10 @@ pub struct App {
     /// oradan saçılır); sanatçı sürprizleri (kv `sanatci_surpriz`).
     pub(crate) hype_on: bool,
     pub(crate) hype: hype::Hype,
+    /// Müzik algısı (spektrum/tempo/söz akışı): coşku ve sahnelerin girdisi.
+    pub(crate) sense: sense::Sense,
+    /// Algının takip ettiği parça (değişince tempo/söz durumu sıfırlanır).
+    pub(crate) sense_track: String,
     /// Büyük oynatıcıda kapak plak olarak (kv `kapak_stili` = "plak") ve plağın dönüşü.
     pub(crate) cover_vinyl: bool,
     pub(crate) vinyl: vinyl::Vinyl,
@@ -432,6 +438,8 @@ impl App {
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
             hype_on: kv("cosku").as_deref() == Some("1"),
             hype: hype::Hype::default(),
+            sense: sense::Sense::default(),
+            sense_track: String::new(),
             cover_vinyl: kv("kapak_stili").as_deref() == Some("plak"),
             vinyl: vinyl::Vinyl::default(),
             scenes: scenes::Scenes::default(),

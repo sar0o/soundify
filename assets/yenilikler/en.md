@@ -1,5 +1,11 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.2
+- [sihir] Hype mode hears the music: Effects no longer run on beats alone. The sound is split into 30 bands: the kick drives the edge darkening, hi-hats drive the dust; the song's brightness picks the light's colour (bass-heavy songs run warm, bright songs run cool); the drifting lights lock to the song's tempo; snare/effect entrances add short flashes.
+- [sihir] Hype follows the lyrics too: A warm hit lands when a line starts, the light warms while vocals run, and the stage settles during instrumental bridges, opening back up at the chorus (on tracks with timed lyrics).
+- [sihir] Artist scenes listen as well: Carti's film grain and scratches thicken with the hi-hats and the projector warms on vocals; Thug's bokeh rises with the tempo and glows on vocals.
+- [sihir] Animations feel natural: Every open/close transition (hover, menus, panels) moved from a mechanical linear curve to a smooth one; the play button rings softly on click and pulses on strong beats while playing.
+
 ## 0.3.1
 - [hiz] Lyrics-from-audio waits while you game: The add-on used to start listening the moment a SoundCloud track finished downloading, eating CPU and hundreds of MB of memory mid-game. It now waits while the window is in the background or a fullscreen game is up, and resumes when Soundify comes to the front (can be turned off in Settings → Lyrics). On Windows the listening process is also pushed onto efficiency cores.
 - [hiz] One copy of SoundCloud audio in memory: Since 0.2.11 a downloaded track was kept in memory twice (5-10 MB per song, tens of MB for long mixes); now it's one.

@@ -2,6 +2,12 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.2
+- [sihir] Coşku modu müziği duyuyor: Efektler artık yalnız vuruşla değil, şarkının kendisiyle çalışıyor. Ses 30 banda ayrıştırılıyor: kick kenar karartmasını, hi-hat'ler toz zerrelerinin telaşını sürüyor; şarkının parlaklığı ışığın rengini seçiyor (bas ağırlıklı parça sıcak, tiz parça serin); ışıkların dolaşma hızı şarkının temposuna kilitli; trampet/efekt girişleri kısa parlamalar ekliyor.
+- [sihir] Coşku sözleri de izliyor: Satır başladığında sahneye sıcak bir vuruş geliyor, vokal sürerken ışık ısınıyor, sözsüz köprülerde sahne toparlanıp nakaratta geri açılıyor (zamanlı sözü olan parçalarda).
+- [sihir] Sanatçı sahneleri de dinliyor: Carti filminin greni ve çizikleri hi-hat'lerle sıklaşıyor, vokalde projektör ısınıyor; Thug bokeh'leri tempoyla yükselip vokalde parlıyor.
+- [sihir] Animasyonlar doğallaştı: Bütün aç/kapa geçişleri (üzerine gelme, menüler, paneller) mekanik doğrusal eğriden yumuşak eğriye geçti; oynat düğmesine basınca ince bir halka açılıyor ve çalarken güçlü vuruşlarda düğme nabız tutuyor.
+
 ## 0.3.1
 - [hiz] Oyundayken sesten söz beklemede: Sesten söz eklentisi her SoundCloud parçası inince hemen dinlemeye başlıyordu; oyun sırasında işlemciyi ve yüzlerce MB belleği bu yiyordu. Artık pencere arkadayken ya da tam ekran oyun açıkken dinleme bekler, Soundify öne gelince kaldığı yerden sürer (Ayarlar → Sözler'den kapatılabilir). Windows'ta dinleme süreci ayrıca verimlilik çekirdeklerine itilir.
 - [hiz] SoundCloud parçaları bellekte tek kopya: İnen şarkı 0.2.11'den beri bellekte iki kopya tutuluyordu (şarkı başına 5-10 MB, uzun kayıtlarda onlarca MB); artık tek kopya.

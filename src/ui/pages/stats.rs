@@ -573,10 +573,7 @@ impl Fx {
     }
 }
 
-fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    1.0 - (1.0 - x).powi(3)
-}
+use crate::ui::anim::cubic_out as ease;
 
 /// 12 sütunlu ızgara.
 #[derive(Clone, Copy)]

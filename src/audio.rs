@@ -382,6 +382,8 @@ impl Output {
             since_beat: 0,
             ring: vec![0.0; FFT_N],
             ring_pos: 0,
+            fft_re: vec![0.0; FFT_N],
+            fft_im: vec![0.0; FFT_N],
         });
     }
 }
@@ -406,20 +408,23 @@ struct Tap {
     /// Spektrum için son `FFT_N` tek kanal örnek (halka).
     ring: Vec<f32>,
     ring_pos: usize,
+    /// FFT çalışma tamponları: coşku modu spektrumu sürekli isteyebilir, ses iş parçacığında
+    /// her dilimde tahsis olmasın.
+    fft_re: Vec<f32>,
+    fft_im: Vec<f32>,
 }
 
 impl Tap {
     /// Halkadaki son `FFT_N` örneğin spektrumu (Hann pencereli), bantlara toplanır.
     fn spectrum(&mut self) {
         let n = FFT_N;
-        let mut re: Vec<f32> = (0..n)
-            .map(|k| {
-                let w = 0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / (n - 1) as f32).cos();
-                self.ring[(self.ring_pos + k) % n] * w
-            })
-            .collect();
-        let mut im = vec![0.0f32; n];
-        fft(&mut re, &mut im);
+        let (re, im) = (&mut self.fft_re, &mut self.fft_im);
+        for k in 0..n {
+            let w = 0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / (n - 1) as f32).cos();
+            re[k] = self.ring[(self.ring_pos + k) % n] * w;
+            im[k] = 0.0;
+        }
+        fft(re, im);
         let hz = MASTER_RATE as f32 / n as f32;
         let edge = |i: usize| 25.0 * (20_000.0f32 / 25.0).powf(i as f32 / SPECTRUM as f32);
         for b in 0..SPECTRUM {

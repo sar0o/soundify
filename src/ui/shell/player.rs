@@ -480,6 +480,33 @@ impl App {
         if now.buffering {
             states::arc_spinner(ui, center, d / 2.0 + 5.0, ds::text2());
         }
+        // Tıklamada daireden ince bir halka açılıp söner; çalarken güçlü vuruşlarda da aynı halka
+        // belli belirsiz tekrarlar (düğme müziğin nabzını tutar).
+        let t_now = ui.input(|i| i.time);
+        let ring_id = resp.id.with("halka");
+        if resp.clicked() {
+            ui.ctx().data_mut(|dd| dd.insert_temp(ring_id, t_now));
+        } else if enabled && now.playing && self.mem.effects() {
+            if let Some(a) = &self.audio {
+                let (beats, strength) = a.output.meter.beats();
+                let seen_id = resp.id.with("vurus");
+                let seen: Option<u32> = ui.ctx().data(|dd| dd.get_temp(seen_id));
+                if seen != Some(beats) {
+                    ui.ctx().data_mut(|dd| dd.insert_temp(seen_id, beats));
+                    if seen.is_some() && strength > 0.55 {
+                        ui.ctx().data_mut(|dd| dd.insert_temp(ring_id, t_now));
+                    }
+                }
+            }
+        }
+        if let Some(at) = ui.ctx().data(|dd| dd.get_temp::<f64>(ring_id)) {
+            let k = ((t_now - at) / 0.45) as f32;
+            if (0.0..1.0).contains(&k) {
+                let e = crate::ui::anim::cubic_out(k);
+                ui.painter().circle_stroke(center, r + 9.0 * e, egui::Stroke::new(1.5 * (1.0 - k), kit::with_alpha(fill, (80.0 * (1.0 - k)) as u8)));
+                ds::tick(ui.ctx());
+            }
+        }
         kit::focus_ring(ui, &resp, rect, d / 2.0);
         let tip = if now.playing { t!("oynatici.duraklat_ipucu") } else { t!("oynatici.cal_ipucu") };
         let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip) } else { resp };

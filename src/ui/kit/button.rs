@@ -325,11 +325,7 @@ pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: b
 }
 
 /// Esneyerek oturma: hedefi biraz aşıp geri döner (0..1 → 0..1).
-fn back_out(t: f32) -> f32 {
-    let c1 = 1.70158;
-    let c3 = c1 + 1.0;
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
-}
+use crate::ui::anim::back_out;
 
 /// Kayan vurgulu sekme şeridi: seçili sekmenin arkasındaki beyaz hap yeni sekmeye kayar,
 /// üstündeki yazı vurgunun kapladığı oranda kararır. Seçilen (değişen) sekmeyi döner.

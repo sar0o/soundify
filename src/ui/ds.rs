@@ -356,8 +356,15 @@ pub fn set_reduced(ctx: &egui::Context, on: bool) {
     ctx.all_styles_mut(|s| s.animation_time = if on { 0.0 } else { FAST });
 }
 
-/// Yumuşak aç/kapa (0..1); hareket azaltıldıysa anında.
+/// Yumuşak aç/kapa (0..1); hareket azaltıldıysa anında. egui'nin değeri doğrusaldır ve mekanik
+/// hissettiriyordu: iki yönde de yumuşak girip yumuşak otursun diye `anim::smooth` ile
+/// şekillendirilir (uçlar 0 ve 1'de birebir; ~95 kullanım yeri tek yerden doğallaşır).
 pub fn anim(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
+    crate::ui::anim::smooth(ctx.animate_bool_with_time(id, on, if reduced(ctx) { 0.0 } else { secs }))
+}
+
+/// Doğrusal aç/kapa: ilerleme çubuğu gibi değerin kendisi gösterilen yerler için.
+pub fn anim_linear(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
     ctx.animate_bool_with_time(id, on, if reduced(ctx) { 0.0 } else { secs })
 }
 

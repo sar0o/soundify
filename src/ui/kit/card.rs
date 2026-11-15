@@ -102,9 +102,7 @@ const TEXT_H: f32 = 52.0;
 
 /// Kapak boyu verilen kartın toplam boyu.
 /// Yumuşak bitiş eğrisi (hızlı başlar, yavaş oturur).
-fn ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
+use crate::ui::anim::cubic_out as ease_out;
 
 pub(crate) fn card_size(art: f32) -> Vec2 {
     vec2(art + 2.0 * PAD, art + 2.0 * PAD + TEXT_H)

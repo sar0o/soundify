@@ -29,9 +29,7 @@ fn back_out(t: f32) -> f32 {
     1.0 + c3 * x * x * x + c1 * x * x
 }
 
-fn cubic_out(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
-}
+use crate::ui::anim::cubic_out;
 
 impl App {
     /// `area`: içerik alanı (bildirimler alt kenarının ortasına yerleşir).

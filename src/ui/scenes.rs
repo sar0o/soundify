@@ -45,6 +45,8 @@ pub(crate) struct Frame {
     pub punch: f32,
     /// Çalan parçanın kapağı (hazırsa).
     pub cover: Option<TextureId>,
+    /// Müzik algısı (`ui::sense`): tempo, bantlar, vokal/satır sinyali.
+    pub pulse: crate::ui::sense::Pulse,
 }
 
 impl Scenes {
@@ -77,8 +79,10 @@ fn vamp(p: &egui::Painter, f: &Frame, grain: TextureId) {
     let s = f.stage;
     // Film makinesi: kare saniyede 12 kez değişir; her karede küçük kayma ve ışık titremesi.
     let fr = (f.t * 12.0).floor() as f32;
-    let jitter = vec2(hash(fr * 1.3) - 0.5, hash(fr * 2.7) - 0.5) * 0.004;
-    let flicker = 0.93 + 0.07 * hash(fr * 0.71) + 0.12 * f.punch;
+    // Kick kareyi daha sert oynatır, akı (trampet/efekt girişi) makarayı bir an titretir.
+    let jitter = vec2(hash(fr * 1.3) - 0.5, hash(fr * 2.7) - 0.5) * (0.004 + 0.004 * f.pulse.kick + 0.005 * f.pulse.onset);
+    // Vokal girince projektör lambası ısınır (kızıl ton bir tık parlar).
+    let flicker = 0.93 + 0.07 * hash(fr * 0.71) + 0.12 * f.punch + 0.10 * f.pulse.onset + 0.10 * f.pulse.vocal_now;
     p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_rgb(10, 2, 4));
     if let Some(tex) = f.cover {
         let r = (160.0 * flicker).min(255.0) as u8;
@@ -87,8 +91,9 @@ fn vamp(p: &egui::Painter, f: &Frame, grain: TextureId) {
         p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_black_alpha(95));
     }
     vignette(p, s, Color32::from_rgba_unmultiplied(4, 0, 1, 210), 0.5);
-    // Film çizikleri: bazı karelerde bir iki dikey, hafif eğri ince çizgi.
-    if hash(fr * 3.1) > 0.55 {
+    // Film çizikleri: bazı karelerde bir iki dikey, hafif eğri ince çizgi; hi-hat'li bölümlerde
+    // makara daha yıpranmış (çizik sıklaşır), sözsüz köprüde film sakinleşir.
+    if hash(fr * 3.1) > 0.55 - 0.22 * f.pulse.hats + 0.25 * f.pulse.instrumental {
         let n = 1 + (hash(fr * 5.3) * 2.0) as usize;
         for k in 0..n {
             let x = s.left() + s.width() * hash(fr * 7.9 + k as f32);
@@ -119,8 +124,8 @@ fn slime(p: &egui::Painter, f: &Frame, grain: TextureId) {
     let t = f.t as f32;
     p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_rgb(4, 14, 4));
     if let Some(tex) = f.cover {
-        // Çok yavaş yakınlaşan, asit yeşili tonda kapak.
-        let zoom = 1.22 + 0.04 * (t * 0.05).sin();
+        // Çok yavaş yakınlaşan, asit yeşili tonda kapak; kick'te belli belirsiz nefes alır.
+        let zoom = 1.22 + 0.04 * (t * 0.05).sin() + 0.012 * f.pulse.kick;
         cover_fill(p, s, tex, zoom, vec2((t * 0.02).sin(), (t * 0.017).cos()) * 0.02, Color32::from_rgb(120, 230, 70));
         p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_black_alpha(120));
     }
@@ -129,12 +134,15 @@ fn slime(p: &egui::Painter, f: &Frame, grain: TextureId) {
     for k in 0..16 {
         let fk = k as f32;
         let size = 18.0 + 70.0 * hash(fk * 1.7);
-        let speed = 6.0 + 10.0 * hash(fk * 2.3);
+        // Tempo hızlandıkça ışıklar da biraz daha hızlı yükselir.
+        let tempo = if f.pulse.bpm > 1.0 { (f.pulse.bpm / 120.0).clamp(0.7, 1.5) } else { 1.0 };
+        let speed = (6.0 + 10.0 * hash(fk * 2.3)) * tempo;
         let span = s.height() + size * 2.0;
         let y = s.bottom() + size - (t * speed + hash(fk * 3.9) * span) % span;
         let x = s.left() + s.width() * hash(fk * 5.1) + (t * 0.2 + fk).sin() * 12.0;
         let base = 0.05 + 0.1 * hash(fk * 7.3);
-        let a = base * (1.0 + 1.5 * f.punch + 0.5 * f.energy);
+        // Vokalde ışıklar hafif ısınır/parlar, sözsüz köprüde çekilir.
+        let a = base * (1.0 + 1.5 * f.punch + 0.5 * f.energy + 0.6 * f.pulse.vocal_now) * (1.0 - 0.3 * f.pulse.instrumental);
         let warm = hash(fk * 9.7) > 0.7;
         let col = if warm { Color32::from_rgb(230, 255, 170) } else { Color32::from_rgb(140, 255, 110) };
         bokeh(p, pos2(x, y), size, col, a.min(0.35));

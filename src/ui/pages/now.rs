@@ -31,9 +31,7 @@ use crate::{
     },
 };
 
-pub(super) fn cubic_out(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
+pub(super) use crate::ui::anim::cubic_out;
 
 impl App {
     pub(crate) fn now_playing_page(&mut self, ui: &mut egui::Ui) {
@@ -117,13 +115,37 @@ impl App {
         // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
         let (level, bass) = self.audio.as_ref().map_or((0.0, 0.0), |a| (a.output.meter.level(), a.output.meter.bass()));
         let beat = if self.hype_on && now.playing {
+            // Müzik algısı: spektrum sürekli okunur (`Meter::spectrum` ses iş parçacığını yarım
+            // saniyeliğine yetkilendirir; coşku kapanınca FFT kendiliğinden durur).
+            if self.sense_track != t.id {
+                self.sense_track = t.id.clone();
+                self.sense.reset();
+            }
+            if let Some(a) = &self.audio {
+                self.sense.feed(&a.output.meter.spectrum(), dt);
+            }
+            // Söz akışı: zamanlı sözlerden "vokal var / satır başladı / enstrümantal boşluk".
+            let lp = self.lyric_pos(&t.id, now.pos);
+            match &lyrics {
+                Some(Ok(Some(l))) if l.synced => {
+                    let cur = current_line(l, lp).map(|i| (i, lp.saturating_sub(l.lines[i].0)));
+                    let gap = l.lines.iter().map(|(at, _)| *at).find(|at| *at > lp).map(|at| at - lp);
+                    self.sense.lyric_flow(cur, gap, dt);
+                }
+                _ => self.sense.lyric_flow(None, None, dt),
+            }
             self.hype.feed(level, bass, dt);
-            self.hype.update(beats, drops, dt)
+            let b = self.hype.update(beats, drops, dt);
+            if b.is_some() {
+                self.sense.beat(t_now);
+            }
+            b
         } else {
             self.hype.feed(0.0, 0.0, dt);
             self.hype.idle(beats, drops, dt);
             None
         };
+        let pulse = if self.hype_on && now.playing { self.sense.pulse(t_now) } else { crate::ui::sense::Pulse::default() };
         let reduced = ds::reduced(ui.ctx());
         let stage_painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
         if self.surprises
@@ -135,7 +157,7 @@ impl App {
             // En çok dinlenen sanatçılara özel ayrıntılı sahne.
             let punch = if self.hype_on { self.hype.punch() } else { 0.0 };
             let cover = self.cover_texture(ui, now.art.as_deref(), 640.0);
-            let frame = crate::ui::scenes::Frame { stage, t: t_now, energy, punch, cover };
+            let frame = crate::ui::scenes::Frame { stage, t: t_now, energy, punch, cover, pulse };
             // Oynatıcı çubuğunun altına taşmasın (film çizikleri çubuğun üstünde görünüyordu).
             let above_bar = stage.with_max_y(stage.bottom() - ds::bottom_inset(ui.ctx()));
             self.scenes.draw(ui.ctx(), &ui.painter().with_clip_rect(above_bar.intersect(ui.clip_rect())), scene, &frame);
@@ -147,7 +169,7 @@ impl App {
             {
                 self.hype.burst(self.np_cover, b, t_now);
             }
-            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects());
+            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects(), &pulse);
             // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye
             // çalarken her kare çizilir.
             if now.playing || self.hype.busy() {
