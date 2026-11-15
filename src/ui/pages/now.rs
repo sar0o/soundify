@@ -450,13 +450,12 @@ impl App {
         let cover = home.translate(vec2(swipe, 0.0));
         self.np_cover = cover;
         if self.cover_vinyl && size > 0.0 {
-            // Plak: kapak dönen plağın etiketi; arkasında yuvarlak parıltı.
-            crate::ui::vinyl::halo(ui.painter(), cover.center(), cover.width() * 0.47, kit::with_alpha(tint_of(now), (110.0 * enter) as u8));
+            // Plak: kapak plağın kılıfı, plak arkasından sağa taşıp döner.
             let dt = ui.input(|i| i.stable_dt).min(0.05);
             if self.vinyl.update(now.playing, dt, ds::reduced(ui.ctx())) {
                 crate::ui::ds::tick(ui.ctx());
             }
-            let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.36);
+            let tex = self.cover_texture(ui, now.art.as_deref(), cover.width() * 0.74);
             crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl);
         } else {
             // Kapağın arkasında kendi renginde yumuşak parıltı, altında gölge.

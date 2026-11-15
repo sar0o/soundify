@@ -985,6 +985,10 @@ pub(super) mod shots {
             h.state().engine.state.lock().unwrap().set_position(pos);
             h.run_steps(1);
             save(&mut h, &format!("sozler-{name}"));
+            // Satırın üzerine gelince: sol boşlukta satırın zamanı (ortalı).
+            h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(size.x * 0.5, size.y * 0.42)));
+            h.run_steps(20);
+            save(&mut h, &format!("sozler-{name}-uzerinde"));
         }
     }
 

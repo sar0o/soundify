@@ -225,7 +225,10 @@ impl App {
                 // Windows: bildirim alanı simgesi varsa pencere tamamen gizlenir (görev çubuğunda ve
                 // Alt+Tab'da görünmez; simgeden açılır), yoksa küçülür.
                 #[cfg(windows)]
-                ctx.send_viewport_cmd(if self.has_tray() { ViewportCommand::Visible(false) } else { ViewportCommand::Minimized(true) });
+                {
+                    self.window_hidden = self.has_tray();
+                    ctx.send_viewport_cmd(if self.window_hidden { ViewportCommand::Visible(false) } else { ViewportCommand::Minimized(true) });
+                }
                 #[cfg(not(any(target_os = "macos", windows)))]
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             }

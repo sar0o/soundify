@@ -586,7 +586,10 @@ impl App {
         }
         let tk = if reduced { 1.0 } else { cubic_out(((t_now - self.lv.changed_at) / 0.4) as f32) };
         // Yerleşim: her satırın üstü (içerik koordinatı).
-        let x = area.left() + 36.0;
+        // Sol boşluk: üzerine gelince satırın zamanı (ya da eşle simgesi) vurgu kutusunun kenarıyla
+        // sözün başı arasına ortalanır; "12:34" iki yanda eşit payla sığar.
+        let x = area.left() + 52.0;
+        let gutter_c = (area.left() + 4.0 + x) / 2.0;
         let w = area.right() - x - 12.0;
         let lead = area.height() * 0.3;
         let mut tops = Vec::with_capacity(l.lines.len());
@@ -686,9 +689,9 @@ impl App {
                 let row_c = galleys[i].as_ref().and_then(|g| g.rows.first().map(|r| r.pos.y + r.row.size.y / 2.0)).unwrap_or(h / 2.0);
                 let c = Color32::from_white_alpha((200.0 * hov * edge(y0 + row_c)) as u8);
                 if tap_mode {
-                    icons::paint_at(&painter, pos2(x - 18.0, y0 + row_c), 15.0, Icon::Timer, c);
+                    icons::paint_at(&painter, pos2(gutter_c, y0 + row_c), 15.0, Icon::Timer, c);
                 } else {
-                    painter.text(pos2(x - 8.0, y0 + row_c), Align2::RIGHT_CENTER, fmt_duration(*at), ds::time(), c);
+                    painter.text(pos2(gutter_c, y0 + row_c), Align2::CENTER_CENTER, fmt_duration(*at), ds::time(), c);
                 }
             }
             if resp.hovered() {
