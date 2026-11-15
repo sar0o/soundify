@@ -1396,7 +1396,7 @@ pub(super) mod shots {
         // Biraz geçmiş: son 60 gün, birkaç sanatçı.
         let now = chrono::Utc::now().timestamp_millis();
         let rows: Vec<crate::history::HistoryRow> = (0..400)
-            .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 60) * 86_400_000 - (i as i64 * 7_919 % 80_000_000), ms: if i % 9 == 0 { 12_000 } else { 150_000 + (i as u64 * 37 % 90_000) }, title: format!("Parça {}", i % 23), artist: ["Young Thug", "Playboi Carti", "Lil Durk", "Gunna", "Future"][i % 5].into(), album: format!("Albüm {}", i % 7), uri: format!("spotify:track:t{}", i % 23) })
+            .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 60) * 86_400_000 - (i as i64 * 7_919 % 80_000_000), ms: if i % 9 == 0 { 12_000 } else { 150_000 + (i as u64 * 37 % 90_000) }, title: format!("Parça {}", i % 23), artist: ["Young Thug", "Playboi Carti", "Lil Durk", "Gunna", "Future"][i % 5].into(), album: format!("Albüm {}", i % 7), uri: format!("spotify:track:t{}", i % 23), extended: false })
             .collect();
         h.state().engine.db.import_history(&rows).unwrap();
         h.state_mut().go(Route::Stats);
@@ -1413,6 +1413,32 @@ pub(super) mod shots {
             }
             h.run_steps(40);
             save(&mut h, &format!("{name}-{k}"));
+        }
+    }
+
+    /// İçe aktarma kartı: kapsanan aralık ve "yalnız son 1 yıl" uyarısı (sayfanın en altı).
+    #[test]
+    #[ignore]
+    fn stats_import_card() {
+        for (size, name) in [(vec2(1440.0, 900.0), "aktar-masa"), (vec2(390.0, 844.0), "aktar-tel")] {
+            let mut h = smooth_app(size, if size.x < 600.0 { 2.0 } else { 1.0 });
+            let now = chrono::Utc::now().timestamp_millis();
+            let rows: Vec<crate::history::HistoryRow> = (0..400)
+                .map(|i| crate::history::HistoryRow { ts: now - (i as i64 % 300) * 86_400_000, ms: 150_000, title: format!("Parça {}", i % 23), artist: "Young Thug".into(), album: String::new(), uri: format!("spotify:track:t{}", i % 23), extended: false })
+                .collect();
+            h.state().engine.db.import_history(&rows).unwrap();
+            h.state_mut().go(Route::Stats);
+            for _ in 0..60 {
+                h.run_steps(2);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            h.hover_at(egui::pos2(size.x / 2.0, size.y * 0.6));
+            for _ in 0..200 {
+                h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -220.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+                h.run_steps(1);
+            }
+            h.run_steps(40);
+            save(&mut h, name);
         }
     }
 

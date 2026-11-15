@@ -20,6 +20,8 @@ pub struct HistoryRow {
     pub album: String,
     /// "spotify:track:…" (biliniyorsa).
     pub uri: String,
+    /// Genişletilmiş geçmişten mi geldi (hesap verisi yalnız son 1 yıldır).
+    pub extended: bool,
 }
 
 /// Bir JSON dosyasının satırları (tanınmayan biçimde boş).
@@ -39,7 +41,7 @@ fn row(v: &Value) -> Option<HistoryRow> {
         }
         let end = chrono::DateTime::parse_from_rfc3339(ts).ok()?.timestamp_millis();
         let ms = v["ms_played"].as_u64()?;
-        return Some(HistoryRow { ts: end - ms as i64, ms, title, artist, album: s("master_metadata_album_album_name"), uri: s("spotify_track_uri") });
+        return Some(HistoryRow { ts: end - ms as i64, ms, title, artist, album: s("master_metadata_album_album_name"), uri: s("spotify_track_uri"), extended: true });
     }
     let end = v["endTime"].as_str()?;
     let title = s("trackName");
@@ -49,7 +51,7 @@ fn row(v: &Value) -> Option<HistoryRow> {
     }
     let end = chrono::NaiveDateTime::parse_from_str(end, "%Y-%m-%d %H:%M").ok()?.and_utc().timestamp_millis();
     let ms = v["msPlayed"].as_u64()?;
-    Some(HistoryRow { ts: end - ms as i64, ms, title, artist, album: String::new(), uri: String::new() })
+    Some(HistoryRow { ts: end - ms as i64, ms, title, artist, album: String::new(), uri: String::new(), extended: false })
 }
 
 /// Bırakılan yoldaki (dosya ya da klasör, klasörde alt klasörler de) geçmiş dosyaları.
@@ -116,6 +118,7 @@ mod tests {
         assert_eq!(rows.len(), 1, "podcast atlanmalı");
         assert_eq!(rows[0].title, "Stunna");
         assert_eq!(rows[0].uri, "spotify:track:abc");
+        assert!(rows[0].extended);
         assert_eq!(rows[0].ts, chrono::DateTime::parse_from_rfc3339("2024-03-14T12:34:56Z").unwrap().timestamp_millis() - 200000);
     }
 
@@ -124,6 +127,7 @@ mod tests {
         let rows = parse(r#"[{"endTime":"2023-01-01 12:34","artistName":"Gunna","trackName":"Drip Too Hard","msPlayed":145000}]"#);
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].artist.as_str(), rows[0].ms), ("Gunna", 145000));
+        assert!(!rows[0].extended, "hesap verisi: yalnız son 1 yıl");
         assert!(parse("{}").is_empty() && parse("çöp").is_empty());
     }
 }

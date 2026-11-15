@@ -47,6 +47,8 @@ const PAD: f32 = ds::S6;
 const HEAD: f32 = 24.0;
 /// Parça ve albüm listeleri: önce 10, "Tümünü göster" ile en fazla bu kadar.
 const LIST_MAX: usize = 25;
+/// Genişletilmiş Spotify geçmişi hiç aktarıldı mı (kv).
+const GENIS_KEY: &str = "gecmis_genis";
 /// Takvimde gün adları sütunu.
 const LABW: f32 = 30.0;
 /// Önbellek ömrü: süren dönem ve geçmiş dönem (geçmiş değişmez; içe aktarınca önbellek boşalır).
@@ -470,6 +472,11 @@ pub(crate) struct Snap {
     elapsed: u32,
     first: Option<NaiveDate>,
     imported: u64,
+    /// İçe aktarılan geçmişin kapsadığı günler.
+    imported_span: Option<(NaiveDate, NaiveDate)>,
+    /// İçe aktarılan paket Spotify'ın "hesap verisi" (yalnız son 1 yıl) gibi duruyor:
+    /// genişletilmiş geçmiş hiç aktarılmamış ve kapsanan aralık bir yılı aşmıyor.
+    imported_short: bool,
     /// Alışkanlıklar: atlananlar, oturumlar, gün × saat, tekrar şampiyonu.
     habits: crate::db::Habits,
     /// Diskteki önbellekten sanatçı fotoğrafları (anahtar → adres).
@@ -839,6 +846,10 @@ fn load(db: &Db, sel: Sel, today: NaiveDate, now: i64) -> Snap {
     let highlights = db.stats_highlights(since, until, src).unwrap_or_default();
     let sprint = if sel.span == Span::Year { db.stats_sprint(since, until, src, 5).unwrap_or_default() } else { Default::default() };
     let (new_artists, new_tracks, found) = db.stats_discoveries(since, until, src, 12, all).unwrap_or_default();
+    let imported = db.stats_span().map(|s| s.1).unwrap_or(0);
+    let hspan = db.history_span().ok().flatten();
+    // Genişletilmiş geçmiş bir kez aktarıldıysa işaretli (içe aktarma yazar).
+    let wide = db.get(GENIS_KEY).ok().flatten().as_deref() == Some("1");
     let mut images = Vec::new();
     for r in artists.iter().chain(&found).filter(|r| !r.key.starts_with("ad:")) {
         if let Ok(Some(u)) = db.get(&format!("sanatci:{}", r.key)) {
@@ -877,7 +888,9 @@ fn load(db: &Db, sel: Sel, today: NaiveDate, now: i64) -> Snap {
         active: in_period.len() as u32,
         elapsed: ((last - p.start).num_days() + 1).max(1) as u32,
         first,
-        imported: db.stats_span().map(|s| s.1).unwrap_or(0),
+        imported,
+        imported_span: hspan.map(|(a, b)| (date_of(a), date_of(b))),
+        imported_short: imported > 0 && !wide && hspan.is_some_and(|(a, b)| (b - a) / 86_400_000 <= 400),
         images,
     }
 }
@@ -1803,7 +1816,9 @@ impl App {
         let w = ui.available_width();
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let narrow = w < 560.0;
-        let r = grid_row(ui, &[(12, if narrow { 176.0 } else { 108.0 })])[0];
+        // Kısa paket uyarısı kartın altına bir satır ekler.
+        let note_h = if s.imported_short { 40.0 } else { 0.0 };
+        let r = grid_row(ui, &[(12, (if narrow { 176.0 } else { 108.0 }) + note_h)])[0];
         let imported = s.imported;
         self.stat_card(ui, r, "ist-ice-aktar", fx.card(ci), |app, ui, r| {
             // Telefonda kartın tamamı seçiciyi açar (düğmeler kendi tıklamalarını alır).
@@ -1813,7 +1828,9 @@ impl App {
                 ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(ds::green(), (30.0 * hv) as u8));
                 ui.painter().rect_stroke(r.shrink(1.0), ds::R_XL, Stroke::new(1.5, kit::with_alpha(ds::green(), (255.0 * hv) as u8)), egui::StrokeKind::Inside);
             }
-            let cy = if narrow { r.top() + PAD + 28.0 } else { r.center().y };
+            // Uyarı satırı dışında kalan alanın ortası.
+            let bottom = r.bottom() - note_h;
+            let cy = if narrow { r.top() + PAD + 28.0 } else { (r.top() + bottom) / 2.0 };
             let tile = Rect::from_min_size(pos2(r.left() + PAD, cy - 28.0), Vec2::splat(56.0));
             ui.painter().rect_filled(tile, ds::R_M, ds::mix(ds::item(), ds::green(), 0.22 * hv));
             icons::paint_at(ui.painter(), tile.center(), 26.0, Icon::Folder, ds::mix(ds::text2(), ds::green(), hv));
@@ -1821,12 +1838,12 @@ impl App {
             let (primary, pi) = if imported > 0 { (t!("istatistik.dosya_ekle"), Icon::Plus) } else { (t!("istatistik.dosya_sec"), Icon::FolderOpen) };
             let (secondary, si) = if imported > 0 { (t!("istatistik.gecmisi_kaldir"), Icon::Trash) } else { (t!("istatistik.spotifyda_iste"), Icon::External) };
             let (p_rect, p_resp, s_rect, s_resp) = if narrow {
-                let (pr, presp) = button::pill(ui, pos2(r.left() + PAD, r.bottom() - PAD), Align2::LEFT_BOTTOM, "ist-sec", primary, Some(pi));
-                let (sr, sresp) = button::pill(ui, pos2(pr.right() + ds::S3, r.bottom() - PAD), Align2::LEFT_BOTTOM, "ist-gecmis", secondary, Some(si));
+                let (pr, presp) = button::pill(ui, pos2(r.left() + PAD, bottom - PAD), Align2::LEFT_BOTTOM, "ist-sec", primary, Some(pi));
+                let (sr, sresp) = button::pill(ui, pos2(pr.right() + ds::S3, bottom - PAD), Align2::LEFT_BOTTOM, "ist-gecmis", secondary, Some(si));
                 (pr, presp, sr, sresp)
             } else {
-                let (sr, sresp) = button::pill(ui, r.right_center() - vec2(PAD, 0.0), Align2::RIGHT_CENTER, "ist-gecmis", secondary, Some(si));
-                let (pr, presp) = button::pill(ui, pos2(sr.left() - ds::S3, r.center().y), Align2::RIGHT_CENTER, "ist-sec", primary, Some(pi));
+                let (sr, sresp) = button::pill(ui, pos2(r.right() - PAD, cy), Align2::RIGHT_CENTER, "ist-gecmis", secondary, Some(si));
+                let (pr, presp) = button::pill(ui, pos2(sr.left() - ds::S3, cy), Align2::RIGHT_CENTER, "ist-sec", primary, Some(pi));
                 (pr, presp, sr, sresp)
             };
             let _ = s_rect;
@@ -1851,7 +1868,11 @@ impl App {
             } else {
                 t!("istatistik.gecmisi_aktar")
             };
-            let hint = if imported > 0 && ds::phone() {
+            let span_line = s.imported_span.map(|(a, b)| t!("istatistik.aktarildi_aralik", n = grouped(imported), aralik = range_label(a, b, s.today)).to_string());
+            let hint = if let Some(line) = span_line {
+                let more = if ds::phone() { t!("istatistik.yeni_indirme_tel") } else { t!("istatistik.yeni_indirme") };
+                if s.imported_short { line } else { format!("{line}\n{more}") }
+            } else if imported > 0 && ds::phone() {
                 count!(imported, "istatistik.aktarildi_ipucu_tel_tek", "istatistik.aktarildi_ipucu_tel")
             } else if imported > 0 {
                 count!(imported, "istatistik.aktarildi_ipucu_tek", "istatistik.aktarildi_ipucu")
@@ -1866,6 +1887,16 @@ impl App {
             let y0 = cy - (th + 2.0 + hh) / 2.0;
             kit::text(ui, pos2(tx, y0), Align2::LEFT_TOP, title, ds::title_bold(), ds::text(), tw);
             kit::text_wrapped(ui, pos2(tx, y0 + th + 2.0), &hint, ds::small(), ds::text2(), tw, 3);
+            // Hesap verisi paketi: yalnız son 1 yıl. Genişletilmiş geçmişin nasıl isteneceğini söyle.
+            if s.imported_short {
+                let ny = bottom + note_h / 2.0;
+                let x = r.left() + PAD;
+                icons::paint_at(ui.painter(), pos2(x + 9.0, ny), 17.0, Icon::Warning, ds::warn());
+                let (_, go) = button::link(ui, pos2(x + 26.0, ny), Align2::LEFT_CENTER, "ist-genis-iste", if narrow { t!("istatistik.kisa_paket_kisa") } else { t!("istatistik.kisa_paket") }, ds::small(), ds::text(), r.right() - PAD - x - 26.0);
+                if go {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://www.spotify.com/account/privacy/"));
+                }
+            }
         });
     }
 
@@ -1916,6 +1947,9 @@ impl App {
                 if let Ok(text) = std::fs::read_to_string(&f) {
                     let rows = crate::history::parse(&text);
                     seen += rows.len();
+                    if rows.iter().any(|r| r.extended) {
+                        let _ = db.set(GENIS_KEY, "1");
+                    }
                     added += db.import_history(&rows).unwrap_or(0);
                 }
             }
@@ -2957,6 +2991,28 @@ mod tests {
         assert_eq!(day_label(d("2026-10-27"), today), "Tuesday, October 27");
         assert_eq!(axis_label(90.0), "1.5 hr");
         crate::i18n::set_thread_lang(None);
+    }
+
+    /// Spotify'ın "hesap verisi" paketi yalnız son 1 yıldır: kart bunu söyleyebilsin diye
+    /// kapsanan aralık ve "kısa paket" durumu hesaplanır.
+    #[test]
+    fn short_account_package_is_flagged() {
+        let db = Db::in_memory().unwrap();
+        let today = d("2026-10-20");
+        let now = ms_of(today) + 12 * 3_600_000;
+        let row = |ts: &str| crate::history::HistoryRow { ts: ms_of(d(ts)), ms: 200_000, title: "A".into(), artist: "B".into(), album: String::new(), uri: String::new(), extended: false };
+        db.import_history(&[row("2025-11-05"), row("2026-10-18")]).unwrap();
+        let sel = Sel { span: Span::All, offset: 0, src: 0, artist: 0 };
+        let s = load(&db, sel, today, now);
+        assert_eq!(s.imported_span, Some((d("2025-11-05"), d("2026-10-18"))));
+        assert!(s.imported_short, "bir yıllık hesap verisi: uyarı gösterilmeli");
+        // Genişletilmiş geçmiş bir kez aktarıldıysa uyarı yok (eskisi de içeride).
+        db.set(GENIS_KEY, "1").unwrap();
+        assert!(!load(&db, sel, today, now).imported_short);
+        // Bir yılı aşan geçmişte de uyarı yok.
+        let db2 = Db::in_memory().unwrap();
+        db2.import_history(&[row("2018-03-01"), row("2026-10-18")]).unwrap();
+        assert!(!load(&db2, sel, today, now).imported_short);
     }
 
     #[test]
