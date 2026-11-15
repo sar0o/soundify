@@ -658,6 +658,12 @@ impl Db {
         Ok((first, n as u64))
     }
 
+    /// İçe aktarılan Spotify geçmişinin kapsadığı aralık: (ilk, son) ms. Geçmiş yoksa None.
+    pub fn history_span(&self) -> Result<Option<(i64, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row("SELECT MIN(ts), MAX(ts) FROM history", [], |r| Ok(r.get::<_, Option<i64>>(0)?.zip(r.get::<_, Option<i64>>(1)?)))?)
+    }
+
     // ---------- dönemli istatistikler (başlangıç..bitiş, servis süzgeci) ----------
     //
     // Hepsinde `since..until` ms cinsinden yarı açık aralık; `src`: "spotify" / "soundcloud" /
