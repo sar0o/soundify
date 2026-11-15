@@ -1975,7 +1975,15 @@ impl Engine {
                 });
             }
             Cmd::TrimCaches => {
-                let keep = self.st().now_track().map(|t| t.artist_key());
+                let (keep, keep_list) = {
+                    let s = self.st();
+                    let keep = s.now_track().map(|t| t.artist_key());
+                    let keep_list = s.context.as_ref().and_then(|c| match &c.ctx {
+                        Context::List(id) => Some(id.clone()),
+                        _ => None,
+                    });
+                    (keep, keep_list)
+                };
                 let mut st = self.st();
                 st.artist_pages.retain(|k, _| Some(k) == keep.as_ref());
                 st.album_pages.clear();
@@ -1983,7 +1991,19 @@ impl Engine {
                 st.browse_pages.clear();
                 st.show_pages.clear();
                 st.artist_photos.clear();
-                st.lists.retain(|k, _| !matches!(k, ListId::Find(_) | ListId::Search));
+                st.known_playlists.clear();
+                // Servisten yeniden çekilebilen büyük listeler boşaltılır; çalan bağlamın listesi ve
+                // yüklenmekte olanlar kalır (kuyruk/sayfa onları kullanır, yeniden yüklemek gerekmez).
+                st.lists.retain(|k, l| {
+                    if Some(k) == keep_list.as_ref() || l.loading {
+                        return true;
+                    }
+                    !matches!(k,
+                        ListId::Find(_) | ListId::Search |
+                        ListId::Playlist(Source::Spotify, _) | ListId::Playlist(Source::SoundCloud, _) |
+                        ListId::Chart(_, _) | ListId::ArtistTracks(_) | ListId::ArtistReposts(_)
+                    )
+                });
                 drop(st);
                 self.prefetch = None;
                 self.lyrics_cache.truncate(2);

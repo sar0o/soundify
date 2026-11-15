@@ -50,18 +50,45 @@ pub struct Queue {
 
 /// Karıştırılmış çalma sırası üretir. `start` (tıklanan parça) her zaman ilk sırada olmalı.
 ///
-/// TODO(sarp): Şu an düz Fisher–Yates. Spotify'ın meşhur sorunu: tamamen rastgele
-/// karıştırma aynı sanatçıyı arka arkaya getirebiliyor ve insanlara "rastgele değil"
-/// gibi geliyor. İstersen burada sanatçıları listeye yayan bir karıştırma yazabilirsin
-/// (`tracks[i].artist` elinde). 5–10 satırlık bir iş; imza aynı kaldıkça başka hiçbir
-/// yer değişmez.
+/// Aynı sanatçının parçaları art arda gelmesin diye sanatçıya göre yayılır: her adımda son
+/// çalınan sanatçıdan farklı olan en kalabalık gruptan rastgele bir parça seçilir. Tamamen
+/// rastgele Fisher–Yates aynı sanatçıyı arka arkaya getirebiliyor ve "rastgele değil" gibi
+/// geliyordu. Tek sanatçı baskın olduğunda (başka seçenek yoksa) art ardalar korunur.
 fn shuffle_order(tracks: &[Track], start: usize) -> Vec<usize> {
     use rand::seq::SliceRandom;
-    let mut rest: Vec<usize> = (0..tracks.len()).filter(|&i| i != start).collect();
-    rest.shuffle(&mut rand::rng());
+    use std::collections::HashMap;
+    let mut rng = rand::rng();
     let mut order = Vec::with_capacity(tracks.len());
     order.push(start);
-    order.extend(rest);
+    // Kalan parçaları sanatçı anahtarına göre grupla; grup içi sıra rastgele.
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for i in 0..tracks.len() {
+        if i != start {
+            groups.entry(tracks[i].artist_key()).or_default().push(i);
+        }
+    }
+    for v in groups.values_mut() {
+        v.shuffle(&mut rng);
+    }
+    let mut last = tracks[start].artist_key();
+    while !groups.is_empty() {
+        // Son çalınan sanatçıdan farklı, en kalabalık grubu seç; yalnız o kaldıysa onu kullan.
+        let mut best: Option<&String> = None;
+        let mut best_len = 0usize;
+        for (k, v) in &groups {
+            if k.as_str() != last.as_str() && v.len() > best_len {
+                best = Some(k);
+                best_len = v.len();
+            }
+        }
+        let key = best.cloned().or_else(|| groups.keys().next().cloned()).unwrap();
+        let g = groups.get_mut(&key).unwrap();
+        order.push(g.pop().unwrap());
+        if g.is_empty() {
+            groups.remove(&key);
+        }
+        last = key;
+    }
     order
 }
 
@@ -432,6 +459,22 @@ mod tests {
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), 50);
+    }
+
+    #[test]
+    fn shuffle_spreads_same_artist_apart() {
+        // Her sanatçıdan 2 parça: yayıcı karıştırma aynı sanatçıyı art arda getirmemeli.
+        let mut t = Vec::new();
+        for i in 0..20 {
+            let mut tr = Track::stub(Source::Spotify, i.to_string());
+            tr.artist_id = format!("art{}", i / 2);
+            t.push(tr);
+        }
+        let order = shuffle_order(&t, 3);
+        assert_eq!(order[0], 3);
+        for w in order.windows(2) {
+            assert_ne!(t[w[0]].artist_id, t[w[1]].artist_id, "aynı sanatçı art arda gelmemeli");
+        }
     }
 
     #[test]

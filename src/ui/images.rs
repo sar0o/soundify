@@ -103,9 +103,16 @@ pub fn prefetch<'a>(urls: impl IntoIterator<Item = &'a str>) {
         }
         let mut h = DefaultHasher::new();
         url.hash(&mut h);
-        if !p.seen.lock().unwrap().insert(h.finish()) {
+        let mut seen = p.seen.lock().unwrap();
+        if !seen.insert(h.finish()) {
             continue;
         }
+        // Uzun oturumda `seen` sınırsız büyümesin: tekrarları önlemek için yeterli bir üst sınır;
+        // aşınca sıfırlanır (disk önbelleği zaten gereksiz indirmeyi önler).
+        if seen.len() > 4096 {
+            seen.clear();
+        }
+        drop(seen);
         let path = dir.join(file_name(url));
         let (http, permits, url) = (p.http.clone(), p.permits.clone(), url.to_string());
         p.rt.spawn(async move {
