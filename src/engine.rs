@@ -828,6 +828,13 @@ impl Deck {
     fn source(&self) -> Option<Source> {
         self.track.as_ref().map(|t| t.source)
     }
+
+    /// Bütün SoundCloud verisi: tek parça tampon varsa o; yoksa saklanan HLS parçalarından o anda
+    /// birleştirilir. Kalıcı ikinci kopya tutulmaz (0.2.11'de ikisi birden parça boyunca bellekte
+    /// kalıyordu); isteyen iş bitince kopya bırakılır.
+    fn sc_whole(&self) -> Option<Arc<Vec<u8>>> {
+        self.sc_data.clone().or_else(|| self.sc_parts.as_ref().map(|p| Arc::new(p.snapshot())))
+    }
 }
 
 /// Veritabanını açar; eski JSON dosyalarını (ilk sürümden kalan) bir kez içeri aktarır.
@@ -2123,6 +2130,8 @@ impl Engine {
                 if self.likes_checked_at.elapsed() > Duration::from_secs(10) {
                     self.check_likes();
                 }
+                // Oyun/arka plan yüzünden beklettiğimiz otomatik döküm kaldığı yerden.
+                self.listen_auto();
             }
             Cmd::DownloadWhisper { full } => self.download_whisper(full),
             Cmd::CancelWhisper => {
@@ -3444,7 +3453,7 @@ impl Engine {
             None => {
                 let deck = &self.decks[self.cur];
                 let mine = deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud);
-                match deck.sc_data.clone().filter(|_| mine) {
+                match mine.then(|| deck.sc_whole()).flatten() {
                     Some(d) => Some(d),
                     None => {
                         self.st().notify(ToastKind::Info, t!("sozler.ses_bekleniyor_zaman"));
@@ -3485,7 +3494,7 @@ impl Engine {
                 let deck = &self.decks[self.cur];
                 let mine = deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud);
                 // Ses henüz inmediyse inince yeniden denenir.
-                let Some(d) = deck.sc_data.clone().filter(|_| mine) else { return };
+                let Some(d) = mine.then(|| deck.sc_whole()).flatten() else { return };
                 Some(d)
             }
         };
@@ -3598,6 +3607,15 @@ impl Engine {
         if let Some(tr) = cached("dokum").or_else(|| cached("dokum-eslem").filter(|_| guided)) {
             return self.listened(id.to_string(), Ok(tr), false);
         }
+        // Pencere arkada ya da tam ekran oyun açık: otomatik döküm işlemciyi ve belleği oyundan
+        // çalmasın; uygulama öne gelince (`Cmd::SyncLikes`) kaldığı yerden denenir. Elle istek hep çalışır.
+        if !asked
+            && crate::ui::ds::background() >= 1
+            && self.db.get("dokum_bosta").ok().flatten().as_deref() != Some("0")
+        {
+            self.st().listen.job = Some((id.to_string(), crate::transcribe::Job::Waiting));
+            return;
+        }
         if self.st().listen.model != crate::transcribe::ModelState::Ready {
             return;
         }
@@ -3615,7 +3633,7 @@ impl Engine {
         if !asked && self.st().listen.job.as_ref().is_some_and(|(i, j)| i == id && matches!(j, Job::Failed(_))) {
             return;
         }
-        let Some(data) = deck.sc_data.clone() else {
+        let Some(data) = deck.sc_whole() else {
             self.st().listen.job = Some((id.to_string(), Job::Waiting));
             return;
         };
@@ -4584,7 +4602,7 @@ impl Engine {
             // (`sc_stream_done`).
             Err(e) => {
                 log::warn!("SoundCloud atlama akışı: {e}");
-                if let Some(data) = self.decks[deck].sc_data.clone() {
+                if let Some(data) = self.decks[deck].sc_whole() {
                     self.decks[deck].sc_seek = None;
                     self.seek_whole(deck, &data, at);
                     if deck == self.cur {
@@ -4620,8 +4638,8 @@ impl Engine {
     fn sc_stream_done(&mut self, deck: usize, seq: u64, id: String, result: anyhow::Result<()>) {
         let mine = self.decks[deck].seq == seq && self.decks[deck].track.as_ref().is_some_and(|t| t.id == id);
         let Some(dl) = self.decks[deck].sc_dl.clone().filter(|_| mine) else { return };
-        let data = match result {
-            Ok(()) => dl.snapshot(),
+        match result {
+            Ok(()) => {}
             Err(e) => {
                 if self.decks[deck].sc.is_none() {
                     return self.sc_audio_ready(deck, seq, id, Err(e));
@@ -4637,19 +4655,20 @@ impl Engine {
                 }
                 return log::warn!("SoundCloud indirmesi yarıda kaldı: {e:#}");
             }
-        };
-        log::info!("SoundCloud indirmesi bitti ({id}, {} KB)", data.len() / 1024);
+        }
+        log::info!("SoundCloud indirmesi bitti ({id}, {} KB)", dl.size() / 1024);
         // Geliştirme: SOUNDIFY_SC_DOKUM=<yol> inen veriyi dosyaya yazar (akış çözücüsünü sınamak için).
         if let Some(p) = std::env::var_os("SOUNDIFY_SC_DOKUM") {
-            let _ = std::fs::write(p, &data);
+            let _ = std::fs::write(p, dl.snapshot());
         }
         self.decks[deck].sc_dl = None;
         self.decks[deck].sc_parts = Some(dl.clone());
         if self.decks[deck].sc.is_none() {
-            return self.sc_audio_ready(deck, seq, id, Ok(data));
+            // Akış kurulamamıştı: bütün veriden çalınır (orada `sc_data` saklanır, parçalar bırakılır).
+            return self.sc_audio_ready(deck, seq, id, Ok(dl.snapshot()));
         }
-        let data = Arc::new(data);
-        self.decks[deck].sc_data = Some(data);
+        // Bütün verinin ikinci kopyası saklanmaz: atlama ve dinleme `sc_whole` ile parçalardan
+        // o anda birleştirir (bir şarkı boyunca 5-10 MB, uzun karışık kayıtlarda onlarca MB kazanç).
         if deck == self.cur {
             self.align_lyrics_auto();
         }
@@ -4692,6 +4711,8 @@ impl Engine {
         self.decks[deck].sc = Some(sink);
         self.decks[deck].sc_base = start;
         self.decks[deck].sc_data = Some(data);
+        // Bütün veri saklandı: HLS parçalarının kopyası gereksiz.
+        self.decks[deck].sc_parts = None;
         self.apply_gain(deck);
         if deck == self.cur {
             self.align_lyrics_auto();
@@ -4935,7 +4956,7 @@ impl Engine {
                 // atlama bazen başarısız olup sesi takılı bırakıyordu (yoruma tıklayınca parça bir
                 // daha çalmıyordu).
                 // İniyorsa indirmenin, inmişse saklanan parçaların o ana düşen HLS parçasından.
-                let parts = if self.decks[i].sc_data.is_none() { self.decks[i].sc_dl.clone() } else { self.decks[i].sc_parts.clone() };
+                let parts = self.decks[i].sc_dl.clone().or_else(|| self.decks[i].sc_parts.clone());
                 if let Some(dl) = parts {
                     // Hâlâ iniyor: o anın düştüğü HLS parçasından yeni akış kurulur (indirme oradan
                     // sürer). Hazır olana dek eski yerden çalmasın: ses durur, "yükleniyor" görünür.
@@ -4994,7 +5015,7 @@ impl Engine {
         }
         match source {
             // Diğer yol: parça listesinden kurulduysa bu kez bütün veriden (ya da tersi).
-            Some(Source::SoundCloud) => match self.decks[self.cur].sc_data.clone() {
+            Some(Source::SoundCloud) => match self.decks[self.cur].sc_whole() {
                 Some(data) if self.decks[self.cur].sc_parts.is_some() => {
                     let i = self.cur;
                     self.seek_whole(i, &data, target);

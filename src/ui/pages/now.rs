@@ -128,6 +128,8 @@ impl App {
         let stage_painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
         if self.surprises
             && !reduced
+            // Hafif profil: sahne her kare çizim ister, profili dinlesin.
+            && self.mem.effects()
             && let Some(scene) = crate::ui::scenes::scene_for(&t.artist)
         {
             // En çok dinlenen sanatçılara özel ayrıntılı sahne.

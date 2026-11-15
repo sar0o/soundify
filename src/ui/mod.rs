@@ -188,6 +188,8 @@ pub struct App {
     /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
     pub(crate) mem: mem::MemProfile,
     mem_checked: f64,
+    /// Son ayak izi günlüğü (5 dakikada bir `bellek: N MB`).
+    mem_logged: f64,
     /// Gizliyken çalışma kümesinin son boşaltıldığı an.
     ws_trimmed: f64,
     /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
@@ -440,6 +442,7 @@ impl App {
             np_cover: egui::Rect::NOTHING,
             surprises: kv("sanatci_surpriz").as_deref() != Some("0"),
             mem_checked: 0.0,
+            mem_logged: 0.0,
             ws_trimmed: f64::NEG_INFINITY,
             window_hidden: false,
             mem_floor: 0,
@@ -809,6 +812,14 @@ impl App {
             return;
         }
         self.mem_checked = t;
+        // Kanıt: beş dakikada bir ayak izi günlüğe (Windows'ta Görev Yöneticisi'nin "Bellek" sütunuyla
+        // aynı ölçü; oyun sırasında log'dan bakılır).
+        if t - self.mem_logged > 300.0 {
+            self.mem_logged = t;
+            if let Some(fp) = crate::memory_footprint() {
+                log::info!("bellek: {} MB (profil {}, pencere durumu {})", fp >> 20, self.mem.key(), ds::background());
+            }
+        }
         if t - self.cache_pruned > 60.0 {
             self.cache_pruned = t;
             let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);

@@ -424,6 +424,12 @@ impl App {
             }
         });
         if ready {
+            row_switch(self, ui, w, Pos::Middle, 76.0, t!("sozler.bosta_baslik"), t!("sozler.bosta_aciklama"), |app, ui, ctrl| {
+                let on = app.engine.db.get("dokum_bosta").ok().flatten().as_deref() != Some("0");
+                if button::toggle(ui, ctrl, t!("sozler.bosta_baslik"), on) {
+                    let _ = app.engine.db.set("dokum_bosta", if on { "0" } else { "1" });
+                }
+            });
             row(self, ui, w, Pos::Last, 76.0, t!("sozler.eklenti_kaldir"), t!("sozler.kaldir_aciklama"), |app, ui, ctrl| {
                 let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "sesten-kaldir", t!("sozler.kaldir"), Some(Icon::Trash));
                 if b.clicked() {

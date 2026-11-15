@@ -29,11 +29,18 @@ pub(crate) fn foreground(ours: isize) -> Foreground {
             return Foreground::Normal;
         }
         // Masaüstünün kendisi (duvar kâğıdı) ve görev çubuğu da ekranı "kaplar".
+        // (Karşılaştırma tahsissiz: bu her karede çağrılıyor.)
         let mut cls = [0u16; 64];
         let n = GetClassNameW(fg, cls.as_mut_ptr(), cls.len() as i32).max(0) as usize;
-        let class = String::from_utf16_lossy(&cls[..n]);
-        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        let cls = &cls[..n];
+        let is = |s: &str| cls.len() == s.len() && cls.iter().copied().eq(s.encode_utf16());
+        if is("Progman") || is("WorkerW") || is("Shell_TrayWnd") || is("Shell_SecondaryTrayWnd") {
             return Foreground::Normal;
+        }
+        // Tam ekran olmayan (pencereli) oyunlar rect ölçüsüne takılmaz: bilinen oyun motoru pencere
+        // sınıfları öndeyken de oyun varmış gibi yavaşla (Unity, Unreal, SDL/GoldSrc-Source, CryEngine).
+        if is("UnityWndClass") || is("UnrealWindow") || is("SDL_app") || is("CRYENGINE") {
+            return Foreground::FullscreenElsewhere;
         }
         let Some(mon) = monitor_rect(fg) else { return Foreground::Normal };
         let mut r: RECT = std::mem::zeroed();

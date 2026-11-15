@@ -161,6 +161,8 @@ buyuk_aciklama = "Transcribes tracks whose lyrics exist nowhere (leaks) much mor
 indir_buyuk = "Download (575 MB)"
 kendiliginden_aciklama = "When on, SoundCloud tracks are listened to once when played (about half a minute); when off, only when you ask."
 kaldir_aciklama = "Deletes the models and helper program; lyrics already written stay."
+bosta_baslik = "Hold listening while gaming"
+bosta_aciklama = "While the window is in the background or a fullscreen app is up, tracks aren't transcribed; it resumes when Soundify comes to the front. Protects game frame rate and memory."
 kaldir = "Remove"
 
 [ayarlar]

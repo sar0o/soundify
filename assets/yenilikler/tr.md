@@ -3,6 +3,10 @@
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
 ## 0.3.0
+- [hiz] Oyundayken sesten söz beklemede: Sesten söz eklentisi her SoundCloud parçası inince hemen dinlemeye başlıyordu; oyun sırasında işlemciyi ve yüzlerce MB belleği bu yiyordu. Artık pencere arkadayken ya da tam ekran oyun açıkken dinleme bekler, Soundify öne gelince kaldığı yerden sürer (Ayarlar → Sözler'den kapatılabilir). Windows'ta dinleme süreci ayrıca verimlilik çekirdeklerine itilir.
+- [hiz] SoundCloud parçaları bellekte tek kopya: İnen şarkı 0.2.11'den beri bellekte iki kopya tutuluyordu (şarkı başına 5-10 MB, uzun kayıtlarda onlarca MB); artık tek kopya.
+- [hiz] Bellek günlüğe yazılır: Beş dakikada bir kullanım `soundify.log`'a düşer; oyun sırasında gerçek kullanım oradan görülebilir.
+- [hiz] Pencereli oyunlar da algılanır: Unity/Unreal/Source tabanlı oyunlar tam ekran olmasa da öndeyken Soundify kare hızını kısar.
 - [hiz] Sözler akıcı: Sözlerin akışı ve kaydırması artık takılmıyor. "Hafif" bellek profilinde animasyonlar saniyede 30 yerine 60 karede; pencere öndeyken değilken de (yan ekranda sözleri izlerken) 60 kare. Oyun koruması aynı: tam ekran oyun varken kare yine kısılır.
 - [hiz] Arkadayken daha az bellek: Windows'ta pencere bildirim alanına gizlenince ya da tam ekran oyunun altında kalınca kapaklar bırakılır ve boşalan bellek sisteme geri verilir; RAM öndeki oyuna kalır.
 - [sihir] Coşku modu yenilendi: Dönen hüzmeler yerine konser ışığı gibi sahnede dolaşan yumuşak renkler; vuruşta kapak yaylı bir esnemeyle öne gelip oturur, kapaktan sis gibi bir dalga yayılır, bas kenarları derinleştirir, toz zerreleri sıcak havada yükselir gibi süzülür.

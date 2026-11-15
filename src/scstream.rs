@@ -162,7 +162,10 @@ impl Download {
     /// sırayla. Eksik parça varsa ondan öncesi.
     pub fn snapshot(&self) -> Vec<u8> {
         let p = self.parts.lock().unwrap();
-        let mut out = p.init.clone();
+        // Kapasite önceden: extend büyüdükçe iki katına çıkıp boyun iki katına yakın yer tutabiliyordu.
+        let n = p.init.len() + p.segs.iter().map_while(|s| s.as_ref().map(|b| b.len())).sum::<usize>();
+        let mut out = Vec::with_capacity(n);
+        out.extend_from_slice(&p.init);
         for s in &p.segs {
             match s {
                 Some(b) => out.extend_from_slice(b),
@@ -170,6 +173,12 @@ impl Download {
             }
         }
         out
+    }
+
+    /// İnen verinin toplam boyu (kopyalamadan).
+    pub fn size(&self) -> usize {
+        let p = self.parts.lock().unwrap();
+        p.init.len() + p.segs.iter().map_while(|s| s.as_ref().map(|b| b.len())).sum::<usize>()
     }
 }
 

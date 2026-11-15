@@ -161,6 +161,8 @@ buyuk_aciklama = "Sözü hiçbir yerde olmayan parçaları (sızıntılar) çok 
 indir_buyuk = "İndir (575 MB)"
 kendiliginden_aciklama = "Açıkken SoundCloud parçaları çalınca bir kez dinlenir (yarım dakika kadar); kapalıyken yalnız sen isteyince."
 kaldir_aciklama = "Modeller ve yardımcı program silinir; yazılmış sözler kalır."
+bosta_baslik = "Oyundayken dinlemeyi beklet"
+bosta_aciklama = "Pencere arkadayken ya da tam ekran bir uygulama açıkken şarkı dinlenmez; Soundify öne gelince kaldığı yerden sürer. Oyunun kare hızını ve belleği korur."
 kaldir = "Kaldır"
 
 [ayarlar]

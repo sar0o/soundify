@@ -537,6 +537,20 @@ pub fn listen_with_helper(data: &[u8], model: &std::path::Path, guide: Option<&G
             cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
         let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+        // Windows: EcoQoS — süreç verimlilik çekirdeklerine ve düşük güce itilir; oyun performans
+        // çekirdeklerinde kalır. (BELOW_NORMAL tek başına bellek bandını ve turboyu korumuyordu.)
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation};
+            let st = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            };
+            // SAFETY: tanıtıcı bu kapsamda canlı, yapı doğru boyutta; çağrı başarısız olursa zararsız.
+            unsafe { SetProcessInformation(child.as_raw_handle(), ProcessPowerThrottling, &st as *const _ as *const _, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32) };
+        }
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let err = child.stderr.take().map(|e| std::thread::spawn(move || std::io::BufReader::new(e).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l)))));
         let out = child.stdout.take().map(|mut o| {
