@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.0
+- [hiz] Sözler akıcı: Sözlerin akışı ve kaydırması artık takılmıyor. "Hafif" bellek profilinde animasyonlar saniyede 30 yerine 60 karede; pencere öndeyken değilken de (yan ekranda sözleri izlerken) 60 kare. Oyun koruması aynı: tam ekran oyun varken kare yine kısılır.
+- [hiz] Arkadayken daha az bellek: Windows'ta pencere bildirim alanına gizlenince ya da tam ekran oyunun altında kalınca kapaklar bırakılır ve boşalan bellek sisteme geri verilir; RAM öndeki oyuna kalır.
+- [sihir] Coşku modu yenilendi: Dönen hüzmeler yerine konser ışığı gibi sahnede dolaşan yumuşak renkler; vuruşta kapak yaylı bir esnemeyle öne gelip oturur, kapaktan sis gibi bir dalga yayılır, bas kenarları derinleştirir, toz zerreleri sıcak havada yükselir gibi süzülür.
+- [ses] Yeni plak görünümü: SoundCloud'daki gibi kapak plağın kılıfı; plak arkasından sağa taşar ve döner, çalmaya başlayınca biraz daha dışarı kayar.
+- [soz] Sözlerde zaman ortalı: Satırın üzerine gelince solda çıkan zaman artık boşluğa tam ortalı.
+- [istatistik] Spotify geçmişinin kapsamı: İçe aktarılan geçmiş kartı hangi tarih aralığını kapsadığını gösterir; paket yalnız son bir yılsa genişletilmiş geçmişi isteme bağlantısı çıkar.
+
 ## 0.2.13
 - [telefon] Telefonda dokunuşlar yeniden çalışıyor: Sayfa biraz aşağı kaydırılınca bütün dokunuşlar kaydırma sanılıp yutuluyordu; playlist'te parça çalma, atlama, ileri sarma ve düğmeler çalışmıyordu.
 - [telefon] Dokununca daha doğal tepki: Satır ve kartlar iOS gibi kısa bir gecikmeyle basılı görünür; kaydırmaya başlayan parmak altındaki satırı yakmaz.
