@@ -55,6 +55,11 @@ pub(crate) struct TrackList {
     pub local: Option<i64>,
     /// Düzenlenebilir Spotify playlist'i: satır menüsünde "çıkar".
     pub spotify_edit: bool,
+    /// Kendi Spotify listesi: sürükleyip sıralama gerçek sırayı yazar (liste URI'si).
+    pub spotify_list: Option<String>,
+    /// Salt okunur liste/albüm: sürükleme yerel özel sırayı yazar (kv `ozel_sira:<anahtar>`).
+    /// Yalnız sıralama/süzgeç kapalıyken verilir (satırlar ekrandaki sırayla).
+    pub custom: Option<String>,
     /// Kuyruk: elle eklenenler sürüklenebilir (ilk `n` satır).
     pub queue_manual: usize,
     /// Numara yerine eklenme sırası yok: albümde disk sırası (1..), diğerlerinde liste sırası.
@@ -67,7 +72,7 @@ pub(crate) struct TrackList {
 
 impl TrackList {
     pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {
-        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: t!("satir.album") }
+        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, spotify_list: None, custom: None, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: t!("satir.album") }
     }
 }
 
@@ -294,8 +299,9 @@ impl App {
         let mut missing = Vec::new();
         let drag_here = self.row_drag.as_ref().is_some_and(|d| d.salt == tl.salt);
         // Sıralı/süzülmüş görünümde sürüklemek anlamsız: yalnız liste kendi sırasındayken.
+        // (`custom` zaten yalnız sıralama/süzgeç kapalıyken verilir: ekran sırası = kayıtlı sıra.)
         let identity = rows.len() == tracks.len() && rows.iter().enumerate().all(|(k, &i)| k == i);
-        let can_drag = |n: usize| (tl.local.is_some() && identity) || n < tl.queue_manual;
+        let can_drag = |n: usize| ((tl.local.is_some() && identity) || ((tl.spotify_list.is_some() || tl.custom.is_some()) && rows.len() == tracks.len())) || n < tl.queue_manual;
         // Seçim ↑↓ ile (bu listede seçili satır varsa ve metin kutusu odakta değilse).
         let sel_id = ui.make_persistent_id(("secili", &tl.salt));
         let mut selected: Option<usize> = ui.data(|d| d.get_temp(sel_id));
@@ -501,7 +507,7 @@ impl App {
         }
         // Sürükleniyorsa bırakılacak yeri çizgiyle göster; bırakınca taşı.
         if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
-            let limit = if tl.local.is_some() { rows.len() } else { tl.queue_manual };
+            let limit = if tl.local.is_some() || tl.spotify_list.is_some() || tl.custom.is_some() { rows.len() } else { tl.queue_manual };
             if let Some(p) = ui.ctx().pointer_interact_pos() {
                 let to = (((p.y - top) / ds::ROW_H).round().max(0.0) as usize).min(limit);
                 let y = top + to as f32 * ds::ROW_H;
@@ -534,6 +540,12 @@ impl App {
                 Act::Like(t) => self.engine.send(Cmd::ToggleLike(t)),
                 Act::Move(from, to) => match (&tl.play, tl.local) {
                     (_, Some(pid)) => self.engine.send(Cmd::MoveInLocal { id: pid, from: rows[from], to: rows[to] }),
+                    _ if tl.spotify_list.is_some() => {
+                        if let Some(t) = tracks.get(rows[from]) {
+                            self.engine.send(Cmd::MoveInSpotify { uri: tl.spotify_list.clone().unwrap(), from, to, track: t.id.clone() });
+                        }
+                    }
+                    _ if tl.custom.is_some() => self.custom_move(tl.custom.as_deref().unwrap(), tracks, rows, from, to),
                     (PlayAs::Queue(_), None) => self.engine.send(Cmd::QueueMove { from, to }),
                     _ => {}
                 },

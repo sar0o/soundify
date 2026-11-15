@@ -76,6 +76,7 @@ ve_dahasi = "{adlar} ve dahası"
 yeniden_kesfet = "Yeniden keşfet"
 
 [kutuphane]
+son_calinan = "Son çalınan"
 n_album = "{n} albüm"
 n_sanatci = "{n} sanatçı"
 album_yok = "Henüz albüm yok"
@@ -116,6 +117,7 @@ yenilikler = "Yenilikler"
 yenilikler_alt = "Takip ettiğin sanatçıların son dört ayda çıkardıkları"
 
 [liste]
+ozel_sira_sifirla = "Özel sırayı sıfırla"
 arama = "Arama"
 baslik = "Başlık"
 begeni_yok = "Henüz beğeni yok"

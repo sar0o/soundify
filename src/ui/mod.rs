@@ -136,6 +136,13 @@ pub struct App {
     /// Liste sayfasındaki süzgeç metni ve sıralama (sayfa değişince sıfırlanır).
     pub(crate) filter: String,
     pub(crate) sort: Option<(kit::track::SortCol, bool)>,
+    /// Sıralamanın hangi liste için yüklendiği (kv `liste_sira:<anahtar>`, sayfa değişince sıfır).
+    pub(crate) sort_loaded: Option<String>,
+    /// Salt okunur listenin kayıtlı özel sırası önbelleği: (anahtar, parça kimliği → sıra).
+    pub(crate) custom_order: Option<(String, std::collections::HashMap<String, usize>)>,
+    /// Kütüphane ve kenar çubuğu sırası (kv `kutuphane_sira`): 0 özel, 1 alfabetik, 2 parça
+    /// sayısı, 3 son çalınan (varsayılan).
+    pub(crate) library_sort: u8,
     /// Beğenilenler sayfasında kaynak süzgeci.
     pub(crate) liked_source: Option<Source>,
     /// Playlist'ler sayfasında süzgeç (0 hepsi, 1 Soundify, 2 Spotify, 3 SoundCloud).
@@ -415,6 +422,9 @@ impl App {
             search_source: None,
             filter: String::new(),
             sort: None,
+            sort_loaded: None,
+            custom_order: None,
+            library_sort: kv("kutuphane_sira").and_then(|v| v.parse().ok()).unwrap_or(3),
             liked_source: None,
             library_filter: 0,
             chart_kind: "trending",
@@ -613,6 +623,7 @@ impl App {
     fn reset_page_state(&mut self) {
         self.filter.clear();
         self.sort = None;
+        self.sort_loaded = None;
         self.row_drag = None;
         // Arayüz saati yalnız kare içinde okunabiliyor: bir sonraki karede kaydedilir.
         self.route_changed_at = f64::INFINITY;

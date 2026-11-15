@@ -544,6 +544,8 @@ pub enum Cmd {
     /// Düzenlenebilir Spotify playlist'ine ekle / çıkar (playlist adresi, …).
     AddToSpotify(String, Vec<Track>),
     RemoveFromSpotify(String, usize, String),
+    /// Kendi Spotify listesinde parçayı taşı (görünür sıra; `MoveInLocal` anlamı).
+    MoveInSpotify { uri: String, from: usize, to: usize, track: String },
     RemoveFromLocal(i64, usize),
     /// "Geri al": çıkarılan parçayı yerel playlist'teki eski yerine (eski eklenme tarihiyle) koy.
     InsertLocal { id: i64, index: usize, track: Track },
@@ -2667,6 +2669,29 @@ impl Engine {
                     let undo = r.as_ref().ok().map(|&raw_index| (t!("motor.geri_al"), ToastAction::SpotifyInsert { uri: uri.clone(), raw_index, track: track.clone() }));
                     let r = r.map(|_| t!("motor.listeden_cikarildi", ad = name)).map_err(|e| format!("{e:#}"));
                     let _ = tx.send(Ev::SpotifyPlaylistEdited(uri, r, undo));
+                });
+            }
+            Cmd::MoveInSpotify { uri, from, to, track } => {
+                let Some(sp) = self.spotify.clone() else {
+                    return self.st().error(t!("motor.spotify_bagli_degil"));
+                };
+                // İyimser: sıra hemen değişir; hata olursa liste servisten yeniden çekilir.
+                if let Some(l) = self.st().lists.get_mut(&ListId::Playlist(Source::Spotify, uri.clone()))
+                    && l.tracks.get(from).is_some_and(|t| t.id == track)
+                    && to < l.tracks.len()
+                {
+                    let ts = Arc::make_mut(&mut l.tracks);
+                    let t = ts.remove(from);
+                    ts.insert(to, t);
+                }
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let r = sp.playlist_move(&uri, from, to, &track).await.map(|_| String::new()).map_err(|e| format!("{e:#}"));
+                    // Başarıda bildirim gösterme (sürükleme zaten görünür); hatada liste tazelenir.
+                    if r.is_ok() {
+                        return;
+                    }
+                    let _ = tx.send(Ev::SpotifyPlaylistEdited(uri, r, None));
                 });
             }
             Cmd::InsertSpotify { uri, raw_index, track } => {

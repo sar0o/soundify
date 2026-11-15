@@ -359,6 +359,13 @@ impl App {
                 Row { id: ListId::Playlist(p.source, p.id), name: p.name, sub, image: p.image, covers: Vec::new() }
             }))
             .collect();
+        // Kütüphaneyle aynı sıra ayarı: "Son çalınan" seçiliyse (varsayılan) son çalınan listeler
+        // üstte; geçmişte olmayanlar kendi sırasıyla arkada.
+        if self.library_sort == 3 {
+            let recents = self.engine.state.lock().unwrap().recent_contexts.clone();
+            let rrank = |r: &Row| recents.iter().position(|(c, _)| matches!(&c.ctx, crate::model::Context::List(l) if *l == r.id)).unwrap_or(usize::MAX);
+            rows.sort_by_key(rrank);
+        }
         // Sabitlenenler en üstte (sabitleme sırasıyla); alt satırları "Sabitlendi ·" ile başlar.
         let rank = |r: &Row| App::cover_key(&r.id).and_then(|k| self.pinned.iter().position(|p| *p == k)).unwrap_or(usize::MAX);
         rows.sort_by_key(rank);

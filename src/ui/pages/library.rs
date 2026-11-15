@@ -47,12 +47,12 @@ impl App {
                 }
                 x = r.right() + ds::S2;
             }
-            // Sıralama (Spotify'daki gibi): varsayılan, alfabetik, parça sayısı. Sabitlenenler hep önde.
-            let sort_id = ui.make_persistent_id("kutuphane-sira");
-            let sort: u8 = ui.data(|d| d.get_temp(sort_id)).unwrap_or_else(|| self.engine.db.get("kutuphane_sira").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0));
-            let labels = [t!("sayfalar.ozel_sira"), t!("kutuphane.alfabetik"), t!("kutuphane.parca_sayisi")];
+            // Sıralama: son çalınan (varsayılan), eklenme sırası, alfabetik, parça sayısı.
+            // Sabitlenenler hep önde. Kenar çubuğu da aynı ayarı izler.
+            let sort = self.library_sort;
+            let labels = [t!("sayfalar.ozel_sira"), t!("kutuphane.alfabetik"), t!("kutuphane.parca_sayisi"), t!("kutuphane.son_calinan")];
             // Çiplerin yanına sığmıyorsa (dar ekran) bir alt satırda, sola yaslı.
-            let pill_w = kit::galley(ui, labels[sort as usize % 3], ds::title_bold(), ds::text(), 260.0).size().x + 54.0;
+            let pill_w = kit::galley(ui, labels[sort as usize % 4], ds::title_bold(), ds::text(), 260.0).size().x + 54.0;
             let at = if x + ds::S2 + pill_w <= row.right() {
                 (pos2(row.right(), row.center().y), Align2::RIGHT_CENTER)
             } else {
@@ -61,13 +61,13 @@ impl App {
                 (r2.left_center(), Align2::LEFT_CENTER)
             };
             // Her seçeneğin kendi simgesi (hepsi aynı ok simgesiydi).
-            let icons = [Icon::Rows, Icon::Note, Icon::Stack];
-            let (_, sresp) = button::pill(ui, at.0, at.1, "kutuphane-sirala", labels[sort as usize % 3], Some(icons[sort as usize % 3]));
+            let icons = [Icon::Rows, Icon::Note, Icon::Stack, Icon::History];
+            let (_, sresp) = button::pill(ui, at.0, at.1, "kutuphane-sirala", labels[sort as usize % 4], Some(icons[sort as usize % 4]));
             let sresp = sresp.on_hover_text(t!("sayfalar.sirala_ipucu"));
             kit::menu::popup_menu(&sresp, egui::RectAlign::BOTTOM_END, |ui| {
                 for (i, l) in labels.iter().enumerate() {
                     if kit::menu::item(ui, if i as u8 == sort { Icon::Check } else { icons[i] }, l).clicked() {
-                        ui.data_mut(|d| d.insert_temp(sort_id, i as u8));
+                        self.library_sort = i as u8;
                         let _ = self.engine.db.set("kutuphane_sira", &i.to_string());
                         ui.close();
                     }
@@ -128,6 +128,13 @@ impl App {
             match sort {
                 1 => order.sort_by_key(|&i| name(i)),
                 2 => order.sort_by_key(|&i| std::cmp::Reverse(cards[i].subtitle.split(" · ").last().and_then(|s| s.split(' ').next()).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0))),
+                3 => {
+                    // Son çalınan önde: çalma geçmişindeki bağlam sırası (içinde olmayanlar kendi
+                    // sırasıyla arkada).
+                    let recents = self.engine.state.lock().unwrap().recent_contexts.clone();
+                    let rrank = |lid: &ListId| recents.iter().position(|(c, _)| matches!(&c.ctx, crate::model::Context::List(l) if l == lid)).unwrap_or(usize::MAX);
+                    order.sort_by_key(|&i| rrank(&ids[i]));
+                }
                 _ => {}
             }
             let pin_rank = |i: usize| App::cover_key(&ids[i]).and_then(|k| self.pinned.iter().position(|p| *p == k)).unwrap_or(usize::MAX);

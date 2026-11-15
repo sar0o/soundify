@@ -102,8 +102,18 @@ impl App {
         let playing_ctx = self.is_context(&Context::List(shown.clone())) || self.is_context(&Context::List(id.clone()));
         let playing = playing_ctx && self.now().playing;
 
-        // Süz + sırala: gösterilecek satırlar.
-        let rows = self.visible_rows(&tracks);
+        // Süz + sırala: gösterilecek satırlar. Sıralama seçimi listeye kayıtlı (bir kez yüklenir);
+        // sıralama/süzgeç kapalıyken salt okunur listelerde kayıtlı özel sıra uygulanır.
+        let skey = format!("{id:?}");
+        if sortable_list(id) {
+            self.load_sort(&skey);
+        }
+        let sp_edit = pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify);
+        // Özel yerel sıra: gerçek sırası servise yazılamayan listeler (kendi Spotify listen gerçek
+        // taşımayla, Soundify listesi kendi sırasıyla zaten sürükleniyor).
+        let custom_ok = matches!(id, ListId::LikedAll | ListId::Liked(_) | ListId::LocalFiles) || (matches!(id, ListId::Playlist(..)) && !sp_edit);
+        let rows = self.visible_rows_in(&tracks, custom_ok.then_some(skey.as_str()));
+        let unsorted = self.sort.is_none() && self.filter.trim().is_empty();
         let tl = TrackList {
             added: matches!(id, ListId::LikedAll | ListId::Liked(_) | ListId::Local(_) | ListId::Playlist(..)),
             local: match id {
@@ -111,7 +121,14 @@ impl App {
                 _ => None,
             },
             source_dot: !matches!(id, ListId::Playlist(..) | ListId::Liked(_) | ListId::Chart(..)),
-            spotify_edit: pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify),
+            spotify_edit: sp_edit,
+            spotify_list: (sp_edit && unsorted)
+                .then(|| match id {
+                    ListId::Playlist(_, pid) => pid.clone(),
+                    _ => String::new(),
+                })
+                .filter(|s| !s.is_empty()),
+            custom: (custom_ok && unsorted).then(|| skey.clone()),
             album_head: if matches!(id, ListId::Show(_) | ListId::Episodes) { t!("liste.yayin_tarihi") } else { t!("sayfalar.album") },
             ..TrackList::new(format!("liste-{id:?}"), PlayAs::List(shown.clone()))
         };
@@ -497,10 +514,107 @@ impl App {
                         (Some(c), Some((p, a))) if p == c => Some((c, !a)),
                         (Some(c), _) => Some((c, !matches!(c, SortCol::Added | SortCol::Duration))),
                     };
+                    self.save_sort();
                     ui.close();
                 }
             }
+            // Sürükleyerek verilmiş yerel özel sıra varsa sıfırlama da burada.
+            if let Some(k) = self.sort_loaded.clone()
+                && self.engine.db.get(&format!("ozel_sira:{k}")).ok().flatten().is_some()
+                && kit::menu::item(ui, Icon::Trash, t!("liste.ozel_sira_sifirla")).clicked()
+            {
+                let _ = self.engine.db.delete(&format!("ozel_sira:{k}"));
+                self.custom_order = None;
+                ui.close();
+            }
         });
+    }
+
+    /// Kayıtlı sıralamayı bu liste için bir kez yükle (kv `liste_sira:<anahtar>`; eskiden
+    /// sıralama seçimi sayfadan çıkınca unutuluyordu).
+    pub(crate) fn load_sort(&mut self, key: &str) {
+        if self.sort_loaded.as_deref() == Some(key) {
+            return;
+        }
+        self.sort_loaded = Some(key.to_string());
+        self.sort = self.engine.db.get(&format!("liste_sira:{key}")).ok().flatten().and_then(|v| {
+            let (c, a) = v.split_once(':')?;
+            let col = match c {
+                "baslik" => SortCol::Title,
+                "sanatci" => SortCol::Artist,
+                "album" => SortCol::Album,
+                "eklenme" => SortCol::Added,
+                "sure" => SortCol::Duration,
+                _ => return None,
+            };
+            Some((col, a == "a"))
+        });
+    }
+
+    /// Sıralama seçimini kaydet (sayfaya dönünce aynı sıra).
+    fn save_sort(&self) {
+        let Some(k) = self.sort_loaded.as_deref() else { return };
+        match self.sort {
+            Some((c, a)) => {
+                let cs = match c {
+                    SortCol::Title => "baslik",
+                    SortCol::Artist => "sanatci",
+                    SortCol::Album => "album",
+                    SortCol::Added => "eklenme",
+                    SortCol::Duration => "sure",
+                };
+                let _ = self.engine.db.set(&format!("liste_sira:{k}"), &format!("{cs}:{}", if a { "a" } else { "d" }));
+            }
+            None => {
+                let _ = self.engine.db.delete(&format!("liste_sira:{k}"));
+            }
+        }
+    }
+
+    /// Süz + sırala + (sıralama kapalıyken) kayıtlı yerel özel sıra (kv `ozel_sira:<anahtar>`):
+    /// gerçek sırası servise yazılamayan listelerde (beğeniler, SoundCloud/başkasının listesi,
+    /// albümler) sürükleyerek verilen sıra burada uygulanır. Listeye sonradan gelen parçalar
+    /// kendi sırasıyla sona eklenir.
+    pub(crate) fn visible_rows_in(&mut self, tracks: &[Track], key: Option<&str>) -> Vec<usize> {
+        let rows = self.visible_rows(tracks);
+        if self.sort.is_some() {
+            return rows;
+        }
+        let Some(key) = key else { return rows };
+        if self.custom_order.as_ref().is_none_or(|(k, _)| k != key) {
+            let map = self
+                .engine
+                .db
+                .get(&format!("ozel_sira:{key}"))
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+                .map(|ids| ids.into_iter().enumerate().map(|(n, id)| (id, n)).collect())
+                .unwrap_or_default();
+            self.custom_order = Some((key.to_string(), map));
+        }
+        let (_, rank) = self.custom_order.as_ref().unwrap();
+        if rank.is_empty() {
+            return rows;
+        }
+        let mut rows = rows;
+        rows.sort_by_key(|&i| (rank.get(&tracks[i].id).copied().unwrap_or(usize::MAX), i));
+        rows
+    }
+
+    /// Özel sırada taşı ve kaydet (`rows` ekrandaki sıra; sürükleme buraya düşer).
+    pub(crate) fn custom_move(&mut self, key: &str, tracks: &[Track], rows: &[usize], from: usize, to: usize) {
+        let mut order: Vec<usize> = rows.to_vec();
+        if from >= order.len() {
+            return;
+        }
+        let m = order.remove(from);
+        order.insert(to.min(order.len()), m);
+        let ids: Vec<&str> = order.iter().filter_map(|&i| tracks.get(i).map(|t| t.id.as_str())).collect();
+        if let Ok(j) = serde_json::to_string(&ids) {
+            let _ = self.engine.db.set(&format!("ozel_sira:{key}"), &j);
+        }
+        self.custom_order = Some((key.to_string(), ids.into_iter().enumerate().map(|(n, id)| (id.to_string(), n)).collect()));
     }
 
     /// Süzgeç ve sıralamaya göre gösterilecek satırlar (`tracks` içine indeksler).

@@ -166,6 +166,12 @@ bosta_aciklama = "Pencere arkadayken ya da tam ekran bir uygulama açıkken şar
 kaldir = "Kaldır"
 
 [ayarlar]
+k_rust = "rodio, symphonia, tokio, reqwest, rusqlite ve diğer Rust kütüphaneleri (MIT / Apache-2.0)"
+k_samanyolu = "Samanyolu fotoğrafı — ESO/S. Brunier (CC BY 4.0)"
+k_kutup = "Kutup ışığı fotoğrafı — ABD Hava Kuvvetleri, Kd. Hv. Er Joshua Strang (kamu malı)"
+k_sozler = "Şarkı sözleri — LRCLIB, NetEase Cloud Music, Genius, Spotify (Musixmatch)"
+k_fotograflar = "Sanatçı fotoğrafları — TheAudioDB, Deezer"
+k_marka = "Spotify ve SoundCloud, sahiplerinin ticari markalarıdır; Soundify onlarla bağlantılı değildir."
 gunluk = "Günlük dosyası"
 gunluk_aciklama = "Bir sorun olursa soundify.log dosyasını gönderebilirsin (token içermez)."
 klasorde_goster = "Klasörde göster"

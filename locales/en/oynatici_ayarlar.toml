@@ -166,6 +166,12 @@ bosta_aciklama = "While the window is in the background or a fullscreen app is u
 kaldir = "Remove"
 
 [ayarlar]
+k_rust = "rodio, symphonia, tokio, reqwest, rusqlite and other Rust libraries (MIT / Apache-2.0)"
+k_samanyolu = "Milky Way photo — ESO/S. Brunier (CC BY 4.0)"
+k_kutup = "Aurora photo — U.S. Air Force, Senior Airman Joshua Strang (public domain)"
+k_sozler = "Lyrics — LRCLIB, NetEase Cloud Music, Genius, Spotify (Musixmatch)"
+k_fotograflar = "Artist photos — TheAudioDB, Deezer"
+k_marka = "Spotify and SoundCloud are trademarks of their owners; Soundify is not affiliated with them."
 gunluk = "Log file"
 gunluk_aciklama = "If something goes wrong, you can send soundify.log (it contains no tokens)."
 klasorde_goster = "Show in folder"

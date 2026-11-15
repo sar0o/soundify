@@ -143,7 +143,10 @@ impl App {
                 let note = if loading { t!("album.yukleniyor_not") } else { t!("album.kutuphane_not") };
                 kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, note, ds::small(), ds::text2(), w);
             }
-            let tl = TrackList { cover: false, album: false, source_dot: false, ..TrackList::new(format!("album-{key}"), PlayAs::Tracks(ctx.clone())) };
+            // Albümde de sürükleyerek özel sıra (yalnız bu uygulamada; kv `ozel_sira:album:<k>`).
+            let skey = format!("album:{key}");
+            let unsorted = self.filter.trim().is_empty();
+            let tl = TrackList { cover: false, album: false, source_dot: false, custom: unsorted.then(|| skey.clone()), ..TrackList::new(format!("album-{key}"), PlayAs::Tracks(ctx.clone())) };
             // Uzun albümde (derleme, deluxe) albüm içinde arama.
             if tracks.len() > 8 {
                 let w = ui.available_width();
@@ -151,7 +154,7 @@ impl App {
                 self.filter_box(ui, r.right_center(), (w * 0.4).clamp(160.0, 240.0));
             }
             self.track_header(ui, &tl, false);
-            let rows: Vec<usize> = self.visible_rows(&tracks);
+            let rows: Vec<usize> = self.visible_rows_in(&tracks, Some(&skey));
             if rows.is_empty() && !tracks.is_empty() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 40.0));

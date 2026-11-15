@@ -96,10 +96,13 @@ impl App {
             }
             if let Some(e) = err
                 && nothing
-                && kit::states::error(ui, "arama-hata", &t!("arama.basarisiz", hata = e), true)
             {
-                self.last_search.clear();
-                self.run_search(false);
+                // Hata kendi başına görünür ("sonuç yok" altına binmesin).
+                if kit::states::error(ui, "arama-hata", &t!("arama.basarisiz", hata = e), true) {
+                    self.last_search.clear();
+                    self.run_search(false);
+                }
+                return;
             }
             let connecting = {
                 let st = self.engine.state.lock().unwrap();

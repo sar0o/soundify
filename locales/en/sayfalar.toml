@@ -76,6 +76,7 @@ ve_dahasi = "{adlar} and more"
 yeniden_kesfet = "Rediscover"
 
 [kutuphane]
+son_calinan = "Recently played"
 n_album = "{n} albums"
 n_sanatci = "{n} artists"
 album_yok = "No albums yet"
@@ -116,6 +117,7 @@ yenilikler = "New releases"
 yenilikler_alt = "Releases from artists you follow in the last four months"
 
 [liste]
+ozel_sira_sifirla = "Reset custom order"
 arama = "Search"
 baslik = "Title"
 begeni_yok = "No likes yet"

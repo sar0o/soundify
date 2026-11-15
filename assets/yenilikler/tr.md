@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.3
+- [sihir] Kütüphane son çalınana göre: Kütüphane ve kenar çubuğu artık en son çaldığın listeyi en üstte gösteriyor (varsayılan; sıralama menüsünden eskisi gibi alfabetik/parça sayısı/eklenme sırası seçilebilir, sabitlenenler yine hep önde).
+- [sihir] Sıralama seçimi listeye kayıtlı: Bir listede seçtiğin sıralama (başlık, sanatçı, süre…) sayfadan çıkınca unutulmuyor; o listeye dönünce aynı sıra.
+- [sihir] Kendi Spotify listende gerçek taşıma: Satırı sürükleyip bırakınca yeni sıra Spotify hesabına yazılıyor (telefonda da aynı sırayı görürsün).
+- [sihir] Her listede özel sıra: Beğenilenler, SoundCloud/başkasının listeleri ve albümlerde de satırlar sürüklenerek sıralanabiliyor; bu sıra yalnız Soundify'da geçerli, sıralama menüsünden sıfırlanabilir.
+- [duzelt] Arama hatası artık "sonuç yok" gibi görünmüyor; hata kendi mesajıyla ve "tekrar dene" ile çıkıyor.
+- [duzelt] İngilizce arayüzde lisans listesi artık İngilizce.
+
 ## 0.3.2
 - [sihir] Coşku modu müziği duyuyor: Efektler artık yalnız vuruşla değil, şarkının kendisiyle çalışıyor. Ses 30 banda ayrıştırılıyor: kick kenar karartmasını, hi-hat'ler toz zerrelerinin telaşını sürüyor; şarkının parlaklığı ışığın rengini seçiyor (bas ağırlıklı parça sıcak, tiz parça serin); ışıkların dolaşma hızı şarkının temposuna kilitli; trampet/efekt girişleri kısa parlamalar ekliyor.
 - [sihir] Coşku sözleri de izliyor: Satır başladığında sahneye sıcak bir vuruş geliyor, vokal sürerken ışık ısınıyor, sözsüz köprülerde sahne toparlanıp nakaratta geri açılıyor (zamanlı sözü olan parçalarda).

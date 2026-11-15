@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.3
+- [sihir] Library sorts by last played: The library and sidebar now put the list you played most recently on top (the default; alphabetical/track count/added order still available, pinned lists stay first).
+- [sihir] Sort choice is remembered per list: The sorting you pick in a list (title, artist, duration…) is no longer forgotten when you leave the page.
+- [sihir] Real reordering in your own Spotify playlists: Drag a row and the new order is written to your Spotify account (your phone shows the same order).
+- [sihir] Custom order everywhere: Liked songs, SoundCloud/other people's playlists and albums can be reordered by dragging too; this order lives only in Soundify and can be reset from the sort menu.
+- [duzelt] A failed search no longer shows up as "no results"; it shows its own message with a retry.
+- [duzelt] The licence list is now in English in the English UI.
+
 ## 0.3.2
 - [sihir] Hype mode hears the music: Effects no longer run on beats alone. The sound is split into 30 bands: the kick drives the edge darkening, hi-hats drive the dust; the song's brightness picks the light's colour (bass-heavy songs run warm, bright songs run cool); the drifting lights lock to the song's tempo; snare/effect entrances add short flashes.
 - [sihir] Hype follows the lyrics too: A warm hit lands when a line starts, the light warms while vocals run, and the stage settles during instrumental bridges, opening back up at the chorus (on tracks with timed lyrics).

@@ -1260,7 +1260,7 @@ impl App {
             }
         });
         if open {
-            let text = CREDITS.join("\n");
+            let text = credits().join("\n");
             let g = kit::galley_wrapped(ui, &text, ds::small(), ds::text2(), w - 36.0, 60);
             let r = kit::space(ui, vec2(w, g.size().y + 28.0));
             ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 0.0, ds::item());
@@ -1412,21 +1412,24 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
     control(app, ui, ctrl);
 }
 
-/// Teşekkürler ve lisanslar (Ayarlar → Hakkında). Adlar ve lisans kısaltmaları çevrilmez.
-const CREDITS: &[&str] = &[
-    "Inter — Rasmus Andersson (SIL OFL 1.1)",
-    "Marcellus — Brian J. Bonislawsky, Astigmatic (SIL OFL 1.1)",
-    "Noto Emoji — Google (SIL OFL 1.1)",
-    "Phosphor Icons — Helena Zhang, Tobias Fried (MIT)",
-    "librespot — librespot-org (MIT)",
-    "egui / eframe — Emil Ernerfeldt (MIT / Apache-2.0)",
-    "rodio, symphonia, tokio, reqwest, rusqlite ve diğer Rust kütüphaneleri (MIT / Apache-2.0)",
-    "Samanyolu fotoğrafı — ESO/S. Brunier (CC BY 4.0)",
-    "Kutup ışığı fotoğrafı — ABD Hava Kuvvetleri, Kd. Hv. Er Joshua Strang (kamu malı)",
-    "Şarkı sözleri — LRCLIB, NetEase Cloud Music, Genius, Spotify (Musixmatch)",
-    "Sanatçı fotoğrafları — TheAudioDB, Deezer",
-    "Spotify ve SoundCloud, sahiplerinin ticari markalarıdır; Soundify onlarla bağlantılı değildir.",
-];
+/// Teşekkürler ve lisanslar (Ayarlar → Hakkında). Adlar ve lisans kısaltmaları çevrilmez;
+/// açıklama sözcükleri dile uyar (önceden İngilizce arayüzde de Türkçe kalıyordu).
+fn credits() -> Vec<String> {
+    vec![
+        "Inter — Rasmus Andersson (SIL OFL 1.1)".into(),
+        "Marcellus — Brian J. Bonislawsky, Astigmatic (SIL OFL 1.1)".into(),
+        "Noto Emoji — Google (SIL OFL 1.1)".into(),
+        "Phosphor Icons — Helena Zhang, Tobias Fried (MIT)".into(),
+        "librespot — librespot-org (MIT)".into(),
+        "egui / eframe — Emil Ernerfeldt (MIT / Apache-2.0)".into(),
+        t!("ayarlar.k_rust").to_string(),
+        t!("ayarlar.k_samanyolu").to_string(),
+        t!("ayarlar.k_kutup").to_string(),
+        t!("ayarlar.k_sozler").to_string(),
+        t!("ayarlar.k_fotograflar").to_string(),
+        t!("ayarlar.k_marka").to_string(),
+    ]
+}
 
 pub(crate) fn open_folder(dir: &std::path::Path) {
     let cmd = if cfg!(target_os = "macos") {

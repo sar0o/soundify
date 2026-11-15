@@ -562,6 +562,26 @@ impl Spotify {
         Ok(found)
     }
 
+    /// Parçayı listenin içinde taşı: `from`→`to` uygulamadaki görünür (yalnız `spotify:track:`
+    /// satırlı) sıra; ham listedeki konumlara çevrilir (arada bölüm/yerel dosya olabilir).
+    /// Anlam `MoveInLocal` ile aynı: parça çıkarılıp görünür `to` konumuna konur.
+    pub async fn playlist_move(&self, uri: &str, from: usize, to: usize, track: &str) -> Result<()> {
+        use librespot::protocol::playlist4_external::{Mov, Op, op::Kind};
+        self.playlist_changes(uri, |current| {
+            let raw: Vec<&str> = current.contents.items.iter().map(|i| i.uri()).collect();
+            let (from_raw, to_raw) = move_raw_indexes(&raw, from, to, track).ok_or_else(|| anyhow::anyhow!(t!("spotify.parca_listede_yok")))?;
+            let mut mov = Mov::new();
+            mov.set_from_index(from_raw as i32);
+            mov.set_length(1);
+            mov.set_to_index(to_raw as i32);
+            let mut op = Op::new();
+            op.set_kind(Kind::MOV);
+            op.mov = protobuf::MessageField::some(mov);
+            Ok(op)
+        })
+        .await
+    }
+
     /// Güncel sürümü al, değişikliği (`build` güncel içerikten kurar) o sürüme göre yolla.
     async fn playlist_changes(&self, uri: &str, build: impl FnOnce(&SelectedListContent) -> Result<librespot::protocol::playlist4_external::Op>) -> Result<()> {
         use librespot::protocol::playlist4_external::{ChangeInfo, Delta, ListChanges};
@@ -1302,6 +1322,20 @@ impl Spotify {
 
 /// Yalnız parçaları sayan listedeki `index`'i ham listedeki konuma çevirir (arada bölüm, yerel
 /// dosya olabilir). O konumda `track` yoksa parçanın son geçtiği yer.
+/// Taşımanın ham konumları: `from_raw` sürüklenen parçanın ham yeri; `to_raw` çıkarma SONRASI
+/// listede ekleneceği ham konum (playlist4 Mov böyle uygular; görünürde parça `to`. sıraya düşer).
+fn move_raw_indexes(raw: &[&str], from: usize, to: usize, track: &str) -> Option<(usize, usize)> {
+    let from_raw = raw_index(raw, from, track)?;
+    // Görünür parçaların ham konumları, sürüklenen çıkarılmış sayılarak.
+    let tracks: Vec<usize> = raw.iter().enumerate().filter(|&(i, u)| u.starts_with("spotify:track:") && i != from_raw).map(|(i, _)| i).collect();
+    let to_raw = match tracks.get(to) {
+        // Hedefteki parçanın ham yeri; sürüklenen ondan önce çıkarıldıysa ham liste bir kısalır.
+        Some(&i) => i - usize::from(i > from_raw),
+        None => raw.len() - 1,
+    };
+    Some((from_raw, to_raw))
+}
+
 fn raw_index(raw: &[&str], index: usize, track: &str) -> Option<usize> {
     let at = raw.iter().enumerate().filter(|(_, u)| u.starts_with("spotify:track:")).nth(index).map(|(i, _)| i);
     match at {
@@ -1718,6 +1752,16 @@ mod tests {
         assert!(a.starts_with("HTTP/1.1 404") && b.starts_with("HTTP/1.1 400") && c.starts_with("HTTP/1.1 200") && c.ends_with("tamam"));
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         assert!(wait_for_code(&l, "s", "", std::time::Duration::from_secs(5), || true).is_err(), "vazgeçilince biter");
+    }
+
+    #[test]
+    fn move_raw_maps_display_to_raw_positions() {
+        let raw = ["spotify:episode:e", "spotify:local:x", "spotify:track:a", "spotify:track:b", "spotify:track:c"];
+        // Başa, sona ve araya taşıma: to_raw çıkarma sonrası listede eklenecek konum.
+        assert_eq!(super::move_raw_indexes(&raw, 2, 0, "spotify:track:c"), Some((4, 2)), "c başa");
+        assert_eq!(super::move_raw_indexes(&raw, 0, 2, "spotify:track:a"), Some((2, 4)), "a sona");
+        assert_eq!(super::move_raw_indexes(&raw, 0, 1, "spotify:track:a"), Some((2, 3)), "a ortaya");
+        assert_eq!(super::move_raw_indexes(&raw, 1, 0, "spotify:track:yok"), None);
     }
 
     #[test]
