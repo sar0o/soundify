@@ -125,8 +125,28 @@ pub fn release_free_memory() -> usize {
         // SAFETY: boş bölge işaretçisi "bütün bölgeler" demek; hedef 0 = olabildiğince.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
     }
-    #[cfg(not(target_os = "macos"))]
+    // Windows: C tarafının (SQLite, ekran sürücüsü) kullandığı süreç yığınındaki boş blokları birleştir.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+        // SAFETY: sürecin kendi varsayılan yığını; HeapCompact yalnız boş blokları birleştirir.
+        unsafe { HeapCompact(GetProcessHeap(), 0) }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         0
+    }
+}
+
+/// Windows: pencere görünmezken (bildirim alanında, tam ekran oyunun altında) çalışma kümesini
+/// boşalt. Sayfalar silinmez, yalnız fiziksel bellekten çekilir; gerekince (ses çözme, pencere
+/// geri gelince) kendiliğinden geri yüklenir. Görev Yöneticisi'nin "Bellek" sütunu bunu gösterir ve
+/// boşalan RAM öndeki oyuna kalır. Diğer sistemlerde bir şey yapmaz.
+pub fn trim_working_set() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        // SAFETY: (usize::MAX, usize::MAX) belgelenmiş "çalışma kümesini boşalt" çağrısı.
+        unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
     }
 }

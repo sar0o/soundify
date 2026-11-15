@@ -1,9 +1,11 @@
-//! Plak kapak stili (büyük oynatıcı): kapak, dönen bir plağın ortasındaki etiket olur.
+//! Plak kapak stili (büyük oynatıcı), SoundCloud'daki gibi: kapak plağın kutusu (kılıf), plak
+//! arkasından sağa taşar ve döner. Çalmaya başlayınca plak kılıftan biraz daha dışarı kayar,
+//! duraklayınca yavaşlayıp içeri döner.
 //!
-//! Plak gerçek bir fotoğraftan (`assets/plak.png`, üstten çekilmiş plak; Sarp'ın verdiği
-//! referans): oluklar ve ışık yansıması fotoğrafın kendisi. Gerçek plakta oluklar eş merkezli
-//! olduğundan dönerken plak aynı görünür, ışık yerinde durur; bu yüzden fotoğraf döndürülmez,
-//! yalnız etiket (kapak) 33⅓ devirle döner. Duraklayınca ataletle yavaşlar, çalınca hızlanır.
+//! Plak gerçek bir fotoğraftan (`assets/plak.png`, üstten çekilmiş plak): oluklar ve ışık
+//! yansıması fotoğrafın kendisi. Gerçek plakta oluklar eş merkezli olduğundan dönerken plak aynı
+//! görünür, ışık yerinde durur; bu yüzden fotoğraf döndürülmez, yalnız etiket (kapak) 33⅓ devirle
+//! döner. Duraklayınca ataletle yavaşlar, çalınca hızlanır.
 
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Stroke, TextureId, epaint::Vertex, pos2, vec2};
 use std::f32::consts::TAU;
@@ -52,14 +54,35 @@ impl Vinyl {
     }
 }
 
-/// Plağı `rect`'in (kare) içine çiz: fotoğraf sabit, `label` (kapak dokusu) döner.
+/// Kılıf genişliğinin kareye oranı ve plağın kılıftan taşma payı (kapalı / tam dönerken).
+const SLEEVE: f32 = 0.78;
+const OUT_REST: f32 = 0.26;
+const OUT_SPIN: f32 = 0.40;
+/// Plağın yarıçapı (kılıf genişliğine oranı).
+const DISC: f32 = 0.47;
+
+/// Kılıfın `rect` (kare) içindeki yeri: plak tam dışarıdayken bütün düzen ortalı kalır.
+pub(crate) fn sleeve_rect(rect: Rect) -> Rect {
+    let w = rect.width() * SLEEVE;
+    let total = w * (0.5 + OUT_SPIN + DISC);
+    let left = rect.center().x - total / 2.0;
+    Rect::from_min_size(pos2(left, rect.center().y - w / 2.0), vec2(w, w))
+}
+
+/// Plağı ve kılıfı `rect`'in (kare) içine çiz: plak (fotoğraf sabit, `label` döner) kılıfın
+/// arkasından sağa taşar; kılıf `label` kapağıdır.
 pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: Option<TextureId>, tint: Color32, v: &mut Vinyl) {
-    let c = rect.center();
-    let r = rect.width() * 0.48;
-    // Altında yumuşak gölge.
-    for i in 0..10 {
-        let k = i as f32 / 10.0;
-        p.circle_filled(c + vec2(0.0, r * 0.04), r * (1.0 + 0.045 * k), Color32::from_black_alpha((22.0 * (1.0 - k)) as u8));
+    let sleeve = sleeve_rect(rect);
+    let w = sleeve.width();
+    // Dönmeye başladıkça plak dışarı kayar (yumuşak: hız oranının karesi değil, kendisi).
+    let spin = (v.speed / RPM33).clamp(0.0, 1.0);
+    let out = OUT_REST + (OUT_SPIN - OUT_REST) * (spin * spin * (3.0 - 2.0 * spin));
+    let r = w * DISC;
+    let c = pos2(sleeve.center().x + w * out, sleeve.center().y);
+    // Plağın altında yumuşak gölge.
+    for i in 0..8 {
+        let k = i as f32 / 8.0;
+        p.circle_filled(c + vec2(0.0, r * 0.03), r * (1.0 + 0.04 * k), Color32::from_black_alpha((20.0 * (1.0 - k)) as u8));
     }
     let tex = v.texture(ctx);
     let mut m = Mesh::with_texture(tex);
@@ -73,31 +96,23 @@ pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: O
             p.circle_filled(c, lr, tint);
         }
     }
-    p.circle_stroke(c, lr, Stroke::new(1.2, Color32::from_black_alpha(150)));
+    p.circle_stroke(c, lr, Stroke::new(1.0, Color32::from_black_alpha(150)));
     p.circle_filled(c, (r * 0.022).max(2.0), Color32::from_rgb(12, 12, 14));
-}
-
-/// Plağın arkasında kendi renginde yumuşak ışık: merkezden dışa sönen dairesel degrade (tek ağ).
-pub(crate) fn halo(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
-    const N: usize = 96;
-    let mut m = Mesh::default();
-    let ring = |m: &mut Mesh, rr: f32, col: Color32| {
-        for i in 0..N {
-            let a = i as f32 / N as f32 * TAU;
-            m.vertices.push(Vertex { pos: c + vec2(a.cos(), a.sin()) * rr, uv: egui::epaint::WHITE_UV, color: col });
-        }
-    };
-    ring(&mut m, r * 0.9, color);
-    ring(&mut m, r * 1.12, color.gamma_multiply(0.45));
-    ring(&mut m, r * 1.45, Color32::TRANSPARENT);
-    for band in 0..2u32 {
-        for i in 0..N as u32 {
-            let (a, b) = (band * N as u32 + i, band * N as u32 + (i + 1) % N as u32);
-            m.add_triangle(a, b, a + N as u32);
-            m.add_triangle(b, b + N as u32, a + N as u32);
-        }
+    // Kılıf: plağın önünde, sağ kenarı plağa gölge düşürür.
+    let radius = (w * 0.012).clamp(2.0, 6.0);
+    for i in 0..12 {
+        let k = i as f32 / 12.0;
+        let grow = w * 0.05 * k;
+        p.rect_filled(sleeve.expand(grow).translate(vec2(w * 0.012, w * 0.02)), radius + grow, Color32::from_black_alpha((26.0 * (1.0 - k)) as u8));
     }
-    p.add(egui::Shape::mesh(m));
+    let shape = egui::epaint::RectShape::filled(sleeve, radius, if label.is_some() { Color32::WHITE } else { tint });
+    p.add(match label {
+        Some(t) => shape.with_texture(t, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
+        None => shape,
+    });
+    // Karton kenarı: üstte ince ışık, sağda kılıfın ağzı (içe düşen koyu çizgi).
+    p.rect_stroke(sleeve, radius, Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
+    p.line_segment([sleeve.right_top() + vec2(-1.0, radius), sleeve.right_bottom() + vec2(-1.0, -radius)], Stroke::new(1.5, Color32::from_black_alpha(70)));
 }
 
 /// Dokuyu dönen bir daire olarak çiz (üçgen yelpazesi, doku koordinatları döner).

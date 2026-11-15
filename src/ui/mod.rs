@@ -188,6 +188,10 @@ pub struct App {
     /// Bellek profili (kv `bellek_profili`) ve bekçinin son baktığı an.
     pub(crate) mem: mem::MemProfile,
     mem_checked: f64,
+    /// Gizliyken çalışma kümesinin son boşaltıldığı an.
+    ws_trimmed: f64,
+    /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
+    pub(crate) window_hidden: bool,
     /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
     /// boşaltılmaz (profilin hedefi ulaşılamayacak kadar düşükse her beş saniyede görseller
     /// silinip yeniden yüklenmesin).
@@ -436,6 +440,8 @@ impl App {
             np_cover: egui::Rect::NOTHING,
             surprises: kv("sanatci_surpriz").as_deref() != Some("0"),
             mem_checked: 0.0,
+            ws_trimmed: f64::NEG_INFINITY,
+            window_hidden: false,
             mem_floor: 0,
             mem_trimmed: false,
             cache_pruned: 0.0,
@@ -808,13 +814,21 @@ impl App {
             let limit = self.engine.db.get("onbellek_siniri").ok().flatten().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500);
             self._rt.spawn_blocking(move || images::prune_cache(limit * 1_048_576));
         }
-        // Küçültülmüş ya da tamamen örtülmüş (gizlenmiş) pencere: ekranda hiçbir şey yok.
-        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false) || i.viewport().occluded.unwrap_or(false));
-        if minimized {
+        // Küçültülmüş, tamamen örtülmüş, bildirim alanına gizlenmiş ya da (Windows) tam ekran oyunun
+        // altında kalan pencere: ekranda hiçbir şey yok. Windows örtülmeyi bildirmediği için oyunun
+        // altındaki pencere önceden "görünür" sayılıp kapakları tutuyordu.
+        let hidden = ctx.input(|i| i.viewport().minimized.unwrap_or(false) || i.viewport().occluded.unwrap_or(false)) || ds::background() >= 2 || self.window_hidden;
+        if hidden {
             if !self.images.is_empty() {
                 self.images.clear();
                 ctx.forget_all_images();
                 self.trim_memory(ctx);
+            }
+            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 30 sn'de bir.
+            if t - self.ws_trimmed > 30.0 {
+                self.ws_trimmed = t;
+                mem::release();
+                crate::trim_working_set();
             }
             return;
         }
@@ -1064,6 +1078,7 @@ impl App {
         for cmd in tray.poll() {
             match cmd {
                 tray::TrayCmd::Show => {
+                    self.window_hidden = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1150,6 +1165,8 @@ impl eframe::App for App {
     /// Pencere gizliyken ya da küçültülmüşken de çalışır (arayüz çizilmez): medya tuşları ve
     /// sistemin "Şimdi çalıyor" bilgisi, bildirim alanı simgesi, kapanış ve güncelleme.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Bellek bekçisi burada: pencere bildirim alanına gizliyken `ui` hiç çağrılmıyor.
+        self.memory_watch(ctx);
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
         }
@@ -1168,6 +1185,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // `ui` yalnız pencere görünürken çalışır.
+        self.window_hidden = false;
         if self.route_changed_at.is_infinite() {
             self.route_changed_at = ctx.input(|i| i.time);
         }
@@ -1183,7 +1202,6 @@ impl eframe::App for App {
         #[cfg(not(target_os = "ios"))]
         ds::throttle();
         self.follow_theme(&ctx);
-        self.memory_watch(&ctx);
         // Pencere öne gelince beğenileri yokla: telefonda beğenilen şarkı hemen gelsin.
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
         if focused && !self.was_focused {

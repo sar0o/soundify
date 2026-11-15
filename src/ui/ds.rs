@@ -439,11 +439,23 @@ pub(crate) fn set_smooth(on: bool) {
 /// tamamen örtülü). Her karenin başında güncellenir; motorun uyandırmaları da buna bakar.
 static BACKGROUND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Arkadayken saniyede en çok 15 kare (ilerleme, sözler akmaya devam eder); gizliyken saniyede
-/// bir (medya denetimleri ve parça değişimi yine işlenir). Önde oyun açıkken Soundify ekran
-/// kartını ekranın tazeleme hızında (144 Hz'e dek) meşgul edip oyunun karesini düşürüyordu.
-const BG_FRAME: std::time::Duration = std::time::Duration::from_millis(66);
+/// Odak dışı ama görünürken saniyede en çok 60 kare (yan ekrandaki sözler akıcı kalır; 144 Hz
+/// ekranı tam hızda meşgul etmez); başka ekranda tam ekran oyun varken 15 kare; gizliyken
+/// saniyede bir (medya denetimleri ve parça değişimi yine işlenir). Önde oyun açıkken Soundify
+/// ekran kartını ekranın tazeleme hızında meşgul edip oyunun karesini düşürüyordu.
+const UNFOCUSED_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+const GAME_FRAME: std::time::Duration = std::time::Duration::from_millis(66);
 const HIDDEN_FRAME: std::time::Duration = std::time::Duration::from_millis(1000);
+/// "Hafif" profilde öndeyken: 60 kare (yüksek tazelemeli ekranda pil için tam hız değil).
+const LIGHT_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Başka ekranda tam ekran uygulama (oyun) var: arkadayken kare daha da kısılır.
+static GAME_ELSEWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Arkadayken iki kare arası.
+fn bg_frame() -> std::time::Duration {
+    if GAME_ELSEWHERE.load(std::sync::atomic::Ordering::Relaxed) { GAME_FRAME } else { UNFOCUSED_FRAME }
+}
 
 /// Windows: pencere tutamacı (öndeki tam ekran uygulamayı Soundify'ın ekranıyla karşılaştırmak için).
 #[cfg(windows)]
@@ -463,17 +475,23 @@ pub(crate) fn note_window(ctx: &egui::Context) {
     let mut level = if minimized || occluded { 2 } else if !focused && !cfg!(target_os = "ios") { 1 } else { 0 };
     // Windows örtülmeyi bildirmiyor: Soundify'ın ekranını tam ekran oyun kaplıyorsa gizli say;
     // başka ekranda tam ekran oyun varken de arkada say (ikinci ekrandaki hareket oyunu yavaşlatır).
+    #[allow(unused_mut)]
+    let mut game = false;
     #[cfg(windows)]
     if level < 2 {
         let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed);
         if hwnd != 0 {
             match super::win::foreground(hwnd) {
                 super::win::Foreground::FullscreenOver => level = 2,
-                super::win::Foreground::FullscreenElsewhere => level = level.max(1),
+                super::win::Foreground::FullscreenElsewhere => {
+                    level = level.max(1);
+                    game = true;
+                }
                 super::win::Foreground::Normal => {}
             }
         }
     }
+    GAME_ELSEWHERE.store(game, std::sync::atomic::Ordering::Relaxed);
     let _old = BACKGROUND.swap(level, std::sync::atomic::Ordering::Relaxed);
     #[cfg(windows)]
     if (_old == 0) != (level == 0) {
@@ -483,7 +501,7 @@ pub(crate) fn note_window(ctx: &egui::Context) {
 
 /// Pencere arkadayken kesin kare sınırı: egui'nin kendi animasyonları (üzerine gelme, kaydırma,
 /// açılır menüler) yeniden çizimi doğrudan istiyor, `tick`/`wake` sınırını atlıyordu. Arkadayken
-/// iki kare arası en az `BG_FRAME`; ardışık kare kalmadıysa beklemez.
+/// iki kare arası en az `bg_frame()`; ardışık kare kalmadıysa beklemez.
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn throttle() {
     use std::sync::Mutex;
@@ -493,8 +511,9 @@ pub(crate) fn throttle() {
         && let Some(prev) = *last
     {
         let since = prev.elapsed();
-        if since < BG_FRAME {
-            std::thread::sleep(BG_FRAME - since);
+        let min = bg_frame();
+        if since < min {
+            std::thread::sleep(min - since);
         }
     }
     *last = Some(std::time::Instant::now());
@@ -528,18 +547,19 @@ pub(crate) fn background() -> u8 {
 pub fn wake(ctx: &egui::Context) {
     match BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
         0 => ctx.request_repaint(),
-        1 => ctx.request_repaint_after(BG_FRAME),
+        1 => ctx.request_repaint_after(bg_frame()),
         _ => ctx.request_repaint_after(HIDDEN_FRAME),
     }
 }
 
 /// Animasyon sürüyor: sonraki kareyi iste. Önde ekranın tazeleme hızında (60/120 Hz); "Hafif"
-/// profilde pil ve işlemci için saniyede 30 kare; pencere arkadayken çok daha seyrek.
+/// profilde saniyede 60 kare (30 kare sözlerin akışında ve kaydırmada takılma gibi görünüyordu);
+/// pencere arkadayken `bg_frame`, gizliyken saniyede bir.
 pub(crate) fn tick(ctx: &egui::Context) {
     match BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
         0 if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) => ctx.request_repaint(),
-        0 => ctx.request_repaint_after(std::time::Duration::from_millis(33)),
-        1 => ctx.request_repaint_after(BG_FRAME),
+        0 => ctx.request_repaint_after(LIGHT_FRAME),
+        1 => ctx.request_repaint_after(bg_frame()),
         _ => ctx.request_repaint_after(HIDDEN_FRAME),
     }
 }

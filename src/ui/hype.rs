@@ -1,10 +1,13 @@
 //! Coşku modu (büyük oynatıcı, açılıp kapatılabilir): ses iş parçacığının yakaladığı vuruşlara
-//! (`audio::Meter::beats`) sahne ışıkla tepki verir; oyun efekti değil, sahne ışığı gibi:
+//! (`audio::Meter::beats`) sahne, konser ışığı gibi tepki verir; oyun efekti değil:
 //!
-//! - Vuruşta kapağın arkasındaki kendi renginde ışık kabarır ve yavaşça söner (hızlı yükseliş,
-//!   yumuşak sönüş); kapak çok hafif öne gelir.
-//! - Işığın içinde projektör hüzmesindeki gibi toz zerreleri süzülür; vuruşta parlarlar.
-//! - Patlamada (sessiz girişten nakarata) geniş, sıcak bir ışık kapaktan sahneye yayılır.
+//! - Kapağın renginde yumuşak ışık alanları sahnede yavaşça dolaşır; bas güçlendikçe büyüyüp
+//!   parlar (dönen hüzme, düzgün çizgi yok: ışık sisin içinden geliyormuş gibi).
+//! - Vuruşta kapak yaylı bir esnemeyle öne gelip yerine oturur (anlık sıçrama değil) ve kapaktan
+//!   çizgi değil, havayı iten yumuşak bir ışık dalgası yayılır.
+//! - Bas kenarları hafifçe karartır: ışık ortada toplanır, sahne derinleşir.
+//! - Toz zerreleri sıcak havada yükselir gibi süzülür; bas güçlüyken hızlanır, vuruşta parlar.
+//! - Patlamada (sessiz girişten nakarata) geniş, sıcak bir ışık sahneye yayılır.
 //! - Söz satırının parıltısı vuruşla güçlenir (`punch`).
 //!
 //! Vuruş sesin kendisinden yakalanır: yalnız bu cihazda çalan ses için çalışır.
@@ -32,8 +35,21 @@ pub(crate) struct Hype {
     /// Vuruşlarda kapaktan açılan halkalar (döngüsel tampon): (an, güç).
     rings: [(f64, f32); 6],
     next_ring: usize,
-    /// Hüzmelerin dönüşü (bas güçlüyken hızlanır).
-    spin: f32,
+    /// Kapağın yaylı esnemesi: konum ve hız (vuruş hıza itki verir).
+    kick: f32,
+    kick_v: f32,
+    /// Toz zerrelerinin yükselişi (bas güçlüyken hızlanır).
+    rise: f32,
+}
+
+impl Hype {
+    /// Kapak yayı: hafif yaylı (sönüm ~0,55), vuruştan sonra bir kez taşıp oturur.
+    fn spring(&mut self, dt: f32) {
+        let dt = dt.min(1.0 / 20.0);
+        let (k, c) = (230.0, 17.0);
+        self.kick_v += (-k * self.kick - c * self.kick_v) * dt;
+        self.kick += self.kick_v * dt;
+    }
 }
 
 /// Bir karede gelen vuruş: gücü (0..1) ve patlama mı.
@@ -48,6 +64,7 @@ impl Hype {
     pub(crate) fn update(&mut self, beats: (u32, f32), drops: u32, dt: f32) -> Option<Beat> {
         self.punch *= (-dt * 6.0).exp();
         self.drop *= (-dt * 1.4).exp();
+        self.spring(dt);
         if !self.primed {
             self.primed = true;
             self.seen_beats = beats.0;
@@ -62,6 +79,9 @@ impl Hype {
         self.seen_drops = drops;
         let strength = beats.1.clamp(0.0, 1.0);
         self.punch = self.punch.max(strength);
+        // Güçlü vuruş kapağı belirgin, hafif vuruş neredeyse hiç itmez (karesel).
+        self.kick_v += 0.45 * strength * strength + if drop { 0.25 } else { 0.0 };
+        self.kick += self.kick_v * dt.min(1.0 / 20.0);
         if drop {
             self.drop = 1.0;
         }
@@ -77,7 +97,7 @@ impl Hype {
         };
         self.level = follow(self.level, level.clamp(0.0, 1.0), 0.05, 0.25);
         self.bass = follow(self.bass, bass.clamp(0.0, 1.0), 0.04, 0.18);
-        self.spin += dt * (0.05 + 0.22 * self.bass);
+        self.rise += dt * (6.0 + 22.0 * self.bass + 30.0 * self.punch);
     }
 
     /// Duraklayınca ya da coşku kapanınca: sayaçları izlemeye devam et ama etki üretme.
@@ -85,6 +105,7 @@ impl Hype {
         self.seen_beats = beats.0;
         self.seen_drops = drops;
         self.primed = true;
+        self.spring(dt);
         self.punch *= (-dt * 6.0).exp();
         self.drop *= (-dt * 1.4).exp();
     }
@@ -94,11 +115,10 @@ impl Hype {
         self.punch.max(self.drop * 0.6)
     }
 
-    /// Kapağın sese göre öne gelmesi (çarpan): güçlü vuruşlarda sıçrar, aralarda bas enerjisiyle
-    /// hafifçe nefes alır (şarkı sürdükçe durmaz).
+    /// Kapağın sese göre öne gelmesi (çarpan): vuruşta yayla öne gelip oturur, aralarda bas
+    /// enerjisiyle hafifçe nefes alır (şarkı sürdükçe durmaz).
     pub(crate) fn pump(&self) -> f32 {
-        let k = (self.punch - 0.4).max(0.0) / 0.6;
-        1.0 + 0.018 * k * k + 0.012 * self.drop + 0.010 * self.bass
+        1.0 + self.kick.max(-0.006) + 0.010 * self.drop + 0.008 * self.bass
     }
 
     /// Eski sarsıntı kaldırıldı (oyun hissi veriyordu): her zaman sıfır.
@@ -119,8 +139,8 @@ impl Hype {
     }
 
     /// Sahne ışığı ve toz zerreleri. `cover`: kapak (ışık onun arkasından), `tint`: kapağın rengi.
-    /// `rich`: hüzmeler ve toz zerreleri (bellek profili "Hafif" iken kapalı; ışık ve halkalar
-    /// her profilde çizilir).
+    /// `rich`: dolaşan ışık alanları ve toz zerreleri (bellek profili "Hafif" iken kapalı; kapak
+    /// ışığı ve vuruş dalgaları her profilde çizilir).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32, rich: bool) {
         // Hızlı yükseliş (~60 ms), sönüş `punch` ile.
@@ -129,65 +149,87 @@ impl Hype {
         let focus = if cover.is_positive() { cover.center() } else { stage.center() };
         let base = if cover.is_positive() { cover.width() * 0.5 } else { stage.height() * 0.3 };
         let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), 0.35);
+        // Kapağın renginden biraz kaymış ikinci ton: tek renk ışık düz görünür, sahnede ışıklar
+        // hiçbir zaman tam aynı renkte değildir.
+        let cool = crate::ui::ds::mix(tint, Color32::from_rgb(150, 170, 255), 0.30);
         // Sesin kendisi: vuruş aralarında da ışık bas enerjisiyle nefes alır.
         let live = (self.glow + 0.55 * self.bass + 0.25 * self.level).min(1.4);
-        // Sahne hüzmeleri: kapağın arkasından çıkan geniş ışık kolları, yavaşça döner; bas
-        // güçlendikçe açılır ve parlar. (Işığın altında, kapağın arkasında kalır.)
-        if rich && live > 0.05 {
-            beams(p, stage, focus, base, self.spin, live, warm);
+        let t = now as f32;
+        // Bas kenarları karartır: ışık ortada toplanır.
+        let dark = 0.10 + 0.22 * self.bass.min(1.0) + 0.08 * self.glow;
+        if live > 0.02 {
+            let half = stage.size() * 0.5;
+            let inner = vec2(half.x * 0.55, half.y * 0.6);
+            let outer = vec2(half.length(), half.length()) * 1.05;
+            ring(p, stage.center(), inner, outer, Color32::TRANSPARENT, Color32::from_black_alpha((dark * 255.0) as u8));
+        }
+        // Dolaşan ışık alanları: düşük frekanslı, birbirinden bağımsız salınımlar (hiçbir şey
+        // dönmüyor, tekrar ediyor gibi görünmesin diye oranlar ölçüşmez).
+        if rich && live > 0.03 {
+            for (i, col) in [tint, warm, cool].into_iter().enumerate() {
+                let fi = i as f32;
+                let ang = fi * 2.094 + 0.9 * (t * (0.061 + 0.017 * fi) + fi * 1.3).sin() + 0.4 * (t * 0.023 + fi).cos();
+                let dist = base * (1.15 + 0.45 * (t * (0.043 + 0.011 * fi) + fi * 2.7).sin());
+                let at = focus + vec2(ang.cos(), ang.sin() * 0.72) * dist;
+                let r = base * (1.5 + 0.35 * (t * 0.09 + fi).sin() + 0.55 * live);
+                light(p, at, r, alpha(col, (0.04 + 0.10 * live) * if i == 2 { 0.7 } else { 1.0 }));
+            }
         }
         // Kapağın arkasında kabaran ışık.
         if live > 0.01 {
-            light(p, focus, base * (1.35 + 0.45 * live), alpha(warm, 0.26 * live));
-            light(p, focus, base * (2.2 + 0.8 * live), alpha(tint, 0.13 * live));
+            light(p, focus, base * (1.3 + 0.45 * live), alpha(warm, 0.24 * live));
+            light(p, focus, base * (2.1 + 0.8 * live), alpha(tint, 0.12 * live));
         }
-        // Vuruş dalgaları: kapağın kendi biçiminde (yuvarlatılmış kare) dışa açılıp sönen
-        // çerçeveler — kapak sesi itiyormuş gibi. Daire yerine kapağın biçimi: sahneye oturur.
-        if cover.is_positive() {
-            for (at, strength) in self.rings {
-                let k = ((now - at) / (0.55 + 0.35 * strength as f64)) as f32;
-                if !(0.0..1.0).contains(&k) {
-                    continue;
-                }
-                let e = 1.0 - (1.0 - k).powi(3);
-                let grow = base * (0.10 + 0.55 * strength) * e;
-                let a = (1.0 - k).powi(2) * (0.40 + 0.45 * strength);
-                let w = 1.5 + 2.5 * strength * (1.0 - k);
-                p.rect_stroke(cover.expand(grow), crate::ui::ds::R_L + grow * 0.5, egui::Stroke::new(w, alpha(warm, a)), egui::StrokeKind::Outside);
+        // Vuruş dalgaları: kapaktan havayı iten yumuşak ışık halkası (çizgi değil, sis gibi);
+        // genişledikçe incelir ve söner.
+        for (at, strength) in self.rings {
+            let k = ((now - at) / (0.85 + 0.5 * strength as f64)) as f32;
+            if !(0.0..1.0).contains(&k) {
+                continue;
             }
+            let e = 1.0 - (1.0 - k).powi(3);
+            let r = base * (0.85 + (0.8 + 1.0 * strength) * e);
+            let w = base * (0.30 - 0.16 * e);
+            let a = (1.0 - k).powi(2) * (0.10 + 0.18 * strength);
+            let c = alpha(warm, a);
+            let rv = |r: f32| vec2(r, r * 0.92);
+            ring(p, focus, rv((r - w).max(0.0)), rv(r), Color32::TRANSPARENT, c);
+            ring(p, focus, rv(r), rv(r + w), c, Color32::TRANSPARENT);
         }
         // Patlama: kapaktan sahneye açılan geniş ışık (1,6 sn).
         let k = ((now - self.drop_at) / 1.6) as f32;
         if (0.0..1.0).contains(&k) {
             let e = 1.0 - (1.0 - k).powi(3);
-            light(p, focus, base * (1.5 + 4.0 * e), alpha(warm, 0.18 * (1.0 - k)));
+            light(p, focus, base * (1.5 + 4.0 * e), alpha(warm, 0.20 * (1.0 - k)));
         }
-        // Toz zerreleri: ışığın çevresinde yavaşça süzülür; vuruşta parlar.
+        // Toz zerreleri: ışıkta sıcak hava gibi yükselir, yanlara hafifçe salınır; vuruşta parlar.
         if !rich {
             return;
         }
-        let t = now as f32;
-        for i in 0..36 {
+        let h = |x: f32| ((x * 12.9898).sin() * 43_758.547).fract().abs();
+        let span = base * 3.4;
+        for i in 0..40 {
             let fi = i as f32;
-            let h = |x: f32| ((x * 12.9898).sin() * 43_758.547).fract().abs();
-            let ang = h(fi * 1.3) * std::f32::consts::TAU + t * (0.02 + 0.03 * h(fi * 2.1));
-            let dist = base * (0.7 + 1.6 * h(fi * 3.7));
-            let drift = vec2((t * 0.17 + fi).sin(), (t * 0.11 + fi * 1.7).cos()) * 10.0;
-            let at = focus + vec2(ang.cos(), ang.sin() * 0.8) * dist + drift;
+            let speed = 0.5 + h(fi * 2.1);
+            let climb = (self.rise * speed + h(fi * 3.7) * span) % span;
+            let sway = (t * (0.3 + 0.4 * h(fi * 1.9)) + fi).sin() * base * 0.08;
+            let at = focus + vec2((h(fi * 1.3) - 0.5) * base * 3.6 + sway, span * 0.5 - climb);
             if !stage.contains(at) {
                 continue;
             }
-            let twinkle = 0.5 + 0.5 * (t * (0.6 + h(fi * 5.3)) + fi).sin();
-            let a = (0.08 + 0.5 * self.glow + 0.25 * self.bass) * twinkle * (1.0 - (dist / (base * 2.4)).min(1.0) * 0.6);
+            // Alt ve üst uçta belirip söner; ışığın merkezine yakın olanlar daha parlak.
+            let life = (climb / span * std::f32::consts::PI).sin();
+            let near = 1.0 - ((at - focus).length() / (base * 2.4)).min(1.0) * 0.7;
+            let a = (0.06 + 0.45 * self.glow + 0.22 * self.bass) * life * near * (0.6 + 0.4 * h(fi * 5.3));
             if a < 0.02 {
                 continue;
             }
-            p.circle_filled(at, 0.7 + 1.1 * h(fi * 7.7), alpha(warm, a));
+            p.circle_filled(at, 0.6 + 1.2 * h(fi * 7.7), alpha(warm, a));
         }
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.glow > 0.01 || self.punch > 0.01 || self.drop > 0.01 || self.bass > 0.01 || self.level > 0.01
+        self.glow > 0.01 || self.kick.abs() > 0.0005 || self.kick_v.abs() > 0.002 || self.punch > 0.01 || self.drop > 0.01 || self.bass > 0.01 || self.level > 0.01
     }
 }
 
@@ -195,24 +237,22 @@ fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// Sahne hüzmeleri: merkezden dışa açılan, uçta sönen geniş ışık kolları (projektör gibi).
-/// `spin` döndürür, `k` (0..1,4) parlaklık ve açıklık.
-fn beams(p: &egui::Painter, stage: Rect, c: Pos2, base: f32, spin: f32, k: f32, color: Color32) {
-    const N: usize = 5;
-    let len = (stage.width().max(stage.height())) * 0.75;
+/// Elips halka: içte `ci`, dışta `co` renginde (ara renkler yumuşak geçer). Karartma ve vuruş
+/// dalgası için.
+fn ring(p: &egui::Painter, c: Pos2, inner: Vec2, outer: Vec2, ci: Color32, co: Color32) {
+    const N: u32 = 72;
     let mut m = Mesh::default();
     for i in 0..N {
-        let a0 = spin * std::f32::consts::TAU + i as f32 / N as f32 * std::f32::consts::TAU;
-        // Kol genişliği bas ile açılır.
-        let half = (0.05 + 0.055 * k.min(1.0)) * std::f32::consts::TAU / 2.0;
-        let tip = alpha(color, 0.0);
-        let root = alpha(color, (0.10 * k).min(0.22));
-        let at = |ang: f32, r: f32| c + vec2(ang.cos(), ang.sin() * 0.78) * r;
-        let i0 = m.vertices.len() as u32;
-        m.colored_vertex(at(a0, base * 0.6), root);
-        m.colored_vertex(at(a0 - half, len), tip);
-        m.colored_vertex(at(a0 + half, len), tip);
-        m.add_triangle(i0, i0 + 1, i0 + 2);
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        let d = vec2(a.cos(), a.sin());
+        m.colored_vertex(c + d * inner, ci);
+        m.colored_vertex(c + d * outer, co);
+    }
+    for i in 0..N {
+        let j = (i + 1) % N;
+        let (a0, b0, a1, b1) = (2 * i, 2 * i + 1, 2 * j, 2 * j + 1);
+        m.add_triangle(a0, b0, a1);
+        m.add_triangle(a1, b0, b1);
     }
     p.add(m);
 }

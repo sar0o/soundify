@@ -1,7 +1,7 @@
 //! Bellek profilleri: kullanıcının RAM'e ne kadar yer vereceği (kv `bellek_profili`).
 //!
 //! - **Hafif** (oyun oynarken arkada): az kapak bellekte, küçük çözülür, önden yükleme yok;
-//!   mat cam, canlı zemin ve akışkan zemin kapalı; animasyonlar saniyede 30 kare.
+//!   mat cam, canlı zemin ve akışkan zemin kapalı; animasyonlar saniyede en çok 60 kare.
 //! - **Dengeli** (varsayılan).
 //! - **Tam**: bütün efektler, bol kapak önbelleği.
 //!
