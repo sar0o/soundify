@@ -90,7 +90,8 @@ Pencere büyüdükçe denetimleri artan mini oynatıcı; **Hextech** (League of 
 
 1. Kur:
    - **macOS (Apple Silicon):** `brew install --cask sar0o/soundify/soundify`. Homebrew yoksa [son sürümden](https://github.com/sar0o/soundify-releases/releases/latest) `Soundify-macos.zip` indir, `Soundify.app`'i Uygulamalar'a taşı; imzasız olduğu için ilk açılışta Sistem Ayarları → Gizlilik ve Güvenlik → "Yine de aç" gerekir (Homebrew'da gerekmez, cask karantina etiketini siler).
-   - **Windows:** [Son sürümden](https://github.com/sar0o/soundify-releases/releases/latest) `Soundify-Kurulum-<sürüm>.exe`. Yönetici izni istemez. İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" der.
+   - **Windows:** [Son sürümden](https://github.com/sar0o/soundify-releases/releases/latest) `Soundify-Kurulum-<sürüm>.exe`. Yönetici izni istemez.
+   - **Sesten söz isteyenler:** aynı sayfadan `Soundify-SestenSoz-Windows-<sürüm>.exe` ya da `Soundify-SestenSoz-Mac.zip` (sözü olmayan SoundCloud parçalarının sözünü sesten yazar; ilk kullanımda modeli indirir). Varsayılan sürümde bu özellik yok. İmzasız olduğu için ilk açılışta SmartScreen "Ek bilgi → Yine de çalıştır" der.
 2. İlk açılışta kurulum ekranı hesapları adım adım bağlar:
    - **Spotify (Premium):** tarayıcıda Spotify'ın kendi izin sayfası açılır. Şifren Soundify'a hiç gelmez.
    - **SoundCloud:** "Komutu kopyala"ya bas, soundcloud.com'da F12 → Konsol'a yapıştır. Soundify panodaki oturumu tanıyıp kendisi bağlanır.

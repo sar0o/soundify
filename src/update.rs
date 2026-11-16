@@ -94,13 +94,21 @@ pub fn current_version() -> String {
     std::env::var("SOUNDIFY_SURUM").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Bu platformun dosyasının adı mı.
+/// Bu platformun ve bu sürümün (sade ya da sesten sözlü) dosyasının adı mı.
+///
+/// Sade: `Soundify-Kurulum-<sürüm>.exe`, `Soundify-macos.zip`. Sesten sözlü:
+/// `Soundify-SestenSoz-Windows-<sürüm>.exe`, `Soundify-SestenSoz-Mac.zip`; adlarında "kurulum" ve
+/// "macos" bilerek yok: 0.3.2 ve öncesi (yalnız bunlara bakan) sade sürüme güncellenir.
 fn asset_matches(name: &str) -> bool {
     let n = name.to_lowercase();
+    let sesten = n.contains("sestensoz");
+    if sesten != cfg!(feature = "sesten") {
+        return false;
+    }
     if cfg!(windows) {
-        n.ends_with(".exe") && (n.contains("kurulum") || n.contains("setup"))
+        n.ends_with(".exe") && (n.contains("kurulum") || n.contains("setup") || (sesten && n.contains("windows")))
     } else if cfg!(target_os = "macos") {
-        n.contains("macos") && n.ends_with(".zip")
+        n.ends_with(".zip") && (n.contains("macos") || (sesten && n.contains("mac")))
     } else {
         false
     }
@@ -313,6 +321,20 @@ fn shell_quote(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_build_picks_its_own_asset() {
+        let names = ["Soundify-Kurulum-0.3.3.exe", "Soundify-macos.zip", "Soundify-SestenSoz-Windows-0.3.3.exe", "Soundify-SestenSoz-Mac.zip", "soundify-sesten-windows.exe", "soundify-sesten-macos", "SHA256SUMS.txt"];
+        let picked: Vec<&str> = names.iter().copied().filter(|n| asset_matches(n)).collect();
+        let want: &[&str] = match (cfg!(windows), cfg!(target_os = "macos"), cfg!(feature = "sesten")) {
+            (true, _, false) => &["Soundify-Kurulum-0.3.3.exe"],
+            (true, _, true) => &["Soundify-SestenSoz-Windows-0.3.3.exe"],
+            (_, true, false) => &["Soundify-macos.zip"],
+            (_, true, true) => &["Soundify-SestenSoz-Mac.zip"],
+            _ => &[],
+        };
+        assert_eq!(picked, want);
+    }
 
     #[test]
     fn versions_compare_numerically() {

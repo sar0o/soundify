@@ -136,6 +136,8 @@ pub struct App {
     /// Liste sayfasındaki süzgeç metni ve sıralama (sayfa değişince sıfırlanır).
     pub(crate) filter: String,
     pub(crate) sort: Option<(kit::track::SortCol, bool)>,
+    /// "En çok / son dinlediğin" sıralamasının dinleme özeti (yalnız o seçiliyken bellekte).
+    pub(crate) listen_stats: Option<pages::sort::ListenStats>,
     /// Sıralamanın hangi liste için yüklendiği (kv `liste_sira:<anahtar>`, sayfa değişince sıfır).
     pub(crate) sort_loaded: Option<String>,
     /// Salt okunur listenin kayıtlı özel sırası önbelleği: (anahtar, parça kimliği → sıra).
@@ -205,6 +207,8 @@ pub struct App {
     mem_logged: f64,
     /// Gizliyken çalışma kümesinin son boşaltıldığı an.
     ws_trimmed: f64,
+    /// Pencere görünür ama arkada (Windows): o zamandan beri.
+    unfocused_since: Option<f64>,
     /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
     pub(crate) window_hidden: bool,
     /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
@@ -426,6 +430,7 @@ impl App {
             search_source: None,
             filter: String::new(),
             sort: None,
+            listen_stats: None,
             sort_loaded: None,
             custom_order: None,
             library_sort: kv("kutuphane_sira").and_then(|v| v.parse().ok()).unwrap_or(3),
@@ -466,6 +471,7 @@ impl App {
             mem_checked: 0.0,
             mem_logged: 0.0,
             ws_trimmed: f64::NEG_INFINITY,
+            unfocused_since: None,
             window_hidden: false,
             mem_floor: 0,
             mem_trimmed: false,
@@ -842,7 +848,10 @@ impl App {
         if t - self.mem_logged > 300.0 {
             self.mem_logged = t;
             if let Some(fp) = crate::memory_footprint() {
-                log::info!("bellek: {} MB (profil {}, pencere durumu {})", fp >> 20, self.mem.key(), ds::background());
+                // Dökümün nereye gittiğini ayırmak için: GPU dokuları (Windows'ta ekran sürücüsü
+                // çoğunun bir kopyasını süreç belleğinde tutar) ve bellekteki görsel sayısı.
+                let tex: usize = ctx.tex_manager().read().allocated().map(|(_, m)| m.bytes_used()).sum();
+                log::info!("bellek: {} MB (profil {}, pencere durumu {}, dokular {} MB, görsel {})", fp >> 20, self.mem.key(), ds::background(), tex >> 20, self.images.len());
             }
         }
         if t - self.cache_pruned > 60.0 {
@@ -868,13 +877,38 @@ impl App {
             }
             return;
         }
+        // Windows: pencere görünür ama başka bir uygulama önde (pencereli oyun, tarayıcı): 20 sn
+        // sonra görünmeyen görseller bırakılır ve çalışma kümesi 30 sn'de bir boşaltılır. Arkadaki
+        // pencere saniyede birkaç kare çizer; yalnız o karelerin dokunduğu sayfalar geri gelir.
+        if cfg!(windows) && ds::background() == 1 {
+            let since = *self.unfocused_since.get_or_insert(t);
+            if t - since > 20.0 && t - self.ws_trimmed > 30.0 {
+                self.ws_trimmed = t;
+                self.evict_hidden(ctx);
+                mem::release();
+                crate::trim_working_set();
+            }
+            return;
+        }
+        self.unfocused_since = None;
         let Some(fp) = crate::memory_footprint() else { return };
         if std::mem::take(&mut self.mem_trimmed) {
             self.mem_floor = fp;
         }
-        if fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + (24 << 20) {
+        // Windows'ta hedef düşük (bkz. `budget_mb`), eşik payı da küçük.
+        let slack: u64 = if cfg!(windows) { 8 << 20 } else { 24 << 20 };
+        // Windows'ta en çok 30 sn'de bir (hedef düşük; sürekli boşaltma sayfa önbelleklerini her
+        // seferinde yeniden çektirir).
+        let rested = !cfg!(windows) || t - self.ws_trimmed > 30.0;
+        if rested && fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + slack {
             log::debug!("bellek: {} MB, görünmeyen görseller ve önbellekler boşaltılıyor", fp >> 20);
             self.trim_memory(ctx);
+            // Sayfalar silinmez, yalnız fiziksel bellekten çekilir; ekrandakiler bir sonraki karede
+            // geri gelir. Görev Yöneticisi'nin gösterdiği yalnız gerçekten kullanılan kalır.
+            if cfg!(windows) {
+                self.ws_trimmed = t;
+                crate::trim_working_set();
+            }
             self.mem_trimmed = true;
         }
     }

@@ -1167,6 +1167,36 @@ pub(super) mod shots {
     }
 
     /// Sayfalar: ana sayfa, liste, ayarlar; çalan kapakla (oynatıcı çubuğu ve ışığı görünsün).
+    /// Sıralama: liste başlığındaki seçici kapalı/açık ve sıralı liste, kitaplık sıralaması.
+    #[test]
+    #[ignore]
+    fn sort_ui() {
+        for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
+            let mut h = smooth_app(size, ppp);
+            h.state_mut().player_glass = false;
+            until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+            let id = local_playlists(h.state())[0].0;
+            h.state_mut().go(Route::List(ListId::Local(id)));
+            h.run_steps(40);
+            save(&mut h, &format!("sirala-{tag}-kapali"));
+            let found = h.query_all_by_label("Sırala").next().map(|n| n.click()).is_some();
+            assert!(found, "Sırala düğmesi görünmeli ({tag})");
+            h.run_steps(30);
+            save(&mut h, &format!("sirala-{tag}-acik"));
+            // Bir ölçüt seç: panel açık kalır, yön seçicisi çıkar.
+            click(&mut h, "Sanatçı, Sonra albüm, sonra şarkı");
+            h.run_steps(30);
+            save(&mut h, &format!("sirala-{tag}-secili"));
+            assert_eq!(h.state().sort, Some((crate::ui::kit::track::SortCol::Artist, true)));
+            click(&mut h, "Z → A");
+            h.run_steps(20);
+            assert_eq!(h.state().sort, Some((crate::ui::kit::track::SortCol::Artist, false)));
+            h.key_press(egui::Key::Escape);
+            h.run_steps(20);
+            save(&mut h, &format!("sirala-{tag}-sanatci"));
+        }
+    }
+
     #[test]
     #[ignore]
     fn pages() {

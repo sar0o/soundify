@@ -40,6 +40,10 @@ pub(crate) enum SortCol {
     Album,
     Added,
     Duration,
+    /// Kaç kez dinlendi (çalma geçmişi + içe aktarılan Spotify geçmişi).
+    Plays,
+    /// En son ne zaman dinlendi.
+    Recent,
 }
 
 pub(crate) struct TrackList {

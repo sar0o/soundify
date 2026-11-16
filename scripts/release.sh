@@ -31,11 +31,19 @@ if [[ -n "${YEREL:-}" ]]; then
     echo "yerel derleme için çalışma ağacı temiz ve $TAG etiketinde olmalı" >&2
     exit 1
   fi
+  # İki sürüm: sade (varsayılan) ve sesten sözlü (indirirken seçilir; bkz. src/update.rs).
+  SESTEN=1 ./scripts/bundle-macos.sh >/dev/null
+  ditto -c -k --keepParent target/release/Soundify.app "$OUT/pub/Soundify-SestenSoz-Mac.zip"
   ./scripts/bundle-macos.sh >/dev/null
   ditto -c -k --keepParent target/release/Soundify.app "$OUT/pub/Soundify-macos.zip"
-  # Sesten söz eklentisi (ayrı yardımcı program; uygulamaya gömülmez).
+  # Sesten söz eklentisi (ayrı yardımcı program; sesten sözlü sürüm ilk kullanımda indirir).
   cargo build --release --features sesten-soz --bin soundify-sesten
   cp target/release/soundify-sesten "$OUT/pub/soundify-sesten-macos"
+  # Windows eklentisi çapraz derlenemiyor (whisper.cpp + MSVC): önceki yayından alınır.
+  gh release download --repo "$REPO_PUB" -p soundify-sesten-windows.exe -D "$OUT/pub" \
+    || echo "uyarı: soundify-sesten-windows.exe önceki yayında yok" >&2
+  SESTEN=1 ./scripts/package-windows.sh >/dev/null
+  cp "dist/Soundify-SestenSoz-Windows-$VERSION.exe" "$OUT/pub/"
   ./scripts/package-windows.sh >/dev/null
   cp "dist/Soundify-Kurulum-$VERSION.exe" "$OUT/pub/"
 else

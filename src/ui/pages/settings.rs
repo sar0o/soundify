@@ -45,9 +45,10 @@ const CACHE_LIMITS: [u64; 5] = [50, 100, 250, 500, 1000];
 /// Arayüz ölçeği seçenekleri.
 const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
-/// Bu cihazda gösterilen kategoriler: telefonda klavye kısayolları yok.
+/// Bu cihazda gösterilen kategoriler: telefonda klavye kısayolları yok; sesten söz yalnız onun
+/// sürümünde.
 fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
-    SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && *id == "kisayollar"))
+    SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && *id == "kisayollar") && !(*id == "sesten" && !crate::transcribe::available()))
 }
 
 /// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
@@ -314,7 +315,7 @@ impl App {
             if show("kalite") {
                 self.settings_quality(ui, w);
             }
-            if show("sesten") {
+            if show("sesten") && crate::transcribe::available() {
                 self.settings_listen(ui, w);
             }
             if show("arayuz") {

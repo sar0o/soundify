@@ -1,5 +1,10 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.5
+- [sihir] Sorting rebuilt: "Sort" now shows what is picked ("Artist · Z → A") and lights up green while active. The panel explains each option and the direction has its own switch (it used to flip only when you picked the same option again). New options: most played and recently played. Sorting is human: numbers in natural order (2 before 10), Turkish letters in place, a leading "The" and punctuation ignored, tracks without an album last. "List order" tells you how the list can be dragged, and your dragged order can be reset there. Phones now get "Sort" at the top of lists too.
+- [hiz] Lyrics-from-audio is a separate build: Soundify now ships without it; its settings, lyrics-page buttons and background listening are gone. If you want it, pick the "SestenSoz" file when downloading from GitHub (Windows: Soundify-SestenSoz-Windows, Mac: Soundify-SestenSoz-Mac). Switching to the plain build deletes the old add-on's files (hundreds of MB of model) from disk.
+- [hiz] Less memory on Windows: Since 0.2.11 the Windows build has been made with a different compiler, and the memory allocator held on to too much memory there; Windows now uses the system allocator. The memory target on Windows is lower (Balanced 70 MB), and Soundify hands unused memory back to the system while another window is in front.
+
 ## 0.3.4
 - [sihir] Local track studio: Local files now have "Edit" in the row menu: change the title, artist, album and pick a cover. Nothing is written to the file; changes show in Soundify and survive rescans.
 - [soz] Paste lyrics: Any track whose lyrics exist nowhere (or come up wrong) can now get hand-pasted lyrics via "Edit lyrics" in the lyrics menu. Pasted lyrics take precedence over every source, and manual timing / audio alignment work with them too.

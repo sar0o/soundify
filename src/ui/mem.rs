@@ -46,11 +46,17 @@ impl MemProfile {
     }
 
     /// Hedef bellek (MB): bekçi bunun üstünde önbellekleri boşaltır.
+    ///
+    /// Windows'ta ölçü Görev Yöneticisi'nin "Bellek" sütunu (özel çalışma kümesi): pencere
+    /// yüzeyleri onda yok, hedef çok daha düşük (0.2.10'daki 50-60 MB).
     pub(crate) fn budget_mb(self) -> u64 {
-        match self {
-            Self::Light => 100,
-            Self::Balanced => 250,
-            Self::Full => 400,
+        match (cfg!(windows), self) {
+            (true, Self::Light) => 50,
+            (true, Self::Balanced) => 70,
+            (true, Self::Full) => 150,
+            (false, Self::Light) => 100,
+            (false, Self::Balanced) => 250,
+            (false, Self::Full) => 400,
         }
     }
 
@@ -99,8 +105,7 @@ impl MemProfile {
 
 /// mimalloc'un boşalan sayfalarını işletim sistemine geri ver (macOS'ta ayrıca sistem malloc'u).
 pub(crate) fn release() {
-    // SAFETY: mimalloc'un kendi toplayıcısı; her thread'den çağrılabilir.
-    unsafe { libmimalloc_sys::mi_collect(true) };
+    crate::heap_collect(true);
     crate::release_free_memory();
 }
 

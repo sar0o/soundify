@@ -341,8 +341,7 @@ impl ImageLoader for ScaledImageLoader {
                     // Çözme ve küçültme bu iş parçacığında onlarca MB geçici bellek açar; mimalloc
                     // boşalanları iş parçacığının kendi yığınında tutar (arayüzün toplaması buraya
                     // ulaşmaz). Burada bırak ki ayak izi şişmesin.
-                    // SAFETY: mimalloc'un kendi toplayıcısı; her iş parçacığından çağrılabilir.
-                    unsafe { libmimalloc_sys::mi_collect(false) };
+                    crate::heap_collect(false);
                     crate::ui::ds::tick(&ctx);
                 });
                 Ok(ImagePoll::Pending { size: None })

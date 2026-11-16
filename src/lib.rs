@@ -113,6 +113,18 @@ pub fn memory_footprint() -> Option<u64> {
     }
 }
 
+/// Bu iş parçacığının ayırıcısındaki boş sayfaları sisteme geri ver (`force`: bütün süreç).
+/// mimalloc yalnız Apple/Linux'ta; Windows'ta sistem yığını (`release_free_memory` birleştirir).
+pub fn heap_collect(force: bool) {
+    #[cfg(not(windows))]
+    // SAFETY: mimalloc'un kendi toplayıcısı; her iş parçacığından çağrılabilir.
+    unsafe {
+        libmimalloc_sys::mi_collect(force)
+    };
+    #[cfg(windows)]
+    let _ = force;
+}
+
 /// Boşalan bellek sayfalarını işletim sistemine geri ver. macOS'un malloc'u bunları kendiliğinden
 /// geri vermiyor ve süreç ayak izinde (Etkinlik Monitörü) kalıyor; geçici büyük işlerden sonra
 /// (sayfa yükleme, görsel çözme) çağrılır. Dönen: geri verilen bayt.

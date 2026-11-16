@@ -1,10 +1,15 @@
 #!/bin/sh
 # macOS için Soundify.app paketi üretir: target/release/Soundify.app
 # Ad-hoc imzalı (kişisel kullanım); başka Mac'te ilk açılışta sağ tık → Aç gerekir.
+# SESTEN=1: sesten sözlü sürüm (`sesten` özelliği; GitHub'da Soundify-SestenSoz-Mac.zip).
 set -eu
 cd "$(dirname "$0")/.."
 
-cargo build --release --bin Soundify
+if [ -n "${SESTEN:-}" ]; then
+  cargo build --release --features sesten --bin Soundify
+else
+  cargo build --release --bin Soundify
+fi
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=target/release/Soundify.app
 

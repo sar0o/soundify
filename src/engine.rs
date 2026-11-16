@@ -1117,6 +1117,12 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         // İsteğe bağlı: kendiliğinden dinleme kullanıcı açarsa (her parçada ~1 dk, ~1 GB).
         auto: db.get("sesten_soz").ok().flatten().as_deref() == Some("1"),
     };
+    // Sesten sözsüz sürüm: önceki sürümlerde kurulan eklenti (yardımcı program ve yüzlerce MB'lık
+    // model) diskte kalmasın. Testlerde (çevrimdışı) dokunulmaz.
+    if !crate::transcribe::available() && opts.online && !cfg!(target_os = "ios") && crate::transcribe::leftover() {
+        log::info!("sesten söz bu sürümde yok: eski eklenti dosyaları siliniyor");
+        std::thread::spawn(crate::transcribe::remove);
+    }
     // Bugünün karışımları hazırsa hemen göster (ana sayfa beklemesin).
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if let Some((day, mixes)) = db.get("karisimlar").ok().flatten().and_then(|j| serde_json::from_str::<(String, Vec<crate::model::Mix>)>(&j).ok())
@@ -5364,8 +5370,8 @@ impl Engine {
         // Geçici işlerden boşalan belleği periyodik olarak sisteme geri ver.
         if self.relieved_at.elapsed() > Duration::from_secs(20) {
             self.relieved_at = Instant::now();
-            // mimalloc'un boşalan sayfaları da (önceden yalnız sistem malloc'u bırakılıyordu).
-            unsafe { libmimalloc_sys::mi_collect(false) };
+            // Ayırıcının boşalan sayfaları da (önceden yalnız sistem malloc'u bırakılıyordu).
+            crate::heap_collect(false);
             let freed = crate::release_free_memory();
             if freed > 1 << 20 {
                 log::debug!("sisteme geri verilen bellek: {} MB", freed >> 20);

@@ -46,9 +46,10 @@ pub const LIGHT: Model = Model { file: "ggml-small-q5_1.bin", size: 190_085_487,
 
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
-/// Bu sistemde sesten söz çıkarılabilir mi.
+/// Bu derlemede sesten söz var mı: yalnız "SestenSoz" sürümünde (`sesten` özelliği). Varsayılan
+/// sürümde ayarı, düğmeleri ve eklentisi yok; arka planda da hiçbir şey çalışmaz.
 pub const fn available() -> bool {
-    cfg!(any(target_os = "macos", windows, all(target_os = "ios", feature = "sesten-soz")))
+    cfg!(all(feature = "sesten", any(target_os = "macos", windows, all(target_os = "ios", feature = "sesten-soz"))))
 }
 
 fn dir() -> PathBuf {
@@ -482,6 +483,11 @@ pub async fn install(http: &reqwest::Client, full: bool, mut progress: impl FnMu
         download_model(http, m, |got, total| progress(got as f32 / total.max(1) as f32), cancel).await?;
     }
     Ok(())
+}
+
+/// Diskte önceki bir kurulumdan kalan eklenti dosyası var mı.
+pub fn leftover() -> bool {
+    [&MODEL, &LIGHT].into_iter().any(|m| file_of(m).exists() || file_of(m).with_extension("bin.part").exists()) || dir().join(HELPER_FILE).exists()
 }
 
 /// Eklentiyi kaldır: indirilen yardımcı program ve model silinir (kayıtlı dökümler kalır).

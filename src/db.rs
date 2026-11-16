@@ -491,6 +491,25 @@ impl Db {
         Ok(n.max(0) as u64)
     }
 
+    /// Bütün parçaların dinleme özeti: kimlik → (kaç kez, en az 30 sn; en son ne zaman, ms).
+    /// Soundify kaydı ve içe aktarılan Spotify geçmişi birlikte (liste sıralaması için).
+    pub fn track_listen_stats(&self) -> Result<std::collections::HashMap<String, (u64, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut out: std::collections::HashMap<String, (u64, i64)> = std::collections::HashMap::new();
+        let mut st = conn.prepare(
+            "SELECT track_id, SUM(listened_ms >= 30000), MAX(started_at) FROM plays GROUP BY track_id
+             UNION ALL
+             SELECT uri, SUM(ms >= 30000), MAX(ts + ms) FROM history WHERE uri != '' GROUP BY uri",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?;
+        for (id, n, last) in rows.filter_map(|r| r.ok()) {
+            let e = out.entry(id).or_default();
+            e.0 += n.max(0) as u64;
+            e.1 = e.1.max(last);
+        }
+        Ok(out)
+    }
+
     pub fn play_started(&self, t: &Track, context: &str) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

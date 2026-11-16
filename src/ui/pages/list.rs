@@ -14,7 +14,7 @@ use crate::{
         ds,
         kit::{
             self, button, states,
-            track::{PlayAs, SortCol, TrackList},
+            track::{PlayAs, TrackList},
         },
     },
 };
@@ -112,7 +112,19 @@ impl App {
         // Özel yerel sıra: gerçek sırası servise yazılamayan listeler (kendi Spotify listen gerçek
         // taşımayla, Soundify listesi kendi sırasıyla zaten sürükleniyor).
         let custom_ok = matches!(id, ListId::LikedAll | ListId::Liked(_) | ListId::LocalFiles) || (matches!(id, ListId::Playlist(..)) && !sp_edit);
+        self.ensure_listen_stats();
         let rows = self.visible_rows_in(&tracks, custom_ok.then_some(skey.as_str()));
+        // Sıralama paneli: hangi ölçütler anlamlı, liste nasıl sürüklenir.
+        let sort_cx = super::sort::SortCtx {
+            added: matches!(id, ListId::LikedAll | ListId::Liked(_) | ListId::Local(_) | ListId::Playlist(..)),
+            album: !matches!(id, ListId::Show(_) | ListId::Episodes),
+            drag: match id {
+                ListId::Local(_) => super::sort::Drag::Soundify,
+                _ if sp_edit => super::sort::Drag::Spotify,
+                _ if custom_ok => super::sort::Drag::Custom { saved: self.engine.db.get(&format!("ozel_sira:{skey}")).ok().flatten().is_some() },
+                _ => super::sort::Drag::No,
+            },
+        };
         let unsorted = self.sort.is_none() && self.filter.trim().is_empty();
         let tl = TrackList {
             added: matches!(id, ListId::LikedAll | ListId::Liked(_) | ListId::Local(_) | ListId::Playlist(..)),
@@ -223,7 +235,7 @@ impl App {
                 // birlikte arama kutusu çoğu pencere boyunda hiç çıkmıyordu.)
                 let room = tr.right() - left;
                 let sortable = sortable_list(id);
-                let full_sort = if sortable { 170.0 + ds::S3 } else { 0.0 };
+                let full_sort = if sortable { self.sort_button_width(ui) + ds::S3 } else { 0.0 };
                 let icon_sort = if sortable { 40.0 + ds::S3 } else { 0.0 };
                 let compact = room - 140.0 < full_sort;
                 let sort_w = if compact { icon_sort } else { full_sort };
@@ -232,8 +244,11 @@ impl App {
                     self.filter_box(ui, tr.right_center(), fw);
                 }
                 if sortable && room >= sort_w {
-                    self.sort_menu(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0), compact);
+                    self.sort_button(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0), compact, &sort_cx);
                 }
+            } else if ds::phone() && sortable_list(id) && !tracks.is_empty() {
+                // Telefonda araç çubuğu yok: sıralama başlığın altında.
+                self.sort_bar_phone(ui, &sort_cx);
             }
 
             if let Some(e) = &error
@@ -484,52 +499,6 @@ impl App {
         None
     }
 
-    /// Sıralama menüsü ("Sırala: Özel sıra ▾"): sağ kenarı `right_center`'a yaslı.
-    /// `compact`: yer dar, yalnız simge (yuvarlak düğme).
-    fn sort_menu(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, compact: bool) {
-        // Her seçeneğin kendi simgesi (hepsi aynı satır simgesiydi).
-        let options: [(Option<SortCol>, Icon, &str); 6] = [
-            (None, Icon::Rows, t!("sayfalar.ozel_sira")),
-            (Some(SortCol::Title), Icon::Note, t!("liste.baslik")),
-            (Some(SortCol::Artist), Icon::User, t!("sayfalar.sanatci")),
-            (Some(SortCol::Album), Icon::Disc, t!("sayfalar.album")),
-            (Some(SortCol::Added), Icon::Calendar, t!("liste.eklenme")),
-            (Some(SortCol::Duration), Icon::Timer, t!("liste.sure")),
-        ];
-        let cur = options.iter().find(|(c, _, _)| *c == self.sort.map(|s| s.0)).map_or(options[0].2, |o| o.2);
-        let asc = self.sort.is_none_or(|s| s.1);
-        let icon = if self.sort.is_none() { Icon::List } else if asc { Icon::SortUp } else { Icon::SortDown };
-        let resp = if compact {
-            button::IconButton::new(icon, &format!("{}: {cur}", t!("sayfalar.sirala_ipucu"))).circle(ds::circle()).fg(ds::text()).glyph(18.0).id("siralama-dar").show(ui, egui::Rect::from_center_size(right_center - vec2(20.0, 0.0), egui::Vec2::splat(36.0)))
-        } else {
-            button::pill(ui, right_center, Align2::RIGHT_CENTER, "siralama", cur, Some(icon)).1.on_hover_text(t!("sayfalar.sirala_ipucu"))
-        };
-        crate::ui::kit::menu::animated(egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END), &resp, |ui| {
-            for (col, item_icon, label) in options {
-                let on = self.sort.map(|s| s.0) == col;
-                if kit::menu::item(ui, if on { Icon::Check } else { item_icon }, label).clicked() {
-                    // Aynı kolon ikinci kez seçilince yön değişir.
-                    self.sort = match (col, self.sort) {
-                        (None, _) => None,
-                        (Some(c), Some((p, a))) if p == c => Some((c, !a)),
-                        (Some(c), _) => Some((c, !matches!(c, SortCol::Added | SortCol::Duration))),
-                    };
-                    self.save_sort();
-                    ui.close();
-                }
-            }
-            // Sürükleyerek verilmiş yerel özel sıra varsa sıfırlama da burada.
-            if let Some(k) = self.sort_loaded.clone()
-                && self.engine.db.get(&format!("ozel_sira:{k}")).ok().flatten().is_some()
-                && kit::menu::item(ui, Icon::Trash, t!("liste.ozel_sira_sifirla")).clicked()
-            {
-                let _ = self.engine.db.delete(&format!("ozel_sira:{k}"));
-                self.custom_order = None;
-                ui.close();
-            }
-        });
-    }
-
     /// Kayıtlı sıralamayı bu liste için bir kez yükle (kv `liste_sira:<anahtar>`; eskiden
     /// sıralama seçimi sayfadan çıkınca unutuluyordu).
     pub(crate) fn load_sort(&mut self, key: &str) {
@@ -537,32 +506,20 @@ impl App {
             return;
         }
         self.sort_loaded = Some(key.to_string());
+        // Başka listenin dinleme özeti (bu arada yeni dinlemeler de olmuş olabilir) tazelenir.
+        self.listen_stats = None;
         self.sort = self.engine.db.get(&format!("liste_sira:{key}")).ok().flatten().and_then(|v| {
             let (c, a) = v.split_once(':')?;
-            let col = match c {
-                "baslik" => SortCol::Title,
-                "sanatci" => SortCol::Artist,
-                "album" => SortCol::Album,
-                "eklenme" => SortCol::Added,
-                "sure" => SortCol::Duration,
-                _ => return None,
-            };
-            Some((col, a == "a"))
+            Some((super::sort::col_from_key(c)?, a == "a"))
         });
     }
 
     /// Sıralama seçimini kaydet (sayfaya dönünce aynı sıra).
-    fn save_sort(&self) {
+    pub(crate) fn save_sort(&self) {
         let Some(k) = self.sort_loaded.as_deref() else { return };
         match self.sort {
             Some((c, a)) => {
-                let cs = match c {
-                    SortCol::Title => "baslik",
-                    SortCol::Artist => "sanatci",
-                    SortCol::Album => "album",
-                    SortCol::Added => "eklenme",
-                    SortCol::Duration => "sure",
-                };
+                let cs = super::sort::col_key(c);
                 let _ = self.engine.db.set(&format!("liste_sira:{k}"), &format!("{cs}:{}", if a { "a" } else { "d" }));
             }
             None => {
@@ -629,17 +586,7 @@ impl App {
             })
             .collect();
         if let Some((col, asc)) = self.sort {
-            rows.sort_by(|&a, &b| {
-                let (x, y) = (&tracks[a], &tracks[b]);
-                let o = match col {
-                    SortCol::Title => x.title.to_lowercase().cmp(&y.title.to_lowercase()),
-                    SortCol::Artist => x.artist.to_lowercase().cmp(&y.artist.to_lowercase()),
-                    SortCol::Album => x.album.to_lowercase().cmp(&y.album.to_lowercase()),
-                    SortCol::Added => x.added_at.cmp(&y.added_at),
-                    SortCol::Duration => x.duration_ms.cmp(&y.duration_ms),
-                };
-                if asc { o } else { o.reverse() }
-            });
+            super::sort::sort_rows(&mut rows, tracks, col, asc, self.listen_stats.as_deref());
         }
         rows
     }

@@ -8,7 +8,9 @@ use soundify::{audio, engine, ui};
 
 /// Rust tarafının ayırıcısı: mimalloc. Sistem malloc'u geçici büyük ayırmaların (kapak çözme,
 /// liste kurma) bıraktığı boşlukları ayak izinde tutuyordu; mimalloc boşalan sayfaları kısa
-/// sürede sisteme geri veriyor ve daha az parçalanıyor.
+/// sürede sisteme geri veriyor ve daha az parçalanıyor. Windows'ta sistemin kendi yığını: orada
+/// mimalloc (iş parçacığı başına yığınlarıyla) belleği daha çok tutuyordu.
+#[cfg(not(windows))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

@@ -2,6 +2,11 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.5
+- [sihir] Sıralama baştan yapıldı: "Sırala" artık ne seçtiğini gösteriyor ("Sanatçı · Z → A") ve sıralıyken yeşil yanıyor. Açılan panelde her ölçütün ne yaptığı yazıyor, yön ayrı bir seçiciyle değişiyor (önceden aynı seçeneğe yeniden tıklamak gerekiyordu). Yeni ölçütler: en çok dinlediğin ve son dinlediğin. Sıralama insan gibi: sayılar doğal sırada (2, 10'dan önce), Türkçe harfler yerinde (ç, c'den sonra), baştaki "The" ve noktalama yok sayılıyor, albümü olmayanlar sonda. "Listenin sırası"nda listenin nasıl sürükleneceği yazıyor; sürüklediğin sırayı oradan sıfırlayabilirsin. Telefonda da artık listenin başında "Sırala" var.
+- [hiz] Sesten söz ayrı sürüm oldu: Soundify artık sesten sözsüz geliyor; ayarı, söz sayfasındaki düğmeleri ve arka planda dinleme tamamen çıktı. İsteyen GitHub'dan indirirken "SestenSoz" dosyasını seçer (Windows: Soundify-SestenSoz-Windows, Mac: Soundify-SestenSoz-Mac). Sade sürüme geçince eski eklentinin diskteki dosyaları (yüzlerce MB'lık model) silinir.
+- [hiz] Windows'ta daha az bellek: 0.2.11'den beri Windows sürümü farklı bir derleyiciyle hazırlanıyor ve bellek ayırıcısı orada belleği fazla tutuyordu; Windows artık sistemin kendi ayırıcısını kullanıyor. Bellek hedefi Windows'ta düşürüldü (Dengeli 70 MB) ve Soundify arkadayken (başka pencere öndeyken) kullanmadığı belleği sisteme geri veriyor.
+
 ## 0.3.4
 - [sihir] Yerel şarkı stüdyosu: Yerel dosyanın satır menüsünde artık "Düzenle" var: adını, sanatçısını, albümünü değiştir, kapağını seç. Değişiklikler dosyaya yazılmaz, yalnız Soundify'da görünür ve klasör yeniden taranınca kaybolmaz.
 - [soz] Söz yapıştırma: Sözleri hiçbir kaynakta olmayan (ya da yanlış gelen) her parçaya artık elle söz yapıştırabilirsin; söz sayfasındaki menüden "Sözleri düzenle". Yapıştırılan söz bütün kaynakların önüne geçer, elle zamanlama ve sesten eşleme onunla da çalışır.
