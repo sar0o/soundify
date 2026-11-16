@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.4
+- [sihir] Yerel şarkı stüdyosu: Yerel dosyanın satır menüsünde artık "Düzenle" var: adını, sanatçısını, albümünü değiştir, kapağını seç. Değişiklikler dosyaya yazılmaz, yalnız Soundify'da görünür ve klasör yeniden taranınca kaybolmaz.
+- [soz] Söz yapıştırma: Sözleri hiçbir kaynakta olmayan (ya da yanlış gelen) her parçaya artık elle söz yapıştırabilirsin; söz sayfasındaki menüden "Sözleri düzenle". Yapıştırılan söz bütün kaynakların önüne geçer, elle zamanlama ve sesten eşleme onunla da çalışır.
+- [soz] Sözler artık kalıcı: Bulunan sözler cihazda saklanıyor; aynı şarkı bir daha açılınca ağdan çekilmeden geliyor (çevrimdışı da).
+- [soz] Dosyanın içindeki sözler: Yerel dosyalarda etiketlere gömülü sözler (USLT) otomatik okunur.
+- [soz] Yerel dosyalara sesten söz: Sesten söz eklentisi artık yerel dosyaları da dinleyip yazabiliyor (SoundCloud'la aynı akış).
+- [sihir] Windows daha derli toplu: Pencerenin kendi gölgesi var (düz kart gibi durmuyordu) ve düşük DPI ekranlarda yazılar yarım punto destekle daha okunur.
+
 ## 0.3.3
 - [sihir] Kütüphane son çalınana göre: Kütüphane ve kenar çubuğu artık en son çaldığın listeyi en üstte gösteriyor (varsayılan; sıralama menüsünden eskisi gibi alfabetik/parça sayısı/eklenme sırası seçilebilir, sabitlenenler yine hep önde).
 - [sihir] Sıralama seçimi listeye kayıtlı: Bir listede seçtiğin sıralama (başlık, sanatçı, süre…) sayfadan çıkınca unutulmuyor; o listeye dönünce aynı sıra.

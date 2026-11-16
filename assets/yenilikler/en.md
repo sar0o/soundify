@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.4
+- [sihir] Local track studio: Local files now have "Edit" in the row menu: change the title, artist, album and pick a cover. Nothing is written to the file; changes show in Soundify and survive rescans.
+- [soz] Paste lyrics: Any track whose lyrics exist nowhere (or come up wrong) can now get hand-pasted lyrics via "Edit lyrics" in the lyrics menu. Pasted lyrics take precedence over every source, and manual timing / audio alignment work with them too.
+- [soz] Lyrics are persistent now: Found lyrics are stored on the device; reopening the same song loads them without the network (offline too).
+- [soz] Lyrics inside the file: Embedded lyrics tags (USLT) in local files are read automatically.
+- [soz] Lyrics-from-audio for local files: The add-on can now listen to and transcribe local files as well (same flow as SoundCloud).
+- [sihir] Tidier Windows: The window has its own drop shadow (it used to sit flat like a card) and text on low-DPI screens is more readable with a half-point boost.
+
 ## 0.3.3
 - [sihir] Library sorts by last played: The library and sidebar now put the list you played most recently on top (the default; alphabetical/track count/added order still available, pinned lists stay first).
 - [sihir] Sort choice is remembered per list: The sorting you pick in a list (title, artist, duration…) is no longer forgotten when you leave the page.

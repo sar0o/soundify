@@ -76,7 +76,8 @@ pub fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Bir dosyanın parçası ve biçimi. Etiket yoksa ad dosya adından ("Sanatçı - Ad.flac").
-pub fn read(path: &Path, art_dir: &Path) -> Option<(Track, Quality)> {
+/// Dönen üçüncü eleman: dosyanın içine gömülü şarkı sözü etiketi (USLT/LYRICS), varsa.
+pub fn read(path: &Path, art_dir: &Path) -> Option<(Track, Quality, Option<String>)> {
     let file = File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -138,11 +139,12 @@ pub fn read(path: &Path, art_dir: &Path) -> Option<(Track, Quality)> {
         artists: String::new(),
         uploader: String::new(),
     };
-    Some((t, quality))
+    let lyrics = tag(StandardTagKey::Lyrics).filter(|s| !s.trim().is_empty());
+    Some((t, quality, lyrics))
 }
 
 /// Klasörlerdeki her şeyi oku.
-pub fn scan(dirs: &[PathBuf], art_dir: &Path) -> Vec<(Track, Quality)> {
+pub fn scan(dirs: &[PathBuf], art_dir: &Path) -> Vec<(Track, Quality, Option<String>)> {
     let _ = std::fs::create_dir_all(art_dir);
     files(dirs).iter().filter_map(|p| read(p, art_dir)).collect()
 }
@@ -269,7 +271,7 @@ mod tests {
         std::fs::write(&path, w).unwrap();
         let found = scan(std::slice::from_ref(&dir), &dir.join("kapak"));
         assert_eq!(found.len(), 1);
-        let (t, q) = &found[0];
+        let (t, q, _) = &found[0];
         assert_eq!((t.title.as_str(), t.artist.as_str(), t.duration_ms), ("Deneme Parçası", "Biri", 500));
         assert!(q.lossless);
         assert_eq!(q.label(), "WAV · 16 bit · 44.1 kHz");

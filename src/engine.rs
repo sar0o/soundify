@@ -546,6 +546,11 @@ pub enum Cmd {
     RemoveFromSpotify(String, usize, String),
     /// Kendi Spotify listesinde parçayı taşı (görünür sıra; `MoveInLocal` anlamı).
     MoveInSpotify { uri: String, from: usize, to: usize, track: String },
+    /// Yerel dosyanın metaverisini düzenle (kv `yerel_duzen:<yol>`; dosyaya yazılmaz, tarama silmez).
+    /// `cover`: yeni seçilen görselin yolu (yoksa eski kalır).
+    EditLocal { id: String, title: String, artist: String, album: String, cover: Option<String> },
+    /// Elle yapıştırılan sözler (her kaynak; kv `soz_metin:<id>`; boş metin siler).
+    SetLyricsText(Track, String),
     RemoveFromLocal(i64, usize),
     /// "Geri al": çıkarılan parçayı yerel playlist'teki eski yerine (eski eklenme tarihiyle) koy.
     InsertLocal { id: i64, index: usize, track: Track },
@@ -658,7 +663,7 @@ enum Ev {
     AudioSeek { deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String> },
     /// Akışla çalınan parçanın indirmesi bitti.
     AudioDone { deck: usize, seq: u64, id: String, result: anyhow::Result<()> },
-    LocalScanned(Vec<(Track, crate::local::Quality)>),
+    LocalScanned(Vec<(Track, crate::local::Quality, Option<String>)>),
     Prefetched(String, Vec<u8>),
     /// (parça kimliği, büyük kapak adresi)
     NowArt(String, Option<String>),
@@ -837,6 +842,24 @@ impl Deck {
     fn sc_whole(&self) -> Option<Arc<Vec<u8>>> {
         self.sc_data.clone().or_else(|| self.sc_parts.as_ref().map(|p| Arc::new(p.snapshot())))
     }
+}
+
+/// Yerel parça için seçilen kapak görseli: kare kırpılıp 640 px'e küçültülerek ayar klasörüne
+/// yazılır (dosyanın kendisine dokunulmaz); dönen değer yeni kapağın yolu.
+fn local_cover(src: &str, track_id: &str) -> anyhow::Result<String> {
+    use std::hash::{Hash, Hasher};
+    let img = image::open(src)?;
+    let s = img.width().min(img.height());
+    let sq = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).resize_exact(640, 640, image::imageops::FilterType::Lanczos3);
+    let dir = crate::config_dir().join("kapaklar");
+    std::fs::create_dir_all(&dir)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    track_id.hash(&mut h);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let out = dir.join(format!("yerel-{:016x}-{stamp}.jpg", h.finish()));
+    let mut f = std::io::BufWriter::new(std::fs::File::create(&out)?);
+    sq.to_rgb8().write_to(&mut f, image::ImageFormat::Jpeg)?;
+    Ok(out.to_string_lossy().into_owned())
 }
 
 /// Veritabanını açar; eski JSON dosyalarını (ilk sürümden kalan) bir kez içeri aktarır.
@@ -1624,7 +1647,20 @@ impl Engine {
             Ev::AudioSeek { deck, seq, id, at, src } => self.sc_seek_ready(deck, seq, id, at, src),
             Ev::AudioDone { deck, seq, id, result } => self.sc_stream_done(deck, seq, id, result),
             Ev::LocalScanned(found) => {
-                let mut tracks: Vec<Track> = found.iter().map(|(t, _)| t.clone()).collect();
+                let mut tracks: Vec<Track> = found.iter().map(|(t, _, _)| t.clone()).collect();
+                // Kullanıcının düzenlemeleri (kv `yerel_duzen:<yol>`) dosya etiketlerinin üstüne:
+                // yeniden tarama silmez.
+                for t in tracks.iter_mut() {
+                    self.apply_local_override(t);
+                }
+                // Dosyanın içine gömülü sözler (USLT): elle girilmiş söz yoksa onun yerine geçer.
+                for (t, _, lyr) in &found {
+                    if let Some(text) = lyr
+                        && self.db.get(&format!("soz_metin:{}", t.id)).ok().flatten().is_none()
+                    {
+                        let _ = self.db.set(&format!("soz_metin:{}", t.id), text);
+                    }
+                }
                 tracks.sort_by_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.id.clone()));
                 // Geçmiş ve son çalınanlar adlarıyla görünsün.
                 if let Err(e) = self.db.upsert_tracks(&tracks) {
@@ -1633,7 +1669,7 @@ impl Engine {
                 log::info!("yerel dosyalar: {} parça", tracks.len());
                 let mut st = self.st();
                 st.local_scanning = false;
-                st.local_quality = found.into_iter().map(|(t, q)| (t.id, q)).collect();
+                st.local_quality = found.into_iter().map(|(t, q, _)| (t.id, q)).collect();
                 let l = st.lists.entry(ListId::LocalFiles).or_default();
                 l.tracks = Arc::new(tracks);
                 l.loading = false;
@@ -1666,6 +1702,14 @@ impl Engine {
                 }
             }
             Ev::Lyrics(id, r) => {
+                // Bulunan sözler veritabanına: bir daha açılışta ağ yerine buradan (elle girilenin
+                // kendi anahtarı var; dökümler zaten `dokum:` altında).
+                if let Ok(Some(l)) = &r
+                    && l.provider != "elle"
+                    && let Ok(j) = serde_json::to_string(l)
+                {
+                    let _ = self.db.set(&format!("soz_onbellek:{id}"), &j);
+                }
                 let r = self.with_saved_timing(&id, r);
                 self.lyrics_cache.retain(|(i, _)| *i != id);
                 self.lyrics_cache.push_back((id.clone(), r.clone()));
@@ -2372,6 +2416,14 @@ impl Engine {
                     self.st().lyrics = Some((t.id.clone(), r));
                     return;
                 }
+                // Elle yapıştırılan sözler her kaynaktan önce gelir (kv `soz_metin:<id>`).
+                if let Some(text) = self.db.get(&format!("soz_metin:{}", t.id)).ok().flatten().filter(|s| !s.trim().is_empty()) {
+                    return self.handle(Ev::Lyrics(t.id.clone(), Ok(Some(crate::lyrics::from_text(&text)))));
+                }
+                // Daha önce bulunmuş sözler veritabanında: her açılışta yeniden çekilmez.
+                if let Some(l) = self.db.get(&format!("soz_onbellek:{}", t.id)).ok().flatten().and_then(|j| serde_json::from_str::<crate::model::Lyrics>(&j).ok()) {
+                    return self.handle(Ev::Lyrics(t.id.clone(), Ok(Some(l))));
+                }
                 let sp = match (t.source, self.spotify.clone()) {
                     (Source::Spotify, Some(sp)) => Some(sp),
                     (Source::Spotify, None) if self.connecting(Source::Spotify) => {
@@ -2693,6 +2745,40 @@ impl Engine {
                     }
                     let _ = tx.send(Ev::SpotifyPlaylistEdited(uri, r, None));
                 });
+            }
+            Cmd::EditLocal { id, title, artist, album, cover } => {
+                // Önceki düzenlemenin kapağı yenisi seçilmedikçe korunur.
+                let old: serde_json::Value = self.db.get(&format!("yerel_duzen:{id}")).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                let mut art = old["kapak"].as_str().filter(|s| !s.is_empty()).map(String::from);
+                if let Some(src) = cover {
+                    match local_cover(&src, &id) {
+                        Ok(p) => art = Some(p),
+                        Err(e) => self.st().error(t!("motor.kapak_olmadi", e = e)),
+                    }
+                }
+                let ov = serde_json::json!({ "baslik": title.trim(), "sanatci": artist.trim(), "album": album.trim(), "kapak": art });
+                let _ = self.db.set(&format!("yerel_duzen:{id}"), &ov.to_string());
+                // Listelerde, kuyruğa ve çalana hemen işlensin (dosya yeniden taranmadan).
+                let base = self.st().lists.get(&ListId::LocalFiles).and_then(|l| l.tracks.iter().find(|t| t.id == id).cloned());
+                if let Some(mut t) = base {
+                    self.apply_local_override(&mut t);
+                    self.retag(vec![t]);
+                }
+            }
+            Cmd::SetLyricsText(t, text) => {
+                let key = format!("soz_metin:{}", t.id);
+                if text.trim().is_empty() {
+                    let _ = self.db.delete(&key);
+                    let _ = self.db.delete(&format!("soz_onbellek:{}", t.id));
+                } else {
+                    let _ = self.db.set(&key, &text);
+                }
+                // Açık sözler yenilensin: elle metin varsa o, yoksa zincir yeniden arar.
+                self.lyrics_cache.retain(|(i, _)| *i != t.id);
+                if self.st().lyrics.as_ref().is_some_and(|(i, _)| *i == t.id) {
+                    self.st().lyrics = None;
+                    self.command(Cmd::LoadLyrics(t));
+                }
             }
             Cmd::InsertSpotify { uri, raw_index, track } => {
                 let Some(sp) = self.spotify.clone() else {
@@ -3624,9 +3710,10 @@ impl Engine {
     fn listen_as(&mut self, id: &str, asked: bool, guided: bool) {
         use crate::transcribe::{Job, Transcript};
         let deck = &self.decks[self.cur];
-        if !deck.track.as_ref().is_some_and(|t| t.id == id && t.source == Source::SoundCloud) {
+        if !deck.track.as_ref().is_some_and(|t| t.id == id && matches!(t.source, Source::SoundCloud | Source::Local)) {
             return;
         }
+        let local = deck.track.as_ref().is_some_and(|t| t.source == Source::Local);
         // Kayıtlı döküm: önce yönlendirmesiz (sesin kendisi), sonra yönlendirmeli.
         let cached = |k: &str| self.db.get(&format!("{k}:{id}")).ok().flatten().and_then(|v| serde_json::from_str::<Transcript>(&v).ok());
         if let Some(tr) = cached("dokum").or_else(|| cached("dokum-eslem").filter(|_| guided)) {
@@ -3658,7 +3745,18 @@ impl Engine {
         if !asked && self.st().listen.job.as_ref().is_some_and(|(i, j)| i == id && matches!(j, Job::Failed(_))) {
             return;
         }
-        let Some(data) = deck.sc_whole() else {
+        // Ses: SoundCloud'da inen tampon; yerel dosyada dosyanın kendisi (çözmeyi dinleyici yapar).
+        let data = if local {
+            match std::fs::read(id) {
+                Ok(d) => Arc::new(d),
+                Err(e) => {
+                    log::warn!("sesten söz: yerel dosya okunamadı: {e}");
+                    return;
+                }
+            }
+        } else if let Some(d) = deck.sc_whole() {
+            d
+        } else {
             self.st().listen.job = Some((id.to_string(), Job::Waiting));
             return;
         };
@@ -3803,6 +3901,26 @@ impl Engine {
     }
 
     /// SoundCloud parçalarının düzelen sanatçısı: kayıt, listeler, kuyruk ve desteler.
+    /// Kullanıcının yerel dosya düzenlemesini (kv `yerel_duzen:<yol>`) parçaya uygula.
+    fn apply_local_override(&self, t: &mut Track) {
+        let Some(j) = self.db.get(&format!("yerel_duzen:{}", t.id)).ok().flatten() else { return };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) else { return };
+        let s = |k: &str| v[k].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+        if let Some(x) = s("baslik") {
+            t.title = x;
+        }
+        if let Some(x) = s("sanatci") {
+            t.artist = x;
+            t.artists = String::new();
+        }
+        if let Some(x) = s("album") {
+            t.album = x;
+        }
+        if let Some(x) = s("kapak") {
+            t.artwork = Some(x);
+        }
+    }
+
     fn retag(&mut self, fixed: Vec<Track>) {
         if fixed.is_empty() {
             return;
@@ -3811,7 +3929,7 @@ impl Engine {
             log::warn!("sanatçı düzeltmesi kaydedilemedi: {e:#}");
         }
         let by_id: HashMap<&str, &Track> = fixed.iter().map(|t| (t.id.as_str(), t)).collect();
-        let hit = |t: &Track| t.source == Source::SoundCloud && by_id.contains_key(t.id.as_str());
+        let hit = |t: &Track| matches!(t.source, Source::SoundCloud | Source::Local) && by_id.contains_key(t.id.as_str());
         let mut st = self.st();
         for list in st.lists.values_mut() {
             if !list.tracks.iter().any(hit) {

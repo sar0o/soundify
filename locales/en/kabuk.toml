@@ -159,6 +159,7 @@ milyon = "{n}M"
 binlik = ","
 
 [menu]
+duzenle = "Edit"
 disa_aktar_baslik = "Export playlist"
 csv_baslik = "Title,Artist,Album,Duration (s),Service,URL"
 disa_aktarildi = "Exported {n} tracks"
@@ -203,6 +204,13 @@ sil_baslik = "Delete playlist?"
 sil_govde = "“{ad}” will be deleted permanently. The tracks stay on Spotify and SoundCloud."
 
 [diyalog]
+parca_duzenle = "Edit track"
+parca_adi = "Track title"
+kapak_sec = "Choose cover"
+parca_duzenle_not = "Changes only show in Soundify; the file itself is not written and a rescan keeps them."
+soz_duzenle = "Edit lyrics"
+soz_ipucu = "Paste the lyrics here (one lyric line per line)."
+soz_not = "Pasted lyrics take precedence over every source; saving empty removes them."
 duzenle_baslik = "Edit playlist"
 bos = "Empty"
 kuyruktakiler = "From queue"

@@ -72,6 +72,8 @@ rol_sarki_yazari = "Şarkı yazarı"
 rol_duzenleyen = "Düzenleyen"
 
 [sozler]
+duzenle = "Sözleri düzenle"
+yapistir = "Söz yapıştır"
 zamansiz_ipucu = "Bu sözler zamanlı değil. Şarkıyla birlikte satırlara dokunarak zamanla ya da sesten kestir."
 elle_zamanla = "Elle zamanla (satır başlarken dokun)"
 sesten_zamanla = "Sesten zamanla"

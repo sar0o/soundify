@@ -319,9 +319,13 @@ impl App {
                 let hwnd = w.hwnd.get() as *mut std::ffi::c_void;
                 ds::set_hwnd(w.hwnd.get());
                 // Çerçevesiz pencere Windows 11'de de yuvarlak köşeli olsun (Windows 10 yok sayar).
-                use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+                use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
                 let pref = DWMWCP_ROUND;
                 unsafe { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&pref) as u32) };
+                // Çerçevesiz pencereye DWM gölgesi: 1 px'lik görünmez çerçeve uzatması yeter
+                // (macOS'taki pencere gölgesinin karşılığı; penceresiz düz bir kart gibi duruyordu).
+                let m = windows_sys::Win32::UI::Controls::MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 };
+                unsafe { DwmExtendFrameIntoClientArea(hwnd, &m) };
                 if app.audio.is_some() {
                     app.media = media::MediaKeys::new(app.engine.clone(), Some(hwnd));
                 }
@@ -1231,6 +1235,9 @@ impl eframe::App for App {
             kit::dialog::reset_anim(&ctx);
         }
         ds::note_window(&ctx);
+        // Düşük DPI Windows ekranı: yazıya yarım punto destek (monitör değişince de güncel kalır).
+        #[cfg(windows)]
+        ds::set_text_boost(ctx.pixels_per_point() <= 1.25);
         #[cfg(not(target_os = "ios"))]
         ds::throttle();
         self.follow_theme(&ctx);

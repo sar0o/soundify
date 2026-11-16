@@ -159,6 +159,7 @@ milyon = "{n} Mn"
 binlik = "."
 
 [menu]
+duzenle = "Düzenle"
 disa_aktar_baslik = "Listeyi dışa aktar"
 csv_baslik = "Başlık,Sanatçı,Albüm,Süre (sn),Servis,Adres"
 disa_aktarildi = "{n} parça dışa aktarıldı"
@@ -203,6 +204,13 @@ sil_baslik = "Playlist silinsin mi?"
 sil_govde = "“{ad}” kalıcı olarak silinecek. Parçalar Spotify ve SoundCloud'da kalır."
 
 [diyalog]
+parca_duzenle = "Parçayı düzenle"
+parca_adi = "Parça adı"
+kapak_sec = "Kapak seç"
+parca_duzenle_not = "Değişiklikler yalnız Soundify'da görünür; dosyanın kendisine yazılmaz ve klasör yeniden taranınca kaybolmaz."
+soz_duzenle = "Sözleri düzenle"
+soz_ipucu = "Sözleri buraya yapıştır (her satır bir söz satırı)."
+soz_not = "Yapıştırılan sözler bütün kaynakların önüne geçer; boş bırakıp kaydetmek siler."
 duzenle_baslik = "Playlist'i düzenle"
 bos = "Boş"
 kuyruktakiler = "Kuyruktakiler"

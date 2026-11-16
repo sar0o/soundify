@@ -351,6 +351,12 @@ pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result
     Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false, span_ms: 0, heard: false }))
 }
 
+/// Elle yapıştırılan düz metinden sözler ("elle" sağlayıcısı; zamansız, boş satırlar atlanır).
+pub fn from_text(text: &str) -> Lyrics {
+    let lines: Vec<(u64, String)> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (0, l.to_string())).collect();
+    Lyrics { synced: false, lines, words: Vec::new(), provider: "elle".into(), color: None, approx: false, span_ms: 0, heard: false }
+}
+
 /// Genius sayfasındaki `data-lyrics-container` bölümlerinin metni: satır sonları korunur,
 /// etiketler ve "katkıda bulunanlar" gibi seçim dışı parçalar atılır.
 fn genius_lines(html: &str) -> Vec<String> {

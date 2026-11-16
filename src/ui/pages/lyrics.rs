@@ -267,6 +267,11 @@ impl App {
                 if listen {
                     self.listen_offer(ui, pos2(lyr.center().x, c.y + 64.0), lyr.width().min(520.0), t);
                 }
+                // Hiçbir kaynakta yoksa elle yapıştırma: yapıştırılan metin kalıcıdır.
+                let (_, pb) = crate::ui::kit::button::pill(ui, pos2(c.x, c.y + (if listen { 128.0 } else { 64.0 })), Align2::CENTER_CENTER, "soz-yapistir", t!("sozler.yapistir"), Some(Icon::Edit));
+                if pb.clicked() {
+                    self.dialog = Some(crate::ui::kit::dialog::Dialog::edit_lyrics(t.clone(), String::new()));
+                }
                 return;
             }
             Some(Ok(Some(l))) => l,
@@ -525,6 +530,18 @@ impl App {
             if sc && crate::transcribe::available() {
                 self.listen_menu(ui, t);
                 crate::ui::kit::menu::sep(ui);
+            }
+            // Elle düzenleme: sözler yanlışsa ya da eksikse yapıştırılan metin her kaynaktan önce gelir.
+            if crate::ui::kit::menu::item(ui, Icon::Edit, t!("sozler.duzenle")).clicked() {
+                let text = self
+                    .engine
+                    .db
+                    .get(&format!("soz_metin:{}", t.id))
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| l.lines.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n"));
+                self.dialog = Some(crate::ui::kit::dialog::Dialog::edit_lyrics(t.clone(), text));
+                ui.close();
             }
             // Kaynaklar: bütün sağlayıcılardan gelenler; seçilen parça için hatırlanır, geri dönülebilir.
             crate::ui::kit::menu::heading(ui, t!("sozler.kaynaklar"));

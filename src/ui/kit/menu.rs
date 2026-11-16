@@ -286,6 +286,11 @@ impl App {
             self.engine.send(Cmd::Enqueue(t.clone()));
             ui.close();
         }
+        // Yerel dosya: ad/sanatçı/albüm/kapak düzenleme (dosyaya yazılmaz, Soundify'da görünür).
+        if t.source == crate::model::Source::Local && item(ui, Icon::Edit, t!("menu.duzenle")).clicked() {
+            self.dialog = Some(Dialog::edit_local(t.clone()));
+            ui.close();
+        }
         sep(ui);
         let locals = self.locals();
         submenu(ui, Icon::ListPlus, t!("ortak.playliste_ekle"), |ui| {

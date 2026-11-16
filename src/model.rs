@@ -381,7 +381,9 @@ pub struct AlbumPage {
 }
 
 /// Şarkı sözleri (Spotify ya da LRCLIB). Zamanlı ise her satırın başlangıcı (ms).
-#[derive(Debug, Clone, Default)]
+/// Serde: bulunan sözler veritabanında saklanır (kv `soz_onbellek:<id>`), her açılışta çekilmez.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<(u64, String)>,

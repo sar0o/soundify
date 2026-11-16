@@ -34,6 +34,11 @@ pub(crate) enum Dialog {
     /// `open_after`: oluşturunca listeye git.
     Playlist { id: Option<i64>, name: String, description: String, add: Vec<Track>, opened: bool, start: u8, open_after: bool },
     Confirm { title: String, body: String, confirm: String, action: Confirmed },
+    /// Yerel dosyanın görünen metaverisi (ad, sanatçı, albüm, kapak): kv'ye yazılır, dosyaya
+    /// dokunulmaz, yeniden tarama silmez.
+    EditLocal { track: Track, title: String, artist: String, album: String, cover: Option<std::path::PathBuf>, opened: bool },
+    /// Elle söz yapıştırma/düzenleme (her kaynaktan parça için; boş bırakmak siler).
+    EditLyrics { track: Track, text: String, opened: bool },
 }
 
 /// Onaylanınca yapılacak iş.
@@ -57,6 +62,14 @@ impl Dialog {
     pub fn confirm(title: impl Into<String>, body: impl Into<String>, confirm: impl Into<String>, action: Confirmed) -> Self {
         Dialog::Confirm { title: title.into(), body: body.into(), confirm: confirm.into(), action }
     }
+
+    pub fn edit_local(t: Track) -> Self {
+        Dialog::EditLocal { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), cover: None, opened: false, track: t }
+    }
+
+    pub fn edit_lyrics(t: Track, text: String) -> Self {
+        Dialog::EditLyrics { track: t, text, opened: false }
+    }
 }
 
 impl App {
@@ -76,6 +89,8 @@ impl App {
         let h = match &d {
             Dialog::Playlist { .. } => 428.0,
             Dialog::Confirm { .. } => 196.0,
+            Dialog::EditLocal { .. } => 384.0,
+            Dialog::EditLyrics { .. } => 520.0_f32.min(screen.height() - 48.0),
         };
         let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - t) * 16.0), vec2(w, h));
         // Kartın kendisi tıklamayı yutar (perde kapatmasın).
@@ -211,6 +226,105 @@ impl App {
                             self.engine.send(Cmd::CreateLocal { name: n, description: desc, add: tracks });
                         }
                     }
+                    done = true;
+                }
+            }
+            Dialog::EditLocal { track, title, artist, album, cover, opened } => {
+                text(&fg, inner.left_top(), Align2::LEFT_TOP, t!("diyalog.parca_duzenle"), ds::h2(), ds::text(), inner.width() - 40.0);
+                if button::IconButton::new(Icon::Close, t!("ortak.kapat")).show(&fg, Rect::from_center_size(pos2(inner.right() - 10.0, inner.top() + 12.0), Vec2::splat(28.0))).clicked() {
+                    close = true;
+                }
+                // Solda kapak önizlemesi + "Kapak seç"; sağda ad, sanatçı, albüm kutuları.
+                let cover_rect = Rect::from_min_size(inner.left_top() + vec2(0.0, 52.0), Vec2::splat(156.0));
+                let shown: Vec<String> = cover.as_ref().map(|p| p.to_string_lossy().into_owned()).or_else(|| track.artwork.clone()).into_iter().collect();
+                shadow(&fg, cover_rect, ds::R_M, 24, [0, 8], Color32::from_black_alpha(120));
+                self.mosaic(&fg, &shown, cover_rect, ds::R_M, Icon::Note);
+                let pick = Rect::from_min_size(pos2(cover_rect.left(), cover_rect.bottom() + ds::S3), vec2(cover_rect.width(), 36.0));
+                if button::solid(&fg, pick, "duzenle-kapak", t!("diyalog.kapak_sec"), ds::popup(), ds::text(), true).clicked()
+                    && !cfg!(test)
+                    && let Some(p) = crate::dialogs::pick_image(t!("uygulama.kapak_sec"), t!("uygulama.gorsel"))
+                {
+                    *cover = Some(p);
+                }
+                let x = cover_rect.right() + ds::S6;
+                let fw = inner.right() - x;
+                let mut y = cover_rect.top();
+                let mut first_rect = None;
+                for (i, (label, val)) in [(t!("diyalog.parca_adi"), &mut *title), (t!("sayfalar.sanatci"), &mut *artist), (t!("sayfalar.album"), &mut *album)].into_iter().enumerate() {
+                    text(&fg, pos2(x, y), Align2::LEFT_TOP, label, ds::small(), ds::text2(), fw);
+                    let rect = Rect::from_min_size(pos2(x, y + 20.0), vec2(fw, 42.0));
+                    let fid = ui.make_persistent_id(("duzenle-alan", i));
+                    field(&fg, rect, fg.memory(|m| m.has_focus(fid)));
+                    let edit = egui::TextEdit::singleline(val).id(fid).frame(egui::Frame::NONE).font(ds::title()).char_limit(NAME_MAX * 2).align(egui::Align2::LEFT_CENTER);
+                    let r = super::put(&mut fg, ("duzenle-kutu", i), rect.shrink2(vec2(12.0, 0.0)), edit);
+                    super::label(&r, egui::Role::TextInput, label);
+                    if i == 0 {
+                        first_rect = Some(r);
+                    }
+                    y = rect.bottom() + ds::S3;
+                }
+                if !*opened
+                    && let Some(r) = &first_rect
+                {
+                    r.request_focus();
+                    if r.has_focus() {
+                        *opened = true;
+                    }
+                }
+                text_wrapped(&fg, pos2(inner.left(), pick.bottom() + ds::S3), t!("diyalog.parca_duzenle_not"), ds::tiny(), ds::text3(), inner.width(), 3);
+                let save = Rect::from_min_size(pos2(inner.right() - 120.0, inner.bottom() - 40.0), vec2(120.0, 40.0));
+                let cancel = Rect::from_min_size(pos2(save.left() - 104.0, save.top()), vec2(96.0, 40.0));
+                if button::solid(&fg, cancel, "diyalog-vazgec", t!("diyalog.vazgec"), ds::popup(), ds::text(), true).clicked() {
+                    close = true;
+                }
+                let valid = !title.trim().is_empty();
+                if button::solid(&fg, save, "diyalog-kaydet", t!("diyalog.kaydet"), ds::green(), Color32::BLACK, valid).clicked() {
+                    self.engine.send(Cmd::EditLocal {
+                        id: track.id.clone(),
+                        title: title.trim().to_string(),
+                        artist: artist.trim().to_string(),
+                        album: album.trim().to_string(),
+                        cover: cover.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    });
+                    done = true;
+                }
+            }
+            Dialog::EditLyrics { track, text: body_text, opened } => {
+                text(&fg, inner.left_top(), Align2::LEFT_TOP, t!("diyalog.soz_duzenle"), ds::h2(), ds::text(), inner.width() - 40.0);
+                text(&fg, inner.left_top() + vec2(0.0, 30.0), Align2::LEFT_TOP, &format!("{} — {}", track.artist, track.title), ds::small(), ds::text2(), inner.width() - 40.0);
+                if button::IconButton::new(Icon::Close, t!("ortak.kapat")).show(&fg, Rect::from_center_size(pos2(inner.right() - 10.0, inner.top() + 12.0), Vec2::splat(28.0))).clicked() {
+                    close = true;
+                }
+                let area = Rect::from_min_max(pos2(inner.left(), inner.top() + 58.0), pos2(inner.right(), inner.bottom() - 76.0));
+                let fid = ui.make_persistent_id("soz-duzenle");
+                field(&fg, area, fg.memory(|m| m.has_focus(fid)));
+                let mut inner_ui = fg.new_child(egui::UiBuilder::new().max_rect(area.shrink2(vec2(12.0, 8.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                inner_ui.set_clip_rect(area.shrink(2.0).intersect(fg.clip_rect()));
+                egui::ScrollArea::vertical().id_salt("soz-duzenle-kaydir").show(&mut inner_ui, |ui| {
+                    let edit = egui::TextEdit::multiline(body_text)
+                        .id(fid)
+                        .frame(egui::Frame::NONE)
+                        .font(ds::body())
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(16)
+                        .hint_text(egui::RichText::new(t!("diyalog.soz_ipucu")).color(ds::text3()));
+                    let r = ui.add(edit);
+                    super::label(&r, egui::Role::TextInput, t!("diyalog.soz_duzenle"));
+                    if !*opened {
+                        r.request_focus();
+                        if r.has_focus() {
+                            *opened = true;
+                        }
+                    }
+                });
+                text_wrapped(&fg, pos2(inner.left(), area.bottom() + ds::S2), t!("diyalog.soz_not"), ds::tiny(), ds::text3(), inner.width() - 240.0, 2);
+                let save = Rect::from_min_size(pos2(inner.right() - 120.0, inner.bottom() - 40.0), vec2(120.0, 40.0));
+                let cancel = Rect::from_min_size(pos2(save.left() - 104.0, save.top()), vec2(96.0, 40.0));
+                if button::solid(&fg, cancel, "diyalog-vazgec", t!("diyalog.vazgec"), ds::popup(), ds::text(), true).clicked() {
+                    close = true;
+                }
+                if button::solid(&fg, save, "diyalog-kaydet", t!("diyalog.kaydet"), ds::green(), Color32::BLACK, true).clicked() {
+                    self.engine.send(Cmd::SetLyricsText(track.clone(), body_text.clone()));
                     done = true;
                 }
             }

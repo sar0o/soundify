@@ -2,6 +2,7 @@
 # soundcloud, update, dsp, model, main).
 
 [motor]
+kapak_olmadi = "Could not process the cover: {e}"
 sayfa_zaman_asimi = "The page didn't load in time (slow connection or Spotify isn't responding); try again."
 liste_begenilen = "Liked Songs"
 liste_begeni_spotify = "Spotify likes"

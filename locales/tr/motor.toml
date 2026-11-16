@@ -2,6 +2,7 @@
 # soundcloud, update, dsp, model, main).
 
 [motor]
+kapak_olmadi = "Kapak işlenemedi: {e}"
 sayfa_zaman_asimi = "Sayfa zamanında yüklenemedi (bağlantı yavaş ya da Spotify yanıt vermiyor); yeniden dene."
 liste_begenilen = "Beğenilen Şarkılar"
 liste_begeni_spotify = "Spotify beğenileri"

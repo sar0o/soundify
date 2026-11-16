@@ -215,9 +215,18 @@ pub fn source(s: Source) -> Color32 {
 
 // ---------- yazı ----------
 
+/// Düşük DPI (Windows'ta 1x/1.25x yaygın): egui yazıyı hinting'siz çizer, Inter retina'da keskin
+/// görünürken orada ince ve soluk kalıyordu. Yarım punto büyütme okunurluğu belirgin düzeltir.
+static TEXT_BOOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_text_boost(on: bool) {
+    TEXT_BOOST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Telefonda yazılar biraz büyük (ekran gözden uzakta değil ama küçük; ince yazılar okunmuyordu).
-/// Yarım noktaya yuvarlanır (yazı atlasında az çeşit).
+/// Yarım noktaya yuvarlanır (yazı atlasında az çeşit). Düşük DPI ekranda yarım punto destek.
 fn sz(x: f32) -> f32 {
+    let x = if TEXT_BOOST.load(std::sync::atomic::Ordering::Relaxed) { x + 0.5 } else { x };
     if phone() { (x * 1.08 * 2.0).round() / 2.0 } else { x }
 }
 

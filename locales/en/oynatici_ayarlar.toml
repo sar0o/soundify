@@ -72,6 +72,8 @@ rol_sarki_yazari = "Songwriter"
 rol_duzenleyen = "Arranger"
 
 [sozler]
+duzenle = "Edit lyrics"
+yapistir = "Paste lyrics"
 zamansiz_ipucu = "These lyrics aren't timed. Time them by tapping lines along with the song, or estimate from the audio."
 elle_zamanla = "Time manually (tap as each line starts)"
 sesten_zamanla = "Time from audio"
