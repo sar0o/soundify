@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.6
+- [ses] Coşku şarkıya kilitlendi: Efektler tek tek yakalanan vuruşlara değil, tempodan kurulan vuruş ızgarasına bağlı. Bir vuruş kaçsa ya da geç yakalansa da sahne şarkının nabzında kalıyor, seğirmiyor.
+- [sihir] Her enstrüman kendi efekti: Davul kapaktan dalga açıyor, trampet sahneyi yanlamasına yalıyor, hi-hat tozu kıvılcımlandırıyor. Kapağı yalnız davul itiyor.
+- [ses] Sahnenin rengi şarkının tonundan: Sesten 12 nota çıkarılıyor; baskın nota ışığın rengini belirliyor, akor değişince sahne de dönüyor.
+- [soz] Sözle birlikte: Kelime zamanlı sözlerde söylenen her kelimede küçük bir dokunuş.
+- [hiz] Parçanın karakteri: Vurmalı ve hızlı parçada ışıklar telaşlı, sakin parçada ağır akıyor; renk sıcaklığı da parçaya göre oturuyor.
+
 ## 0.3.5
 - [sihir] Sıralama baştan yapıldı: "Sırala" artık ne seçtiğini gösteriyor ("Sanatçı · Z → A") ve sıralıyken yeşil yanıyor. Açılan panelde her ölçütün ne yaptığı yazıyor, yön ayrı bir seçiciyle değişiyor (önceden aynı seçeneğe yeniden tıklamak gerekiyordu). Yeni ölçütler: en çok dinlediğin ve son dinlediğin. Sıralama insan gibi: sayılar doğal sırada (2, 10'dan önce), Türkçe harfler yerinde (ç, c'den sonra), baştaki "The" ve noktalama yok sayılıyor, albümü olmayanlar sonda. "Listenin sırası"nda listenin nasıl sürükleneceği yazıyor; sürüklediğin sırayı oradan sıfırlayabilirsin. Telefonda da artık listenin başında "Sırala" var.
 - [hiz] Sesten söz ayrı sürüm oldu: Soundify artık sesten sözsüz geliyor; ayarı, söz sayfasındaki düğmeleri ve arka planda dinleme tamamen çıktı. İsteyen GitHub'dan indirirken "SestenSoz" dosyasını seçer (Windows: Soundify-SestenSoz-Windows, Mac: Soundify-SestenSoz-Mac). Sade sürüme geçince eski eklentinin diskteki dosyaları (yüzlerce MB'lık model) silinir.
