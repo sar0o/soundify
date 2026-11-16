@@ -1052,9 +1052,9 @@ pub(super) mod shots {
         let cover = h.state().np_cover;
         {
             let app = h.state_mut();
-            app.hype.update((0, 0.0), 0, 0.016);
-            let b = app.hype.update((1, 1.0), 1, 0.016).unwrap();
-            app.hype.burst(cover, b, now);
+            app.hype.update((0, 0.0), 0, 0, 0.016);
+            let b = app.hype.update((1, 1.0), 1, 0, 0.016).unwrap();
+            app.hype.burst(cover, b, now, false);
             // Ses yok (test): sahnenin sese tepkisi elle beslenir.
             for _ in 0..30 {
                 app.hype.feed(0.75, 0.9, 0.016);
@@ -1064,6 +1064,67 @@ pub(super) mod shots {
         save(&mut h, "cosku-1-patlama");
         h.run_steps(14);
         save(&mut h, "cosku-2-sonra");
+    }
+
+    /// Coşku sahnesinin müziğe tepkisi: davul vuruşu, trampet yalaması, hi-hat kıvılcımı ve
+    /// tonun rengi ayrı ayrı. (Testte ses yok; algı katmanı elle beslenir.)
+    #[test]
+    #[ignore]
+    fn hype_signals() {
+        use crate::audio::SPECTRUM;
+        let dt = 1.0 / 60.0;
+        let quiet = [-70.0f32; SPECTRUM];
+        let band = |lo: f32, hi: f32| -> [f32; SPECTRUM] {
+            std::array::from_fn(|i| {
+                let f = crate::audio::spectrum_freq(i);
+                if f >= lo && f < hi { -8.0 } else { -70.0 }
+            })
+        };
+        for (name, lo, hi) in [("davul", 25.0, 120.0), ("trampet", 300.0, 3000.0), ("hihat", 6000.0, 20000.0)] {
+            let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+            h.state_mut().player_glass = false;
+            let mut t = track(1);
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, 40_000, None);
+            h.state_mut().hype_on = true;
+            h.state_mut().now_tab = 0;
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(60);
+            // Kapak yüklensin: sahnenin rengi kapaktan geliyor.
+            for _ in 0..40 {
+                if h.state().images.values().all(|u| !u.pending) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                h.run_steps(1);
+            }
+            h.run_steps(10);
+            let now = h.ctx.input(|i| i.time);
+            {
+                let app = h.state_mut();
+                // 120 BPM'lik bir tempo yakalanmış olsun (ızgara kilitlensin).
+                for i in 0..8 {
+                    app.sense.beat(now - 4.0 + i as f64 * 0.5);
+                }
+                // La minör akoru: ışığın rengi tona göre kaysın.
+                let mut ch = [0.08f32; 12];
+                for pc in [9usize, 0, 4] {
+                    ch[pc] = 1.0;
+                }
+                for _ in 0..120 {
+                    app.sense.feed_chroma(&ch, dt);
+                }
+                // Sessizlikten o bandın vuruşuna.
+                for _ in 0..90 {
+                    app.sense.feed(&quiet, dt);
+                }
+                for _ in 0..4 {
+                    app.sense.feed(&band(lo, hi), dt);
+                }
+            }
+            h.run_steps(3);
+            save(&mut h, &format!("cosku-{name}"));
+        }
     }
 
     /// Plak kapak stili: çalarken (kol plakta, plak dönüyor) ve duraklatınca.

@@ -377,6 +377,19 @@ pub fn anim_linear(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f3
     ctx.animate_bool_with_time(id, on, if reduced(ctx) { 0.0 } else { secs })
 }
 
+/// Rengin tonunu çemberde kaydır (`turn`: tur cinsinden, 0,25 = çeyrek tur), `amount` kadar
+/// karıştır: 0 renge dokunmaz, 1 tamamen kaymış hâli. Doygunluk ve parlaklık korunur, böylece
+/// kapağın rengi tanınır kalır.
+pub fn spin_hue(c: Color32, turn: f32, amount: f32) -> Color32 {
+    let amount = amount.clamp(0.0, 1.0);
+    if amount <= 0.001 || turn.abs() < 1e-4 {
+        return c;
+    }
+    let mut h = egui::ecolor::Hsva::from(c);
+    h.h = (h.h + turn).rem_euclid(1.0);
+    mix(c, Color32::from(h), amount)
+}
+
 /// İki renk arası (t: 0..1).
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);

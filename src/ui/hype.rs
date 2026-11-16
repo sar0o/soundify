@@ -45,6 +45,16 @@ pub(crate) struct Hype {
     hats: f32,
     /// Dolaşan ışık alanlarının kendi saati: tempoyla hızlanır (120 BPM = gerçek zaman).
     drift: f32,
+    /// Bant vuruşlarının bir önceki karedeki değeri (yeni vuruşu yükselen kenardan anlamak için).
+    prev_hits: [f32; 3],
+    /// Trampet/alkış: sahneyi yanlamasına yalayan kısa ışık (an, yön, güç).
+    slaps: [(f64, f32, f32); 3],
+    next_slap: usize,
+    /// Hi-hat kıvılcımları: son vuruşun anı ve gücü.
+    spark_at: f64,
+    spark: f32,
+    /// Vuruş ızgarasına kilitli nefes (kapağın ölçeğine eklenir).
+    breath: f32,
 }
 
 impl Hype {
@@ -62,11 +72,13 @@ impl Hype {
 pub(crate) struct Beat {
     pub strength: f32,
     pub drop: bool,
+    /// 0 = bas bandı (davul/808), 1 = bas üstü (trampet, hi-hat). Kapağı yalnız davul iter.
+    pub band: u8,
 }
 
 impl Hype {
     /// Her kare: Meter sayaçları (vuruş sayısı, son gücü, patlama sayısı). Yeni vuruş varsa döner.
-    pub(crate) fn update(&mut self, beats: (u32, f32), drops: u32, dt: f32) -> Option<Beat> {
+    pub(crate) fn update(&mut self, beats: (u32, f32), drops: u32, band: u8, dt: f32) -> Option<Beat> {
         self.punch *= (-dt * 6.0).exp();
         self.drop *= (-dt * 1.4).exp();
         self.spring(dt);
@@ -84,13 +96,15 @@ impl Hype {
         self.seen_drops = drops;
         let strength = beats.1.clamp(0.0, 1.0);
         self.punch = self.punch.max(strength);
-        // Güçlü vuruş kapağı belirgin, hafif vuruş neredeyse hiç itmez (karesel).
-        self.kick_v += 0.45 * strength * strength + if drop { 0.25 } else { 0.0 };
+        // Güçlü vuruş kapağı belirgin, hafif vuruş neredeyse hiç itmez (karesel). Hi-hat/trampet
+        // bandından gelen vuruş kapağı neredeyse hiç itmez: kapağı davul oynatır.
+        let push = if band == 0 { 1.0 } else { 0.22 };
+        self.kick_v += push * (0.45 * strength * strength + if drop { 0.25 } else { 0.0 });
         self.kick += self.kick_v * dt.min(1.0 / 20.0);
         if drop {
             self.drop = 1.0;
         }
-        Some(Beat { strength, drop })
+        Some(Beat { strength, drop, band })
     }
 
     /// Her kare sesin düzeyi (0..1) ve bas enerjisi (0..1): vuruş aralarında da sahne sese
@@ -116,6 +130,31 @@ impl Hype {
         self.drop *= (-dt * 1.4).exp();
     }
 
+    /// Bantların kendi vuruşları (`ui::sense`): yükselen kenarda davul dalgası, trampet yalaması
+    /// ve hi-hat kıvılcımı. Tek bir "vuruş"ta her şeyin aynı görünmesinin önüne geçer.
+    fn band_events(&mut self, pulse: &Pulse, now: f64, _dt: f32) {
+        let hits = [pulse.kick_hit, pulse.snare_hit, pulse.hat_hit];
+        let edges: [f32; 3] = std::array::from_fn(|i| (hits[i] - self.prev_hits[i]).max(0.0));
+        self.prev_hits = hits;
+        // Davul: ölçünün ilk vuruşunda daha geniş dalga (ölçü başı duyulur, görünür de olsun).
+        if edges[0] > 0.18 {
+            let strength = (hits[0] * (1.0 + 0.6 * pulse.downbeat)).min(1.0);
+            self.rings[self.next_ring] = (now, strength);
+            self.next_ring = (self.next_ring + 1) % self.rings.len();
+        }
+        // Trampet/alkış: sırayla bir sağa bir sola yalayan ışık.
+        if edges[1] > 0.20 {
+            let dir = if self.next_slap.is_multiple_of(2) { 1.0 } else { -1.0 };
+            self.slaps[self.next_slap % self.slaps.len()] = (now, dir, hits[1]);
+            self.next_slap = self.next_slap.wrapping_add(1);
+        }
+        // Hi-hat: toz kıvılcımlanır.
+        if edges[2] > 0.16 {
+            self.spark_at = now;
+            self.spark = hits[2];
+        }
+    }
+
     /// Vuruş etkisi (0..1): söz parıltısı ve zemin için.
     pub(crate) fn punch(&self) -> f32 {
         self.punch.max(self.drop * 0.6)
@@ -124,7 +163,7 @@ impl Hype {
     /// Kapağın sese göre öne gelmesi (çarpan): vuruşta yayla öne gelip oturur, aralarda bas
     /// enerjisiyle hafifçe nefes alır (şarkı sürdükçe durmaz).
     pub(crate) fn pump(&self) -> f32 {
-        1.0 + self.kick.max(-0.006) + 0.010 * self.drop + 0.008 * self.bass
+        1.0 + self.kick.max(-0.006) + self.breath + 0.010 * self.drop + 0.008 * self.bass
     }
 
     /// Eski sarsıntı kaldırıldı (oyun hissi veriyordu): her zaman sıfır.
@@ -133,12 +172,14 @@ impl Hype {
     }
 
     /// Vuruş geldi: kapaktan bir halka açılır, patlamaysa ayrıca geniş ışık dalgası.
-    pub(crate) fn burst(&mut self, _from: Rect, beat: Beat, now: f64) {
+    pub(crate) fn burst(&mut self, _from: Rect, beat: Beat, now: f64, spectrum: bool) {
         if beat.drop {
             self.drop_at = now;
         }
-        // Zayıf vuruşlar halka açmaz (sahne kalabalıklaşmasın).
-        if beat.strength > 0.25 {
+        // Spektrum varken dalgaları bant vuruşları açar (davul davul gibi, hi-hat hi-hat gibi).
+        // Spektrum yoksa (uzak cihazda çalıyor, ilk kareler) yakalayıcının vuruşu dalgayı açar;
+        // zayıf vuruşlar ve tiz bant sahneyi doldurmasın.
+        if !spectrum && beat.band == 0 && beat.strength > 0.25 {
             self.rings[self.next_ring] = (now, beat.strength.max(if beat.drop { 1.0 } else { 0.0 }));
             self.next_ring = (self.next_ring + 1) % self.rings.len();
         }
@@ -152,6 +193,7 @@ impl Hype {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32, rich: bool, pulse: &Pulse) {
         self.hats = pulse.hats;
+        self.band_events(pulse, now, dt);
         // Hızlı yükseliş (~60 ms), sönüş `punch` ile.
         let target = self.punch();
         self.glow = if target > self.glow { self.glow + (target - self.glow) * (1.0 - (-dt / 0.06).exp()) } else { target };
@@ -161,19 +203,33 @@ impl Hype {
         let kick = pulse.kick.max(self.bass * 0.85).min(1.0);
         // Işığın sıcaklığı şarkıya göre: karanlık/bas ağırlıklı parça sıcak, tiz/parlak parça
         // serin; vokal girince sahne bir tık daha ısınır.
-        let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), (0.22 + 0.26 * (1.0 - pulse.bright) + 0.14 * pulse.vocal_now).min(0.60));
+        // Sıcaklık parçanın oturmuş karakterinden gelir (kareden kareye değil, bölümden bölüme):
+        // karanlık/bas ağırlıklı parça sıcak, tiz/parlak parça serin; vokal girince bir tık ısınır.
+        let warm = crate::ui::ds::mix(tint, Color32::from_rgb(255, 236, 210), (0.22 + 0.26 * pulse.warmth + 0.14 * pulse.vocal_now).min(0.60));
         // Kapağın renginden biraz kaymış ikinci ton: tek renk ışık düz görünür, sahnede ışıklar
-        // hiçbir zaman tam aynı renkte değildir.
-        let cool = crate::ui::ds::mix(tint, Color32::from_rgb(150, 170, 255), 0.16 + 0.30 * pulse.bright);
+        // hiçbir zaman tam aynı renkte değildir. İkinci ışığın rengi parçanın tonuna (baskın
+        // notanın beşliler çemberindeki yerine) göre kayar: akor değişince sahne de döner,
+        // her şarkı kendi renginde olur. Ton belirsizse (perküsyon, gürültü) kayma yok.
+        let keyed = crate::ui::ds::spin_hue(tint, pulse.pitch_hue * 0.5 - 0.25, 0.35 + 0.45 * pulse.tonal);
+        let cool = crate::ui::ds::mix(keyed, Color32::from_rgb(150, 170, 255), 0.16 + 0.30 * pulse.bright);
         // Sözsüz köprü/intro: sahne toparlanır (ışık ve toz çekilir), nakaratta geri açılır.
         let calm = 1.0 - 0.35 * pulse.instrumental;
         // Sesin kendisi: vuruş aralarında da ışık bas enerjisiyle nefes alır; spektral akı
         // (trampet/efekt girişleri) kısa parlamalar ekler.
-        let live = ((self.glow + 0.50 * kick + 0.22 * self.level + 0.20 * pulse.onset) * calm).min(1.4);
+        let live = ((self.glow + 0.50 * kick + 0.30 * pulse.kick_hit + 0.22 * self.level + 0.20 * pulse.onset) * calm).min(1.4);
+        // Vuruş ızgarası: kapak tahmini vuruşta tepe yapan yumuşak bir eğriyle nefes alır.
+        // Yakalayıcı bir vuruşu kaçırsa da sahne şarkının nabzında kalır; vurmalı parçada
+        // nefes derin, sakin parçada neredeyse yok.
+        self.breath = if pulse.beat_pulse > 0.0 || pulse.grid > 0.0 {
+            (0.0035 + 0.0055 * pulse.drive) * (std::f32::consts::TAU * pulse.grid).cos()
+        } else {
+            0.0
+        };
         let t = now as f32;
         // Dolaşan ışıkların kendi saati: tempo hızlandıkça ışıklar da hızlanır (120 BPM = 1×).
+        // Tempo + karakter: vurmalı/yoğun parçada ışıklar telaşlı, sakin parçada ağır akar.
         let tempo = if pulse.bpm > 1.0 { (pulse.bpm / 120.0).clamp(0.6, 1.6) } else { 1.0 };
-        self.drift += dt * tempo;
+        self.drift += dt * tempo * (0.7 + 0.6 * pulse.drive);
         // Bas (kick) kenarları karartır: ışık ortada toplanır.
         let dark = 0.08 + 0.24 * kick + 0.08 * self.glow;
         if live > 0.02 {
@@ -181,6 +237,17 @@ impl Hype {
             let inner = vec2(half.x * 0.55, half.y * 0.6);
             let outer = vec2(half.length(), half.length()) * 1.05;
             ring(p, stage.center(), inner, outer, Color32::TRANSPARENT, Color32::from_black_alpha((dark * 255.0) as u8));
+        }
+        // Trampet/alkış: sahneyi yanlamasına yalayan kısa ışık (kapağı itmez, sahneyi açar).
+        for (at, dir, strength) in self.slaps {
+            let k = ((now - at) / 0.30) as f32;
+            if !(0.0..1.0).contains(&k) {
+                continue;
+            }
+            let e = k * k;
+            let x = focus.x + dir * (base * (0.5 + 3.0 * e));
+            let a = (1.0 - k) * (1.0 - k) * (0.20 + 0.30 * strength);
+            light(p, egui::pos2(x, focus.y + base * 0.1), base * (1.3 + 0.9 * e), alpha(cool, a));
         }
         // Dolaşan ışık alanları: düşük frekanslı, birbirinden bağımsız salınımlar (hiçbir şey
         // dönmüyor, tekrar ediyor gibi görünmesin diye oranlar ölçüşmez).
@@ -200,8 +267,9 @@ impl Hype {
             light(p, focus, base * (1.3 + 0.45 * live), alpha(warm, 0.24 * live));
             light(p, focus, base * (2.1 + 0.8 * live), alpha(tint, 0.12 * live));
         }
-        // Vokal: söz satırı başlarken sahneye sıcak bir vuruş, satır sürerken hafif sıcak dolgu.
-        let sing = 0.12 * pulse.line_pulse + 0.07 * pulse.vocal_now;
+        // Vokal: söz satırı başlarken sahneye sıcak bir vuruş, satır sürerken hafif sıcak dolgu,
+        // söylenen her kelimede küçük bir dokunuş (kelime zamanlı sözlerde sahne şarkıyla konuşur).
+        let sing = 0.12 * pulse.line_pulse + 0.07 * pulse.vocal_now + 0.05 * pulse.word_pulse;
         if sing > 0.01 {
             light(p, focus, base * 1.6, alpha(warm, sing * calm));
         }
@@ -215,7 +283,7 @@ impl Hype {
             let e = 1.0 - (1.0 - k).powi(3);
             let r = base * (0.85 + (0.8 + 1.0 * strength) * e);
             let w = base * (0.30 - 0.16 * e);
-            let a = (1.0 - k).powi(2) * (0.10 + 0.18 * strength);
+            let a = (1.0 - k).powi(2) * (0.17 + 0.28 * strength);
             let c = alpha(warm, a);
             let rv = |r: f32| vec2(r, r * 0.92);
             ring(p, focus, rv((r - w).max(0.0)), rv(r), Color32::TRANSPARENT, c);
@@ -245,11 +313,13 @@ impl Hype {
             // Alt ve üst uçta belirip söner; ışığın merkezine yakın olanlar daha parlak.
             let life = (climb / span * std::f32::consts::PI).sin();
             let near = 1.0 - ((at - focus).length() / (base * 2.4)).min(1.0) * 0.7;
-            let a = (0.06 + 0.45 * self.glow + 0.16 * self.bass + 0.22 * self.hats) * calm * life * near * (0.6 + 0.4 * h(fi * 5.3));
+            // Hi-hat vuruşunda zerrelerin bir kısmı kısa süre kıvılcım gibi parlar.
+            let spark = self.spark * (1.0 - ((now - self.spark_at) / 0.26).clamp(0.0, 1.0) as f32) * if h(fi * 9.1) > 0.4 { 1.0 } else { 0.0 };
+            let a = (0.06 + 0.45 * self.glow + 0.16 * self.bass + 0.22 * self.hats + 0.95 * spark) * calm * life * near * (0.6 + 0.4 * h(fi * 5.3));
             if a < 0.02 {
                 continue;
             }
-            p.circle_filled(at, 0.6 + 1.2 * h(fi * 7.7), alpha(warm, a));
+            p.circle_filled(at, 0.6 + 1.2 * h(fi * 7.7) + 1.8 * spark, alpha(warm, a));
         }
     }
 
@@ -311,25 +381,45 @@ mod tests {
         let mut h = Hype::default();
         let dt = 1.0 / 60.0;
         // Açılışta sayaç zaten 40: geçmiş vuruşlar patlamaz.
-        assert_eq!(h.update((40, 0.9), 2, dt), None);
-        assert_eq!(h.update((40, 0.9), 2, dt), None);
-        let b = h.update((41, 0.8), 2, dt).expect("yeni vuruş");
+        assert_eq!(h.update((40, 0.9), 2, 0, dt), None);
+        assert_eq!(h.update((40, 0.9), 2, 0, dt), None);
+        let b = h.update((41, 0.8), 2, 0, dt).expect("yeni vuruş");
         assert!(!b.drop && (b.strength - 0.8).abs() < 1e-6);
         assert!(h.pump() > 1.003, "güçlü vuruşta kapak hafifçe öne gelir");
-        let b = h.update((42, 1.0), 3, dt).expect("patlama");
+        let b = h.update((42, 1.0), 3, 0, dt).expect("patlama");
         assert!(b.drop);
         // Söner.
         for _ in 0..240 {
-            h.update((42, 1.0), 3, dt);
+            h.update((42, 1.0), 3, 0, dt);
         }
         assert!(h.punch() < 0.05 && h.pump() < 1.001);
+    }
+
+    /// Kapağı davul oynatır: aynı güçteki hi-hat/trampet vuruşu kapağı neredeyse hiç itmez.
+    #[test]
+    fn only_the_drum_moves_the_cover() {
+        let push = |band: u8| {
+            let mut h = Hype::default();
+            let dt = 1.0 / 60.0;
+            h.update((0, 0.0), 0, band, dt);
+            h.update((1, 1.0), 0, band, dt);
+            let mut peak = 0.0f32;
+            for _ in 0..30 {
+                h.update((1, 1.0), 0, band, dt);
+                peak = peak.max(h.pump() - 1.0);
+            }
+            peak
+        };
+        let (drum, hat) = (push(0), push(1));
+        assert!(drum > 0.01, "davul kapağı belirgin iter: {drum}");
+        assert!(hat < drum * 0.35, "tiz vuruş kapağı neredeyse itmez: {hat} / {drum}");
     }
 
     #[test]
     fn soft_beats_do_not_pump_the_cover() {
         let mut h = Hype::default();
-        h.update((0, 0.0), 0, 0.016);
-        h.update((1, 0.2), 0, 0.016);
+        h.update((0, 0.0), 0, 0, 0.016);
+        h.update((1, 0.2), 0, 0, 0.016);
         assert!(h.pump() < 1.001);
         assert!(h.punch() > 0.15, "hafif vuruş nabzı yine de yakar");
     }

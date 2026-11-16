@@ -219,6 +219,12 @@ pub struct Meter {
     /// Spektrumu isteyen kalan dilim sayısı: arayüz her karede yeniler, kimse bakmıyorsa
     /// hesaplanmaz.
     spectrum_want: std::sync::atomic::AtomicU32,
+    /// Kroma: 12 nota sınıfının (Do, Do#, … Si) gücü 0..1, en güçlüsü 1. Spektrumla birlikte
+    /// hesaplanır; akorun/ezginin rengi buradan çıkar.
+    chroma: [std::sync::atomic::AtomicU32; 12],
+    /// Son vuruşun bandı: 0 = bas (davul/808), 1 = bas üstü (trampet, hi-hat). Kapağı yalnız
+    /// davul itsin diye ayrılır.
+    beat_band: std::sync::atomic::AtomicU32,
 }
 
 /// Spektrum bandı sayısı (25 Hz – 20 kHz, log aralıklı).
@@ -239,6 +245,17 @@ impl Meter {
             0 => -120.0,
             b => f32::from_bits(b),
         })
+    }
+
+    /// Nota sınıflarının gücü (Do=0 … Si=11), en güçlüsü 1'e ölçekli. Hepsi 0 ise ses tonal
+    /// değil (perküsyon/gürültü) ya da spektrum henüz hesaplanmadı.
+    /// Son vuruşun bandı: 0 bas (davul), 1 bas üstü (trampet/hi-hat).
+    pub fn beat_band(&self) -> u8 {
+        self.beat_band.load(Relaxed) as u8
+    }
+
+    pub fn chroma(&self) -> [f32; 12] {
+        std::array::from_fn(|i| f32::from_bits(self.chroma[i].load(Relaxed)))
     }
 
     pub fn level(&self) -> f32 {
@@ -437,7 +454,49 @@ impl Tap {
             let db = 20.0 * amp.max(1e-7).log10();
             self.meter.spectrum[b].store(db.to_bits(), Relaxed);
         }
+        self.chroma(n, hz);
     }
+
+    /// Kroma: ezginin/akorun hangi notalarda olduğu. Bas gürültüsü ve tiz tıslama ayıklansın diye
+    /// yalnız 110 Hz – 2 kHz arası ve yalnız yerel tepe olan bölmeler sayılır (bir notanın
+    /// yayılan eteği komşu nota sınıflarını doldurmasın).
+    fn chroma(&mut self, n: usize, hz: f32) {
+        let c = chroma_from_fft(&self.fft_re, &self.fft_im, n, hz);
+        for (i, v) in c.iter().enumerate() {
+            self.meter.chroma[i].store(v.to_bits(), Relaxed);
+        }
+    }
+}
+
+/// FFT'den 12 nota sınıfı (Do=0 … Si=11), en güçlüsü 1'e ölçekli. Bas gürültüsü ve tiz tıslama
+/// ayıklansın diye yalnız 110 Hz – 2 kHz arası ve yalnız yerel tepe olan bölmeler sayılır (bir
+/// notanın yayılan eteği komşu nota sınıflarını doldurmasın).
+pub(crate) fn chroma_from_fft(re: &[f32], im: &[f32], n: usize, hz: f32) -> [f32; 12] {
+    let mag = |k: usize| (re[k] * re[k] + im[k] * im[k]).sqrt();
+    let (lo, hi) = (((110.0 / hz) as usize).max(2), ((2093.0 / hz) as usize).min(n / 2 - 2));
+    let mut acc = [0.0f32; 12];
+    for k in lo..=hi {
+        let m = mag(k);
+        // Yalnız tepe bölmeler: komşularından büyük olanlar gerçek bir nota başıdır.
+        if m <= mag(k - 1) || m < mag(k + 1) {
+            continue;
+        }
+        // Tepe etrafında paraboliyle incelt: bölme genişliği (~21 Hz) bir yarım sesten geniş
+        // olduğu için notayı bölme merkezine yuvarlamak kromayı bulandırıyordu.
+        let (a, b, c) = (mag(k - 1), m, mag(k + 1));
+        let d = a - 2.0 * b + c;
+        let off = if d.abs() > 1e-9 { (0.5 * (a - c) / d).clamp(-0.5, 0.5) } else { 0.0 };
+        let f = (k as f32 + off) * hz;
+        if f <= 0.0 {
+            continue;
+        }
+        // 12·log2(f/440) → A4'ten yarım ses uzaklık; Do = 0 olacak biçimde kaydır.
+        let semis = 12.0 * (f / 440.0).log2() + 9.0;
+        let pc = (semis.round() as i32).rem_euclid(12) as usize;
+        acc[pc] += m;
+    }
+    let max = acc.iter().copied().fold(0.0f32, f32::max);
+    acc.map(|v| if max > 1e-6 { v / max } else { 0.0 })
 }
 
 /// Yerinde radix-2 FFT (uzunluk 2'nin kuvveti).
@@ -524,6 +583,7 @@ impl Iterator for Tap {
                     && (self.since_beat as f32 * CHUNK_MS >= 180.0 || lo.is_some())
                 {
                     self.since_beat = 0;
+                    self.meter.beat_band.store(u32::from(lo.is_none()), Relaxed);
                     self.meter.strength.store(strength.to_bits(), Relaxed);
                     self.meter.beats.fetch_add(1, Relaxed);
                     if drop {
@@ -656,6 +716,31 @@ pub fn perceptual(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Do majör akoru (Do–Mi–Sol) kromada o üç notayı yakar, ötekileri değil.
+    #[test]
+    fn chroma_finds_the_notes_of_a_chord() {
+        let n = FFT_N;
+        let hz = MASTER_RATE as f32 / n as f32;
+        // Do4 261,63 / Mi4 329,63 / Sol4 392,00.
+        let mut re: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / MASTER_RATE as f32;
+                let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (n - 1) as f32).cos();
+                w * [261.63f32, 329.63, 392.00].iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum::<f32>()
+            })
+            .collect();
+        let mut im = vec![0.0; n];
+        fft(&mut re, &mut im);
+        let c = chroma_from_fft(&re, &im, n, hz);
+        // Do = 0, Mi = 4, Sol = 7.
+        for pc in [0usize, 4, 7] {
+            assert!(c[pc] > 0.4, "akorun notası yanmalı: {pc} = {}", c[pc]);
+        }
+        for pc in [1usize, 3, 6, 10] {
+            assert!(c[pc] < 0.2, "akorda olmayan nota sönük kalmalı: {pc} = {}", c[pc]);
+        }
+    }
 
     #[test]
     fn fft_finds_a_tone() {

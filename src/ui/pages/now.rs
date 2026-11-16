@@ -111,7 +111,7 @@ impl App {
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         let energy = if now.playing { self.energy() } else { 0.0 };
         // Vuruşlar ses iş parçacığından (sayaç): kare hızından bağımsız, kaçmaz.
-        let (beats, drops) = self.audio.as_ref().map_or(((0, 0.0), 0), |a| (a.output.meter.beats(), a.output.meter.drops()));
+        let (beats, drops, beat_band) = self.audio.as_ref().map_or(((0, 0.0), 0, 0), |a| (a.output.meter.beats(), a.output.meter.drops(), a.output.meter.beat_band()));
         // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
         let (level, bass) = self.audio.as_ref().map_or((0.0, 0.0), |a| (a.output.meter.level(), a.output.meter.bass()));
         let beat = if self.hype_on && now.playing {
@@ -123,19 +123,34 @@ impl App {
             }
             if let Some(a) = &self.audio {
                 self.sense.feed(&a.output.meter.spectrum(), dt);
+                // Nota/akor: ışığın rengi şarkının tonuna göre kayar.
+                self.sense.feed_chroma(&a.output.meter.chroma(), dt);
             }
+            // Vuruş ızgarası: yakalayıcı gecikse de efektler şarkının nabzıyla yürür.
+            self.sense.tick(t_now, dt);
             // Söz akışı: zamanlı sözlerden "vokal var / satır başladı / enstrümantal boşluk".
             let lp = self.lyric_pos(&t.id, now.pos);
             match &lyrics {
                 Some(Ok(Some(l))) if l.synced => {
-                    let cur = current_line(l, lp).map(|i| (i, lp.saturating_sub(l.lines[i].0)));
+                    let line = current_line(l, lp);
+                    let cur = line.map(|i| (i, lp.saturating_sub(l.lines[i].0)));
                     let gap = l.lines.iter().map(|(at, _)| *at).find(|at| *at > lp).map(|at| at - lp);
                     self.sense.lyric_flow(cur, gap, dt);
+                    // Kelime zamanlı sözlerde o an söylenen kelime: her kelimede kısa vuruş.
+                    let word = line.and_then(|i| {
+                        let w = l.words.get(i)?;
+                        let n = w.iter().take_while(|(at, _)| *at <= lp).count();
+                        (n > 0).then(|| (i, n - 1))
+                    });
+                    self.sense.word(word, dt);
                 }
-                _ => self.sense.lyric_flow(None, None, dt),
+                _ => {
+                    self.sense.lyric_flow(None, None, dt);
+                    self.sense.word(None, dt);
+                }
             }
             self.hype.feed(level, bass, dt);
-            let b = self.hype.update(beats, drops, dt);
+            let b = self.hype.update(beats, drops, beat_band, dt);
             if b.is_some() {
                 self.sense.beat(t_now);
             }
@@ -167,7 +182,7 @@ impl App {
             if let Some(b) = beat
                 && self.np_cover.is_positive()
             {
-                self.hype.burst(self.np_cover, b, t_now);
+                self.hype.burst(self.np_cover, b, t_now, pulse.bpm > 0.0 || pulse.kick > 0.0);
             }
             self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects(), &pulse);
             // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye

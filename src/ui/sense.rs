@@ -35,14 +35,35 @@ pub(crate) struct Pulse {
     pub onset: f32,
     /// Tahmini tempo (BPM); henüz oturmadıysa 0.
     pub bpm: f32,
-    /// Vuruş fazı 0..1 (0 = vuruş anı); tempo yoksa 0.
-    pub phase: f32,
     /// Sözlerden: şu an vokal satırı içinde miyiz (0..1, yumuşak).
     pub vocal_now: f32,
     /// Satır başlangıcı etkisi (satır başında 1, ~0,8 sn'de söner).
     pub line_pulse: f32,
     /// Enstrümantal boşluk (uzun süredir satır yok): 0..1.
     pub instrumental: f32,
+    /// Vuruş ızgarasındaki konum: 0 = tahmini vuruş anı, 1 = bir sonraki vuruşun hemen öncesi.
+    /// Tempo oturmadıysa 0.
+    pub grid: f32,
+    /// Izgaraya kilitli nabız: tahmini vuruşta 1, vuruş arasında 0'a iner. Yakalayıcının
+    /// gecikmesinden ve atladığı vuruşlardan etkilenmez (şarkıyla birlikte gider).
+    pub beat_pulse: f32,
+    /// Ölçünün ilk vuruşu (4'te bir): 1'den söner. Tempo oturmadıysa 0.
+    pub downbeat: f32,
+    /// Banda göre ayrı vuruşlar (hepsi 1'den söner): davul/808, trampet/alkış, hi-hat/tiz.
+    pub kick_hit: f32,
+    pub snare_hit: f32,
+    pub hat_hit: f32,
+    /// Baskın notanın ne kadar belirgin olduğu (0..1): perküsyon/gürültüde 0'a iner.
+    pub tonal: f32,
+    /// Notanın beşliler çemberindeki yeri 0..1 (komşu tonlar komşu değerler): ışığın rengi
+    /// şarkının tonuna göre kayar, akor değişince yumuşakça döner.
+    pub pitch_hue: f32,
+    /// Parçanın o anki karakteri (türü metadata'dan gelmiyor; sesten çıkarılır):
+    /// `drive` vurmalı/yoğun–sakin, `warmth` karanlık/sıcak–parlak/serin.
+    pub drive: f32,
+    pub warmth: f32,
+    /// Söylenen kelime değişti: kelime zamanlı sözlerde her kelimede kısa vuruş.
+    pub word_pulse: f32,
 }
 
 /// Spektrum ve vuruş zamanlarından sinyal türeten durum. Her kare `feed` + `beat` (vuruş
@@ -62,6 +83,30 @@ pub(crate) struct Sense {
     line_pulse: f32,
     last_line: Option<usize>,
     instrumental: f32,
+    /// Vuruş ızgarası (faz kilidi): bir vuruşun süresi ve bir sonraki vuruşun tahmini anı.
+    period: f64,
+    next_beat: f64,
+    bar_beat: u8,
+    beat_pulse: f32,
+    downbeat: f32,
+    /// Bant onset'leri: her bandın akısı, ortalaması, sapması ve son vuruştan geçen süre.
+    band_flux: [f32; 3],
+    band_avg: [f32; 3],
+    band_var: [f32; 3],
+    band_since: [f32; 3],
+    hits: [f32; 3],
+    prev_band: [f32; 3],
+    /// Kroma (yumuşatılmış), baskın nota ve ton rengi.
+    chroma: [f32; 12],
+    pitch: u8,
+    tonal: f32,
+    pitch_hue: f32,
+    /// Karakter: uzun pencerede oturan vurmalılık ve sıcaklık.
+    drive: f32,
+    warmth: f32,
+    /// Kelime vuruşu.
+    last_word: Option<(usize, usize)>,
+    word_pulse: f32,
 }
 
 impl Default for Sense {
@@ -79,6 +124,25 @@ impl Default for Sense {
             line_pulse: 0.0,
             last_line: None,
             instrumental: 0.0,
+            period: 0.0,
+            next_beat: f64::NEG_INFINITY,
+            bar_beat: 0,
+            beat_pulse: 0.0,
+            downbeat: 0.0,
+            band_flux: [0.0; 3],
+            band_avg: [0.0; 3],
+            band_var: [0.0; 3],
+            band_since: [9.0; 3],
+            hits: [0.0; 3],
+            prev_band: [0.0; 3],
+            chroma: [0.0; 12],
+            pitch: 0,
+            tonal: 0.0,
+            pitch_hue: 0.0,
+            drive: 0.0,
+            warmth: 0.5,
+            last_word: None,
+            word_pulse: 0.0,
         }
     }
 }
@@ -127,9 +191,115 @@ impl Sense {
         }
         // Akı: 30 bant toplamı tipik şarkıda ~0..2; 0,9'la doyur, hızlı in.
         follow(&mut self.onset, (flux / 0.9).min(1.0), 0.02, 0.10);
+        self.band_onsets(dt);
+        // Karakter (tür metadata'sı yok; sesten çıkarılır): vurmalılık ve sıcaklık uzun
+        // pencerede oturur, bölümden bölüme değişir ama kareden kareye zıplamaz.
+        let dense = (self.hits[0] + self.hits[1] + 0.6 * self.hits[2]).min(1.0);
+        let fast = if self.bpm > 1.0 { ((self.bpm - 85.0) / 70.0).clamp(0.0, 1.0) } else { 0.35 };
+        follow(&mut self.drive, (0.45 * dense + 0.30 * fast + 0.25 * self.bands[0]).min(1.0), 3.5, 5.0);
+        follow(&mut self.warmth, 1.0 - self.bright, 3.0, 3.0);
     }
 
-    /// Ses iş parçacığının yakaladığı yeni vuruş: tempo tahmini için anı kaydet.
+    /// Bantların kendi onset'leri: davul, trampet/alkış ve hi-hat ayrı ayrı yakalanır — tek bir
+    /// "vuruş"ta her şey aynı görünmesin. Her bandın akısı kendi ortalamasını ve sapmasını
+    /// belirgin aşınca vuruş sayılır (bant başına kısa bir bekleme ile).
+    fn band_onsets(&mut self, dt: f32) {
+        // Davul 0, trampet/gövde+presence 1, hi-hat 2 (EDGES sırası: kick, body, vocal, hats).
+        let cur = [self.bands[0], (self.bands[1] + self.bands[2]) * 0.5, self.bands[3]];
+        // Bekleme süreleri: davul seyrek, hi-hat sık vurabilir.
+        const GAP: [f32; 3] = [0.14, 0.11, 0.055];
+        for b in 0..3 {
+            let rise = (cur[b] - self.prev_band[b]).max(0.0) / dt.max(1e-3) * 0.02;
+            self.prev_band[b] = cur[b];
+            self.band_flux[b] = rise;
+            self.band_since[b] += dt;
+            let sd = self.band_var[b].max(0.0).sqrt();
+            let hit = rise > self.band_avg[b] * 1.6 + 1.5 * sd + 0.004 && self.band_since[b] >= GAP[b];
+            if hit {
+                self.band_since[b] = 0.0;
+                // Güç: eşiği ne kadar aştığı (çok hafif dokunuşlar sahneyi doldurmasın).
+                self.hits[b] = ((rise - self.band_avg[b]) / (3.0 * sd + 0.02)).clamp(0.3, 1.0);
+            } else {
+                // Davul geniş, hi-hat kısa söner.
+                self.hits[b] *= (-dt / [0.16, 0.13, 0.07][b]).exp();
+            }
+            let d = rise - self.band_avg[b];
+            let a = 1.0 - (-dt / 0.45).exp();
+            self.band_avg[b] += a * d;
+            self.band_var[b] += a * (d * d - self.band_var[b]);
+        }
+    }
+
+    /// Kroma (`audio::Meter::chroma`): baskın nota, ne kadar tonal olduğu ve beşliler
+    /// çemberindeki rengi. Akor değişimi ışığın rengini yumuşakça döndürür.
+    pub(crate) fn feed_chroma(&mut self, ch: &[f32; 12], dt: f32) {
+        let a = 1.0 - (-dt / 0.35).exp();
+        for (cur, want) in self.chroma.iter_mut().zip(ch) {
+            *cur += a * (want - *cur);
+        }
+        let (mut best, mut max, mut sum) = (0usize, 0.0f32, 0.0f32);
+        for (i, v) in self.chroma.iter().enumerate() {
+            sum += *v;
+            if *v > max {
+                max = *v;
+                best = i;
+            }
+        }
+        // Tonallik: baskın nota ortalamanın ne kadar üstünde (düz/gürültülü spektrumda 0).
+        let mean = sum / 12.0;
+        let tonal = if max > 1e-4 { ((max - mean) / max).clamp(0.0, 1.0) } else { 0.0 };
+        self.tonal += (1.0 - (-dt / 0.4).exp()) * (tonal - self.tonal);
+        if tonal > 0.35 {
+            self.pitch = best as u8;
+        }
+        // Beşliler çemberi: Do→Sol→Re… komşu tonlar komşu renk olsun.
+        let target = (self.pitch as f32 * 7.0 % 12.0) / 12.0;
+        // Renk çemberinde en kısa yoldan dön (0,9 → 0,05 geriye değil ileri).
+        let mut d = target - self.pitch_hue;
+        if d > 0.5 {
+            d -= 1.0;
+        } else if d < -0.5 {
+            d += 1.0;
+        }
+        self.pitch_hue = (self.pitch_hue + d * (1.0 - (-dt / 1.2).exp())).rem_euclid(1.0);
+    }
+
+    /// Kelime zamanlı sözlerde o an söylenen kelime: değiştiyse kısa bir vuruş.
+    pub(crate) fn word(&mut self, at: Option<(usize, usize)>, dt: f32) {
+        if at.is_some() && at != self.last_word {
+            self.last_word = at;
+            self.word_pulse = 1.0;
+        }
+        if at.is_none() {
+            self.last_word = None;
+        }
+        self.word_pulse *= (-dt / 0.16).exp();
+    }
+
+    /// Vuruş ızgarasını ilerlet (her kare). Yakalayıcı bir vuruşu kaçırsa ya da geç bildirse de
+    /// ızgara kendi temposuyla yürür: efektler şarkının nabzına kilitli kalır, seğirmez.
+    pub(crate) fn tick(&mut self, now: f64, dt: f32) {
+        self.beat_pulse *= (-dt / 0.22).exp();
+        self.downbeat *= (-dt / 0.5).exp();
+        if self.period <= 0.0 || !self.next_beat.is_finite() {
+            return;
+        }
+        // Çok geride kaldıysak (duraklama, atlama) ızgarayı şimdiye taşı.
+        if now - self.next_beat > 4.0 * self.period {
+            self.next_beat = now + self.period;
+            return;
+        }
+        while now >= self.next_beat {
+            self.next_beat += self.period;
+            self.bar_beat = (self.bar_beat + 1) % 4;
+            self.beat_pulse = 1.0;
+            if self.bar_beat == 0 {
+                self.downbeat = 1.0;
+            }
+        }
+    }
+
+    /// Ses iş parçacığının yakaladığı yeni vuruş: tempo tahmini ve ızgaranın faz düzeltmesi.
     pub(crate) fn beat(&mut self, now: f64) {
         let prev = self.last_beat;
         self.last_beat = now;
@@ -144,7 +314,25 @@ impl Sense {
                 g.sort_by(|a, b| a.total_cmp(b));
                 let med = g[n / 2];
                 self.bpm = (60.0 / med) as f32;
+                self.period = med;
             }
+        }
+        // Faz kilidi: ızgarayı yakalanan vuruşa doğru azar azar çek (bir vuruşla zıplatma;
+        // yakalayıcı geç ya da erken olabilir, ortalaması doğrudur).
+        if self.period > 0.0 {
+            if !self.next_beat.is_finite() || (now - self.next_beat).abs() > 8.0 * self.period {
+                self.next_beat = now + self.period;
+                self.bar_beat = 0;
+                return;
+            }
+            // Bu vuruşun ızgaradaki en yakın karşılığına olan hata (−yarım … +yarım vuruş).
+            let mut err = (now - self.next_beat) % self.period;
+            if err > self.period * 0.5 {
+                err -= self.period;
+            } else if err < -self.period * 0.5 {
+                err += self.period;
+            }
+            self.next_beat += err * 0.18;
         }
     }
 
@@ -152,6 +340,13 @@ impl Sense {
     pub(crate) fn reset(&mut self) {
         self.nbeats = 0;
         self.bpm = 0.0;
+        self.period = 0.0;
+        self.next_beat = f64::NEG_INFINITY;
+        self.bar_beat = 0;
+        self.beat_pulse = 0.0;
+        self.downbeat = 0.0;
+        self.last_word = None;
+        self.word_pulse = 0.0;
         self.last_beat = f64::NEG_INFINITY;
         self.last_line = None;
         self.vocal_now = 0.0;
@@ -187,12 +382,6 @@ impl Sense {
 
     /// Bu karenin özeti.
     pub(crate) fn pulse(&self, now: f64) -> Pulse {
-        let phase = if self.bpm > 1.0 && self.last_beat.is_finite() {
-            let period = 60.0 / self.bpm as f64;
-            (((now - self.last_beat) / period) % 1.0) as f32
-        } else {
-            0.0
-        };
         Pulse {
             kick: self.bands[0],
             body: self.bands[1],
@@ -201,10 +390,22 @@ impl Sense {
             bright: self.bright,
             onset: self.onset,
             bpm: self.bpm,
-            phase,
             vocal_now: self.vocal_now,
             line_pulse: self.line_pulse,
             instrumental: self.instrumental,
+            // Izgaradaki konum: tahmini vuruş anında 0, bir sonrakinin hemen öncesinde 1'e yakın.
+            // Tur sayısından bağımsız (ızgara ileride ya da geride olsa da doğru).
+            grid: if self.period > 0.0 && self.next_beat.is_finite() { (((now - self.next_beat) / self.period) as f32).rem_euclid(1.0) } else { 0.0 },
+            beat_pulse: self.beat_pulse,
+            downbeat: self.downbeat,
+            kick_hit: self.hits[0],
+            snare_hit: self.hits[1],
+            hat_hit: self.hits[2],
+            tonal: self.tonal,
+            pitch_hue: self.pitch_hue,
+            drive: self.drive,
+            warmth: self.warmth,
+            word_pulse: self.word_pulse,
         }
     }
 }
@@ -263,11 +464,115 @@ mod tests {
         }
         let p = s.pulse(3.75);
         assert!((p.bpm - 120.0).abs() < 2.0, "bpm {}", p.bpm);
-        assert!((p.phase - 0.5).abs() < 0.05, "3,75 sn vuruş arasının ortası: {}", p.phase);
+        assert!((p.grid - 0.5).abs() < 0.06, "3,75 sn vuruş arasının ortası: {}", p.grid);
         // Aykırı tek boşluk medyanı bozmaz.
         s.beat(13.5);
         s.beat(14.0);
         assert!((s.pulse(14.0).bpm - 120.0).abs() < 2.0);
+    }
+
+    /// Izgara faz kilidi: yakalayıcı vuruşları kaçırsa da nabız tempoda devam eder ve
+    /// tahmini vuruş anlarında vurur (efektler seğirmez).
+    #[test]
+    fn beat_grid_keeps_time_when_the_detector_misses() {
+        let mut s = Sense::default();
+        // 120 BPM: 0,5 sn arayla sekiz vuruş yakalandı.
+        for i in 0..8 {
+            s.beat(i as f64 * 0.5);
+        }
+        assert!((s.pulse(4.0).bpm - 120.0).abs() < 2.0);
+        // Yakalayıcı sussa bile ızgara yürür: 4,0–6,0 sn arasında tam 4 vuruş olmalı.
+        let (dt, mut t, mut hits) = (1.0 / 120.0, 3.5_f64, Vec::new());
+        while t < 6.0 {
+            t += dt;
+            s.tick(t, dt as f32);
+            if s.pulse(t).beat_pulse > 0.99 && t >= 4.0 {
+                hits.push(t);
+            }
+        }
+        assert_eq!(hits.len(), 5, "4,0–6,0 sn arası beş vuruş: {hits:?}");
+        for (i, at) in hits.iter().enumerate() {
+            let want = 4.0 + i as f64 * 0.5;
+            assert!((at - want).abs() < 0.03, "{i}. vuruş {at:.3}, beklenen {want:.1}");
+        }
+        // Ölçü sayılır: dört vuruşta bir ölçü başı vurur.
+        let (mut t, mut downs) = (6.0_f64, 0);
+        while t < 10.0 {
+            t += dt;
+            s.tick(t, dt as f32);
+            if s.pulse(t).downbeat > 0.99 {
+                downs += 1;
+            }
+        }
+        assert_eq!(downs, 2, "4 sn / (4 vuruş × 0,5 sn) = 2 ölçü başı");
+    }
+
+    /// Bantların kendi vuruşları: yalnız bas vuran parçada davul vurur, hi-hat sessiz kalır.
+    #[test]
+    fn band_onsets_tell_the_drum_from_the_hats() {
+        let mut s = Sense::default();
+        let quiet = spec(|_| -70.0);
+        let dt = 1.0 / 60.0;
+        for _ in 0..60 {
+            s.feed(&quiet, dt);
+        }
+        // Bas bandında ani vuruş.
+        for _ in 0..4 {
+            s.feed(&spec(|f| if f < 120.0 { -8.0 } else { -70.0 }), dt);
+        }
+        let p = s.pulse(1.0);
+        assert!(p.kick_hit > 0.3, "davul vurmalı: {}", p.kick_hit);
+        assert!(p.hat_hit < 0.05, "hi-hat sessiz kalmalı: {}", p.hat_hit);
+        // Şimdi yalnız tiz.
+        let mut s = Sense::default();
+        for _ in 0..60 {
+            s.feed(&quiet, dt);
+        }
+        for _ in 0..4 {
+            s.feed(&spec(|f| if f > 6000.0 { -8.0 } else { -70.0 }), dt);
+        }
+        let p = s.pulse(1.0);
+        assert!(p.hat_hit > 0.3, "hi-hat vurmalı: {}", p.hat_hit);
+        assert!(p.kick_hit < 0.05, "davul sessiz kalmalı: {}", p.kick_hit);
+    }
+
+    /// Kroma: baskın nota ve ton rengi; tonal olmayan (düz) kroma rengi oynatmaz.
+    #[test]
+    fn chroma_picks_the_note_and_turns_the_colour() {
+        let mut s = Sense::default();
+        let dt = 1.0 / 60.0;
+        // Sol (pc 7) baskın.
+        let mut ch = [0.1f32; 12];
+        ch[7] = 1.0;
+        for _ in 0..120 {
+            s.feed_chroma(&ch, dt);
+        }
+        let p = s.pulse(0.0);
+        assert!(p.tonal > 0.6, "belirgin nota tonal sayılır: {}", p.tonal);
+        // Beşliler çemberi: Sol → 7·7 mod 12 = 1 → 1/12.
+        assert!((p.pitch_hue - 1.0 / 12.0).abs() < 0.02, "ton rengi: {}", p.pitch_hue);
+        // Düz kroma (perküsyon/gürültü): nota değişmez, tonallik düşer.
+        for _ in 0..240 {
+            s.feed_chroma(&[0.9; 12], dt);
+        }
+        let p = s.pulse(0.0);
+        assert!(p.tonal < 0.15, "düz kroma tonal değil: {}", p.tonal);
+        assert!((p.pitch_hue - 1.0 / 12.0).abs() < 0.02, "ton belirsizken renk yerinde kalır: {}", p.pitch_hue);
+    }
+
+    /// Kelime zamanlı sözlerde her yeni kelime kısa bir vuruş verir.
+    #[test]
+    fn each_sung_word_pulses() {
+        let mut s = Sense::default();
+        let dt = 1.0 / 60.0;
+        s.word(Some((2, 0)), dt);
+        assert!(s.pulse(0.0).word_pulse > 0.9, "ilk kelime vurur");
+        for _ in 0..30 {
+            s.word(Some((2, 0)), dt);
+        }
+        assert!(s.pulse(0.0).word_pulse < 0.1, "aynı kelimede söner");
+        s.word(Some((2, 1)), dt);
+        assert!(s.pulse(0.0).word_pulse > 0.9, "sonraki kelime yeniden vurur");
     }
 
     #[test]
