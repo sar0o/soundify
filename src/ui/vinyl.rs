@@ -17,6 +17,9 @@ pub(crate) struct Vinyl {
     angle: f32,
     speed: f32,
     tex: Option<egui::TextureHandle>,
+    /// Arka planda çözülen plak görseli (2048 px PNG'yi arayüzde çözmek 100 ms'yi aşan bir kare
+    /// takılması yapıyordu). Hazır olunca doku olur; o zamana dek plak düz siyah çizilir.
+    pending: Option<std::sync::mpsc::Receiver<egui::ColorImage>>,
 }
 
 /// 33⅓ devir/dk (rad/sn).
@@ -38,26 +41,46 @@ impl Vinyl {
         self.speed > 0.0
     }
 
-    fn texture(&mut self, ctx: &egui::Context, small: bool) -> TextureId {
-        self.tex
-            .get_or_insert_with(|| {
-                let mut img = image::load_from_memory(include_bytes!("../../assets/plak.png")).map(|i| i.to_rgba8()).unwrap_or_default();
-                // "Hafif" profil dokuları 1024 ile sınırlar (`mem::texture_side`): plak yarıya iner.
-                if small && img.width() > 1024 {
-                    img = image::imageops::resize(&img, 1024, 1024, image::imageops::FilterType::Triangle);
-                }
-                let (w, h) = (img.width() as usize, img.height() as usize);
-                let ci = egui::ColorImage::from_rgba_unmultiplied([w.max(1), h.max(1)], if w * h > 0 { img.as_raw() } else { &[0, 0, 0, 0] });
+    fn texture(&mut self, ctx: &egui::Context, small: bool) -> Option<TextureId> {
+        if let Some(t) = &self.tex {
+            return Some(t.id());
+        }
+        match &self.pending {
+            None => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx2 = ctx.clone();
+                std::thread::spawn(move || {
+                    let mut img = image::load_from_memory(include_bytes!("../../assets/plak.png")).map(|i| i.to_rgba8()).unwrap_or_default();
+                    // "Hafif" profil dokuları 1024 ile sınırlar (`mem::texture_side`): plak yarıya iner.
+                    if small && img.width() > 1024 {
+                        img = image::imageops::resize(&img, 1024, 1024, image::imageops::FilterType::Triangle);
+                    }
+                    let (w, h) = (img.width() as usize, img.height() as usize);
+                    let ci = egui::ColorImage::from_rgba_unmultiplied([w.max(1), h.max(1)], if w * h > 0 { img.as_raw() } else { &[0, 0, 0, 0] });
+                    let _ = tx.send(ci);
+                    ctx2.request_repaint();
+                });
+                self.pending = Some(rx);
+                // Testlerde (ekran görüntüleri) beklenir: görsel ilk karede hazır olsun.
+                if cfg!(test) { self.texture(ctx, small) } else { None }
+            }
+            Some(rx) => {
+                let ci = if cfg!(test) { rx.recv().ok()? } else { rx.try_recv().ok()? };
+                self.pending = None;
                 // Mipmap: plak ekranda hep 2048'den küçük çizilir; süzmesiz küçülme olukları titretir.
                 let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-                ctx.load_texture("plak", ci, opts)
-            })
-            .id()
+                let t = ctx.load_texture("plak", ci, opts);
+                let id = t.id();
+                self.tex = Some(t);
+                Some(id)
+            }
+        }
     }
 
     /// Kapak stili kapanınca doku bırakılır.
     pub(crate) fn release(&mut self) {
         self.tex = None;
+        self.pending = None;
     }
 }
 
@@ -91,10 +114,17 @@ pub(crate) fn paint(p: &egui::Painter, ctx: &egui::Context, rect: Rect, label: O
         let k = i as f32 / 8.0;
         p.circle_filled(c + vec2(0.0, r * 0.03), r * (1.0 + 0.04 * k), Color32::from_black_alpha((20.0 * (1.0 - k)) as u8));
     }
-    let tex = v.texture(ctx, small);
-    let mut m = Mesh::with_texture(tex);
-    m.add_rect_with_uv(Rect::from_center_size(c, egui::Vec2::splat(r * 2.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    p.add(m);
+    match v.texture(ctx, small) {
+        Some(tex) => {
+            let mut m = Mesh::with_texture(tex);
+            m.add_rect_with_uv(Rect::from_center_size(c, egui::Vec2::splat(r * 2.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            p.add(m);
+        }
+        // Görsel çözülürken düz plak.
+        None => {
+            p.circle_filled(c, r, Color32::from_rgb(14, 14, 16));
+        }
+    }
     // Etiket: kapak, plakla döner; kenarında ince koyu çizgi, ortada mil deliği.
     let lr = r * LABEL;
     match label {

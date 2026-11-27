@@ -58,9 +58,8 @@ impl Gfx {
                     }
                 };
             }
-            if let Slot::Ready(f) = &*s {
-                let vp = info.viewport_in_pixels();
-                unsafe { f.paint(gl, [vp.width_px as f32, vp.height_px as f32], radius * info.pixels_per_point, t, &pal) };
+            if let Slot::Ready(f) = &mut *s {
+                unsafe { f.paint(gl, &info, radius * info.pixels_per_point, t, &pal) };
             }
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
@@ -75,6 +74,8 @@ impl Gfx {
         }
         let slot = self.glass.clone();
         let tint = tint.to_srgba_unmultiplied().map(|c| c as f32 / 255.0);
+        // Pencere arkadayken arkadaki içerik pek değişmez: bulanıklık 10 Hz'de yenilenir.
+        let refresh = if super::ds::background() >= 1 { 0.1 } else { 0.0 };
         let cb = egui_glow::CallbackFn::new(move |info, painter| {
             let gl = painter.gl();
             let mut s = slot.lock().unwrap();
@@ -88,7 +89,7 @@ impl Gfx {
                 };
             }
             if let Slot::Ready(g) = &mut *s {
-                unsafe { g.paint(gl, &info, radius * info.pixels_per_point, tint, blur) };
+                unsafe { g.paint(gl, &info, radius * info.pixels_per_point, tint, blur, refresh) };
             }
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
@@ -159,8 +160,36 @@ struct Fluid {
     u_res: Option<glow::UniformLocation>,
     u_radius: Option<glow::UniformLocation>,
     u_time: Option<glow::UniformLocation>,
+    u_mask: Option<glow::UniformLocation>,
     u_cols: [Option<glow::UniformLocation>; 4],
+    /// Yarım çözünürlükte çizim hedefi ve onu yuvarlak köşeli maskeyle büyüten program: zemin
+    /// yumuşak bir desen, tam çözünürlükte piksel başına 30 gürültü okuması (Retina'da milyonlarca
+    /// piksel) ekran kartını gereksiz yere yoruyordu.
+    target: Target,
+    blit: glow::Program,
+    u_blit_tex: Option<glow::UniformLocation>,
+    u_blit_res: Option<glow::UniformLocation>,
+    u_blit_radius: Option<glow::UniformLocation>,
 }
+
+/// Yarım çözünürlükteki akışkan zemini büyüt, köşeleri kırp, ince gren ekle.
+const FLUID_BLIT: &str = r#"
+in vec2 v_uv;
+out vec4 frag;
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform float u_radius;
+float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+void main() {
+    vec3 col = texture(u_tex, v_uv).rgb + (hash(gl_FragCoord.xy) - 0.5) / 128.0;
+    float a = 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_res, u_res, u_radius));
+    frag = vec4(col * a, a);
+}
+"#;
 
 /// Inigo Quilez'in alan bükme tekniği: fbm'i kendi çıktısıyla iki kez bükmek mermer/yağ
 /// boyası görünümü verir; renkler bükme vektörlerinden karıştırılır.
@@ -174,6 +203,7 @@ uniform vec3 u_base;
 uniform vec3 u_c1;
 uniform vec3 u_c2;
 uniform vec3 u_c3;
+uniform float u_mask;
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -212,8 +242,8 @@ void main() {
     col = max(col, u_base);
     vec2 c = v_uv - 0.5;
     col *= 1.0 - dot(c, c) * 0.85;
-    col += (hash(gl_FragCoord.xy) - 0.5) / 128.0;
-    float a = 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_res, u_res, u_radius));
+    col += (hash(gl_FragCoord.xy) - 0.5) / 128.0 * u_mask;
+    float a = mix(1.0, 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_res, u_res, u_radius)), u_mask);
     frag = vec4(col * a, a);
 }
 "#;
@@ -221,6 +251,7 @@ void main() {
 impl Fluid {
     unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
         unsafe {
+            let blit = program(gl, VERTEX, &format!("{SDF}{FLUID_BLIT}"))?;
             let program = program(gl, VERTEX, &format!("{SDF}{FLUID}"))?;
             let u = |n: &str| gl.get_uniform_location(program, n);
             Ok(Self {
@@ -229,21 +260,54 @@ impl Fluid {
                 u_res: u("u_res"),
                 u_radius: u("u_radius"),
                 u_time: u("u_time"),
+                u_mask: u("u_mask"),
                 u_cols: [u("u_base"), u("u_c1"), u("u_c2"), u("u_c3")],
+                target: Target::new(gl, true)?,
+                u_blit_tex: gl.get_uniform_location(blit, "u_tex"),
+                u_blit_res: gl.get_uniform_location(blit, "u_res"),
+                u_blit_radius: gl.get_uniform_location(blit, "u_radius"),
+                blit,
             })
         }
     }
 
-    unsafe fn paint(&self, gl: &glow::Context, res: [f32; 2], radius: f32, t: f32, pal: &Palette4) {
+    unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, radius: f32, t: f32, pal: &Palette4) {
+        let vp = info.viewport_in_pixels();
+        let (w, h) = (vp.width_px.max(1), vp.height_px.max(1));
+        let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
         unsafe {
+            let prev = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            // 1) Yarım çözünürlükte, maskesiz.
+            self.target.ensure(gl, hw, hh);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, self.target.fbo);
+            gl.viewport(0, 0, hw, hh);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
             gl.use_program(Some(self.program));
-            gl.uniform_2_f32(self.u_res.as_ref(), res[0], res[1]);
-            gl.uniform_1_f32(self.u_radius.as_ref(), radius);
+            gl.uniform_2_f32(self.u_res.as_ref(), hw as f32, hh as f32);
+            gl.uniform_1_f32(self.u_radius.as_ref(), 0.0);
             gl.uniform_1_f32(self.u_time.as_ref(), t);
+            gl.uniform_1_f32(self.u_mask.as_ref(), 0.0);
             for (u, c) in self.u_cols.iter().zip(pal) {
                 gl.uniform_3_f32(u.as_ref(), c[0], c[1], c[2]);
             }
             gl.bind_vertex_array(Some(self.vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            // 2) Ekrana büyüt (doğrusal süzgeç), köşeleri tam çözünürlükte kırp.
+            gl.bind_framebuffer(glow::FRAMEBUFFER, prev);
+            gl.viewport(vp.left_px, vp.from_bottom_px, w, h);
+            if scissor {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+            gl.enable(glow::BLEND);
+            gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ONE_MINUS_DST_ALPHA, glow::ONE);
+            gl.use_program(Some(self.blit));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.target.tex));
+            gl.uniform_1_i32(self.u_blit_tex.as_ref(), 0);
+            gl.uniform_2_f32(self.u_blit_res.as_ref(), w as f32, h as f32);
+            gl.uniform_1_f32(self.u_blit_radius.as_ref(), radius);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
     }
@@ -373,6 +437,9 @@ struct Glass {
     capture: Target,
     a: Target,
     b: Target,
+    /// Son bulanıklığın anı ve yeri: pencere arkadayken bulanıklık saniyede en çok 10 kez
+    /// yenilenir, aradaki karelerde aynı bulanık doku yeniden bindirilir.
+    last: Option<(std::time::Instant, [i32; 6])>,
 }
 
 impl Glass {
@@ -394,6 +461,7 @@ impl Glass {
                 capture: Target::new(gl, false)?,
                 a: Target::new(gl, true)?,
                 b: Target::new(gl, true)?,
+                last: None,
             })
         }
     }
@@ -412,7 +480,7 @@ impl Glass {
         }
     }
 
-    unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, radius: f32, tint: [f32; 4], strength: f32) {
+    unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, radius: f32, tint: [f32; 4], strength: f32, refresh: f32) {
         let vp = info.viewport_in_pixels();
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
         // Kenarda kararma olmasın diye çevresiyle birlikte kopyalanır.
@@ -428,10 +496,14 @@ impl Glass {
         // Güç arttıkça daha küçük boyda bulanıklaşır (daha geniş yarıçap, daha ucuz).
         let down = if strength > 0.66 { 6 } else if strength > 0.33 { 4 } else { 3 };
         let (dw, dh) = ((cw / down).max(2), (ch / down).max(2));
+        let geom = [x0, y0, cw, ch, dw, dh];
+        let reuse = refresh > 0.0 && self.last.is_some_and(|(at, g)| g == geom && at.elapsed().as_secs_f32() < refresh);
         unsafe {
             let prev = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
+            if !reuse {
+            self.last = Some((std::time::Instant::now(), geom));
             // 1) Arkadaki çerçeveyi kopyala (o ana dek çizilmiş içerik).
             self.capture.ensure(gl, cw, ch);
             gl.bind_framebuffer(glow::FRAMEBUFFER, prev);
@@ -447,7 +519,9 @@ impl Glass {
             self.pass(gl, self.a.tex, &self.b, [0.0, uy]);
             self.pass(gl, self.b.tex, &self.a, [ux * 2.0, 0.0]);
             self.pass(gl, self.a.tex, &self.b, [0.0, uy * 2.0]);
+            }
             // 3) Cam olarak geri çiz.
+            gl.bind_vertex_array(Some(self.vao));
             gl.bind_framebuffer(glow::FRAMEBUFFER, prev);
             gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
             gl.enable(glow::BLEND);

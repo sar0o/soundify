@@ -25,40 +25,69 @@ struct Loaded {
     stars: Vec<(Pos2, f32)>,
 }
 
+/// Arka planda çözülmüş fotoğraf (doku yüklemesi arayüzde).
+struct Decoded {
+    which: Photo,
+    image: egui::ColorImage,
+    aspect: f32,
+    stars: Vec<(Pos2, f32)>,
+}
+
 #[derive(Default)]
 pub(crate) struct Sky {
     loaded: Option<Loaded>,
+    /// Çözülmekte olan fotoğraf: 2048 px JPEG'i arayüzde çözmek bir kareyi 100 ms'den fazla
+    /// takıyordu. Hazır olana dek sahne koyu düz renkle çizilir.
+    pending: Option<(Photo, std::sync::mpsc::Receiver<Decoded>)>,
 }
 
 impl Sky {
     /// Fotoğraflı zemin seçili değilken doku bırakılır.
     pub(crate) fn release(&mut self) {
         self.loaded = None;
+        self.pending = None;
     }
 
-    fn load(&mut self, ctx: &egui::Context, which: Photo) -> &Loaded {
-        if self.loaded.as_ref().is_none_or(|l| l.which != which) {
-            let bytes: &[u8] = match which {
-                Photo::Stars => include_bytes!("../../assets/zemin-yildiz.jpg"),
-                Photo::Aurora => include_bytes!("../../assets/zemin-kutup.jpg"),
-            };
-            let img = image::load_from_memory(bytes).map(|i| i.to_rgba8()).unwrap_or_default();
-            let (w, h) = (img.width().max(1) as usize, img.height().max(1) as usize);
-            let stars = if which == Photo::Stars { brightest(&img, 48) } else { Vec::new() };
-            let ci = if img.is_empty() { egui::ColorImage::filled([1, 1], Color32::BLACK) } else { egui::ColorImage::from_rgba_unmultiplied([w, h], img.as_raw()) };
-            let tex = ctx.load_texture(match which {
-                Photo::Stars => "zemin-yildiz",
-                Photo::Aurora => "zemin-kutup",
-            }, ci, egui::TextureOptions::LINEAR);
-            self.loaded = Some(Loaded { which, tex, aspect: w as f32 / h as f32, stars });
+    fn load(&mut self, ctx: &egui::Context, which: Photo) -> Option<&Loaded> {
+        if self.loaded.as_ref().is_some_and(|l| l.which == which) {
+            return self.loaded.as_ref();
         }
-        self.loaded.as_ref().expect("yüklendi")
+        if self.pending.as_ref().is_none_or(|(w, _)| *w != which) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let bytes: &[u8] = match which {
+                    Photo::Stars => include_bytes!("../../assets/zemin-yildiz.jpg"),
+                    Photo::Aurora => include_bytes!("../../assets/zemin-kutup.jpg"),
+                };
+                let img = image::load_from_memory(bytes).map(|i| i.to_rgba8()).unwrap_or_default();
+                let (w, h) = (img.width().max(1) as usize, img.height().max(1) as usize);
+                let stars = if which == Photo::Stars { brightest(&img, 48) } else { Vec::new() };
+                let image = if img.is_empty() { egui::ColorImage::filled([1, 1], Color32::BLACK) } else { egui::ColorImage::from_rgba_unmultiplied([w, h], img.as_raw()) };
+                let _ = tx.send(Decoded { which, image, aspect: w as f32 / h as f32, stars });
+                ctx2.request_repaint();
+            });
+            self.pending = Some((which, rx));
+        }
+        // Testlerde (ekran görüntüleri) beklenir: fotoğraf ilk karede hazır olsun.
+        let rx = &self.pending.as_ref()?.1;
+        let d = if cfg!(test) { rx.recv().ok()? } else { rx.try_recv().ok()? };
+        self.pending = None;
+        let tex = ctx.load_texture(match d.which {
+            Photo::Stars => "zemin-yildiz",
+            Photo::Aurora => "zemin-kutup",
+        }, d.image, egui::TextureOptions::LINEAR);
+        self.loaded = Some(Loaded { which: d.which, tex, aspect: d.aspect, stars: d.stars });
+        self.loaded.as_ref()
     }
 
     /// Zemini `stage`'e çiz. `t`: zaman (canlı değilse sabit), `energy`: müziğin gücü (0..1).
     pub(crate) fn paint(&mut self, ui: &egui::Ui, stage: Rect, radius: f32, which: Photo, t: f64, energy: f32) {
         let ctx = ui.ctx().clone();
-        let l = self.load(&ctx, which);
+        let Some(l) = self.load(&ctx, which) else {
+            ui.painter().rect_filled(stage, radius, Color32::from_rgb(8, 9, 14));
+            return;
+        };
         let t = t as f32;
         // Ken Burns: %8–14 büyütülmüş, ~70 sn'lik yavaş gezinti.
         let zoom = 1.10 + 0.04 * (t * 0.045).sin();

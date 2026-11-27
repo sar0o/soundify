@@ -768,6 +768,6 @@ pub(crate) fn equalizer(ui: &egui::Ui, rect: Rect, animate: bool) {
         ui.painter().rect_filled(Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + bw, rect.bottom())), bw / 2.0, ds::green());
     }
     if animate {
-        crate::ui::ds::tick(ui.ctx());
+        crate::ui::ds::tick_hz(ui.ctx(), 30.0);
     }
 }

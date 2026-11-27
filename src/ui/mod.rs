@@ -15,6 +15,7 @@ mod gfx;
 mod gfx;
 mod anim;
 mod hype;
+pub(crate) mod frame;
 mod sense;
 pub(crate) mod lol;
 pub(crate) mod mem;
@@ -142,6 +143,10 @@ pub struct App {
     pub(crate) sort_loaded: Option<String>,
     /// Salt okunur listenin kayıtlı özel sırası önbelleği: (anahtar, parça kimliği → sıra).
     pub(crate) custom_order: Option<(String, std::collections::HashMap<String, usize>)>,
+    /// Özel sıra her değiştiğinde artar (satır önbelleğinin anahtarında).
+    pub(crate) custom_ver: u64,
+    /// Son süzülmüş/sıralanmış satırlar (bkz. `visible_rows_in`).
+    pub(crate) rows_cache: Option<(pages::list::RowsKey, Vec<usize>)>,
     /// Kütüphane ve kenar çubuğu sırası (kv `kutuphane_sira`): 0 özel, 1 alfabetik, 2 parça
     /// sayısı, 3 son çalınan (varsayılan).
     pub(crate) library_sort: u8,
@@ -171,6 +176,8 @@ pub struct App {
     pub(crate) custom_covers: HashMap<String, String>,
     /// Kütüphanede sabitlenen listeler (kapak anahtarlarıyla, sabitleme sırasıyla).
     pub(crate) pinned: Vec<String>,
+    /// Kenar çubuğu satırları ve kütüphanenin parmak izi (bkz. `sidebar_rows`).
+    pub(crate) sidebar_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<shell::SidebarRow>>)>>,
     pub(crate) cover_jobs: CoverJobs,
     pub(crate) reduce_motion: bool,
     /// Tema tercihi (koyu / açık / sistemle aynı).
@@ -205,6 +212,12 @@ pub struct App {
     mem_checked: f64,
     /// Son ayak izi günlüğü (5 dakikada bir `bellek: N MB`).
     mem_logged: f64,
+    /// Kare ölçer (bkz. `frame`).
+    frames: frame::Meter,
+    /// Köşede kare göstergesi (kv `kare_gostergesi`, `SOUNDIFY_KARE=1`).
+    frame_hud: bool,
+    /// Ayarlar → Performans → "Oyunlarım" düzenlenirken metin.
+    pub(crate) game_list_edit: Option<String>,
     /// Gizliyken çalışma kümesinin son boşaltıldığı an.
     ws_trimmed: f64,
     /// Pencere görünür ama arkada (Windows): o zamandan beri.
@@ -433,6 +446,8 @@ impl App {
             listen_stats: None,
             sort_loaded: None,
             custom_order: None,
+            custom_ver: 0,
+            rows_cache: None,
             library_sort: kv("kutuphane_sira").and_then(|v| v.parse().ok()).unwrap_or(3),
             liked_source: None,
             library_filter: 0,
@@ -449,6 +464,7 @@ impl App {
             unliking: Vec::new(),
             custom_covers: db.kv_prefix("kapak-ozel:").unwrap_or_default().into_iter().map(|(k, v)| (k["kapak-ozel:".len()..].to_string(), v)).collect(),
             cover_jobs: Default::default(),
+            sidebar_cache: Default::default(),
             pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
             theme_pref,
@@ -470,6 +486,9 @@ impl App {
             surprises: kv("sanatci_surpriz").as_deref() != Some("0"),
             mem_checked: 0.0,
             mem_logged: 0.0,
+            frames: frame::Meter::default(),
+            game_list_edit: None,
+            frame_hud: std::env::var_os("SOUNDIFY_KARE").is_some() || db.get("kare_gostergesi").ok().flatten().as_deref() == Some("1"),
             ws_trimmed: f64::NEG_INFINITY,
             unfocused_since: None,
             window_hidden: false,
@@ -563,6 +582,9 @@ impl App {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Geliştirme: SOUNDIFY_OLCEK=1.25 ölçeği zorlar (yerleşim denetimi).
         ds::set_smooth(app.mem.effects());
+        ds::set_max_fps(ds::fps_from_kv(kv("kare_hizi").as_deref()));
+        ds::set_game_mode(ds::GameMode::from_kv(kv("oyun_kipi").as_deref()));
+        ds::set_game_list(&kv("oyun_listesi").unwrap_or_default());
         if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }
@@ -869,8 +891,9 @@ impl App {
                 ctx.forget_all_images();
                 self.trim_memory(ctx);
             }
-            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 30 sn'de bir.
-            if t - self.ws_trimmed > 30.0 {
+            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 2 dk'da bir
+            // (her boşaltma sonraki karelerde sayfa hatası demek; gizliyken kare zaten saniyede bir).
+            if t - self.ws_trimmed > 120.0 {
                 self.ws_trimmed = t;
                 mem::release();
                 crate::trim_working_set();
@@ -878,11 +901,11 @@ impl App {
             return;
         }
         // Windows: pencere görünür ama başka bir uygulama önde (pencereli oyun, tarayıcı): 20 sn
-        // sonra görünmeyen görseller bırakılır ve çalışma kümesi 30 sn'de bir boşaltılır. Arkadaki
-        // pencere saniyede birkaç kare çizer; yalnız o karelerin dokunduğu sayfalar geri gelir.
+        // sonra görünmeyen görseller bırakılır ve çalışma kümesi boşaltılır, sonra en çok 2 dk'da
+        // bir (30 sn'de bir boşaltmak arkadaki pencerenin her karesine sayfa hatası ekliyordu).
         if cfg!(windows) && ds::background() == 1 {
             let since = *self.unfocused_since.get_or_insert(t);
-            if t - since > 20.0 && t - self.ws_trimmed > 30.0 {
+            if t - since > 20.0 && t - self.ws_trimmed > 120.0 {
                 self.ws_trimmed = t;
                 self.evict_hidden(ctx);
                 mem::release();
@@ -903,11 +926,10 @@ impl App {
         if rested && fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + slack {
             log::debug!("bellek: {} MB, görünmeyen görseller ve önbellekler boşaltılıyor", fp >> 20);
             self.trim_memory(ctx);
-            // Sayfalar silinmez, yalnız fiziksel bellekten çekilir; ekrandakiler bir sonraki karede
-            // geri gelir. Görev Yöneticisi'nin gösterdiği yalnız gerçekten kullanılan kalır.
+            // Öndeyken çalışma kümesi boşaltılmaz: ekrandaki her şey sonraki karelerde sayfa hatasıyla
+            // geri yükleniyor, kaydırma takılıyordu. Arkaya geçince (yukarıda) boşaltılır.
             if cfg!(windows) {
                 self.ws_trimmed = t;
-                crate::trim_working_set();
             }
             self.mem_trimmed = true;
         }
@@ -1255,6 +1277,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.frames.begin();
+        let setup_span = frame::span(frame::Part::Setup);
         // `ui` yalnız pencere görünürken çalışır.
         self.window_hidden = false;
         if self.route_changed_at.is_infinite() {
@@ -1324,6 +1348,7 @@ impl eframe::App for App {
         self.shortcuts(&ctx);
         self.search_tick(&ctx);
         self.tick_removal(&ctx);
+        drop(setup_span);
         if self.setup.is_some() {
             self.setup_page(ui);
         } else if self.mini.is_some() {
@@ -1340,11 +1365,13 @@ impl eframe::App for App {
         if let Some(saved) = saved_input {
             ctx.input_mut(|i| *i = saved);
         }
+        let overlay_span = frame::span(frame::Part::Overlay);
         if self.setup.is_none() && self.mini.is_none() && !self.splash_on(&ctx) {
             self.whats_new(ui);
         }
         self.splash(&ctx);
         self.theme_fade_overlay(&ctx);
+        drop(overlay_span);
         chrome::resize_edges(ui);
         // Dış bağlantılar yalnız http(s): sanatçı profillerindeki bağlantıları herkes yazabiliyor;
         // `file:`, `smb:` ya da özel şemalı bir adres tarayıcıya/sisteme verilmez.
@@ -1388,6 +1415,14 @@ impl eframe::App for App {
         // görünmüyorken (oyunun arkasında) saniyede bir.
         if self.engine.state.lock().unwrap().playing {
             ctx.request_repaint_after(std::time::Duration::from_millis(if ds::background() >= 2 { 1000 } else { 250 }));
+        }
+        if self.frame_hud {
+            frame::hud(&ctx, &self.frames);
+            ds::tick(&ctx);
+        }
+        self.frames.end(ds::background(), self.nav.cur.label(), frame.info().cpu_usage);
+        if let Some(line) = self.frames.report(ctx.input(|i| i.time)) {
+            log::info!("{line}");
         }
     }
 

@@ -137,14 +137,10 @@ pub fn release_free_memory() -> usize {
         // SAFETY: boş bölge işaretçisi "bütün bölgeler" demek; hedef 0 = olabildiğince.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
     }
-    // Windows: C tarafının (SQLite, ekran sürücüsü) kullandığı süreç yığınındaki boş blokları birleştir.
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
-        // SAFETY: sürecin kendi varsayılan yığını; HeapCompact yalnız boş blokları birleştirir.
-        unsafe { HeapCompact(GetProcessHeap(), 0) }
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    // Windows'ta bilerek bir şey yapılmaz: `HeapCompact` süreç yığınını (ekran sürücüsü, SQLite ve
+    // ses de orada) birleştirme boyunca kilitliyor, ölçülebilir takılma yapıyordu. Boş sayfaları
+    // sisteme geri vermek `trim_working_set`'in işi.
+    #[cfg(not(target_os = "macos"))]
     {
         0
     }

@@ -271,7 +271,16 @@ pub struct LocalPlaylist {
 /// Bağlantı tek; motor thread'inden kısa işlemlerle kullanılıyor.
 pub struct Db {
     conn: Mutex<Connection>,
+    /// Anahtar/değer önbelleği (yazınca güncellenir; yokluk da saklanır). Arayüz her karede birkaç
+    /// ayar okuyor; her okuma SQLite bağlantısının kilidini bekliyordu ve motor ya da istatistik
+    /// iş parçacığı uzun bir işlem yaparken kare takılıyordu. Büyük değerler (liste önbellekleri,
+    /// kuyruk) saklanmaz.
+    kv_cache: Mutex<std::collections::HashMap<String, Option<String>>>,
 }
+
+/// Önbellekte tutulacak en büyük değer (bayt) ve en çok anahtar.
+const KV_CACHE_MAX_VALUE: usize = 1024;
+const KV_CACHE_MAX_KEYS: usize = 4096;
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -288,7 +297,7 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
         conn.execute_batch(VIEWS)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(conn), kv_cache: Mutex::new(Default::default()) })
     }
 
     // ---------- parçalar ----------
@@ -1138,12 +1147,12 @@ impl Db {
     // ---------- anahtar/değer ----------
 
     pub fn get(&self, key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .lock()
-            .unwrap()
-            .query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?)
+        if let Some(v) = self.kv_cache.lock().unwrap().get(key) {
+            return Ok(v.clone());
+        }
+        let v: Option<String> = self.conn.lock().unwrap().query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        self.remember(key, v.as_deref());
+        Ok(v)
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
@@ -1151,7 +1160,20 @@ impl Db {
             "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
             params![key, value],
         )?;
+        self.remember(key, Some(value));
         Ok(())
+    }
+
+    fn remember(&self, key: &str, value: Option<&str>) {
+        let mut c = self.kv_cache.lock().unwrap();
+        if value.is_some_and(|v| v.len() > KV_CACHE_MAX_VALUE) {
+            c.remove(key);
+            return;
+        }
+        if c.len() >= KV_CACHE_MAX_KEYS && !c.contains_key(key) {
+            c.clear();
+        }
+        c.insert(key.to_string(), value.map(str::to_string));
     }
 
     /// Önekle başlayan bütün anahtarlar: (anahtar, değer).
@@ -1165,6 +1187,7 @@ impl Db {
 
     pub fn delete(&self, key: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        self.remember(key, None);
         Ok(())
     }
 }
@@ -1325,6 +1348,20 @@ mod tests {
         let tr = db.tracks_of(Source::Spotify).unwrap();
         assert_eq!(tr["x"].title, "eski");
         assert_eq!(tr["x"].album, "");
+    }
+
+    #[test]
+    fn kv_cache_follows_writes() {
+        let db = Db::in_memory().unwrap();
+        assert_eq!(db.get("a").unwrap(), None, "yokluk da önbelleğe girer");
+        db.set("a", "1").unwrap();
+        assert_eq!(db.get("a").unwrap().as_deref(), Some("1"));
+        db.delete("a").unwrap();
+        assert_eq!(db.get("a").unwrap(), None);
+        let big = "x".repeat(KV_CACHE_MAX_VALUE + 1);
+        db.set("b", &big).unwrap();
+        assert!(!db.kv_cache.lock().unwrap().contains_key("b"), "büyük değer saklanmaz");
+        assert_eq!(db.get("b").unwrap().as_deref(), Some(big.as_str()));
     }
 
     #[test]

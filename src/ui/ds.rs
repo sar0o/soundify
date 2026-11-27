@@ -459,6 +459,35 @@ pub fn apply(ctx: &egui::Context) {
 
 static SMOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Önde saniyedeki en çok kare (0 = ekranın tazeleme hızı). Varsayılan 60: 144/240 Hz ekranda
+/// müzik çalarken bütün arayüzü (ve cam bulanıklığını) ekran hızında çizmek ekran kartını
+/// boşuna meşgul ediyordu. Ayarlar → Performans → "Kare hızı" (kv `kare_hizi`).
+static MAX_FPS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(60);
+
+pub(crate) fn set_max_fps(fps: u16) {
+    MAX_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn max_fps() -> u16 {
+    MAX_FPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// kv `kare_hizi` → saniyedeki kare (0 = ekranın hızı).
+pub(crate) fn fps_from_kv(v: Option<&str>) -> u16 {
+    match v {
+        Some("30") => 30,
+        Some("0") => 0,
+        _ => 60,
+    }
+}
+
+/// `hz` hızında bir sonraki karenin bekleme süresi. Dikey eşitleme (vsync) kareyi zaten bir
+/// sonraki ekran tazelemesine bekletir; tam aralığı beklemek 60 Hz ekranda bir tazelemeyi
+/// kaçırıp 30 kareye düşürürdü, bu yüzden aralığın %80'i beklenir.
+fn interval(hz: f32) -> std::time::Duration {
+    std::time::Duration::from_secs_f32(0.8 / hz.max(1.0))
+}
+
 /// Akıcı animasyon (ekranın tazeleme hızında) açık mı; "Hafif" bellek profilinde kapalı.
 pub(crate) fn set_smooth(on: bool) {
     SMOOTH.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -468,15 +497,100 @@ pub(crate) fn set_smooth(on: bool) {
 /// tamamen örtülü). Her karenin başında güncellenir; motorun uyandırmaları da buna bakar.
 static BACKGROUND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Odak dışı ama görünürken saniyede en çok 60 kare (yan ekrandaki sözler akıcı kalır; 144 Hz
-/// ekranı tam hızda meşgul etmez); başka ekranda tam ekran oyun varken 15 kare; gizliyken
-/// saniyede bir (medya denetimleri ve parça değişimi yine işlenir). Önde oyun açıkken Soundify
-/// ekran kartını ekranın tazeleme hızında meşgul edip oyunun karesini düşürüyordu.
-const UNFOCUSED_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+/// Odak dışı ama görünürken saniyede en çok 30 kare (yan ekrandaki sözler akıcı kalır; odaktaki
+/// uygulamayla, çoğu zaman pencereli oyunla, ekran kartını paylaşmaz); başka ekranda tam ekran
+/// oyun varken 15 kare; gizliyken saniyede bir (medya denetimleri ve parça değişimi yine işlenir).
+/// Önde oyun açıkken Soundify ekran kartını ekranın tazeleme hızında meşgul edip oyunun karesini
+/// düşürüyordu.
+const UNFOCUSED_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 const GAME_FRAME: std::time::Duration = std::time::Duration::from_millis(66);
 const HIDDEN_FRAME: std::time::Duration = std::time::Duration::from_millis(1000);
-/// "Hafif" profilde öndeyken: 60 kare (yüksek tazelemeli ekranda pil için tam hız değil).
-const LIGHT_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Öndeki pencerenin durumu (Soundify'a göre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Foreground {
+    /// Önde oyun yok (ya da önde Soundify var).
+    Normal,
+    /// Oyun var ama Soundify görünür: başka ekranda tam ekran ya da pencereli oyun.
+    FullscreenElsewhere,
+    /// Soundify'ın bulunduğu ekranı tam ekran bir uygulama kaplıyor: Soundify görünmüyor.
+    FullscreenOver,
+}
+
+/// Öndeki pencere bir ekranı tamamen kaplıyor mu, hangisini.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum Cover {
+    None,
+    /// Soundify'ın ekranını.
+    Same,
+    /// Başka bir ekranı.
+    Other,
+}
+
+/// Öndeki pencereden Soundify'ın durumu (saf; Windows'ta `win::foreground` besler).
+/// `game`: bilinen oyun sınıfı ya da kullanıcının listesindeki exe; `d3d`: Windows "tam ekran
+/// Direct3D çalışıyor" diyor ama pencere ekranı kaplamıyor görünüyor (özel tam ekran);
+/// `same_monitor`: öndeki pencere Soundify'la aynı ekranda.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify(cover: Cover, game: bool, d3d: bool, same_monitor: bool) -> Foreground {
+    match cover {
+        Cover::Same => Foreground::FullscreenOver,
+        Cover::Other => Foreground::FullscreenElsewhere,
+        Cover::None if d3d && same_monitor => Foreground::FullscreenOver,
+        Cover::None if d3d || game => Foreground::FullscreenElsewhere,
+        Cover::None => Foreground::Normal,
+    }
+}
+
+/// Oyun kipi (kv `oyun_kipi`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GameMode {
+    /// Tam ekranı, bilinen oyunları ve kullanıcının listesini algıla.
+    Auto,
+    /// Soundify odakta değilken hep oyun var say.
+    Always,
+    /// Algılama yok.
+    Off,
+}
+
+impl GameMode {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            GameMode::Auto => "oto",
+            GameMode::Always => "hep",
+            GameMode::Off => "kapali",
+        }
+    }
+
+    pub(crate) fn from_kv(v: Option<&str>) -> Self {
+        match v {
+            Some("hep") => GameMode::Always,
+            Some("kapali") => GameMode::Off,
+            _ => GameMode::Auto,
+        }
+    }
+}
+
+static GAME_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(crate) fn set_game_mode(m: GameMode) {
+    GAME_MODE.store(m as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn game_mode() -> GameMode {
+    match GAME_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => GameMode::Always,
+        2 => GameMode::Off,
+        _ => GameMode::Auto,
+    }
+}
+
+/// "Oyunlarım" listesi (Windows; diğer sistemlerde yok sayılır).
+pub(crate) fn set_game_list(_s: &str) {
+    #[cfg(windows)]
+    super::win::set_game_list(_s);
+}
 
 /// Başka ekranda tam ekran uygulama (oyun) var: arkadayken kare daha da kısılır.
 static GAME_ELSEWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -506,25 +620,30 @@ pub(crate) fn note_window(ctx: &egui::Context) {
     // başka ekranda tam ekran oyun varken de arkada say (ikinci ekrandaki hareket oyunu yavaşlatır).
     #[allow(unused_mut)]
     let mut game = false;
+    let mode = game_mode();
     #[cfg(windows)]
-    if level < 2 {
+    if level < 2 && mode != GameMode::Off {
         let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed);
         if hwnd != 0 {
             match super::win::foreground(hwnd) {
-                super::win::Foreground::FullscreenOver => level = 2,
-                super::win::Foreground::FullscreenElsewhere => {
+                Foreground::FullscreenOver => level = 2,
+                Foreground::FullscreenElsewhere => {
                     level = level.max(1);
                     game = true;
                 }
-                super::win::Foreground::Normal => {}
+                Foreground::Normal => {}
             }
         }
+    }
+    if mode == GameMode::Always && level == 1 {
+        game = true;
     }
     GAME_ELSEWHERE.store(game, std::sync::atomic::Ordering::Relaxed);
     let _old = BACKGROUND.swap(level, std::sync::atomic::Ordering::Relaxed);
     #[cfg(windows)]
     if (_old == 0) != (level == 0) {
         super::win::set_ui_priority(level > 0);
+        super::win::set_efficiency(level > 0);
     }
 }
 
@@ -581,14 +700,30 @@ pub fn wake(ctx: &egui::Context) {
     }
 }
 
-/// Animasyon sürüyor: sonraki kareyi iste. Önde ekranın tazeleme hızında (60/120 Hz); "Hafif"
-/// profilde saniyede 60 kare (30 kare sözlerin akışında ve kaydırmada takılma gibi görünüyordu);
-/// pencere arkadayken `bg_frame`, gizliyken saniyede bir.
+/// Animasyon sürüyor: sonraki kareyi iste. Önde `max_fps` sınırıyla (0 ise ekranın tazeleme
+/// hızında); "Hafif" profilde en çok 60; pencere arkadayken `bg_frame`, gizliyken saniyede bir.
 pub(crate) fn tick(ctx: &egui::Context) {
+    let cap = match max_fps() {
+        0 if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) => 0.0,
+        0 => 60.0,
+        f if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) => f as f32,
+        f => (f as f32).min(60.0),
+    };
+    tick_hz(ctx, cap);
+}
+
+/// Yavaş bir gösterge (çalıyor çubukları, yükleniyor dönmesi): en çok `hz` karede bir çizilir.
+/// `hz` 0 ise sınırsız (ekranın hızı). Bütün arayüz her karede yeniden çizildiği için küçük bir
+/// göstergenin istediği hız bütün pencerenin hızı olur; çubuklara 30 kare yeter.
+pub(crate) fn tick_hz(ctx: &egui::Context, hz: f32) {
     match BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
-        0 if SMOOTH.load(std::sync::atomic::Ordering::Relaxed) => ctx.request_repaint(),
-        0 => ctx.request_repaint_after(LIGHT_FRAME),
-        1 => ctx.request_repaint_after(bg_frame()),
+        0 if hz <= 0.0 => ctx.request_repaint(),
+        0 => {
+            let cap = max_fps();
+            let hz = if cap == 0 { hz } else { hz.min(cap as f32) };
+            ctx.request_repaint_after(interval(hz))
+        }
+        1 => ctx.request_repaint_after(bg_frame().max(if hz > 0.0 { interval(hz) } else { std::time::Duration::ZERO })),
         _ => ctx.request_repaint_after(HIDDEN_FRAME),
     }
 }
@@ -596,6 +731,29 @@ pub(crate) fn tick(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covering_beats_game_class() {
+        // Soundify'ı örten tam ekran oyun, sınıfı bilinen bir motor olsa da "görünmüyor".
+        assert_eq!(classify(Cover::Same, true, false, true), Foreground::FullscreenOver);
+        assert_eq!(classify(Cover::Other, false, false, false), Foreground::FullscreenElsewhere);
+        // Pencereli bilinen oyun ya da listede: oyun var, Soundify görünür.
+        assert_eq!(classify(Cover::None, true, false, true), Foreground::FullscreenElsewhere);
+        // Özel tam ekran (pencere ekranı kaplamıyor görünür ama Windows D3D diyor).
+        assert_eq!(classify(Cover::None, false, true, true), Foreground::FullscreenOver);
+        assert_eq!(classify(Cover::None, false, true, false), Foreground::FullscreenElsewhere);
+        assert_eq!(classify(Cover::None, false, false, true), Foreground::Normal);
+    }
+
+    #[test]
+    fn game_mode_round_trips() {
+        for m in [GameMode::Auto, GameMode::Always, GameMode::Off] {
+            assert_eq!(GameMode::from_kv(Some(m.key())), m);
+        }
+        assert_eq!(GameMode::from_kv(None), GameMode::Auto);
+        assert_eq!(fps_from_kv(None), 60);
+        assert_eq!(fps_from_kv(Some("0")), 0);
+    }
 
     #[test]
     fn mix_endpoints() {

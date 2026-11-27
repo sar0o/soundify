@@ -61,6 +61,30 @@ fn app() -> Harness<'static, App> {
     app_with(vec2(1440.0, 900.0), seeded_db())
 }
 
+/// Uzun listede süzme/sıralama her karede yeniden yapılmaz: ikinci çağrı önbellekten gelir,
+/// süzgeç ya da sıralama değişince yeniden hesaplanır.
+#[test]
+fn visible_rows_are_cached_between_frames() {
+    use crate::ui::kit::track::SortCol;
+    let mut h = app();
+    let tracks: Arc<Vec<Track>> = Arc::new((0..10_000).map(|i| Track { title: format!("Parça {}", 10_000 - i), ..track(i) }).collect());
+    let app = h.state_mut();
+    app.sort = Some((SortCol::Title, true));
+    let t0 = std::time::Instant::now();
+    let first = app.visible_rows_in(&tracks, None);
+    let cold = t0.elapsed();
+    let t1 = std::time::Instant::now();
+    let again = app.visible_rows_in(&tracks, None);
+    let warm = t1.elapsed();
+    assert_eq!(first, again);
+    assert_eq!(tracks[first[0]].title, "Parça 1", "doğal sıra: 1 başta");
+    assert!(warm * 20 < cold, "önbellek: soğuk {cold:?}, sıcak {warm:?}");
+    assert!(warm < Duration::from_millis(1), "sıcak çağrı {warm:?}");
+    app.filter = "Parça 99".into();
+    let filtered = app.visible_rows_in(&tracks, None);
+    assert!(filtered.len() < first.len() && filtered.iter().all(|&i| tracks[i].title.starts_with("Parça 99")));
+}
+
 /// Motor ayrı thread'de çalışır: koşul sağlanana kadar kare çiz (en fazla ~3 sn).
 fn until(h: &mut Harness<'static, App>, what: &str, ok: impl Fn(&App) -> bool) {
     for _ in 0..300 {
@@ -1291,7 +1315,7 @@ pub(super) mod shots {
         for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
             let mut h = smooth_app(size, ppp);
             h.state_mut().player_glass = false;
-            for cat in ["depolama", "gorunum"] {
+            for cat in ["depolama", "gorunum", "performans"] {
                 h.state_mut().settings_anchor = Some(cat);
                 h.state_mut().go(Route::Settings);
                 h.run_steps(40);

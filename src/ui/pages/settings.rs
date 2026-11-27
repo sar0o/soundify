@@ -369,12 +369,53 @@ impl App {
             Some(mb) => t!("ayarlar.bellek_simdi", mb = mb, hedef = cur.budget_mb()),
             None => t!("ayarlar.olculemiyor").to_string(),
         };
-        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.bellek_kullanimi"), &desc, |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.bellek_kullanimi"), &desc, |app, ui, ctrl| {
             let (_, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "bellek-bosalt", t!("ayarlar.simdi_bosalt"), Some(Icon::Broom));
             if b.clicked() {
                 let ctx = ui.ctx().clone();
                 app.trim_memory(&ctx);
                 app.engine.notify(crate::engine::ToastKind::Success, t!("ayarlar.onbellek_bosaltildi"));
+            }
+        });
+        // Saniyedeki en çok kare (önde).
+        let fps = ds::max_fps();
+        row(self, ui, w, Pos::Middle, 84.0, t!("ayarlar.kare_hizi"), t!("ayarlar.kare_hizi_aciklama"), |app, ui, ctrl| {
+            let opts: [(u16, &str, String); 3] = [(30, "30", t!("ayarlar.kare_30").to_string()), (60, "60", t!("ayarlar.kare_60").to_string()), (0, "0", t!("ayarlar.kare_ekran").to_string())];
+            let picked = chips(ui, ctrl, "kare-hizi", &opts.iter().map(|(v, _, l)| (*v, l.as_str())).collect::<Vec<_>>(), fps);
+            if let Some(v) = picked {
+                ds::set_max_fps(v);
+                let key = opts.iter().find(|o| o.0 == v).map_or("60", |o| o.1);
+                let _ = app.engine.db.set("kare_hizi", key);
+            }
+        });
+        let mode = ds::game_mode();
+        // Telefonda oyun algısı yok.
+        if !cfg!(target_os = "ios") {
+        row(self, ui, w, Pos::Middle, 84.0, t!("ayarlar.oyun_kipi"), t!("ayarlar.oyun_kipi_aciklama"), |app, ui, ctrl| {
+            let opts = [(ds::GameMode::Auto, t!("ayarlar.oyun_oto").to_string()), (ds::GameMode::Always, t!("ayarlar.oyun_hep").to_string()), (ds::GameMode::Off, t!("ayarlar.oyun_kapali").to_string())];
+            if let Some(m) = chips(ui, ctrl, "oyun-kipi", &opts.iter().map(|(v, l)| (*v, l.as_str())).collect::<Vec<_>>(), mode) {
+                ds::set_game_mode(m);
+                let _ = app.engine.db.set("oyun_kipi", m.key());
+            }
+        });
+        if cfg!(windows) && mode == ds::GameMode::Auto {
+            row(self, ui, w, Pos::Middle, 84.0, t!("ayarlar.oyun_listesi"), t!("ayarlar.oyun_listesi_aciklama"), |app, ui, ctrl| {
+                let edit = Rect::from_min_max(pos2(ctrl.right() - 260.0, ctrl.center().y - 16.0), pos2(ctrl.right(), ctrl.center().y + 16.0));
+                let mut text = app.game_list_edit.take().unwrap_or_else(|| app.engine.db.get("oyun_listesi").ok().flatten().unwrap_or_default());
+                let r = ui.put(edit, egui::TextEdit::singleline(&mut text).hint_text("valorant.exe, cs2.exe").margin(egui::vec2(10.0, 7.0)));
+                if r.changed() {
+                    let _ = app.engine.db.set("oyun_listesi", text.trim());
+                    ds::set_game_list(&text);
+                }
+                app.game_list_edit = Some(text);
+            });
+        }
+        }
+        row_switch(self, ui, w, Pos::Last, 76.0, t!("ayarlar.kare_gostergesi"), t!("ayarlar.kare_gostergesi_aciklama"), |app, ui, ctrl| {
+            let on = app.frame_hud;
+            if button::toggle(ui, ctrl, t!("ayarlar.kare_gostergesi"), on) {
+                app.frame_hud = !on;
+                let _ = app.engine.db.set("kare_gostergesi", if on { "0" } else { "1" });
             }
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
@@ -1325,6 +1366,21 @@ fn row_bar(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &s
 /// alt satıra inmez.
 fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &str, desc: &str, control: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
     row_impl(app, ui, w, pos, h, title, desc, true, None, control);
+}
+
+/// Sağa yaslı seçim hapları (bellek profili deseni). Tıklanan değer döner.
+fn chips<T: Copy + PartialEq>(ui: &mut egui::Ui, ctrl: Rect, salt: &str, opts: &[(T, &str)], cur: T) -> Option<T> {
+    let mut x = ctrl.right();
+    let mut picked = None;
+    for (i, (v, label)) in opts.iter().enumerate().rev() {
+        let gw = kit::galley(ui, label, ds::body(), ds::text(), 160.0).size().x + 28.0;
+        x -= gw;
+        if button::chip(ui, pos2(x, ctrl.center().y - 16.0), (salt, i), label, cur == *v).1 {
+            picked = Some(*v);
+        }
+        x -= ds::S2;
+    }
+    picked
 }
 
 #[allow(clippy::too_many_arguments)]

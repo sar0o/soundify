@@ -39,6 +39,34 @@ pub enum Route {
     Settings,
 }
 
+impl Route {
+    /// Günlük ve kare ölçeri için kısa ad.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Route::Home => "ana",
+            Route::Search => "arama",
+            Route::Browse => "göz at",
+            Route::Category(_) => "kategori",
+            Route::Radio => "radyo",
+            Route::Podcasts => "podcast",
+            Route::Library => "kütüphane",
+            Route::List(_) => "liste",
+            Route::MadeForYou => "sana özel",
+            Route::NewReleases => "yenilikler",
+            Route::Albums => "albümler",
+            Route::Album(_) => "albüm",
+            Route::Artists => "sanatçılar",
+            Route::Artist(_) => "sanatçı",
+            Route::Discography(_) => "diskografi",
+            Route::NowPlaying => "şimdi çalıyor",
+            Route::Queue => "kuyruk",
+            Route::Stats => "istatistik",
+            Route::Profile => "profil",
+            Route::Settings => "ayarlar",
+        }
+    }
+}
+
 pub struct Nav {
     pub cur: Route,
     back: Vec<Route>,

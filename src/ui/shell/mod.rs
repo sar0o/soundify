@@ -15,6 +15,7 @@ pub(crate) use mini::Mini;
 mod player;
 pub(crate) use player::PlayerFx;
 mod sidebar;
+pub(crate) use sidebar::Row as SidebarRow;
 mod topbar;
 
 use eframe::egui::{self, Rect, pos2, vec2};
@@ -289,6 +290,7 @@ impl App {
         let now = self.now();
         self.player_track_change(&now, ui.input(|i| i.time));
         if shell.tabs.is_none() {
+            let _s = super::frame::span(super::frame::Part::Sidebar);
             self.sidebar(ui, shell.side, shell.rail);
         }
         if shell.tabs.is_none() && screen.width() >= RAIL_BELOW {
@@ -298,15 +300,28 @@ impl App {
         // üst çubuktan önce ayrılır; sayfa çizilirken doldurulur, doldurulmazsa boş kalır).
         let wash_area = Rect::from_min_max(shell.topbar.min, pos2(shell.topbar.right().max(shell.content.right()), shell.content.bottom()));
         self.wash_slot = Some((ui.layer_id(), ui.painter().add(egui::Shape::Noop), wash_area));
-        self.topbar(ui, shell.topbar);
-        self.page_area(ui, shell.content);
-        if let Some(a) = shell.activity {
-            self.activity(ui, a, false, t_col);
+        {
+            let _s = super::frame::span(super::frame::Part::Topbar);
+            self.topbar(ui, shell.topbar);
         }
-        if let Some(d) = shell.drawer {
-            self.activity(ui, d, true, t_drawer);
+        {
+            let _s = super::frame::span(super::frame::Part::Page);
+            self.page_area(ui, shell.content);
         }
-        self.player(ui, shell.player);
+        {
+            let _s = super::frame::span(super::frame::Part::Activity);
+            if let Some(a) = shell.activity {
+                self.activity(ui, a, false, t_col);
+            }
+            if let Some(d) = shell.drawer {
+                self.activity(ui, d, true, t_drawer);
+            }
+        }
+        {
+            let _s = super::frame::span(super::frame::Part::Player);
+            self.player(ui, shell.player);
+        }
+        let _s = super::frame::span(super::frame::Part::Overlay);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
         self.title_band(ui, band);
         self.dialog(ui);

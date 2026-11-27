@@ -121,7 +121,14 @@ impl App {
             drag: match id {
                 ListId::Local(_) => super::sort::Drag::Soundify,
                 _ if sp_edit => super::sort::Drag::Spotify,
-                _ if custom_ok => super::sort::Drag::Custom { saved: self.engine.db.get(&format!("ozel_sira:{skey}")).ok().flatten().is_some() },
+                _ if custom_ok => super::sort::Drag::Custom {
+                    // Yüklü özel sıra varsa ondan (her karede veritabanına gitmesin; sıra listesi
+                    // önbelleğe sığmayacak kadar büyük olabilir).
+                    saved: match &self.custom_order {
+                        Some((k, rank)) if *k == skey => !rank.is_empty(),
+                        _ => self.engine.db.get(&format!("ozel_sira:{skey}")).ok().flatten().is_some(),
+                    },
+                },
                 _ => super::sort::Drag::No,
             },
         };
@@ -533,6 +540,22 @@ impl App {
     /// albümler) sürükleyerek verilen sıra burada uygulanır. Listeye sonradan gelen parçalar
     /// kendi sırasıyla sona eklenir.
     pub(crate) fn visible_rows_in(&mut self, tracks: &[Track], key: Option<&str>) -> Vec<usize> {
+        // Süzme ve sıralama her karede yeniden yapılıyordu (binlerce parçada her karede birkaç ms);
+        // liste, süzgeç, sıralama ve özel sıra değişmedikçe sonuç önbellekten gelir.
+        let ck = RowsKey::new(tracks, &self.filter, self.sort, key, self.custom_ver, self.listen_stats.as_ref());
+        if let Some((k, rows)) = &self.rows_cache
+            && *k == ck
+        {
+            return rows.clone();
+        }
+        let rows = self.visible_rows_uncached(tracks, key);
+        // Özel sıra bu çağrıda yüklenmiş olabilir: anahtar yüklemeden sonraki sürümle.
+        let ck = RowsKey { custom_ver: self.custom_ver, ..ck };
+        self.rows_cache = Some((ck, rows.clone()));
+        rows
+    }
+
+    fn visible_rows_uncached(&mut self, tracks: &[Track], key: Option<&str>) -> Vec<usize> {
         let rows = self.visible_rows(tracks);
         if self.sort.is_some() {
             return rows;
@@ -549,6 +572,7 @@ impl App {
                 .map(|ids| ids.into_iter().enumerate().map(|(n, id)| (id, n)).collect())
                 .unwrap_or_default();
             self.custom_order = Some((key.to_string(), map));
+            self.custom_ver += 1;
         }
         let (_, rank) = self.custom_order.as_ref().unwrap();
         if rank.is_empty() {
@@ -572,6 +596,7 @@ impl App {
             let _ = self.engine.db.set(&format!("ozel_sira:{key}"), &j);
         }
         self.custom_order = Some((key.to_string(), ids.into_iter().enumerate().map(|(n, id)| (id.to_string(), n)).collect()));
+        self.custom_ver += 1;
     }
 
     /// Süzgeç ve sıralamaya göre gösterilecek satırlar (`tracks` içine indeksler).
@@ -589,6 +614,43 @@ impl App {
             super::sort::sort_rows(&mut rows, tracks, col, asc, self.listen_stats.as_deref());
         }
         rows
+    }
+}
+
+/// `visible_rows_in` önbelleğinin anahtarı. Parça listesi paylaşımlı ve değişmez (`Arc<Vec<_>>`):
+/// adresi, uzunluğu ve birkaç parçanın kimliği listeyi tanır.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct RowsKey {
+    ptr: usize,
+    len: usize,
+    probe: u64,
+    filter: String,
+    sort: Option<(crate::ui::kit::track::SortCol, bool)>,
+    custom: Option<String>,
+    custom_ver: u64,
+    stats: usize,
+}
+
+impl RowsKey {
+    fn new(tracks: &[Track], filter: &str, sort: Option<(crate::ui::kit::track::SortCol, bool)>, custom: Option<&str>, custom_ver: u64, stats: Option<&super::sort::ListenStats>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if let (Some(a), Some(b)) = (tracks.first(), tracks.last()) {
+            a.id.hash(&mut h);
+            tracks[tracks.len() / 2].id.hash(&mut h);
+            b.id.hash(&mut h);
+            (a.title.len() + b.title.len()).hash(&mut h);
+        }
+        Self {
+            ptr: tracks.as_ptr() as usize,
+            len: tracks.len(),
+            probe: h.finish(),
+            filter: filter.trim().to_string(),
+            sort,
+            custom: custom.map(str::to_string),
+            custom_ver,
+            stats: stats.map_or(0, |s| std::sync::Arc::as_ptr(s) as usize),
+        }
     }
 }
 

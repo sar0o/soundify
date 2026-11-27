@@ -349,6 +349,7 @@ impl App {
             if danger_row(ui, t!("sirala.sifirla")).clicked() {
                 let _ = self.engine.db.delete(&format!("ozel_sira:{k}"));
                 self.custom_order = None;
+                self.custom_ver += 1;
                 ui.close();
             }
         }

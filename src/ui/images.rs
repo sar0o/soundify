@@ -257,6 +257,26 @@ pub fn cover_color(url: &str) -> Option<egui::Color32> {
     COLORS.lock().unwrap().get(&color_key(url)).map(|[r, g, b]| egui::Color32::from_rgb(*r, *g, *b))
 }
 
+/// Bir karede GPU'ya verilecek en çok doku ve piksel (ilki her zaman geçer).
+const UPLOADS_PER_FRAME: u32 = 4;
+const UPLOAD_PX_PER_FRAME: usize = 2_000_000;
+
+/// Bu karede bir doku daha yüklenebilir mi (sayaç kare numarasıyla sıfırlanır).
+fn upload_budget(ctx: &egui::Context, px: usize) -> bool {
+    static BUDGET: Mutex<(u64, u32, usize)> = Mutex::new((u64::MAX, 0, 0));
+    let frame = ctx.cumulative_frame_nr();
+    let mut b = BUDGET.lock().unwrap();
+    if b.0 != frame {
+        *b = (frame, 0, 0);
+    }
+    if b.1 > 0 && (b.1 >= UPLOADS_PER_FRAME || b.2 + px > UPLOAD_PX_PER_FRAME) {
+        return false;
+    }
+    b.1 += 1;
+    b.2 += px;
+    true
+}
+
 enum Decoded {
     Pending,
     Ready(Arc<ColorImage>),
@@ -293,7 +313,13 @@ impl ImageLoader for ScaledImageLoader {
             let mut entries = self.entries.lock().unwrap();
             match entries.get(uri) {
                 // Doku yükleyicisi bunu bir kez alıp dokuya çevirir; pikselleri ikinci kez tutmayız.
-                Some(Decoded::Ready(_)) => {
+                Some(Decoded::Ready(img)) => {
+                    // Karede en çok birkaç doku: hızlı kaydırmada onlarca kapak aynı karede GPU'ya
+                    // yükleniyor, o kare takılıyordu. Kalanlar sonraki karelere.
+                    if !upload_budget(ctx, img.width() * img.height()) {
+                        ctx.request_repaint();
+                        return Ok(ImagePoll::Pending { size: None });
+                    }
                     let Some(Decoded::Ready(img)) = entries.insert(uri.to_string(), Decoded::Handed) else { unreachable!() };
                     return Ok(ImagePoll::Ready { image: img });
                 }

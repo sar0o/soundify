@@ -6,7 +6,7 @@ mod artist;
 mod browse;
 mod home;
 mod library;
-mod list;
+pub(crate) mod list;
 pub(crate) mod lyrics;
 pub(crate) mod now;
 mod podcasts;
@@ -660,6 +660,18 @@ pub(crate) fn dev_scroll(area: egui::ScrollArea) -> egui::ScrollArea {
 pub(crate) fn scroll<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let out = dev_scroll(egui::ScrollArea::vertical()).id_salt(id).auto_shrink(false).show(ui, |ui| {
         let r = add(ui);
+        ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
+        r
+    });
+    note_scroll(ui.ctx(), out.state.clamped_offset().y);
+    out.inner
+}
+
+/// `scroll` gibi, ama içerik görünen alanı da alır (uzun parça listeleri yalnız görünen satırları
+/// çizsin diye).
+pub(crate) fn scroll_vp<R>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui, egui::Rect) -> R) -> R {
+    let out = dev_scroll(egui::ScrollArea::vertical()).id_salt(id).auto_shrink(false).show_viewport(ui, |ui, vp| {
+        let r = add(ui, vp);
         ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
         r
     });

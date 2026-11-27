@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Align2, pos2, vec2};
 
-use super::scroll;
+
 use crate::{
     engine::Cmd,
     icons::Icon,
@@ -32,7 +32,8 @@ impl App {
         };
         let tab_id = ui.make_persistent_id("kuyruk-sekme");
         let mut tab: u8 = ui.data(|d| d.get_temp(tab_id)).unwrap_or(0);
-        scroll(ui, "kuyruk", |ui| {
+        // Görünen alan: sıradaki 300 parça ve geçmiş yalnız ekrandaki satırlarla çizilir.
+        super::scroll_vp(ui, "kuyruk", |ui, vp| {
             self.page_title(ui, t!("kuyruk.baslik"), None);
             let w = ui.available_width();
             let row = kit::space(ui, vec2(w, 40.0));
@@ -57,7 +58,7 @@ impl App {
                 }
                 let tl = TrackList::new("kuyruk-gecmis", PlayAs::List(crate::model::ListId::Recent));
                 let rows: Vec<usize> = (0..recent.len()).collect();
-                self.track_rows(ui, &tl, &recent, &rows, None);
+                self.track_rows(ui, &tl, &recent, &rows, Some(vp));
                 return;
             }
             let Some(cur) = current else {
@@ -79,7 +80,7 @@ impl App {
                 let items: Vec<QueueItem> = (0..manual.len()).map(QueueItem::Manual).collect();
                 let tl = TrackList { queue_manual: manual.len(), ..TrackList::new("kuyruk-elle", PlayAs::Queue(items)) };
                 let rows: Vec<usize> = (0..manual.len()).collect();
-                self.track_rows(ui, &tl, &manual, &rows, None);
+                self.track_rows(ui, &tl, &manual, &rows, Some(vp));
             }
             ui.add_space(ds::S4);
             heading(ui, w, &t!("kuyruk.sonraki", ad = ctx_name.unwrap_or_else(|| t!("kuyruk.kuyruk").into())));
@@ -91,7 +92,7 @@ impl App {
                 let tracks: Vec<Track> = upcoming.into_iter().map(|(_, t)| t).collect();
                 let tl = TrackList::new("kuyruk-baglam", PlayAs::Queue(items));
                 let rows: Vec<usize> = (0..tracks.len()).collect();
-                self.track_rows(ui, &tl, &tracks, &rows, None);
+                self.track_rows(ui, &tl, &tracks, &rows, Some(vp));
             }
         });
     }

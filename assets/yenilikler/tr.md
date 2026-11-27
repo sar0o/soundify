@@ -2,6 +2,16 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.7
+- [hiz] Oyunda daha az yük: Müzik çalarken küçük "çalıyor" çubukları bütün pencereyi ekranın tazeleme hızında (144/240 Hz) yeniden çizdiriyordu. Artık çubuklar saniyede 30 kare, Soundify öndeyken en çok 60 kare, arkadayken 30 kare çiziyor.
+- [hiz] Oyun algısı düzeldi: Soundify'ın ekranını kaplayan tam ekran Unity/Unreal oyunu artık doğru algılanıyor (Soundify neredeyse hiç çizmiyor). Windows'un "tam ekran oyun çalışıyor" bilgisi de kullanılıyor, Valve, GLFW/Minecraft, Riot ve GameMaker pencereleri tanınıyor. Soundify arkadayken Windows'ta verimlilik kipine (EcoQoS) geçiyor.
+- [sihir] Yeni performans ayarları: Ayarlar → Performans'ta "Kare hızı" (30 / 60 / ekranın hızı), "Oyun kipi" (otomatik / her zaman / kapalı), algılanmayan pencereli oyunlar için "Oyunlarım" listesi ve köşede canlı "Kare göstergesi".
+- [hiz] Takılmalar azaldı: Uzun listelerde süzme ve sıralama artık her karede yeniden yapılmıyor. Ayarlar veritabanına her karede gidilmiyor. Kenar çubuğu listeleri her karede kopyalanmıyor. Kuyruk sayfası yalnız görünen satırları çiziyor.
+- [hiz] Görseller kareyi dondurmuyor: Plak ve gökyüzü fotoğrafları arka planda çözülüyor. Hızlı kaydırmada kapaklar tek karede değil, karelere yayılarak yükleniyor.
+- [hiz] Ekran kartına daha hafif: Akışkan zemin yarım çözünürlükte çiziliyor (görünüşü aynı, maliyeti dörtte bir). Pencere arkadayken oynatıcının cam bulanıklığı saniyede 10 kez yenileniyor.
+- [duzelt] Windows'ta bellek boşaltma takılması: Bellek boşaltma her 30 saniyede kısa donmalara yol açıyordu. Artık Soundify öndeyken bellek boşaltılmıyor, arkadayken de en çok 2 dakikada bir boşaltılıyor.
+- [istatistik] Kare ölçümü günlükte: 5 dakikada bir `soundify.log`'a "kare:" satırı yazılıyor (saniyedeki kare, takılma sayısı, en uzun kare ve neyin yavaş olduğu). Oyunda takılma olursa bu satırları gönder.
+
 ## 0.3.6
 - [ses] Coşku şarkıya kilitlendi: Efektler tek tek yakalanan vuruşlara değil, tempodan kurulan vuruş ızgarasına bağlı. Bir vuruş kaçsa ya da geç yakalansa da sahne şarkının nabzında kalıyor, seğirmiyor.
 - [sihir] Her enstrüman kendi efekti: Davul kapaktan dalga açıyor, trampet sahneyi yanlamasına yalıyor, hi-hat tozu kıvılcımlandırıyor. Kapağı yalnız davul itiyor.

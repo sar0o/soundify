@@ -1,5 +1,15 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.7
+- [hiz] Lighter while gaming: While music played, the small "playing" bars redrew the whole window at the screen's refresh rate (144/240 Hz). Now they run at 30 fps, Soundify draws at most 60 fps in front and 30 fps behind other windows.
+- [hiz] Better game detection: A fullscreen Unity/Unreal game covering Soundify's screen is now recognised (Soundify barely draws). Windows' own "fullscreen game running" state is used too, and Valve, GLFW/Minecraft, Riot and GameMaker windows are recognised. In the background Soundify switches to Windows efficiency mode (EcoQoS).
+- [sihir] New performance settings: Settings → Performance has "Frame rate" (30 / 60 / screen rate), "Game mode" (automatic / always / off), a "My games" list for undetected windowed games, and a live "Frame meter" in the corner.
+- [hiz] Fewer stutters: Filtering and sorting long lists no longer re-run every frame. Settings are no longer read from the database every frame. Sidebar lists are no longer copied every frame. The queue page only draws visible rows.
+- [hiz] Images don't freeze a frame: The vinyl and sky photos decode in the background. Covers are spread over frames during fast scrolling.
+- [hiz] Easier on the GPU: The fluid backdrop renders at half resolution (looks the same, a quarter of the cost). The player's glass blur refreshes 10 times a second while the window is in the background.
+- [duzelt] Windows memory trim stutter fixed: Freeing memory every 30 seconds caused short freezes. Memory is no longer freed while Soundify is in front, and at most every 2 minutes in the background.
+- [istatistik] Frame stats in the log: Every 5 minutes a "kare:" line goes to `soundify.log` (frames per second, stutter count, longest frame and what was slow). If a game stutters, send these lines.
+
 ## 0.3.6
 - [ses] Hype locks onto the song: Effects follow a beat grid built from the tempo instead of each detected beat. A missed or late beat no longer makes the stage twitch.
 - [sihir] Every instrument its own effect: The drum sends a wave out from the cover, the snare sweeps light across the stage, hi-hats make the dust sparkle. Only the drum pushes the cover.

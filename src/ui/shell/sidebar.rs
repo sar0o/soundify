@@ -21,7 +21,7 @@ const ROW_PAD: f32 = 9.0;
 const BOX: f32 = 34.0;
 const LABEL_GAP: f32 = 13.0;
 
-struct Row {
+pub(crate) struct Row {
     id: ListId,
     name: String,
     sub: String,
@@ -125,7 +125,7 @@ impl App {
                 let r = kit::space(ui, vec2(area.width(), 60.0));
                 kit::text_wrapped(ui, pos2(x, r.top() + 4.0), t!("kenar.bos"), ds::small(), ds::text2(), w, 3);
             }
-            for r in &rows {
+            for r in rows.iter() {
                 let (full, resp) = kit::alloc(ui, vec2(area.width(), 48.0));
                 let rect = Rect::from_min_max(pos2(row_l, full.top()), pos2(row_r, full.bottom()));
                 kit::label(&resp, egui::Role::Button, &r.name);
@@ -217,7 +217,7 @@ impl App {
             }
             y += 56.0;
             kit::space(ui, vec2(area.width(), y - top));
-            for r in &rows {
+            for r in rows.iter() {
                 let (rect, resp) = kit::alloc(ui, vec2(area.width(), 56.0));
                 kit::label(&resp, egui::Role::Button, &r.name);
                 let art = Rect::from_center_size(rect.center(), Vec2::splat(44.0));
@@ -347,7 +347,48 @@ impl App {
     }
 
     /// Kenar çubuğundaki playlist'ler: önce Soundify'ın karışık listeleri, sonra servisler.
-    fn sidebar_rows(&self) -> Vec<Row> {
+    /// Kenar çubuğu satırları. Her karede iki listeyi kopyalayıp metinleri yeniden biçimlemek
+    /// yerine kütüphanenin parmak izi değişmedikçe önceki sonuç kullanılır.
+    fn sidebar_rows(&self) -> std::sync::Arc<Vec<Row>> {
+        let key = self.sidebar_fingerprint();
+        if let Some((k, rows)) = &*self.sidebar_cache.borrow()
+            && *k == key
+        {
+            return rows.clone();
+        }
+        let rows = std::sync::Arc::new(self.sidebar_rows_uncached());
+        *self.sidebar_cache.borrow_mut() = Some((key, rows.clone()));
+        rows
+    }
+
+    /// Kenar çubuğunu etkileyen her şeyin özeti (kopyalamadan, kilit altında).
+    fn sidebar_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        {
+            let st = self.engine.state.lock().unwrap();
+            for p in &st.playlists {
+                (p.source, &p.id, &p.name, p.len, &p.image, p.made_for_you).hash(&mut h);
+            }
+            for p in &st.local_playlists {
+                (p.id, &p.name, p.len, &p.covers).hash(&mut h);
+            }
+            if self.library_sort == 3 {
+                for (c, _) in &st.recent_contexts {
+                    if let crate::model::Context::List(l) = &c.ctx {
+                        l.hash(&mut h);
+                    }
+                }
+            }
+        }
+        (self.library_sort, &self.pinned, crate::i18n::lang()).hash(&mut h);
+        for (k, v) in &self.custom_covers {
+            (k, v).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn sidebar_rows_uncached(&self) -> Vec<Row> {
         let locals = self.locals();
         let playlists = self.playlists();
         let mut rows: Vec<Row> = locals

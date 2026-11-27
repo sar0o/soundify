@@ -11,15 +11,73 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect},
 };
 
-/// Öndeki pencerenin durumu (Soundify'a göre).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Foreground {
-    /// Önde tam ekran bir uygulama yok (ya da önde Soundify var).
-    Normal,
-    /// Başka bir ekranda tam ekran uygulama (oyun) var.
-    FullscreenElsewhere,
-    /// Soundify'ın bulunduğu ekranı tam ekran bir uygulama kaplıyor: Soundify görünmüyor.
-    FullscreenOver,
+use super::ds::{Cover, Foreground, classify};
+
+/// Bilinen oyun motoru pencere sınıfları (pencereli oyunlar ekranı kaplamaz; bunlar öndeyken de
+/// oyun var sayılır): Unity, Unreal, SDL (Source/CS2 dahil), CryEngine, Valve (Source 1),
+/// GLFW (Minecraft ve çoğu bağımsız oyun), Riot (League), GameMaker. Bilinmeyenler için
+/// "Oyunlarım" listesi var.
+const GAME_CLASSES: [&str; 8] = ["UnityWndClass", "UnrealWindow", "SDL_app", "CRYENGINE", "Valve001", "GLFW30", "RiotWindowClass", "YYGameMakerYY"];
+
+/// Kullanıcının "Oyunlarım" listesi (küçük harf exe adları).
+static GAME_LIST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn set_game_list(s: &str) {
+    let list = s.split([',', ';', '\n']).map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect();
+    *GAME_LIST.lock().unwrap() = list;
+}
+
+/// Windows'un kendi "tam ekran Direct3D uygulaması / sunum kipi" bilgisi (sınıftan bağımsız; özel
+/// tam ekran oyunları da yakalar). Kabuk çağrısı: saniyede bir sorulur.
+fn d3d_fullscreen() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((at, v)) = *last
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return v;
+    }
+    let mut st = 0;
+    // SAFETY: çıkış işaretçisi yığındaki geçerli bir değişken.
+    let ok = unsafe { SHQueryUserNotificationState(&mut st) } >= 0;
+    let v = ok && matches!(st, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_BUSY | QUNS_PRESENTATION_MODE);
+    *last = Some((Instant::now(), v));
+    v
+}
+
+/// Öndeki pencerenin sürecinin exe adı kullanıcının listesinde mi. Liste boşsa sorulmaz.
+unsafe fn in_game_list(fg: HWND) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let list = GAME_LIST.lock().unwrap();
+    if list.is_empty() {
+        return false;
+    }
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        if pid == 0 {
+            return false;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) != 0;
+        CloseHandle(h);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
+        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
+        list.iter().any(|g| g == exe)
+    }
 }
 
 pub(crate) fn foreground(ours: isize) -> Foreground {
@@ -37,23 +95,29 @@ pub(crate) fn foreground(ours: isize) -> Foreground {
         if is("Progman") || is("WorkerW") || is("Shell_TrayWnd") || is("Shell_SecondaryTrayWnd") {
             return Foreground::Normal;
         }
-        // Tam ekran olmayan (pencereli) oyunlar rect ölçüsüne takılmaz: bilinen oyun motoru pencere
-        // sınıfları öndeyken de oyun varmış gibi yavaşla (Unity, Unreal, SDL/GoldSrc-Source, CryEngine).
-        if is("UnityWndClass") || is("UnrealWindow") || is("SDL_app") || is("CRYENGINE") {
-            return Foreground::FullscreenElsewhere;
-        }
-        let Some(mon) = monitor_rect(fg) else { return Foreground::Normal };
+        let ours_mon = monitor_rect(ours as HWND);
+        let fg_mon = monitor_rect(fg);
+        let same_monitor = |a: Option<RECT>, b: Option<RECT>| matches!((a, b), (Some(a), Some(b)) if a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom);
+        // Önce kaplama: tam ekran oyun Soundify'ın ekranını kaplıyorsa sınıfı ne olursa olsun
+        // Soundify görünmüyor (önceden bilinen motor sınıfları bu testten önce dönüyordu ve
+        // Soundify'ı örten Unity oyunu saniyede 15 kare yerine 1 kare almıyordu).
         let mut r: RECT = std::mem::zeroed();
-        if GetWindowRect(fg, &mut r) == 0 {
-            return Foreground::Normal;
-        }
-        // Büyütülmüş pencere görev çubuğunu açıkta bırakır; tam ekran uygulama ekranın tamamını kaplar.
-        let full = r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
-        if !full {
-            return Foreground::Normal;
-        }
-        let same = monitor_rect(ours as HWND).is_some_and(|m| m.left == mon.left && m.top == mon.top && m.right == mon.right && m.bottom == mon.bottom);
-        if same { Foreground::FullscreenOver } else { Foreground::FullscreenElsewhere }
+        let cover = match fg_mon {
+            Some(mon) if GetWindowRect(fg, &mut r) != 0 => {
+                // Büyütülmüş pencere görev çubuğunu açıkta bırakır; tam ekran uygulama ekranın tamamını kaplar.
+                let full = r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
+                if !full {
+                    Cover::None
+                } else if same_monitor(ours_mon, fg_mon) {
+                    Cover::Same
+                } else {
+                    Cover::Other
+                }
+            }
+            _ => Cover::None,
+        };
+        let game = GAME_CLASSES.iter().any(|c| is(c)) || in_game_list(fg);
+        classify(cover, game, cover == Cover::None && d3d_fullscreen(), same_monitor(ours_mon, fg_mon))
     }
 }
 
@@ -67,6 +131,20 @@ unsafe fn monitor_rect(w: HWND) -> Option<RECT> {
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         (GetMonitorInfoW(mon, &mut mi) != 0).then_some(mi.rcMonitor)
     }
+}
+
+/// Soundify arkadayken bütün süreç EcoQoS'a (verimlilik çekirdekleri, düşük saat): oyun performans
+/// çekirdeklerini paylaşmaz. Öne gelince kaldırılır. Ses iş parçacıkları da etkilenir ama ses
+/// hattının işi küçük; 10 ms'lik tamponla Windows 11'de kesinti ölçülmedi.
+pub(crate) fn set_efficiency(on: bool) {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation};
+    let st = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+    };
+    // SAFETY: kendi sürecimiz; yapı doğru boyutta; başarısız olursa (eski Windows) zararsız.
+    unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st as *const _ as *const _, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32) };
 }
 
 /// Arayüz iş parçacığının önceliği: pencere arkadayken normalin altı (oyunun iş parçacıkları önce
