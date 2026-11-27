@@ -574,6 +574,39 @@ impl Db {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
+    /// Yalnız testler: belirli bir anda olmuş gibi bir dinleme yaz (dönem istasyonları zamanla
+    /// çalışıyor; "üç yıl önce" bir testte ancak böyle kurulur).
+    #[cfg(test)]
+    pub fn seed_play(&self, t: &Track, at: i64, ms: u64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT INTO plays (source, track_id, started_at, listened_ms) VALUES (?1, ?2, ?3, ?4)", params![src_str(t.source), t.id, at, ms as i64])?;
+        Ok(())
+    }
+
+    /// Kadranın havuzu: dinlediğin, hâlâ çalınabilir parçalar — kaç kez, ilk ve son ne zaman.
+    ///
+    /// `listens` görünümü üzerinden gider, yani Spotify'dan içe aktarılan geçmiş de sayılır
+    /// (dönem istasyonları yıllar öncesine ancak böyle ulaşıyor). `tracks` ile iç birleşim:
+    /// kimliği çözülemeyen eski geçmiş satırları çalınamaz, kadrana da girmez.
+    pub fn station_pool(&self, limit: usize) -> Result<Vec<crate::stations::Listened>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(
+            "SELECT t.source, t.id, COUNT(*) AS n, MIN(l.ts), MAX(l.ts), t.title, t.artist, t.duration_ms, t.artwork, t.album, t.artist_id, t.artists, t.uploader
+             FROM listens l JOIN tracks t ON l.tkey = t.source || ':' || t.id
+             WHERE l.ms >= 30000
+             GROUP BY t.source, t.id ORDER BY n DESC, MAX(l.ts) DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok(crate::stations::Listened {
+                plays: r.get::<_, i64>(2)? as u32,
+                first: r.get(3)?,
+                last: r.get(4)?,
+                track: joined_track(r, src_parse(&r.get::<_, String>(0)?), r.get(1)?, 5)?,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     /// Son çalınan farklı parçalar, en yeni önce.
     pub fn recent_tracks(&self, limit: usize) -> Result<Vec<Track>> {
         let conn = self.conn.lock().unwrap();

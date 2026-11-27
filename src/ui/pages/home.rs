@@ -131,6 +131,10 @@ impl App {
         if browse.is_empty() && self.requested_pages.insert("ana-gozat".into()) {
             self.engine.send(Cmd::LoadBrowse);
         }
+        // Kadran yerel veriden kurulur: ağ beklemez, servise bağlı olmayı da beklemez.
+        if self.requested_pages.insert("kadran".into()) {
+            self.engine.send(Cmd::BuildStations);
+        }
         // Yenilikler bir kez arka planda: kenar çubuğundaki "yeni" noktası için.
         if self.requested_pages.insert("yenilikler".into()) {
             self.engine.send(Cmd::LoadNewReleases);
@@ -142,6 +146,8 @@ impl App {
 
         scroll(ui, "ana-sayfa", |ui| {
             self.home_greeting(ui);
+            // Kadran en üstte: yerel geçmişten kurulur, raf ayarlarından bağımsız.
+            self.home_dial(ui, &now);
             // Raflar: kullanıcının sırasıyla, gizledikleri atlanır (Ayarlar → Görünüm → Ana sayfa).
             for shelf in self.home_shelves() {
                 match shelf {
@@ -426,6 +432,105 @@ impl App {
         let stats = Rect::from_min_size(pos2(x, y - 13.0), vec2(170.0, 26.0));
         if button::link(ui, stats.left_center(), Align2::LEFT_CENTER, "ana-istatistik", t!("ana.istatistikler"), ds::body(), ds::green(), 200.0).1 {
             self.go(Route::Stats);
+        }
+    }
+
+    /// Kadran: kendi geçmişinden kurulmuş istasyonlar yan yana. Seçili olan genişler, ötekiler
+    /// kenarda durur — plakaya basmak istasyonu hem seçer hem çalar (radyo kadranı gibi: kadranda
+    /// bir yere gelirsin ve orası zaten çalıyordur).
+    ///
+    /// Genişlikler her karede yeniden paylaştırılır ve toplamları hep alana eşittir; geçiş
+    /// sırasında iki plaka birden açıkken de taşma olmaz, kadran akar.
+    fn home_dial(&mut self, ui: &mut egui::Ui, now: &crate::ui::data::Now) {
+        let stations = self.engine.state.lock().unwrap().stations.clone();
+        if stations.is_empty() {
+            return;
+        }
+        let phone = ds::phone();
+        let w = ui.available_width();
+        let fit = if w < 520.0 { 3 } else if w < 760.0 { 4 } else { 5 };
+        let st: Vec<&crate::stations::Station> = stations.iter().take(fit).collect();
+        let h = if phone { 150.0 } else { 186.0 };
+        let gap = ds::S3;
+        // Çalan istasyon kadranda seçili olandır; hiçbiri çalmıyorsa en baştaki.
+        let playing_name = now.context.as_ref().map(|c| c.name.clone());
+        let id = ui.make_persistent_id("kadran-secili");
+        let mut sel: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
+        if let Some(n) = &playing_name
+            && let Some(i) = st.iter().position(|s| &s.name == n)
+        {
+            sel = i;
+        }
+        sel = sel.min(st.len() - 1);
+
+        kit::section(ui, "kadran", t!("kadran.ac"), None);
+        let row = kit::space(ui, vec2(w, h));
+        // Plaka genişlikleri: seçiliye doğru yumuşak geçen ağırlıklar, alana normalize.
+        let anims: Vec<f32> = (0..st.len()).map(|i| ds::anim(ui.ctx(), id.with(i), i == sel, 0.32)).collect();
+        let weights: Vec<f32> = anims.iter().map(|a| 1.0 + 3.6 * a).collect();
+        let total: f32 = weights.iter().sum();
+        let space = w - gap * (st.len() - 1) as f32;
+        let dark = ds::dark_scope();
+        let mut tune = None;
+        let mut x = row.left();
+        for (i, s) in st.iter().enumerate() {
+            let pw = space * weights[i] / total;
+            let r = Rect::from_min_size(pos2(x, row.top()), vec2(pw, h));
+            x += pw + gap;
+            let open = anims[i];
+            let resp = kit::click(ui, r, ("kadran-plaka", i), &s.name);
+            let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+            ui.painter().rect_filled(r, ds::r_xl(), ds::surface());
+            let art = s.tracks.first().and_then(|t| t.artwork.clone());
+            if self.backdrop(ui, art.as_deref(), r, ds::r_xl(), None) {
+                ui.painter().rect_filled(r, ds::r_xl(), Color32::from_black_alpha((168.0 - 34.0 * hv - 18.0 * open) as u8));
+            }
+            let edge = if i == sel { Color32::from_white_alpha(34) } else { Color32::from_white_alpha(12) };
+            ui.painter().rect_stroke(r, ds::r_xl(), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+            // Kapalı plaka dar: kenar boşluğu da yazı da küçülür, ad üç satıra kadar sarılır.
+            let pad = ds::S3 + open * (if phone { 0.0 } else { ds::S4 - ds::S3 });
+            let tw = (r.width() - 2.0 * pad).max(8.0);
+            // Dar plakada yalnız ad (iki satır); açılan plakada tanım, parça sayısı ve oynat.
+            let name_size = 13.0 + 11.0 * open;
+            let lines = if open > 0.5 { 2 } else { 3 };
+            kit::text_wrapped(ui, pos2(r.left() + pad, r.top() + pad + 4.0), &s.name, crate::fonts::bold(name_size), ds::text(), tw, lines);
+            if open > 0.25 {
+                let a = ((open - 0.25) / 0.75).clamp(0.0, 1.0);
+                let fade = |c: Color32| c.gamma_multiply(a);
+                kit::text(ui, pos2(r.left() + pad, r.bottom() - pad - 34.0), Align2::LEFT_CENTER, &s.line, ds::body(), fade(Color32::from_white_alpha(205)), tw);
+                kit::text(ui, pos2(r.left() + pad, r.bottom() - pad - 12.0), Align2::LEFT_CENTER, &t!("kadran.parca", n = s.tracks.len()), ds::small(), fade(ds::text2()), tw);
+                let here = playing_name.as_deref() == Some(s.name.as_str());
+                let fab = pos2(r.right() - pad - 22.0, r.bottom() - pad - 22.0);
+                if a > 0.6 && button::play_fab(ui, fab, 44.0, ("kadran-oynat", i), here && now.playing, s.name.as_str()).clicked() {
+                    tune = Some((i, true));
+                }
+            }
+            if resp.clicked() {
+                tune = Some((i, false));
+            }
+        }
+        drop(dark);
+        // DJ: çalan parça hakkında kendi verinden doğru bir cümle (söyleyecek bir şey varsa).
+        let dj = now.track.as_ref().and_then(|t| {
+            let g = self.engine.state.lock().unwrap();
+            g.listened.get(&t.like_key()).and_then(|l| crate::stations::dj_line(chrono::Local::now().timestamp_millis(), l)).map(|line| (t.title.clone(), line))
+        });
+        let line = kit::space(ui, vec2(w, if dj.is_some() { 26.0 } else { ds::S2 }));
+        if let Some((title, say)) = dj {
+            icons::paint_at(ui.painter(), pos2(line.left() + 8.0, line.center().y), 14.0, Icon::Radio, ds::green());
+            let x = line.left() + 24.0;
+            let tw = kit::text(ui, pos2(x, line.center().y), Align2::LEFT_CENTER, &title, ds::body(), ds::text(), w * 0.5);
+            kit::text(ui, pos2(x + tw + 10.0, line.center().y), Align2::LEFT_CENTER, &say, ds::body(), ds::text2(), w - tw - 40.0);
+        }
+        if let Some((i, _)) = tune {
+            ui.data_mut(|d| d.insert_temp(id, i));
+            let s = &st[i];
+            let here = playing_name.as_deref() == Some(s.name.as_str());
+            if here && now.track.is_some() {
+                self.engine.send(Cmd::TogglePlay);
+            } else {
+                self.engine.send(Cmd::PlayTracks { tracks: s.tracks.clone(), start: 0, ctx: PlayContext::new(Context::Tracks, s.name.clone()) });
+            }
         }
     }
 

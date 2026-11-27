@@ -334,6 +334,10 @@ pub struct State {
     /// Günlük karışımlar (öneri motorunun kütüphane kümelerinden ürettiği).
     pub mixes: Vec<crate::model::Mix>,
     pub mixes_loading: bool,
+    /// Kadran: kendi dinleme geçmişinden kurulan istasyonlar (bkz. `stations.rs`).
+    pub stations: Vec<crate::stations::Station>,
+    /// Kadranın havuzu, `Track::like_key` ile: DJ cümlesi buradan çıkar.
+    pub listened: HashMap<String, crate::stations::Listened>,
     /// "Bunu önerme" denen parçalar (`Track::like_key`).
     pub hidden: HashSet<String>,
     pub connect: ConnectState,
@@ -579,6 +583,8 @@ pub enum Cmd {
     Recommend { seeds: Vec<Track>, purpose: RecPurpose },
     /// Günlük karışımları hazırla (`true`: bugünkü olsa da yeniden).
     BuildMixes(bool),
+    /// Kadranı kur (yerel; ağ gerektirmez).
+    BuildStations,
     /// "Bunu önerme": parça radyo, karışım ve önerilerde bir daha çıkmaz.
     HideTrack(Track),
     SetPrivate(bool),
@@ -2913,6 +2919,7 @@ impl Engine {
             Cmd::ScanLocal => self.scan_local(),
             Cmd::Recommend { seeds, purpose } => self.recommend(seeds, purpose),
             Cmd::BuildMixes(force) => self.build_mixes(force),
+            Cmd::BuildStations => self.build_stations(),
             Cmd::HideTrack(t) => {
                 let key = t.like_key();
                 let playing_it = {
@@ -5823,6 +5830,24 @@ impl Engine {
     /// Günlük karışımlar: kütüphanendeki sanatçılar benzerlik ağına göre kümelenir; her küme
     /// için o sanatçılardan beğendiklerin ve aynı çevreden yeni parçalar harmanlanır. Günde bir
     /// kez hazırlanır (ya da istenince yeniden).
+    /// Kadranı kur: tek yerel sorgu, sonra saf `stations::build`. Ağ yok, servis yok — bu yüzden
+    /// çevrimdışıyken ve hiçbir servise bağlı değilken de dolu.
+    fn build_stations(&mut self) {
+        let pool = match self.db.station_pool(1200) {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("kadran havuzu okunamadı: {e}");
+                return;
+            }
+        };
+        let now = chrono::Local::now().timestamp_millis();
+        let stations = crate::stations::build(now, &pool);
+        let listened = pool.into_iter().map(|l| (l.track.like_key(), l)).collect();
+        let mut st = self.st();
+        st.stations = stations;
+        st.listened = listened;
+    }
+
     fn build_mixes(&mut self, force: bool) {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         if !force

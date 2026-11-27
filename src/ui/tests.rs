@@ -46,6 +46,57 @@ fn seeded_db() -> Arc<Db> {
     Arc::new(db)
 }
 
+/// Kadran için zengin geçmiş: üç yıl önce bu günlerde tanışılan parçalar, SoundCloud'un kayıt
+/// dışı yüklemeleri ve remiksleri. Gerçek boru hattını kurar (plays → listens → istasyonlar).
+fn dial_db() -> Arc<Db> {
+    use chrono::{Datelike, Local, TimeZone};
+    let db = Db::in_memory().unwrap();
+    let art = Some(shots::cover_art());
+    let now = Local::now();
+    let mk = |src: Source, id: &str, title: &str, artist: &str| Track {
+        source: src,
+        id: id.into(),
+        title: title.into(),
+        artist: artist.into(),
+        duration_ms: 195_000,
+        artwork: art.clone(),
+        album: String::new(),
+        added_at: None,
+        artist_id: String::new(),
+        artists: String::new(),
+        uploader: String::new(),
+    };
+    let day = 86_400_000i64;
+    let mut all = Vec::new();
+    let mut plays: Vec<(Track, i64, u32)> = Vec::new();
+    // Üç yıl önce, yılın bu zamanı: yıldönümü istasyonu.
+    let then = Local.with_ymd_and_hms(now.year() - 3, now.month(), now.day(), 12, 0, 0).single().unwrap().timestamp_millis();
+    for i in 0..11 {
+        let t = mk(Source::Spotify, &format!("eski{i}"), &format!("Eski Şarkı {i}"), "Geçmiş Grubu");
+        plays.push((t.clone(), then + i as i64 * day / 4, 3));
+        all.push(t);
+    }
+    // SoundCloud sahnesi: kayıt dışı ve remiksler (geçen yıl).
+    let recent = now.timestamp_millis() - 300 * day;
+    for i in 0..10 {
+        let mut t = mk(Source::SoundCloud, &format!("leak{i}"), &format!("Young Thug - Parça {i} [Unreleased]"), "Young Thug");
+        // Gerçekte bunları sanatçı değil bir arşiv hesabı yükler; kadran sahneyi buradan tanır.
+        t.uploader = "THUGGERSHARDDRIVE\u{1f}sc-user:4242".into();
+        plays.push((t.clone(), recent + i as i64 * day, 2));
+        all.push(t);
+        let r = mk(Source::SoundCloud, &format!("rmx{i}"), &format!("Gece {i} (Nick León Remix)"), "Nick León");
+        plays.push((r.clone(), recent + i as i64 * day + day / 2, 2));
+        all.push(r);
+    }
+    db.upsert_tracks(&all).unwrap();
+    for (t, at, n) in &plays {
+        for k in 0..*n {
+            db.seed_play(t, at + k as i64 * day * 30, 90_000).unwrap();
+        }
+    }
+    Arc::new(db)
+}
+
 fn app_with(size: egui::Vec2, db: Arc<Db>) -> Harness<'static, App> {
     crate::i18n::set_thread_lang(Some("tr"));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -1226,6 +1277,34 @@ pub(super) mod shots {
         save(&mut h, "cosku-1-patlama");
         h.run_steps(14);
         save(&mut h, "cosku-2-sonra");
+    }
+
+    /// Kadran: ana sayfanın tepesinde kendi geçmişinden kurulan istasyonlar. Uçtan uca gider —
+    /// veritabanındaki dinlemelerden istasyonlara, oradan çizime.
+    #[test]
+    #[ignore]
+    fn kadran() {
+        let mut h = app_with(vec2(1440.0, 900.0), dial_db());
+        h.state_mut().go(Route::Home);
+        h.run_steps(30);
+        for _ in 0..40 {
+            if h.state().images.values().all(|u| !u.pending) && !h.state().engine.state.lock().unwrap().stations.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            h.run_steps(1);
+        }
+        h.run_steps(20);
+        let names: Vec<String> = h.state().engine.state.lock().unwrap().stations.iter().map(|s| s.name.clone()).collect();
+        assert!(names.len() >= 3, "kadranda istasyonlar: {names:?}");
+        save(&mut h, "kadran");
+        // İkinci plakaya basınca kadran oraya döner ve o istasyon çalar.
+        h.get_by_label_contains(&names[1]).click();
+        h.run_steps(12);
+        let ctx = h.state().engine.state.lock().unwrap().context.clone();
+        assert_eq!(ctx.map(|c| c.name), Some(names[1].clone()), "basılan istasyon çalmalı");
+        h.run_steps(30);
+        save(&mut h, "kadran-cevrildi");
     }
 
     /// Coşku sahnesinin müziğe tepkisi: davul vuruşu, trampet yalaması, hi-hat kıvılcımı ve

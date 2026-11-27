@@ -31,6 +31,7 @@ pub mod recommend;
 pub mod scstream;
 pub mod soundcloud;
 pub mod spotify;
+pub mod stations;
 pub mod transcribe;
 pub mod ui;
 pub mod update;
