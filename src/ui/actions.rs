@@ -136,8 +136,8 @@ impl App {
                     self.engine.send(Cmd::ToggleLike(t));
                 }
             }
-            Action::VolumeUp => self.engine.send(Cmd::SetVolume((now.volume + 0.1).min(1.0))),
-            Action::VolumeDown => self.engine.send(Cmd::SetVolume((now.volume - 0.1).max(0.0))),
+            Action::VolumeUp => self.engine.send(Cmd::SetVolume((now.volume + crate::ui::volume_step()).min(1.0))),
+            Action::VolumeDown => self.engine.send(Cmd::SetVolume((now.volume - crate::ui::volume_step()).max(0.0))),
             Action::Mute => self.toggle_mute(),
             Action::Sleep(s) => self.engine.send(Cmd::SetSleep(s)),
             Action::PrivateSession => {
@@ -252,6 +252,17 @@ impl App {
         q.current().into_iter().chain(q.manual()).chain(q.upcoming(usize::MAX).map(|(_, t)| t)).cloned().collect()
     }
 
+    /// Bir eylemin kısayolunu değiştir (None: varsayılana dön) ve kaydet. Kısayol başka bir
+    /// eylemdeyse oradan alınır; kullanıcıya söylenir.
+    pub(crate) fn set_shortcut(&mut self, a: Action, chord: Option<crate::ui::keymap::Chord>) {
+        let taken = self.keymap.set(a, chord);
+        let _ = self.engine.db.set("kisayollar", &self.keymap.kv());
+        crate::ui::keymap::set_menu_keymap(&self.keymap);
+        if let Some(other) = taken {
+            self.engine.notify(crate::engine::ToastKind::Info, t!("ayarlar.ks_alindi", eylem = crate::ui::keymap::action_label(other)));
+        }
+    }
+
     /// Klavye kısayolları. macOS'ta menüdeki kısayolları AppKit yakalar (bu tuşlar buraya
     /// gelmez); menüsüz sistemlerde ve testlerde aynı eylemler buradan çalışır.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -276,6 +287,19 @@ impl App {
         if self.game.is_some() {
             return;
         }
+        // Ayarlar → Kısayollar: "Değiştir"e basıldı, sıradaki tuş bu eylemin kısayolu (Esc vazgeçer).
+        if let Some(a) = self.capturing {
+            let hit = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Key { key, pressed: true, modifiers, .. } = e { Some((*key, *modifiers)) } else { None }));
+            if let Some((key, md)) = hit {
+                self.capturing = None;
+                if key != Key::Escape {
+                    let chord = crate::ui::keymap::Chord { cmd: if cfg!(target_os = "macos") { md.command || md.mac_cmd } else { md.ctrl }, ctrl: cfg!(target_os = "macos") && md.ctrl, alt: md.alt, shift: md.shift, key };
+                    self.set_shortcut(a, Some(chord));
+                }
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
+            }
+            return;
+        }
         // Windows/Linux: AltGr, Ctrl+Alt olarak gelir. Türkçe klavyede @ (AltGr+Q), € (AltGr+E),
         // { } [ ] (AltGr+7/0/8/9) yazarken kısayollar (kuyruk, ölçek…) tetiklenmesin.
         if typing && !cfg!(target_os = "macos") && m.ctrl && m.alt {
@@ -288,13 +312,6 @@ impl App {
         if !typing && !widget_focused && !cmd && self.lv.tap.is_none() && pressed(Key::Space) {
             todo.push(Action::PlayPause);
         }
-        // Önceki/sonraki: ⌃⌘←/→ (Spotify'daki gibi); yazarken ⌘← satır başına gider.
-        if cmd && (m.ctrl || !typing) && pressed(Key::ArrowRight) {
-            todo.push(Action::Next);
-        }
-        if cmd && (m.ctrl || !typing) && pressed(Key::ArrowLeft) {
-            todo.push(Action::Prev);
-        }
         let now = self.now();
         if m.shift && !cmd && !typing && now.dur > 0 {
             let step = crate::ui::seek_step();
@@ -305,53 +322,19 @@ impl App {
                 self.engine.send(Cmd::Seek(now.pos.saturating_sub(step)));
             }
         }
-        for (want, key, a) in [
-            (cmd && !m.alt, Key::ArrowUp, Action::VolumeUp),
-            (cmd && !m.alt, Key::ArrowDown, Action::VolumeDown),
-            (cmd && m.alt, Key::ArrowDown, Action::Mute),
-            (!typing && !cmd, Key::M, Action::Mute),
-            (cmd && !m.shift && !m.alt, Key::S, Action::Shuffle),
-            (cmd && m.shift, Key::S, Action::SaveQueue),
-            (cmd && !m.alt, Key::R, Action::Repeat),
-            (cmd, Key::L, Action::Like),
-            (cmd, Key::K, Action::Search),
-            (cmd && !m.shift, Key::F, Action::Find),
-            (cmd && m.shift, Key::F, Action::Search),
-            (!typing && !cmd && !m.alt, Key::Slash, Action::Search),
-            (cmd && !m.alt, Key::N, Action::NewPlaylist),
-            (cmd, Key::Comma, Action::Settings),
-            (cmd && m.shift, Key::P, Action::Profile),
-            (cmd, Key::Slash, Action::Shortcuts),
-            (cmd && !m.alt, Key::Num1, Action::Home),
-            (cmd && !m.alt, Key::Num2, Action::Browse),
-            (cmd && !m.alt, Key::Num3, Action::Library),
-            (cmd && m.alt, Key::Q, Action::Queue),
-            (cmd && m.alt, Key::N, Action::NowPlaying),
-            (cmd && m.alt, Key::L, Action::Lyrics),
-            (cmd && m.shift, Key::I, Action::Stats),
-            (cmd && m.alt, Key::R, Action::SongRadio),
-            (cmd && m.alt, Key::E, Action::Equalizer),
-            (cmd && m.alt, Key::M, Action::MiniPlayer),
-            (cmd && m.alt, Key::S, Action::ToggleSidebar),
-            (cmd && m.alt, Key::A, Action::ToggleActivity),
-            (cmd, Key::OpenBracket, Action::Back),
-            (cmd, Key::CloseBracket, Action::Forward),
-            (cmd, Key::Equals, Action::ZoomIn),
-            (cmd, Key::Plus, Action::ZoomIn),
-            (cmd, Key::Minus, Action::ZoomOut),
-            (cmd, Key::Num0, Action::ZoomReset),
-            (cmd, Key::W, Action::HideWindow),
-            (cmd && !m.alt, Key::Q, Action::Quit),
-        ] {
-            if want && pressed(key) && !todo.contains(&a) {
+        // Kısayol tablosu (varsayılanlar + kullanıcının değiştirdikleri, bkz. `keymap`).
+        for k in &keys {
+            if let Some(a) = self.keymap.lookup(m, *k, typing)
+                && !todo.contains(&a)
+            {
                 todo.push(a);
             }
         }
-        // Geri/ileri: Alt+ok ve farenin yan tuşları da.
-        if (m.alt && !cmd && !typing && pressed(Key::ArrowLeft)) || extra1 {
+        // Farenin yan tuşları: geri/ileri.
+        if extra1 {
             todo.push(Action::Back);
         }
-        if (m.alt && !cmd && !typing && pressed(Key::ArrowRight)) || extra2 {
+        if extra2 {
             todo.push(Action::Forward);
         }
         if !typing && pressed(Key::Escape) && matches!(self.nav.cur, Route::NowPlaying | Route::Queue) {

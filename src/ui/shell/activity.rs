@@ -39,8 +39,8 @@ impl App {
         ui.set_opacity(t.clamp(0.0, 1.0).powf(0.7));
         // Panel zemini tıklamayı yutar (alttaki kart açılmasın).
         ui.interact(panel, ui.make_persistent_id("etkinlik-zemin"), Sense::click());
-        kit::shadow(ui, panel, ds::R_XL, 36, [0, 12], Color32::from_black_alpha(150));
-        ui.painter().rect_filled(panel, ds::R_XL, ds::panel());
+        kit::shadow(ui, panel, ds::r_xl(), 36, [0, 12], Color32::from_black_alpha(150));
+        ui.painter().rect_filled(panel, ds::r_xl(), ds::panel());
         kit::text(ui, panel.min + vec2(ds::S6, 34.0), Align2::LEFT_CENTER, t!("etkinlik.baslik"), ds::h2(), ds::text(), panel.width());
         let close = Rect::from_center_size(pos2(panel.right() - 30.0, panel.top() + 34.0), Vec2::splat(30.0));
         if IconButton::new(Icon::Close, t!("etkinlik.kapat")).fg(ds::text2()).glyph(18.0).show(ui, close).clicked() {
@@ -187,8 +187,8 @@ impl App {
 
     fn entry_bg(&self, ui: &egui::Ui, r: Rect, resp: &egui::Response) {
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.context_menu_opened(), ds::FAST);
-        ui.painter().rect_filled(r.shrink2(vec2(0.0, 4.0)), ds::R_L, ds::mix(ds::item(), ds::hover(), hover));
-        kit::focus_ring(ui, resp, r.shrink2(vec2(0.0, 4.0)), ds::R_L);
+        ui.painter().rect_filled(r.shrink2(vec2(0.0, 4.0)), ds::r_l(), ds::mix(ds::item(), ds::hover(), hover));
+        kit::focus_ring(ui, resp, r.shrink2(vec2(0.0, 4.0)), ds::r_l());
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

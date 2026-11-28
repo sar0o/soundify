@@ -45,12 +45,22 @@ fn acc(s: &str) -> Option<Accelerator> {
     s.parse().ok()
 }
 
+/// Menüdeki kısayol: kullanıcı değiştirdiyse onunki (bkz. `keymap`).
+fn accel_for(id: &str, default: &str) -> String {
+    match action_of(id) {
+        Some(a) => crate::ui::keymap::menu_accel(a, default),
+        None => default.to_string(),
+    }
+}
+
 fn item(id: &str, text: &str, accel: &str) -> MenuItem {
-    MenuItem::with_id(id, text, true, if accel.is_empty() { None } else { acc(accel) })
+    let accel = accel_for(id, accel);
+    MenuItem::with_id(id, text, true, if accel.is_empty() { None } else { acc(&accel) })
 }
 
 fn check(id: &str, text: &str, accel: &str) -> CheckMenuItem {
-    CheckMenuItem::with_id(id, text, true, false, if accel.is_empty() { None } else { acc(accel) })
+    let accel = accel_for(id, accel);
+    CheckMenuItem::with_id(id, text, true, false, if accel.is_empty() { None } else { acc(&accel) })
 }
 
 impl MenuBar {

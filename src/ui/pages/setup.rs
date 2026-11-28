@@ -125,12 +125,12 @@ impl App {
         }
         // Kart: akışkan zeminin üstünde buzlu cam; GPU yoksa düz yüzey.
         if !phone {
-            let glass = fluid && self.gfx.glass(ui, card, ds::R_XL, kit::with_alpha(ds::surface(), 175), 1.0);
+            let glass = fluid && self.gfx.glass(ui, card, ds::r_xl(), kit::with_alpha(ds::surface(), 175), 1.0);
             if !glass {
-                kit::shadow(ui, card, ds::R_XL, 28, [0, 10], ds::shadow(110));
-                ui.painter().rect_filled(card, ds::R_XL, ds::surface());
+                kit::shadow(ui, card, ds::r_xl(), 28, [0, 10], ds::shadow(110));
+                ui.painter().rect_filled(card, ds::r_xl(), ds::surface());
             }
-            ui.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(if glass { 30 } else { 14 })), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(card, ds::r_xl(), egui::Stroke::new(1.0, ds::veil(if glass { 30 } else { 14 })), egui::StrokeKind::Inside);
         }
 
         // Adım geçişi: içerik yandan kayıp belirir.
@@ -201,21 +201,21 @@ impl App {
         }
         // Görünüm: tema ilk adımda seçilir (sonra Ayarlar → Görünüm).
         y += ds::S2;
-        let pref = self.theme_pref;
+        let pref = self.theme_pref.clone();
         let widths: Vec<f32> = crate::ui::ThemePref::ALL.iter().map(|p| kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0).collect();
         let total = widths.iter().sum::<f32>() + ds::S2 * (widths.len() as f32 - 1.0);
         let mut x = r.center().x - total / 2.0;
         for (p, w) in crate::ui::ThemePref::ALL.iter().zip(widths) {
             if button::chip(ui, pos2(x, y), ("kurulum-tema", p.label()), p.label(), pref == *p).1 {
                 let ctx = ui.ctx().clone();
-                self.set_theme_pref(&ctx, *p);
+                self.set_theme_pref(&ctx, p.clone());
             }
             x += w + ds::S2;
         }
         // Alt satır öbür adımlarla aynı çizgide: solda "Şimdilik atla", sağda "Başlayalım".
         let y = r.bottom() - 22.0;
         let go = Rect::from_min_size(pos2(r.right() - 170.0, y - 22.0), vec2(170.0, 44.0));
-        let start = button::solid(ui, go, "kurulum-basla", t!("kurulum.basla"), ds::green(), Color32::BLACK, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+        let start = button::solid(ui, go, "kurulum-basla", t!("kurulum.basla"), ds::green(), ds::on_accent(), true).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
         let (_, skip) = button::link(ui, pos2(r.left(), y), Align2::LEFT_CENTER, "kurulum-atla", t!("kurulum.atla"), ds::body(), ds::text2(), 200.0);
         if start {
             Some(Some(Step::Spotify))
@@ -336,8 +336,8 @@ impl App {
         let field = Rect::from_min_size(pos2(r.left(), y), vec2(r.width() - 132.0, 46.0));
         let id = ui.make_persistent_id("kurulum-sc-token");
         let focused = ui.memory(|m| m.has_focus(id));
-        ui.painter().rect_filled(field, ds::R_S, ds::bg());
-        ui.painter().rect_stroke(field, ds::R_S, egui::Stroke::new(if focused { 1.5 } else { 1.0 }, if focused { ds::text2() } else { ds::border() }), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(field, ds::r_s(), ds::bg());
+        ui.painter().rect_stroke(field, ds::r_s(), egui::Stroke::new(if focused { 1.5 } else { 1.0 }, if focused { ds::text2() } else { ds::border() }), egui::StrokeKind::Inside);
         let busy = matches!(conn, Conn::Connecting);
         // Panoyu saniyede bir yokla: token biçiminde bir şey kopyalandıysa kutuya koy ve bağlan.
         let now = ui.input(|i| i.time);

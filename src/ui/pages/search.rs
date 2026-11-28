@@ -126,7 +126,7 @@ impl App {
                     let top_artist = artists.iter().find(|a| a.name.to_lowercase() == query.to_lowercase()).cloned();
                     if wide {
                         let left_w = (w * 0.4).min(420.0);
-                        let h = 4.0 * ds::ROW_H + 44.0;
+                        let h = 4.0 * ds::row_h() + 44.0;
                         let area = kit::space(ui, vec2(w, h));
                         let card = Rect::from_min_size(area.min, vec2(left_w, h));
                         self.best_result(ui, card, top_artist.as_ref(), shown_tracks.first().map(|&i| &tracks[i]), &tracks, &shown_tracks);
@@ -227,7 +227,7 @@ impl App {
         let body = Rect::from_min_max(card.min + vec2(0.0, 44.0), card.max);
         let resp = kit::click(ui, body, "en-iyi", t!("arama.en_iyi"));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(body, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
+        ui.painter().rect_filled(body, ds::r_m(), ds::mix(ds::surface(), ds::item(), hover));
         let img = Rect::from_min_size(body.min + Vec2::splat(ds::S5), Vec2::splat(96.0));
         let (name, kind, src) = match (artist, track) {
             (Some(a), _) => {
@@ -235,7 +235,7 @@ impl App {
                 (a.name.clone(), t!("sayfalar.sanatci"), a.source())
             }
             (None, Some(t)) => {
-                self.image(ui, t.artwork.as_deref(), img, ds::R_S, ds::well());
+                self.image(ui, t.artwork.as_deref(), img, ds::r_s(), ds::well());
                 (t.title.clone(), t!("arama.parca"), t.source)
             }
             _ => return,

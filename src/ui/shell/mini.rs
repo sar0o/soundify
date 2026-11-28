@@ -148,8 +148,8 @@ impl App {
             ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(150));
             ds::tick(ui.ctx());
         }
-        kit::shadow(ui, cover, ds::R_M, 18, [0, 6], Color32::from_black_alpha(140));
-        self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::well());
+        kit::shadow(ui, cover, ds::r_m(), 18, [0, 6], Color32::from_black_alpha(140));
+        self.image(ui, now.art.as_deref(), cover, ds::r_m(), ds::well());
         let cr = kit::click(ui, cover, "mini-kapak", t!("mini.buyuk_don"));
         if cr.on_hover_text(t!("mini.cift_tikla")).double_clicked() {
             let ctx = ui.ctx().clone();

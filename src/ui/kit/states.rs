@@ -34,7 +34,7 @@ pub(crate) fn skeleton(ui: &egui::Ui, rect: Rect, radius: f32) {
 pub(crate) fn skeleton_rows(ui: &mut egui::Ui, n: usize) {
     let w = ui.available_width();
     for i in 0..n {
-        let r = space(ui, vec2(w, ds::ROW_H));
+        let r = space(ui, vec2(w, ds::row_h()));
         let cover = Rect::from_center_size(egui::pos2(r.left() + 76.0, r.center().y), Vec2::splat(40.0));
         skeleton(ui, cover, 4.0);
         let tw = (w * 0.35).min(320.0) * (1.0 - (i % 3) as f32 * 0.15);
@@ -66,7 +66,7 @@ pub(crate) fn error(ui: &mut egui::Ui, id: &str, msg: &str, retry: bool) -> bool
     let w = ui.available_width();
     let r = space(ui, vec2(w, if retry { 64.0 } else { 44.0 }));
     let row = Rect::from_min_size(r.min, vec2(w.min(720.0), 44.0));
-    ui.painter().rect_filled(row, ds::R_S, ds::mix(ds::bg(), ds::danger(), 0.16));
+    ui.painter().rect_filled(row, ds::r_s(), ds::mix(ds::bg(), ds::danger(), 0.16));
     icons::paint_at(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), 18.0, Icon::Warning, ds::danger());
     // Düğme önce yerleşir; yazı onun soluna sığacak kadar kısalır.
     let mut tw = row.width() - 56.0;

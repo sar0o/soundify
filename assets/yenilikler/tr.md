@@ -2,6 +2,16 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.8
+- [sihir] Tema altyapısı: Ayarlar → Görünüm'de temalar küçük önizlemeleriyle kart olarak duruyor: Otomatik (sistem koyuysa Gece, açıksa Gündüz), Gece, Gündüz ve kendi temaların.
+- [sihir] Kendi temanı yap: "Bu temadan kopya" o anki temanın bütün renklerini düzenlenebilir bir dosyaya yazıyor. Renkleri değiştirip kaydedince Soundify değişikliği hemen uyguluyor. Dosyada pencere zemini için degrade, köşe yuvarlaklığı, yoğunluk ve gezinme biçimi de seçilebiliyor.
+- [sihir] Vurgu rengi: Oynat düğmesi, ilerleme çubuğu ve seçili öğelerin rengi artık seçilebiliyor. Temanınki, 8 hazır renk, kendi seçtiğin renk ya da "Kapaktan" (çalan şarkının kapağının rengi) olabiliyor.
+- [sihir] Yoğunluk: "Sıkı" seçilince parça satırları kısalıyor, ekrana daha çok şarkı sığıyor.
+- [sihir] Ana sayfa rafları: Hangi rafların görüneceği ve sıraları Ayarlar → Görünüm'den değiştirilebiliyor.
+- [sihir] Kısayolları değiştir: Ayarlar → Kısayollar'da her eylemin yanında "Değiştir" var, sonra basılan tuş o eylemin kısayolu oluyor. Tuş başka bir eylemdeyse oradan alınıyor ve bunu söylüyor; "Varsayılana dön" eski hale getiriyor.
+- [ses] Ses adımı: Ses kısayollarının her basışta ne kadar değiştireceği seçilebiliyor (%5 / %10 / %20).
+- [guncelle] Ayarları taşı: Görünüm, kısayollar, tema dosyaları ve tercihler tek dosyaya dışa aktarılıp başka bir bilgisayarda içe aktarılabiliyor. Hesaplar ve geçmiş bu dosyaya dahil değil.
+
 ## 0.3.7
 - [hiz] Oyunda daha az yük: Müzik çalarken küçük "çalıyor" çubukları bütün pencereyi ekranın tazeleme hızında (144/240 Hz) yeniden çizdiriyordu. Artık çubuklar saniyede 30 kare, Soundify öndeyken en çok 60 kare, arkadayken 30 kare çiziyor.
 - [hiz] Oyun algısı düzeldi: Soundify'ın ekranını kaplayan tam ekran Unity/Unreal oyunu artık doğru algılanıyor (Soundify neredeyse hiç çizmiyor). Windows'un "tam ekran oyun çalışıyor" bilgisi de kullanılıyor, Valve, GLFW/Minecraft, Riot ve GameMaker pencereleri tanınıyor. Soundify arkadayken Windows'ta verimlilik kipine (EcoQoS) geçiyor.

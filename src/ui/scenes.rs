@@ -64,13 +64,13 @@ fn cover_fill(p: &egui::Painter, s: Rect, tex: TextureId, zoom: f32, offset: Vec
     let aspect = s.width() / s.height().max(1.0);
     let (uw, uh) = if aspect > 1.0 { (1.0, 1.0 / aspect) } else { (aspect, 1.0) };
     let uv = Rect::from_center_size(pos2(0.5, 0.5) + offset, vec2(uw, uh) / zoom);
-    p.add(egui::epaint::RectShape::filled(s, crate::ui::ds::R_XL, tint).with_texture(tex, uv));
+    p.add(egui::epaint::RectShape::filled(s, crate::ui::ds::r_xl(), tint).with_texture(tex, uv));
 }
 
 fn grain_layer(p: &egui::Painter, s: Rect, grain: TextureId, t: f64, alpha: u8) {
     let frame = (t * 24.0).floor() as f32;
     let uv = Rect::from_min_size(pos2(hash(frame), hash(frame + 0.5)), vec2(s.width() / 160.0, s.height() / 162.0));
-    p.add(egui::epaint::RectShape::filled(s, crate::ui::ds::R_XL, Color32::from_white_alpha(alpha)).with_texture(grain, uv));
+    p.add(egui::epaint::RectShape::filled(s, crate::ui::ds::r_xl(), Color32::from_white_alpha(alpha)).with_texture(grain, uv));
 }
 
 // ------------------------------------------------------------------ vamp
@@ -83,12 +83,12 @@ fn vamp(p: &egui::Painter, f: &Frame, grain: TextureId) {
     let jitter = vec2(hash(fr * 1.3) - 0.5, hash(fr * 2.7) - 0.5) * (0.004 + 0.004 * f.pulse.kick + 0.005 * f.pulse.onset);
     // Vokal girince projektör lambası ısınır (kızıl ton bir tık parlar).
     let flicker = 0.93 + 0.07 * hash(fr * 0.71) + 0.12 * f.punch + 0.10 * f.pulse.onset + 0.10 * f.pulse.vocal_now;
-    p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_rgb(10, 2, 4));
+    p.rect_filled(s, crate::ui::ds::r_xl(), Color32::from_rgb(10, 2, 4));
     if let Some(tex) = f.cover {
         let r = (160.0 * flicker).min(255.0) as u8;
         cover_fill(p, s, tex, 1.18, jitter, Color32::from_rgb(r, (18.0 * flicker) as u8, (26.0 * flicker) as u8));
         // Baskı gibi sert: koyu kısımlar daha koyu.
-        p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_black_alpha(95));
+        p.rect_filled(s, crate::ui::ds::r_xl(), Color32::from_black_alpha(95));
     }
     vignette(p, s, Color32::from_rgba_unmultiplied(4, 0, 1, 210), 0.5);
     // Film çizikleri: bazı karelerde bir iki dikey, hafif eğri ince çizgi; hi-hat'li bölümlerde
@@ -122,12 +122,12 @@ fn vamp(p: &egui::Painter, f: &Frame, grain: TextureId) {
 fn slime(p: &egui::Painter, f: &Frame, grain: TextureId) {
     let s = f.stage;
     let t = f.t as f32;
-    p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_rgb(4, 14, 4));
+    p.rect_filled(s, crate::ui::ds::r_xl(), Color32::from_rgb(4, 14, 4));
     if let Some(tex) = f.cover {
         // Çok yavaş yakınlaşan, asit yeşili tonda kapak; kick'te belli belirsiz nefes alır.
         let zoom = 1.22 + 0.04 * (t * 0.05).sin() + 0.012 * f.pulse.kick;
         cover_fill(p, s, tex, zoom, vec2((t * 0.02).sin(), (t * 0.017).cos()) * 0.02, Color32::from_rgb(120, 230, 70));
-        p.rect_filled(s, crate::ui::ds::R_XL, Color32::from_black_alpha(120));
+        p.rect_filled(s, crate::ui::ds::r_xl(), Color32::from_black_alpha(120));
     }
     vignette(p, s, Color32::from_rgba_unmultiplied(0, 6, 0, 190), 0.45);
     // Bokeh: objektifin odak dışında kalmış ışıklar; farklı boy ve parlaklıkta, yavaş yükselir.

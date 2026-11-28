@@ -1,5 +1,15 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.8
+- [sihir] Theme foundation: Settings → Appearance shows themes as cards with small previews: Automatic (Night when the system is dark, Day when it's light), Night, Day and your own themes.
+- [sihir] Make your own theme: "Copy this theme" writes every color of the current theme to an editable file. Change the colors, save, and Soundify applies them right away. The file can also set a window gradient, corner roundness, density and navigation style.
+- [sihir] Accent color: The color of the play button, progress bar and selected items can now be chosen. It can be the theme's, one of 8 ready colors, your own color, or "From cover" (the playing song's cover).
+- [sihir] Density: With "Compact", track rows are shorter and more songs fit on screen.
+- [sihir] Home shelves: Which shelves show on Home, and their order, can be changed in Settings → Appearance.
+- [sihir] Change shortcuts: Every action in Settings → Shortcuts has a "Change" button, and the next key you press becomes its shortcut. If that key belonged to another action, it's taken from there and you're told; "Back to default" restores it.
+- [ses] Volume step: Choose how much the volume shortcuts change per press (5% / 10% / 20%).
+- [guncelle] Move settings: Appearance, shortcuts, theme files and preferences can be exported to one file and imported on another computer. Accounts and history aren't included.
+
 ## 0.3.7
 - [hiz] Lighter while gaming: While music played, the small "playing" bars redrew the whole window at the screen's refresh rate (144/240 Hz). Now they run at 30 fps, Soundify draws at most 60 fps in front and 30 fps behind other windows.
 - [hiz] Better game detection: A fullscreen Unity/Unreal game covering Soundify's screen is now recognised (Soundify barely draws). Windows' own "fullscreen game running" state is used too, and Valve, GLFW/Minecraft, Riot and GameMaker windows are recognised. In the background Soundify switches to Windows efficiency mode (EcoQoS).

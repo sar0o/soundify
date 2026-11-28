@@ -170,9 +170,9 @@ impl App {
         let pop = e * (1.0 - 0.04 * close_k);
         let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - e) * 12.0 + close_k * 8.0), vec2(w, h) * (0.97 + 0.03 * pop));
         fg.set_opacity(vis);
-        kit::shadow(&fg, card, ds::R_XL, 40, [0, 18], Color32::from_black_alpha(90));
-        fg.painter().rect_filled(card, ds::R_XL, ds::surface());
-        fg.painter().rect_stroke(card, ds::R_XL, egui::Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
+        kit::shadow(&fg, card, ds::r_xl(), 40, [0, 18], Color32::from_black_alpha(90));
+        fg.painter().rect_filled(card, ds::r_xl(), ds::surface());
+        fg.painter().rect_stroke(card, ds::r_xl(), egui::Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
         // Kartın kendi tıklaması (karartmaya geçmesin).
         let _ = fg.interact(card, egui::Id::NULL.with("yenilikler-kart"), Sense::click());
 

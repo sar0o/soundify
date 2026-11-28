@@ -4,7 +4,7 @@
 mod album;
 mod artist;
 mod browse;
-mod home;
+pub(crate) mod home;
 mod library;
 pub(crate) mod list;
 pub(crate) mod lyrics;
@@ -170,43 +170,43 @@ impl App {
         let tk = ds::anim(ui.ctx(), tid, found.is_some(), ds::MED * 2.0);
         let base = ds::mix(neutral, found.map(ds::ambient).unwrap_or(neutral), tk);
         let dark = ds::mix(base, ds::bg(), if light { 0.8 } else { 0.72 });
-        ui.painter().rect_filled(r, ds::R_XL, dark);
+        ui.painter().rect_filled(r, ds::r_xl(), dark);
         match (&h.banner, &h.cover) {
             (Some(b), _) => {
                 // Bant kartın tamamını doldurur (eskiden sağ %62'si; solu düz levhayla kapanıp
                 // fotoğraf ikiye bölünmüş görünüyordu). Yazıların okunması için soldan sağa ve
                 // aşağıdan yukarı yumuşak karartma. Altta bulanık kopyası: görsel geç gelir ya
                 // da düşük çözünürlüklüyse boşluk görünmez.
-                self.backdrop(ui, Some(b), r, ds::R_XL, None);
-                self.image_at(ui, Some(b), r, ds::R_XL, Color32::TRANSPARENT, vec2(0.62, 0.32));
+                self.backdrop(ui, Some(b), r, ds::r_xl(), None);
+                self.image_at(ui, Some(b), r, ds::r_xl(), Color32::TRANSPARENT, vec2(0.62, 0.32));
                 // Yazı bölgesi (sol ~yarı) koyu, sağa doğru fotoğraf açılır; bant görselinin kendi
                 // yazısı (albüm kapağı gibi) başlık ve haplarla yarışmasın.
                 let mid = r.left() + r.width() * if compact { 0.7 } else { 0.5 };
                 let end = r.left() + r.width() * if compact { 1.0 } else { 0.9 };
                 let a = Rect::from_min_max(r.min, pos2(mid, r.bottom()));
                 let b = Rect::from_min_max(pos2(mid, r.top()), pos2(end, r.bottom()));
-                kit::round_gradient(ui, a, egui::CornerRadius { nw: ds::R_XL as u8, sw: ds::R_XL as u8, ne: 0, se: 0 }, kit::with_alpha(dark, 240), kit::with_alpha(dark, 190), false);
+                kit::round_gradient(ui, a, egui::CornerRadius { nw: ds::r_xl() as u8, sw: ds::r_xl() as u8, ne: 0, se: 0 }, kit::with_alpha(dark, 240), kit::with_alpha(dark, 190), false);
                 kit::round_gradient(ui, b, 0.0, kit::with_alpha(dark, 190), kit::with_alpha(dark, 0), false);
-                kit::round_gradient(ui, r, ds::R_XL, Color32::from_black_alpha(0), Color32::from_black_alpha(150), true);
+                kit::round_gradient(ui, r, ds::r_xl(), Color32::from_black_alpha(0), Color32::from_black_alpha(150), true);
             }
             (None, Cover::Liked) => {
                 let (a, b) = if light { (ds::mix(ds::green(), ds::bg(), 0.62), ds::mix(ds::green(), ds::bg(), 0.86)) } else { (Color32::from_rgb(22, 96, 60), Color32::from_rgb(12, 38, 28)) };
-                kit::round_gradient(ui, r, ds::R_XL, a, b, false);
+                kit::round_gradient(ui, r, ds::r_xl(), a, b, false);
             }
             (None, c) => {
-                if self.backdrop(ui, c.url(), r, ds::R_XL, None) {
-                    ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(dark, if light { 200 } else { 150 }));
+                if self.backdrop(ui, c.url(), r, ds::r_xl(), None) {
+                    ui.painter().rect_filled(r, ds::r_xl(), kit::with_alpha(dark, if light { 200 } else { 150 }));
                 }
-                kit::round_gradient(ui, r, ds::R_XL, shade(30), shade(130), false);
+                kit::round_gradient(ui, r, ds::r_xl(), shade(30), shade(130), false);
             }
         }
-        ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
 
         // ---- kapak ----
         let round = matches!(h.cover, Cover::Round(_));
         let cs = size;
         let cover = Rect::from_center_size(pos2(r.left() + pad + size / 2.0, r.bottom() - pad - size / 2.0), Vec2::splat(cs));
-        let radius = if round { cs / 2.0 } else { ds::R_M };
+        let radius = if round { cs / 2.0 } else { ds::r_m() };
         let mut cover_edit = false;
         {
             // Gölge ve parıltı kartın dışına (sütun başlıklarının üstüne) taşmasın.
@@ -420,29 +420,29 @@ impl App {
         let base = ds::mix(neutral, found.map(ds::ambient).unwrap_or(neutral), tk);
         let dark = ds::mix(base, ds::bg(), if light { 0.8 } else { 0.72 });
         let shade = |a: u8| if light { kit::with_alpha(ds::bg(), a) } else { Color32::from_black_alpha(a) };
-        ui.painter().rect_filled(r, ds::R_XL, dark);
+        ui.painter().rect_filled(r, ds::r_xl(), dark);
         match (&h.banner, &h.cover) {
             (Some(b), _) => {
-                self.backdrop(ui, Some(b), r, ds::R_XL, None);
-                self.image_at(ui, Some(b), r, ds::R_XL, Color32::TRANSPARENT, vec2(0.5, 0.3));
-                kit::round_gradient(ui, r, ds::R_XL, kit::with_alpha(dark, 120), kit::with_alpha(dark, 235), true);
+                self.backdrop(ui, Some(b), r, ds::r_xl(), None);
+                self.image_at(ui, Some(b), r, ds::r_xl(), Color32::TRANSPARENT, vec2(0.5, 0.3));
+                kit::round_gradient(ui, r, ds::r_xl(), kit::with_alpha(dark, 120), kit::with_alpha(dark, 235), true);
             }
             (None, Cover::Liked) => {
                 let (a, b) = if light { (ds::mix(ds::green(), ds::bg(), 0.62), ds::mix(ds::green(), ds::bg(), 0.86)) } else { (Color32::from_rgb(22, 96, 60), Color32::from_rgb(12, 38, 28)) };
-                kit::round_gradient(ui, r, ds::R_XL, a, b, true);
+                kit::round_gradient(ui, r, ds::r_xl(), a, b, true);
             }
             (None, c) => {
-                if self.backdrop(ui, c.url(), r, ds::R_XL, None) {
-                    ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(dark, if light { 200 } else { 150 }));
+                if self.backdrop(ui, c.url(), r, ds::r_xl(), None) {
+                    ui.painter().rect_filled(r, ds::r_xl(), kit::with_alpha(dark, if light { 200 } else { 150 }));
                 }
-                kit::round_gradient(ui, r, ds::R_XL, shade(30), shade(140), true);
+                kit::round_gradient(ui, r, ds::r_xl(), shade(30), shade(140), true);
             }
         }
-        ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
 
         // ---- kapak ----
         let cover = Rect::from_center_size(pos2(r.center().x, r.top() + pad + size / 2.0), Vec2::splat(size * (0.97 + 0.03 * enter)));
-        let radius = if round { size / 2.0 } else { ds::R_M };
+        let radius = if round { size / 2.0 } else { ds::r_m() };
         let mut cover_edit = false;
         {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("sahne-kapak", h.salt)).max_rect(cover.expand(60.0)));
@@ -601,7 +601,7 @@ impl App {
     /// Liste içi süzgeç kutusu (sağa yaslı). Metin `self.filter`'da.
     pub(crate) fn filter_box(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, width: f32) {
         let rect = Align2::RIGHT_CENTER.anchor_size(right_center, vec2(width, 36.0));
-        ui.painter().rect_filled(rect, ds::R_S, ds::item());
+        ui.painter().rect_filled(rect, ds::r_s(), ds::item());
         icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, Icon::Search, ds::text2());
         let edit = egui::TextEdit::singleline(&mut self.filter)
             .frame(egui::Frame::NONE)
@@ -615,7 +615,7 @@ impl App {
             r.request_focus();
         }
         if r.has_focus() {
-            ui.painter().rect_stroke(rect, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, ds::r_s(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.filter.clear();
                 r.surrender_focus();

@@ -234,7 +234,7 @@ pub(crate) fn icon_tile(ui: &egui::Ui, rect: Rect, icon: crate::icons::Icon, rad
 
 /// Beğenilen şarkılar kapağı: Spotify'ın mor-mavi degradesi yerine Soundify yeşili.
 pub(crate) fn liked_tile(ui: &egui::Ui, rect: Rect, radius: f32) {
-    round_gradient(ui, rect, radius, Color32::from_rgb(24, 120, 72), Color32::from_rgb(10, 52, 34), true);
+    round_gradient(ui, rect, radius, ds::mix(ds::green(), Color32::BLACK, 0.45), ds::mix(ds::green(), Color32::BLACK, 0.8), true);
     crate::icons::paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(rect.height() * 0.42)), crate::icons::Icon::HeartFill, ds::text());
 }
 
@@ -482,6 +482,42 @@ pub(crate) fn shadow(ui: &egui::Ui, rect: Rect, radius: f32, blur: u8, offset: [
 
 /// Köşeleri yuvarlak degrade: yuvarlak dikdörtgenin kenar noktalarından yelpaze ağı.
 pub(crate) fn round_gradient(ui: &egui::Ui, rect: Rect, radius: impl Into<egui::epaint::CornerRadiusF32>, from: Color32, to: Color32, vertical: bool) {
+    round_gradient_on(ui.painter(), rect, radius, from, to, vertical);
+}
+
+/// Üç duraklı, açılı degrade (pencere zemini): ızgara ağıyla (durakların ortası kenarlarda da
+/// doğru görünsün). `angle` derece: 0 soldan sağa, 90 yukarıdan aşağı.
+pub(crate) fn gradient3(p: &egui::Painter, rect: Rect, stops: [Color32; 3], angle: f32) {
+    const N: usize = 10;
+    let a = angle.to_radians();
+    let dir = egui::vec2(a.cos(), a.sin());
+    // Köşelerin yön üzerindeki izdüşümleri: 0..1'e ölçeklenir.
+    let corners = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()];
+    let proj = |q: Pos2| q.to_vec2().dot(dir);
+    let (lo, hi) = corners.iter().fold((f32::MAX, f32::MIN), |(l, h), c| (l.min(proj(*c)), h.max(proj(*c))));
+    let col = |q: Pos2| {
+        let t = ((proj(q) - lo) / (hi - lo).max(1.0)).clamp(0.0, 1.0);
+        if t < 0.5 { ds::mix(stops[0], stops[1], t * 2.0) } else { ds::mix(stops[1], stops[2], (t - 0.5) * 2.0) }
+    };
+    let mut mesh = Mesh::default();
+    for j in 0..=N {
+        for i in 0..=N {
+            let q = pos2(rect.left() + rect.width() * i as f32 / N as f32, rect.top() + rect.height() * j as f32 / N as f32);
+            mesh.colored_vertex(q, col(q));
+        }
+    }
+    let w = (N + 1) as u32;
+    for j in 0..N as u32 {
+        for i in 0..N as u32 {
+            let k = j * w + i;
+            mesh.add_triangle(k, k + 1, k + w);
+            mesh.add_triangle(k + 1, k + w + 1, k + w);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+pub(crate) fn round_gradient_on(painter: &egui::Painter, rect: Rect, radius: impl Into<egui::epaint::CornerRadiusF32>, from: Color32, to: Color32, vertical: bool) {
     let mut path = Vec::new();
     egui::epaint::tessellator::path::rounded_rectangle(&mut path, egui::epaint::RoundedRect::new(rect, radius));
     let col = |p: Pos2| {
@@ -497,7 +533,7 @@ pub(crate) fn round_gradient(ui: &egui::Ui, rect: Rect, radius: impl Into<egui::
     for i in 0..n {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 pub(crate) fn with_alpha(c: Color32, a: u8) -> Color32 {

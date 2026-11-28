@@ -121,10 +121,10 @@ impl App {
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
         // Üzerine gelince kart hafifçe yükselir (gölgesiyle birlikte): sayfada canlılık.
         let rect = rect.translate(vec2(0.0, -3.0 * ease_out(hover)));
-        ui.painter().rect_filled(rect, ds::R_M, ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
+        ui.painter().rect_filled(rect, ds::r_m(), ds::mix(with_alpha(ds::surface(), 0), ds::surface(), 0.6 + 0.4 * hover));
         let size = rect.width() - 2.0 * PAD;
         let img = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(size));
-        let radius = if c.art == Art::Round { size / 2.0 } else { ds::R_S };
+        let radius = if c.art == Art::Round { size / 2.0 } else { ds::r_s() };
         if hover > 0.0 && c.art != Art::Round {
             shadow(ui, img, radius, 18, [0, 8], Color32::from_black_alpha((90.0 * hover) as u8));
         }
@@ -146,7 +146,7 @@ impl App {
         } else {
             text(ui, pos2(x, img.bottom() + 33.0), align, &c.subtitle, ds::small(), ds::text2(), size);
         }
-        focus_ring(ui, &resp, rect, ds::R_M);
+        focus_ring(ui, &resp, rect, ds::r_m());
         let mut play = false;
         if hover > 0.01 || c.playing {
             let d = (size * 0.26).clamp(40.0, 52.0);
@@ -227,13 +227,13 @@ impl App {
         let press = ds::anim(ui.ctx(), resp.id.with("bas"), ds::TOUCH && ds::pressed(&resp), ds::FAST);
         let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.03 * press));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_XL, ds::mix(ds::surface(), ds::hover(), hover));
+        ui.painter().rect_filled(rect, ds::r_xl(), ds::mix(ds::surface(), ds::hover(), hover));
         let size = rect.width() - 16.0;
         let cover = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(size));
         match c.art {
-            Art::Liked => liked_tile(ui, cover, ds::R_L),
-            Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, cover, ds::R_L, ic),
-            _ => self.image(ui, c.image.as_deref(), cover, ds::R_L, ds::well()),
+            Art::Liked => liked_tile(ui, cover, ds::r_l()),
+            Art::Icon(ic) if c.image.is_none() => self.mosaic(ui, &c.covers, cover, ds::r_l(), ic),
+            _ => self.image(ui, c.image.as_deref(), cover, ds::r_l(), ds::well()),
         }
         // Servis kapakları sol üstte kendi logosunu taşıyor: rozet sağ üstte.
         source_badge(ui, cover.right_top() + vec2(-22.0, 22.0), c.source);
@@ -241,7 +241,7 @@ impl App {
         // kapakta (beğeniler, mozaik), okunsun diye alt yarı karartılarak.
         if c.image.is_none() {
             let shade = Rect::from_min_max(pos2(cover.left(), cover.center().y - 20.0), cover.max);
-            super::round_gradient(ui, shade, egui::CornerRadius { nw: 0, ne: 0, sw: ds::R_L as u8, se: ds::R_L as u8 }, Color32::TRANSPARENT, Color32::from_black_alpha(150), true);
+            super::round_gradient(ui, shade, egui::CornerRadius { nw: 0, ne: 0, sw: ds::r_l() as u8, se: ds::r_l() as u8 }, Color32::TRANSPARENT, Color32::from_black_alpha(150), true);
             let big = crate::fonts::bold((size * 0.095).clamp(24.0, 34.0));
             let tw = size - 48.0;
             let lines = galley(ui, &c.title, big.clone(), Color32::WHITE, f32::INFINITY);
@@ -255,7 +255,7 @@ impl App {
         } else {
             self.card_artists(ui, pos2(rect.left() + 22.0, cover.bottom() + 38.0), id, c, rect.width() - 40.0);
         }
-        focus_ring(ui, &resp, rect, ds::R_XL);
+        focus_ring(ui, &resp, rect, ds::r_xl());
         let mut play = false;
         if hover > 0.01 || c.playing {
             let d = 52.0;

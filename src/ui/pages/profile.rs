@@ -137,7 +137,7 @@ impl App {
                 let r = Rect::from_min_size(row.min + at, vec2(cw, 84.0));
                 let resp = kit::click(ui, r, ("hesap", svc), svc);
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-                ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::surface(), ds::item(), hv));
+                ui.painter().rect_filled(r, ds::r_l(), ds::mix(ds::surface(), ds::item(), hv));
                 ui.painter().circle_filled(pos2(r.left() + 40.0, r.center().y), 22.0, kit::with_alpha(col, 30));
                 icons::paint_at(ui.painter(), pos2(r.left() + 40.0, r.center().y), 24.0, icon, col);
                 let (st, dot) = status(conn);
@@ -179,14 +179,14 @@ impl App {
                     let r = Rect::from_min_size(row.min + vec2(k as f32 * (tw + ds::S3), 0.0), vec2(tw, 120.0));
                     let resp = kit::click(ui, r, ("ay-karo", k), &big);
                     let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-                    ui.painter().rect_filled(r, ds::R_L, ds::mix(ds::surface(), ds::item(), hv));
+                    ui.painter().rect_filled(r, ds::r_l(), ds::mix(ds::surface(), ds::item(), hv));
                     match image {
                         Some(u) => {
                             let c = Rect::from_min_size(r.min + Vec2::splat(ds::S4), Vec2::splat(48.0));
                             if round {
                                 self.avatar(ui, Some(&u), c.center(), 24.0);
                             } else {
-                                self.image(ui, Some(&u), c, ds::R_S, ds::well());
+                                self.image(ui, Some(&u), c, ds::r_s(), ds::well());
                             }
                         }
                         None => icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.top() + 32.0), 22.0, icon, ds::green()),

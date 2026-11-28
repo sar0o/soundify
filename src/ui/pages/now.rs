@@ -63,7 +63,7 @@ impl App {
             (Some(Ok(Some(l))), 1) => l.color.map(|[r, g, b]| ds::ambient(Color32::from_rgb(r, g, b))),
             _ => None,
         };
-        ui.painter().rect_filled(stage, ds::R_XL, ds::mix(ds::bg(), lyric_tint.unwrap_or(tint), 0.35));
+        ui.painter().rect_filled(stage, ds::r_xl(), ds::mix(ds::bg(), lyric_tint.unwrap_or(tint), 0.35));
         // Canlı zemin sürekli çizim ister: "Hafif" bellek profilinde kapalı.
         let live = !ds::reduced(ui.ctx()) && now.playing && self.mem.effects() && self.engine.db.get("canli_zemin").ok().flatten().as_deref() != Some("0");
         // Zemin: bulanık kapak (varsayılan), sanatçının bulanık fotoğrafları ya da düz renk.
@@ -77,7 +77,7 @@ impl App {
         }
         match mode {
             Backdrop::Cover => {
-                self.backdrop(ui, now.art.as_deref(), stage, ds::R_XL, live.then_some(t_now));
+                self.backdrop(ui, now.art.as_deref(), stage, ds::r_xl(), live.then_some(t_now));
             }
             Backdrop::Pixel => {
                 self.backdrop_pixel(ui, now.art.as_deref(), stage, live.then_some(t_now));
@@ -90,20 +90,20 @@ impl App {
                 let c3 = ds::mix(hue_shift(tint, -0.08), Color32::WHITE, 0.25);
                 let f = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0];
                 let t = if live { t_now as f32 } else { 0.0 };
-                if !self.gfx.fluid(ui, stage, ds::R_XL, t, [f(base), f(tint), f(c2), f(c3)]) {
-                    self.backdrop(ui, now.art.as_deref(), stage, ds::R_XL, live.then_some(t_now));
+                if !self.gfx.fluid(ui, stage, ds::r_xl(), t, [f(base), f(tint), f(c2), f(c3)]) {
+                    self.backdrop(ui, now.art.as_deref(), stage, ds::r_xl(), live.then_some(t_now));
                 }
             }
-            Backdrop::Aurora => self.sky.paint(ui, stage, ds::R_XL, crate::ui::sky::Photo::Aurora, if live { t_now } else { 0.0 }, self.energy()),
+            Backdrop::Aurora => self.sky.paint(ui, stage, ds::r_xl(), crate::ui::sky::Photo::Aurora, if live { t_now } else { 0.0 }, self.energy()),
             Backdrop::Mesh => mesh(ui, stage, tint, if live { t_now } else { 0.0 }),
             Backdrop::Waves => waves(ui, stage, tint, t_now, self.energy(), live),
-            Backdrop::Stars => self.sky.paint(ui, stage, ds::R_XL, crate::ui::sky::Photo::Stars, if live { t_now } else { 0.0 }, self.energy()),
+            Backdrop::Stars => self.sky.paint(ui, stage, ds::r_xl(), crate::ui::sky::Photo::Stars, if live { t_now } else { 0.0 }, self.energy()),
             Backdrop::Plain => {}
         }
         if let Some(c) = lyric_tint {
-            ui.painter().rect_filled(stage, ds::R_XL, kit::with_alpha(c, 120));
+            ui.painter().rect_filled(stage, ds::r_xl(), kit::with_alpha(c, 120));
         }
-        kit::round_gradient(ui, stage, ds::R_XL, Color32::from_black_alpha(95), Color32::from_black_alpha(170), true);
+        kit::round_gradient(ui, stage, ds::r_xl(), Color32::from_black_alpha(95), Color32::from_black_alpha(170), true);
         if live {
             crate::ui::ds::tick(ui.ctx());
         }
@@ -498,20 +498,20 @@ impl App {
             crate::ui::vinyl::paint(ui.painter(), ui.ctx(), cover, tex, tint_of(now), &mut self.vinyl, !self.mem.effects());
         } else {
             // Kapağın arkasında kendi renginde yumuşak parıltı, altında gölge.
-            kit::glow(ui, cover.shrink(size * 0.06), ds::R_L, kit::with_alpha(tint_of(now), (110.0 * enter) as u8), size * 0.22);
-            kit::shadow(ui, cover, ds::R_L, 48, [0, 22], Color32::from_black_alpha(150));
+            kit::glow(ui, cover.shrink(size * 0.06), ds::r_l(), kit::with_alpha(tint_of(now), (110.0 * enter) as u8), size * 0.22);
+            kit::shadow(ui, cover, ds::r_l(), 48, [0, 22], Color32::from_black_alpha(150));
             let k = ((t_now - self.fx.changed_at) / 0.4) as f32;
             let swapping = (0.0..1.0).contains(&k) && !ds::reduced(ui.ctx());
             match self.fx.prev.clone().filter(|_| swapping) {
                 Some((_, old)) => {
                     let e = cubic_out(k);
-                    self.image(ui, old.as_deref(), cover, ds::R_L, ds::well());
+                    self.image(ui, old.as_deref(), cover, ds::r_l(), ds::well());
                     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("simdi-kapak-yeni").max_rect(cover));
                     child.set_opacity(e);
-                    self.image(&child, now.art.as_deref(), Rect::from_center_size(cover.center(), cover.size() * (0.94 + 0.06 * e)), ds::R_L, ds::well());
+                    self.image(&child, now.art.as_deref(), Rect::from_center_size(cover.center(), cover.size() * (0.94 + 0.06 * e)), ds::r_l(), ds::well());
                     crate::ui::ds::tick(ui.ctx());
                 }
-                None => self.image(ui, now.art.as_deref(), cover, ds::R_L, ds::well()),
+                None => self.image(ui, now.art.as_deref(), cover, ds::r_l(), ds::well()),
             }
         }
         // Kapağa tıklayınca çal/duraklat; ortada kısa bir simge belirir.
@@ -720,9 +720,9 @@ impl App {
             let r = Rect::from_min_size(pos2(cx0, cards.top()), vec2(half, cards_h));
             let resp = kit::click(ui, r, "np-siradaki", t!("simdi.siradakine_gec"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-            ui.painter().rect_filled(r, ds::R_L, Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
+            ui.painter().rect_filled(r, ds::r_l(), Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
             let c = Rect::from_min_size(r.min + Vec2::splat(10.0), Vec2::splat(48.0));
-            self.image(ui, n.artwork.as_deref(), c, ds::R_S, ds::well());
+            self.image(ui, n.artwork.as_deref(), c, ds::r_s(), ds::well());
             let tw = r.right() - c.right() - 24.0;
             kit::text_spaced(ui, pos2(c.right() + 12.0, r.center().y - 12.0), Align2::LEFT_CENTER, t!("simdi.siradaki"), Color32::from_white_alpha(170));
             kit::text(ui, pos2(c.right() + 12.0, r.center().y + 9.0), Align2::LEFT_CENTER, &format!("{} · {}", n.title, n.artist), ds::body(), ds::text(), tw);
@@ -736,7 +736,7 @@ impl App {
             let r = Rect::from_min_size(pos2(cx0, cards.top()), vec2(half, cards_h));
             let resp = kit::click(ui, r, "np-soz-onizleme", t!("simdi.sozleri_ac"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-            ui.painter().rect_filled(r, ds::R_L, Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
+            ui.painter().rect_filled(r, ds::r_l(), Color32::from_white_alpha((14.0 + 14.0 * hv) as u8));
             icons::paint_at(ui.painter(), pos2(r.left() + 30.0, r.center().y), 22.0, Icon::Lyrics, ds::green());
             kit::text_spaced(ui, pos2(r.left() + 54.0, r.center().y - 12.0), Align2::LEFT_CENTER, t!("simdi.sozler"), Color32::from_white_alpha(170));
             self.live_lyric(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.center().y - 2.0), pos2(r.right() - 16.0, r.bottom() - 6.0)), idx, &line, prog, t_now, ds::title_bold(), Color32::WHITE);
@@ -847,7 +847,7 @@ impl App {
                     let link = uri.starts_with("spotify:artist:");
                     let hv = ds::anim(ui.ctx(), resp.id.with("h"), link && resp.hovered(), ds::FAST);
                     if hv > 0.0 {
-                        ui.painter().rect_filled(row, ds::R_M, Color32::from_white_alpha((14.0 * hv) as u8));
+                        ui.painter().rect_filled(row, ds::r_m(), Color32::from_white_alpha((14.0 * hv) as u8));
                     }
                     kit::text(ui, pos2(row.left() + 12.0, row.center().y - 1.0), Align2::LEFT_BOTTOM, name, ds::title_bold(), ds::text(), w - 24.0);
                     kit::text(ui, pos2(row.left() + 12.0, row.center().y + 2.0), Align2::LEFT_TOP, &credit_role(role), ds::small(), Color32::from_white_alpha(190), w - 24.0);
@@ -922,7 +922,7 @@ impl App {
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
                 let card = r.shrink2(vec2(0.0, 3.0));
                 let bg = if is_near { kit::with_alpha(ds::soundcloud(), 26) } else { ds::veil((4.0 + 8.0 * hv) as u8) };
-                ui.painter().rect_filled(card, ds::R_M, bg);
+                ui.painter().rect_filled(card, ds::r_m(), bg);
                 if is_near {
                     ui.painter().rect_filled(Rect::from_min_size(card.min + vec2(0.0, 10.0), vec2(3.0, card.height() - 20.0)), 1.5, ds::soundcloud());
                 }
@@ -1185,7 +1185,7 @@ fn hue_shift(c: Color32, dh: f32) -> Color32 {
 /// birbirine karışır; üstte ters yönde dönen ikinci bir katman (Apple Music'in canlı zemini gibi).
 fn mesh(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64) {
     let base = ds::mix(Color32::from_rgb(10, 10, 14), tint, 0.22);
-    ui.painter().rect_filled(stage, ds::R_XL, base);
+    ui.painter().rect_filled(stage, ds::r_xl(), base);
     let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
     let cols = [tint, hue_shift(tint, 0.07), hue_shift(tint, -0.09), ds::mix(tint, Color32::WHITE, 0.25), ds::mix(hue_shift(tint, 0.18), Color32::BLACK, 0.2)];
     let t = t as f32;
@@ -1204,7 +1204,7 @@ fn mesh(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64) {
 
 /// Dalgalar: ekran boyunca ince ışık şeritleri; genlikleri çalan sesin gücüyle büyür.
 fn waves(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64, energy: f32, live: bool) {
-    ui.painter().rect_filled(stage, ds::R_XL, ds::mix(Color32::from_rgb(6, 6, 10), tint, 0.1));
+    ui.painter().rect_filled(stage, ds::r_xl(), ds::mix(Color32::from_rgb(6, 6, 10), tint, 0.1));
     let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
     let t = if live { t as f32 } else { 0.0 };
     let cols = [tint, hue_shift(tint, 0.1), hue_shift(tint, -0.12), ds::mix(tint, Color32::WHITE, 0.4)];
@@ -1259,7 +1259,7 @@ impl App {
             }
         }
         if imgs.is_empty() {
-            self.backdrop(ui, cover, stage, ds::R_XL, live.then_some(t_now));
+            self.backdrop(ui, cover, stage, ds::r_xl(), live.then_some(t_now));
             return;
         }
         // Yavaşça yakınlaşıp kayan fotoğraflar (Ken Burns), yumuşak geçişle.
@@ -1269,7 +1269,7 @@ impl App {
         let i = slot as usize % n;
         let p = if still { 0.5 } else { ((t_now - slot * ARTIST_SLIDE) / ARTIST_SLIDE) as f32 };
         let k = if n > 1 && !still { ((t_now - slot * ARTIST_SLIDE) / ARTIST_FADE).clamp(0.0, 1.0) as f32 } else { 1.0 };
-        if !self.ken_burns(ui, &imgs[i], stage, p, i, 1.0) && !self.backdrop(ui, cover, stage, ds::R_XL, live.then_some(t_now)) {
+        if !self.ken_burns(ui, &imgs[i], stage, p, i, 1.0) && !self.backdrop(ui, cover, stage, ds::r_xl(), live.then_some(t_now)) {
             return;
         }
         if k < 1.0 {
@@ -1301,7 +1301,7 @@ impl App {
         let cx = (0.5 + dx * (1.0 - uw) * 0.45 * m).clamp(uw / 2.0, 1.0 - uw / 2.0);
         let cy = (0.38 + dy * (1.0 - uh) * 0.45 * m).clamp(uh / 2.0, 1.0 - uh / 2.0);
         let uv = Rect::from_center_size(pos2(cx, cy), vec2(uw, uh));
-        egui::Image::new(texture).uv(uv).tint(Color32::WHITE.gamma_multiply(alpha)).corner_radius(egui::CornerRadius::same(ds::R_XL as u8)).paint_at(ui, stage);
+        egui::Image::new(texture).uv(uv).tint(Color32::WHITE.gamma_multiply(alpha)).corner_radius(egui::CornerRadius::same(ds::r_xl() as u8)).paint_at(ui, stage);
         true
     }
 }

@@ -372,8 +372,8 @@ impl App {
         let block = size + 190.0;
         let top = (side.center().y - block / 2.0).max(side.top());
         let cover = Rect::from_min_size(pos2(side.left(), top), Vec2::splat(size));
-        kit::shadow(ui, cover, ds::R_L, 36, [0, 16], Color32::from_black_alpha(150));
-        self.image(ui, now.art.as_deref(), cover, ds::R_L, ds::well());
+        kit::shadow(ui, cover, ds::r_l(), 36, [0, 16], Color32::from_black_alpha(150));
+        self.image(ui, now.art.as_deref(), cover, ds::r_l(), ds::well());
         self.np_cover = cover;
         let mut y = cover.bottom() + ds::S5;
         kit::marquee(ui, egui::Id::NULL.with("soz-baslik"), pos2(side.left(), y), Align2::LEFT_TOP, &t.title, crate::fonts::bold(22.0), ds::text(), size, None);
@@ -403,7 +403,7 @@ impl App {
     /// Dar ekranda söz ekranının üst şeridi.
     fn lyrics_head(&mut self, ui: &mut egui::Ui, head: Rect, t: &Track, now: &Now) {
         let c = Rect::from_min_size(head.min + vec2(0.0, 4.0), Vec2::splat(56.0));
-        self.image(ui, now.art.as_deref(), c, ds::R_S, ds::well());
+        self.image(ui, now.art.as_deref(), c, ds::r_s(), ds::well());
         let tw = head.right() - c.right() - 90.0;
         kit::marquee(ui, egui::Id::NULL.with("soz-dar-baslik"), pos2(c.right() + 14.0, c.center().y - 2.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, None);
         kit::text(ui, pos2(c.right() + 14.0, c.center().y + 2.0), Align2::LEFT_TOP, &t.artist, ds::small(), Color32::from_white_alpha(200), tw);
@@ -701,7 +701,7 @@ impl App {
             kit::label(&resp, egui::Role::Button, l.lines[i].1.trim());
             let hov = ds::anim(ui.ctx(), resp.id.with("h"), l.synced && resp.hovered(), ds::FAST);
             if hov > 0.0 {
-                painter.rect_filled(line_rect.shrink2(vec2(4.0, 2.0)), ds::R_M, Color32::from_white_alpha((12.0 * hov * edge(y0 + h / 2.0)) as u8));
+                painter.rect_filled(line_rect.shrink2(vec2(4.0, 2.0)), ds::r_m(), Color32::from_white_alpha((12.0 * hov * edge(y0 + h / 2.0)) as u8));
                 // Sol boşlukta: Spotify'da satırın zamanı, SoundCloud'da "şimdiye eşle" simgesi.
                 let row_c = galleys[i].as_ref().and_then(|g| g.rows.first().map(|r| r.pos.y + r.row.size.y / 2.0)).unwrap_or(h / 2.0);
                 let c = Color32::from_white_alpha((200.0 * hov * edge(y0 + row_c)) as u8);
@@ -754,7 +754,7 @@ impl App {
                     }
                     if flash > 0.0 {
                         let r = Rect::from_min_size(origin, g.size()).expand(6.0);
-                        painter.rect_filled(r, ds::R_M, kit::with_alpha(ds::green(), (40.0 * flash) as u8));
+                        painter.rect_filled(r, ds::r_m(), kit::with_alpha(ds::green(), (40.0 * flash) as u8));
                         crate::ui::ds::tick(ui.ctx());
                     }
                 }
@@ -1067,7 +1067,7 @@ fn source_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, name: &str, kind: &str
     let resp = kit::click(ui, r, id, name);
     let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
     if hv > 0.0 {
-        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover().gamma_multiply(hv));
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::r_s(), ds::hover().gamma_multiply(hv));
     }
     icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 16.0, if current { Icon::Check } else { Icon::Lyrics }, if current { ds::green() } else { ds::text2() });
     kit::text(ui, pos2(r.left() + 40.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, ds::body(), ds::text(), r.width() - 52.0);

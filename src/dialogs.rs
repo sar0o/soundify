@@ -20,6 +20,16 @@ pub fn pick_history(title: impl Into<String>) -> Option<Vec<PathBuf>> {
 }
 
 #[cfg(not(target_os = "ios"))]
+pub fn save_json(title: impl Into<String>, file: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).set_file_name(file).add_filter("JSON", &["json"]).save_file()
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn pick_json(title: impl Into<String>) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).add_filter("JSON", &["json"]).pick_file()
+}
+
+#[cfg(not(target_os = "ios"))]
 pub fn pick_folder(title: impl Into<String>) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()
 }
@@ -36,6 +46,16 @@ pub fn save_csv(_title: impl Into<String>, _file: &str) -> Option<PathBuf> {
 
 #[cfg(target_os = "ios")]
 pub fn pick_image(_title: impl Into<String>, _filter_name: impl Into<String>) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "ios")]
+pub fn save_json(_title: impl Into<String>, _file: &str) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "ios")]
+pub fn pick_json(_title: impl Into<String>) -> Option<PathBuf> {
     None
 }
 

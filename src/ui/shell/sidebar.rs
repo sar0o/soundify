@@ -132,9 +132,9 @@ impl App {
                 let sel = cur == Route::List(r.id.clone());
                 let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.context_menu_opened(), ds::FAST);
                 if sel || hover > 0.0 {
-                    ui.painter().rect_filled(rect, ds::R_S, if sel { ds::active() } else { kit::with_alpha(ds::active(), (200.0 * hover) as u8) });
+                    ui.painter().rect_filled(rect, ds::r_s(), if sel { ds::active() } else { kit::with_alpha(ds::active(), (200.0 * hover) as u8) });
                 }
-                kit::focus_ring(ui, &resp, rect, ds::R_S);
+                kit::focus_ring(ui, &resp, rect, ds::r_s());
                 let art = Rect::from_min_size(pos2(rect.left() + ROW_PAD, rect.center().y - BOX / 2.0), Vec2::splat(BOX));
                 match &r.id {
                     ListId::Local(_) if r.image.is_none() => self.mosaic(ui, &r.covers, art, 4.0, Icon::Playlist),
@@ -201,7 +201,7 @@ impl App {
                 let r = Rect::from_center_size(pos2(cx, y + 22.0), Vec2::splat(44.0));
                 let sel = cur == route;
                 if sel {
-                    ui.painter().rect_filled(r, ds::R_M, ds::active());
+                    ui.painter().rect_filled(r, ds::r_m(), ds::active());
                 }
                 if IconButton::new(icon, label).fg(if sel { ds::text() } else { ds::text2() }).glyph(22.0).show(ui, r).clicked() {
                     if route == Route::Search {
@@ -224,7 +224,7 @@ impl App {
                 let on = cur == Route::List(r.id.clone());
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), on || resp.hovered(), ds::FAST);
                 if hv > 0.01 {
-                    ui.painter().rect_filled(art.expand(4.0), ds::R_S, ds::active().gamma_multiply(hv));
+                    ui.painter().rect_filled(art.expand(4.0), ds::r_s(), ds::active().gamma_multiply(hv));
                 }
                 match &r.id {
                     ListId::Local(_) if r.image.is_none() => self.mosaic(ui, &r.covers, art, 6.0, Icon::Playlist),
@@ -256,21 +256,21 @@ impl App {
         let resp = kit::click(ui, row, ("gezinme", label), label);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
         if selected {
-            ui.painter().rect_filled(row, ds::R_M, ds::active());
+            ui.painter().rect_filled(row, ds::r_m(), ds::active());
         } else if hover > 0.0 {
-            ui.painter().rect_filled(row, ds::R_M, kit::with_alpha(ds::active(), (170.0 * hover) as u8));
+            ui.painter().rect_filled(row, ds::r_m(), kit::with_alpha(ds::active(), (170.0 * hover) as u8));
         }
         let ib = Rect::from_min_size(pos2(row.left() + ROW_PAD, row.center().y - BOX / 2.0), Vec2::splat(BOX));
         if selected {
             icons::paint_at(ui.painter(), ib.center(), 24.0, icon, ds::text());
         } else {
-            ui.painter().rect_filled(ib, ds::R_S, ds::well());
+            ui.painter().rect_filled(ib, ds::r_s(), ds::well());
             icons::paint_at(ui.painter(), ib.center(), 19.0, icon, ds::mix(ds::icon_color(), ds::text(), hover));
         }
         let font = if selected { ds::title_bold() } else { ds::title() };
         let lx = row.left() + ROW_PAD + BOX + LABEL_GAP;
         kit::text(ui, pos2(lx, row.center().y), Align2::LEFT_CENTER, label, font, ds::text(), row.right() - ROW_PAD - lx);
-        kit::focus_ring(ui, &resp, row, ds::R_M);
+        kit::focus_ring(ui, &resp, row, ds::r_m());
         resp.clicked()
     }
 
@@ -284,9 +284,9 @@ impl App {
         if phone {
             ui.painter().rect_filled(rect, 8.0, egui::Color32::WHITE);
         } else {
-            ui.painter().rect_filled(rect, ds::R_M, if focused { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) });
+            ui.painter().rect_filled(rect, ds::r_m(), if focused { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) });
             if focused {
-                ui.painter().rect_stroke(rect, ds::R_M, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, ds::r_m(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             }
         }
         icons::paint_at(ui.painter(), pos2(rect.left() + 20.0, rect.center().y), 20.0, Icon::Search, if phone { fg } else { ds::text2() });

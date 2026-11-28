@@ -85,24 +85,24 @@ impl App {
         // ---- zemin: mat cam kartı ya da (düz) kartsız çubuk ----
         // Camda gölge yok: gölge içi dolu bulanık bir kutu, camın arkasını karartıp bulanık
         // içeriği gizliyordu. Cam kendi ince kenarı ve üst ışığıyla ayrılır.
-        let glass = self.glass_on() && self.gfx.glass(ui, card, ds::R_XL, if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 96) } else { Color32::from_rgba_unmultiplied(18, 18, 22, 72) }, 0.85);
+        let glass = self.glass_on() && self.gfx.glass(ui, card, ds::r_xl(), if ds::is_light() { Color32::from_rgba_unmultiplied(250, 250, 252, 96) } else { Color32::from_rgba_unmultiplied(18, 18, 22, 72) }, 0.85);
         if glass {
             let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
-            let r = ds::R_XL as u8;
+            let r = ds::r_xl() as u8;
             kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, kit::with_alpha(tint, 70), Color32::TRANSPARENT, false);
-            ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(10)), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, ds::veil(10)), egui::StrokeKind::Inside);
         } else {
             // Düz: yalnız hap biçimli kart. Çevresine hiçbir şey çizilmez (sayfa kartın etrafında
             // görünmeye devam eder); gölge küçük ve yumuşak ki kartın çevresinde koyu bir kutu
             // gibi durmasın.
-            kit::shadow(ui, card, ds::R_XL, 12, [0, 3], ds::shadow(46));
+            kit::shadow(ui, card, ds::r_xl(), 12, [0, 3], ds::shadow(46));
             let card_bg = ds::mix(ds::surface(), ds::bg(), 0.2);
-            ui.painter().rect_filled(card, ds::R_XL, card_bg);
+            ui.painter().rect_filled(card, ds::r_xl(), card_bg);
             // Kapağın tarafında, kapağın renginde süzülen ışık (kartın içinde).
             let glow = Rect::from_min_max(card.min, pos2(card.left() + card.width() * 0.45, card.bottom()));
-            let r = ds::R_XL as u8;
+            let r = ds::r_xl() as u8;
             kit::round_gradient(ui, glow, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, kit::with_alpha(tint, if ds::is_light() { 70 } else { 110 }), kit::with_alpha(card_bg, 0), false);
-            ui.painter().rect_stroke(card, ds::R_XL, Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
         }
 
         // Üç sütun (Spotify gibi): sol parça, orta denetimler, sağ yardımcılar. Sol ve sağ aynı
@@ -152,7 +152,7 @@ impl App {
         let bg = ui.interact(info, ui.make_persistent_id("oynatici-sol"), Sense::hover());
         let Some(t) = now.track.clone() else {
             let cover = Rect::from_center_size(pos2(card.left() + ds::S4 + 31.0, cy), Vec2::splat(62.0));
-            ui.painter().rect_filled(cover, ds::R_M, ds::well());
+            ui.painter().rect_filled(cover, ds::r_m(), ds::well());
             icons::paint_at(ui.painter(), cover.center(), 24.0, Icon::Note, ds::text3());
             kit::text(ui, pos2(cover.right() + ds::S4, cy - 1.0), Align2::LEFT_BOTTOM, t!("oynatici.bos_baslik"), ds::title(), ds::text2(), 260.0);
             kit::text(ui, pos2(cover.right() + ds::S4, cy + 3.0), Align2::LEFT_TOP, t!("oynatici.bos_ipucu"), ds::small(), ds::text3(), 300.0);
@@ -172,21 +172,21 @@ impl App {
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::MED);
         let pressed = resp.is_pointer_button_down_on();
         let cover = Rect::from_center_size(base.center(), base.size() * (1.0 + 0.06 * hover - if pressed { 0.04 } else { 0.0 }));
-        kit::shadow(ui, cover, ds::R_M, 18, [0, 6], Color32::from_black_alpha((90.0 + 60.0 * hover) as u8));
+        kit::shadow(ui, cover, ds::r_m(), 18, [0, 6], Color32::from_black_alpha((90.0 + 60.0 * hover) as u8));
         if let Some((_, old_art)) = self.fx.prev.clone().filter(|_| k < 1.0) {
             // Eski kapak küçülerek söner, yenisi üstüne belirir.
             let old = Rect::from_center_size(cover.center(), cover.size() * (1.0 - 0.12 * ease));
-            self.image(ui, old_art.as_deref(), old, ds::R_M, ds::well());
-            ui.painter().rect_filled(old, ds::R_M, Color32::from_black_alpha((160.0 * ease) as u8));
+            self.image(ui, old_art.as_deref(), old, ds::r_m(), ds::well());
+            ui.painter().rect_filled(old, ds::r_m(), Color32::from_black_alpha((160.0 * ease) as u8));
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("oynatici-kapak-gecis").max_rect(cover));
             child.set_opacity(ease);
             let grow = Rect::from_center_size(cover.center(), cover.size() * (0.9 + 0.1 * ease));
-            self.image(&child, now.art.as_deref(), grow, ds::R_M, ds::well());
+            self.image(&child, now.art.as_deref(), grow, ds::r_m(), ds::well());
         } else {
-            self.image(ui, now.art.as_deref(), cover, ds::R_M, ds::well());
+            self.image(ui, now.art.as_deref(), cover, ds::r_m(), ds::well());
         }
         if hover > 0.01 {
-            ui.painter().rect_filled(cover, ds::R_M, Color32::from_black_alpha((110.0 * hover) as u8));
+            ui.painter().rect_filled(cover, ds::r_m(), Color32::from_black_alpha((110.0 * hover) as u8));
             icons::paint_at(ui.painter(), cover.center() - vec2(0.0, 4.0 * (1.0 - hover)), 22.0, Icon::Expand, Color32::from_white_alpha((255.0 * hover) as u8));
         }
         if resp.on_hover_text(t!("oynatici.buyuk_ac")).clicked() {
@@ -358,7 +358,7 @@ impl App {
         // Kapağın çevresinde üç kez yayılan halka.
         if age < 4.2 && !ds::reduced(ui.ctx()) {
             let pulse = ((age * 1.4) % 1.0) as f32;
-            painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::R_M + 4.0, Stroke::new(2.0, ds::green().gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
+            painter.rect_stroke(cover.expand(3.0 + 8.0 * pulse), ds::r_m() + 4.0, Stroke::new(2.0, ds::green().gamma_multiply((1.0 - pulse) * 0.7 * ease)), egui::StrokeKind::Outside);
             crate::ui::ds::tick(ui.ctx());
         } else if k < 1.0 {
             crate::ui::ds::tick(ui.ctx());
@@ -777,7 +777,7 @@ fn device_row(ui: &mut egui::Ui, icon: Icon, label: &str, sub: Option<&str>, sel
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
     if hv > 0.01 {
-        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::R_S, ds::hover().gamma_multiply(hv));
+        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), ds::r_s(), ds::hover().gamma_multiply(hv));
     }
     let col = if sel { ds::green() } else { ds::text() };
     icons::paint_at(ui.painter(), pos2(r.left() + 22.0, r.center().y), 18.0, icon, if sel { ds::green() } else { ds::text2() });

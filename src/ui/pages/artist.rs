@@ -178,9 +178,9 @@ impl App {
     fn release_tile(&mut self, ui: &egui::Ui, rect: Rect, a: &AlbumCard) -> bool {
         let resp = kit::click(ui, rect, ("son-yayin", a.id.as_str()), &a.name);
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(rect, ds::R_M, ds::mix(ds::surface(), ds::item(), hover));
+        ui.painter().rect_filled(rect, ds::r_m(), ds::mix(ds::surface(), ds::item(), hover));
         let cover = Rect::from_min_size(rect.min + Vec2::splat(ds::S3), Vec2::splat(rect.height() - 2.0 * ds::S3));
-        self.image(ui, a.image.as_deref(), cover, ds::R_S, ds::well());
+        self.image(ui, a.image.as_deref(), cover, ds::r_s(), ds::well());
         let x = cover.right() + ds::S4;
         let tw = rect.right() - x - ds::S3;
         let mut y = cover.top() + 6.0;
@@ -195,7 +195,7 @@ impl App {
             sub.push_str(&format!(" · {}", super::n_tracks(n as usize)));
         }
         kit::text(ui, pos2(x, y), Align2::LEFT_TOP, &sub, ds::small(), ds::text2(), tw);
-        kit::focus_ring(ui, &resp, rect, ds::R_M);
+        kit::focus_ring(ui, &resp, rect, ds::r_m());
         resp.clicked()
     }
 
@@ -621,7 +621,7 @@ impl App {
         // Portre
         if img > 0.0 {
             let ir = Rect::from_min_size(pos2(x0 + pad, top + pad), Vec2::splat(img));
-            self.image(ui, c.portrait.as_deref(), ir, ds::R_M, ds::well());
+            self.image(ui, c.portrait.as_deref(), ir, ds::r_m(), ds::well());
             bottom = bottom.max(ir.bottom() + pad);
         }
         // Şehirler
@@ -642,7 +642,7 @@ impl App {
             bottom = bottom.max(cy + pad - 10.0);
         }
         let card = Rect::from_min_max(pos2(x0, top), pos2(x0 + card_w, bottom));
-        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::R_L, ds::surface()));
+        ui.painter().set(bg, egui::Shape::rect_filled(card, ds::r_l(), ds::surface()));
         kit::space(ui, vec2(w, card.height()));
     }
 
@@ -728,7 +728,7 @@ impl App {
                 } else {
                     let rr = kit::space(ui, vec2(w, 240.0));
                     for i in 0..((w / 196.0) as usize).max(1) {
-                        states::skeleton(ui, Rect::from_min_size(rr.min + vec2(i as f32 * 196.0, 0.0), Vec2::splat(180.0)), ds::R_M);
+                        states::skeleton(ui, Rect::from_min_size(rr.min + vec2(i as f32 * 196.0, 0.0), Vec2::splat(180.0)), ds::r_m());
                     }
                 }
                 return;

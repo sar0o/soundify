@@ -193,9 +193,9 @@ impl App {
             crate::ui::ds::tick(ui.ctx());
         }
         ui.data_mut(|d| d.insert_temp(id.with("dx"), dx));
-        kit::shadow(ui, card, ds::R_L, 20, [0, 8], ds::shadow(120));
-        kit::round_gradient(ui, card, ds::R_L, ds::mix(ds::surface(), tint, 0.5), ds::mix(ds::surface(), tint, 0.28), false);
-        ui.painter().rect_stroke(card, ds::R_L, egui::Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
+        kit::shadow(ui, card, ds::r_l(), 20, [0, 8], ds::shadow(120));
+        kit::round_gradient(ui, card, ds::r_l(), ds::mix(ds::surface(), tint, 0.5), ds::mix(ds::surface(), tint, 0.28), false);
+        ui.painter().rect_stroke(card, ds::r_l(), egui::Stroke::new(1.0, ds::veil(16)), egui::StrokeKind::Inside);
         // Parça değişince kapak ve yazılar sağdan kayarak gelir.
         let since = (ui.input(|i| i.time) - self.fx.changed_at) as f32;
         let swap = if ds::reduced(ui.ctx()) || !(0.0..0.35).contains(&since) { 1.0 } else { 1.0 - (1.0 - since / 0.35).powi(3) };
@@ -212,7 +212,7 @@ impl App {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("mobil-kart-ic").max_rect(card));
             child.set_clip_rect(Rect::from_min_max(card.min, pos2(heart.left() - 4.0, card.bottom())).intersect(ui.clip_rect()));
             child.set_opacity(0.2 + 0.8 * swap);
-            self.image(&child, now.art.as_deref(), cover, ds::R_S, ds::well());
+            self.image(&child, now.art.as_deref(), cover, ds::r_s(), ds::well());
             kit::marquee(&child, egui::Id::NULL.with("mobil-baslik"), pos2(tx + shift.x, card.center().y - 1.0), Align2::LEFT_BOTTOM, &t.title, ds::title_bold(), ds::text(), tw, Some(self.fx.changed_at.max(0.0)));
             let remote = self.engine.state.lock().unwrap().connect.remote.as_ref().filter(|r| !r.here).map(|r| r.name.clone());
             match remote {
@@ -234,7 +234,7 @@ impl App {
             self.open_now_playing();
         }
         // İlerleme: kartın alt kenarında ince yeşil çizgi.
-        let line = Rect::from_min_max(pos2(card.left() + ds::R_L, card.bottom() - 3.0), pos2(card.right() - ds::R_L, card.bottom() - 1.0));
+        let line = Rect::from_min_max(pos2(card.left() + ds::r_l(), card.bottom() - 3.0), pos2(card.right() - ds::r_l(), card.bottom() - 1.0));
         ui.painter().rect_filled(line, 1.0, ds::veil(30));
         ui.painter().rect_filled(Rect::from_min_max(line.min, pos2(line.left() + line.width() * now.frac(), line.bottom())), 1.0, ds::green());
         if now.playing {

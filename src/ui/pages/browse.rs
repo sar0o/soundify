@@ -72,7 +72,7 @@ impl App {
                 for i in 0..6 {
                     let t = Rect::from_min_size(r.min + vec2(i as f32 * (TILE_W + ds::S4), 0.0), vec2(TILE_W, 120.0));
                     if t.right() <= r.right() {
-                        states::skeleton(ui, t, ds::R_M);
+                        states::skeleton(ui, t, ds::r_m());
                     }
                 }
             } else if let Some(e) = error
@@ -109,7 +109,7 @@ impl App {
                 let resp = kit::click(ui, rect, (salt, i), title);
                 let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
                 let base = Color32::from_rgb(color[0], color[1], color[2]);
-                ui.painter().rect_filled(rect, ds::R_M, ds::mix(base, Color32::WHITE, 0.06 * hover));
+                ui.painter().rect_filled(rect, ds::r_m(), ds::mix(base, Color32::WHITE, 0.06 * hover));
                 if let Some(img) = images.and_then(|v| v.get(i)).and_then(|x| x.as_deref()) {
                     let s = th * 0.62;
                     let ir = Rect::from_min_size(rect.right_bottom() - vec2(s + 12.0, s + 12.0), Vec2::splat(s));
@@ -120,7 +120,7 @@ impl App {
                 }
                 let (pad, size) = if ds::phone() { (ds::S3, 16.0) } else { (ds::S4, 18.0) };
                 kit::text_wrapped(ui, rect.left_top() + vec2(pad, ds::S3), title, crate::fonts::bold(size), Color32::WHITE, tw * 0.62, 2);
-                kit::focus_ring(ui, &resp, rect, ds::R_M);
+                kit::focus_ring(ui, &resp, rect, ds::r_m());
                 if resp.clicked() {
                     clicked = Some(i);
                 }
@@ -146,7 +146,7 @@ impl App {
             let w = ui.available_width();
             let head = kit::space(ui, vec2(w, 150.0));
             let base = Color32::from_rgb(color[0], color[1], color[2]);
-            kit::round_gradient(ui, head, ds::R_L, base, ds::mix(base, ds::bg(), 0.85), true);
+            kit::round_gradient(ui, head, ds::r_l(), base, ds::mix(base, ds::bg(), 0.85), true);
             kit::text(ui, head.left_bottom() + vec2(ds::S6, -ds::S6), Align2::LEFT_BOTTOM, &title, crate::fonts::bold(48.0), Color32::WHITE, w - 48.0);
             match (shelves, failed) {
                 (Some(sh), _) if sh.is_empty() => {

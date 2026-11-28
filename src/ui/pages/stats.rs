@@ -1117,7 +1117,7 @@ impl App {
             // İlk hesap sürerken: kartların yerini tutan iskelet.
             let rects = grid_row(ui, &[(12, hero_h(w, 2)), (12, 300.0)]);
             for r in rects {
-                states::skeleton(ui, r, ds::R_XL);
+                states::skeleton(ui, r, ds::r_xl());
             }
             return act;
         };
@@ -1333,10 +1333,10 @@ impl App {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)));
         child.multiply_opacity(a);
         if ds::is_light() {
-            kit::shadow(&child, r, ds::R_XL, 20, [0, 4], ds::shadow(60));
+            kit::shadow(&child, r, ds::r_xl(), 20, [0, 4], ds::shadow(60));
         }
-        child.painter().rect_filled(r, ds::R_XL, ds::surface());
-        child.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
+        child.painter().rect_filled(r, ds::r_xl(), ds::surface());
+        child.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
         Some(add(self, &mut child, r))
     }
 
@@ -1465,7 +1465,7 @@ impl App {
             let resp = kit::click(&rui, rr, (salt, i), &row.name);
             let hv = ds::anim(rui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             if hv > 0.0 {
-                rui.painter().rect_filled(rr, ds::R_M, kit::with_alpha(ds::hover(), (255.0 * hv) as u8));
+                rui.painter().rect_filled(rr, ds::r_m(), kit::with_alpha(ds::hover(), (255.0 * hv) as u8));
             }
             let cy = rr.center().y;
             let lx = rr.left() + 10.0;
@@ -1477,7 +1477,7 @@ impl App {
                 move_mark(&rui, pos2(lx + 18.0, cy + 9.0), Align2::RIGHT_CENTER, m);
             }
             let cover = Rect::from_min_size(pos2(lx + 30.0, cy - 22.0), Vec2::splat(44.0));
-            self.image(&rui, row.art.as_deref(), cover, ds::R_S, ds::well());
+            self.image(&rui, row.art.as_deref(), cover, ds::r_s(), ds::well());
             let tx = cover.right() + ds::S3;
             let dur = fmt_dur(row.ms);
             let plays = count!(row.plays as u64, "istatistik.dinleme_tek", "istatistik.dinleme");
@@ -1566,9 +1566,9 @@ impl App {
             area.show(ui.ctx(), |ui| {
                 let h = list.len().max(1) as f32 * 40.0 + 8.0;
                 let (box_r, _) = ui.allocate_exact_size(vec2(bw, h), Sense::hover());
-                kit::shadow(ui, box_r, ds::R_M, 18, [0, 6], ds::shadow(90));
-                ui.painter().rect_filled(box_r, ds::R_M, ds::surface());
-                ui.painter().rect_stroke(box_r, ds::R_M, Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
+                kit::shadow(ui, box_r, ds::r_m(), 18, [0, 6], ds::shadow(90));
+                ui.painter().rect_filled(box_r, ds::r_m(), ds::surface());
+                ui.painter().rect_stroke(box_r, ds::r_m(), Stroke::new(1.0, ds::veil(12)), egui::StrokeKind::Inside);
                 if list.is_empty() {
                     kit::text(ui, pos2(box_r.left() + 14.0, box_r.top() + 24.0), Align2::LEFT_CENTER, t!("istatistik.sanatci_yok"), ds::small(), ds::text3(), bw - 28.0);
                 }
@@ -1576,7 +1576,7 @@ impl App {
                     let rr = Rect::from_min_size(box_r.left_top() + vec2(4.0, 4.0 + i as f32 * 40.0), vec2(bw - 8.0, 40.0));
                     let c = kit::click(ui, rr, ("ist-oneri", i), name);
                     if c.hovered() {
-                        ui.painter().rect_filled(rr, ds::R_S, ds::hover());
+                        ui.painter().rect_filled(rr, ds::r_s(), ds::hover());
                     }
                     icons::paint_at(ui.painter(), pos2(rr.left() + 18.0, rr.center().y), 16.0, Icon::User, ds::text2());
                     kit::text(ui, pos2(rr.left() + 38.0, rr.center().y), Align2::LEFT_CENTER, name, ds::body(), ds::text(), rr.width() - 46.0);
@@ -1650,12 +1650,12 @@ impl App {
                 }
                 let resp = kit::click(ui, rr, ("ist-sira-satir", i), &row.name);
                 if resp.hovered() {
-                    ui.painter().rect_filled(rr, ds::R_M, ds::hover());
+                    ui.painter().rect_filled(rr, ds::r_m(), ds::hover());
                 }
                 let cy = rr.center().y;
                 kit::text(ui, pos2(rr.left() + 40.0, cy), Align2::RIGHT_CENTER, &(i + 1).to_string(), bold(13.0), if i < 3 { ds::text() } else { ds::text3() }, 36.0);
                 let cover = Rect::from_min_size(pos2(rr.left() + 50.0, cy - 19.0), Vec2::splat(38.0));
-                app.image(ui, row.art.as_deref(), cover, if kind == 0 { 19.0 } else { ds::R_S }, ds::well());
+                app.image(ui, row.art.as_deref(), cover, if kind == 0 { 19.0 } else { ds::r_s() }, ds::well());
                 let tx = cover.right() + ds::S3;
                 let dur = fmt_dur(row.ms);
                 let plays = count!(row.plays as u64, "istatistik.dinleme_tek", "istatistik.dinleme");
@@ -1756,7 +1756,7 @@ impl App {
                 }
                 let resp = kit::click(ui, rr, ("ist-din-satir", i), &p.title);
                 if resp.hovered() {
-                    ui.painter().rect_filled(rr, ds::R_M, ds::hover());
+                    ui.painter().rect_filled(rr, ds::r_m(), ds::hover());
                 }
                 let cy = rr.center().y;
                 // Sol: gün ve saat.
@@ -1767,7 +1767,7 @@ impl App {
                     kit::text(ui, pos2(rr.left() + 10.0, cy + 2.0), Align2::LEFT_TOP, &when.1, ds::tiny(), ds::text3(), tw0 - 8.0);
                 }
                 let cover = Rect::from_min_size(pos2(rr.left() + 10.0 + tw0, cy - 19.0), Vec2::splat(38.0));
-                app.image(ui, p.art.as_deref(), cover, ds::R_S, ds::well());
+                app.image(ui, p.art.as_deref(), cover, ds::r_s(), ds::well());
                 let tx = cover.right() + ds::S3;
                 let rw = if narrow { 86.0 } else { 120.0 };
                 let tw = (rr.right() - 10.0 - rw - tx).max(40.0);
@@ -1822,14 +1822,14 @@ impl App {
             let card = ds::phone().then(|| kit::click(ui, r, "ist-ice-aktar-kart", t!("istatistik.dosya_sec")));
             let hv = ds::anim(ui.ctx(), egui::Id::NULL.with("ist-birak"), hovering || card.as_ref().is_some_and(|c| c.is_pointer_button_down_on()), ds::FAST);
             if hv > 0.0 {
-                ui.painter().rect_filled(r, ds::R_XL, kit::with_alpha(ds::green(), (30.0 * hv) as u8));
-                ui.painter().rect_stroke(r.shrink(1.0), ds::R_XL, Stroke::new(1.5, kit::with_alpha(ds::green(), (255.0 * hv) as u8)), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(r, ds::r_xl(), kit::with_alpha(ds::green(), (30.0 * hv) as u8));
+                ui.painter().rect_stroke(r.shrink(1.0), ds::r_xl(), Stroke::new(1.5, kit::with_alpha(ds::green(), (255.0 * hv) as u8)), egui::StrokeKind::Inside);
             }
             // Uyarı satırı dışında kalan alanın ortası.
             let bottom = r.bottom() - note_h;
             let cy = if narrow { r.top() + PAD + 28.0 } else { (r.top() + bottom) / 2.0 };
             let tile = Rect::from_min_size(pos2(r.left() + PAD, cy - 28.0), Vec2::splat(56.0));
-            ui.painter().rect_filled(tile, ds::R_M, ds::mix(ds::item(), ds::green(), 0.22 * hv));
+            ui.painter().rect_filled(tile, ds::r_m(), ds::mix(ds::item(), ds::green(), 0.22 * hv));
             icons::paint_at(ui.painter(), tile.center(), 26.0, Icon::Folder, ds::mix(ds::text2(), ds::green(), hv));
             // Düğmeler: dar kartta altta soldan, genişte sağda ortalı.
             let (primary, pi) = if imported > 0 { (t!("istatistik.dosya_ekle"), Icon::Plus) } else { (t!("istatistik.dosya_sec"), Icon::FolderOpen) };
@@ -2179,8 +2179,8 @@ fn hero_h(w: f32, rows: usize) -> f32 {
 
 fn hero(ui: &egui::Ui, r: Rect, g: &Grid, s: &Snap, rel: &str, rows: &[(String, u64)], fx: &Fx) {
     // Soldan sağa sönen yeşil ton (opak renklerle: yarı saydam karışım koyulaştırıyordu).
-    kit::round_gradient(ui, r, ds::R_XL, ds::mix(ds::surface(), ds::green(), if ds::is_light() { 0.07 } else { 0.085 }), ds::surface(), false);
-    ui.painter().rect_stroke(r, ds::R_XL, Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
+    kit::round_gradient(ui, r, ds::r_xl(), ds::mix(ds::surface(), ds::green(), if ds::is_light() { 0.07 } else { 0.085 }), ds::surface(), false);
+    ui.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
     let x = r.left() + PAD;
     let right = r.right() - PAD;
     let top = r.top() + PAD;
@@ -2505,7 +2505,7 @@ fn period_bars(ui: &egui::Ui, r: Rect, title: &str, acc: Option<&str>, items: &[
             0.0
         };
         if hv > 0.0 {
-            ui.painter().rect_filled(col_r, ds::R_S, ds::veil((10.0 * hv) as u8));
+            ui.painter().rect_filled(col_r, ds::r_s(), ds::veil((10.0 * hv) as u8));
         }
         let k = fx.grow(0.1 + 0.03 * i as f64, 0.6);
         let h = (*ms as f32 / max * plot.height() * k).max(if *ms > 0 { 3.0 } else { 0.0 });
@@ -2592,13 +2592,13 @@ type PlaysKey = (bool, bool, String, usize, String, i64, i64, u64);
 
 /// Arama kutusu (simge, ipucu, Esc ile temizlenir).
 fn search_input(ui: &mut egui::Ui, rect: Rect, id: &str, text: &mut String, hint: &str) -> egui::Response {
-    ui.painter().rect_filled(rect, ds::R_S, ds::item());
+    ui.painter().rect_filled(rect, ds::r_s(), ds::item());
     icons::paint_at(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, Icon::Search, ds::text2());
     let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).font(ds::body()).align(egui::Align2::LEFT_CENTER).hint_text(egui::RichText::new(hint).color(ds::text2()));
     let r = kit::put(ui, id, Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 8.0, rect.bottom())), edit);
     kit::label(&r, egui::Role::TextInput, hint);
     if r.has_focus() {
-        ui.painter().rect_stroke(rect, ds::R_S, Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, ds::r_s(), Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             text.clear();
             r.surrender_focus();

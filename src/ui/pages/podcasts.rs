@@ -88,7 +88,7 @@ impl App {
             let card = kit::space(ui, vec2(w, 96.0));
             let resp = kit::click(ui, card, "bolumlerin-kart", t!("podcast.bolumlerin"));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-            let r = ds::R_XL as u8;
+            let r = ds::r_xl() as u8;
             kit::round_gradient(ui, card, egui::CornerRadius::same(r), ds::mix(ds::green(), ds::surface(), 0.55 - 0.1 * hv), ds::surface(), false);
             let ic = pos2(card.left() + 48.0, card.center().y);
             ui.painter().circle_filled(ic, 28.0, ds::green());

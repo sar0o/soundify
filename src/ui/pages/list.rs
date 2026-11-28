@@ -376,7 +376,7 @@ impl App {
         }
         let inside: std::collections::HashSet<(Source, &str)> = have.iter().map(|t| (t.source, t.id.as_str())).collect();
         for (n, t) in results.iter().filter(|t| t.is_loaded()).take(10).enumerate() {
-            let (rect, resp) = kit::alloc(ui, vec2(full, ds::ROW_H));
+            let (rect, resp) = kit::alloc(ui, vec2(full, ds::row_h()));
             let rect = col(rect);
             if resp.hovered() {
                 ui.painter().rect_filled(rect, 6.0, ds::item());
@@ -445,7 +445,7 @@ impl App {
         let inside: std::collections::HashSet<(Source, &str)> = tracks.iter().map(|t| (t.source, t.id.as_str())).collect();
         let liked_list = matches!(id, ListId::LikedAll);
         for (n, t) in list.iter().take(10).enumerate() {
-            let (rect, resp) = kit::alloc(ui, vec2(w, ds::ROW_H));
+            let (rect, resp) = kit::alloc(ui, vec2(w, ds::row_h()));
             let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             if hv > 0.0 {
                 ui.painter().rect_filled(rect, 8.0, kit::with_alpha(ds::item(), (255.0 * hv) as u8));

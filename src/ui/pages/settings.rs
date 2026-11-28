@@ -170,13 +170,13 @@ impl App {
             y += 52.0;
         }
         let search = Rect::from_min_size(pos2(side.left(), y), vec2(if wide { side_w - ds::S4 } else { area.width().min(420.0) }, 38.0));
-        ui.painter().rect_filled(search, ds::R_S, ds::item());
+        ui.painter().rect_filled(search, ds::r_s(), ds::item());
         icons::paint_at(ui.painter(), pos2(search.left() + 18.0, search.center().y), 15.0, Icon::Search, ds::text2());
         let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::body()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new(t!("ayarlar.ara")).color(ds::text3()));
         let r = kit::put(ui, "ayar-ara", Rect::from_min_max(pos2(search.left() + 34.0, search.top()), pos2(search.right() - 8.0, search.bottom())), edit);
         kit::label(&r, egui::Role::TextInput, t!("ayarlar.ara"));
         if r.has_focus() {
-            ui.painter().rect_stroke(search, ds::R_S, egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(search, ds::r_s(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.settings_query.clear();
             }
@@ -192,7 +192,7 @@ impl App {
                 let resp = kit::click(ui, row, ("ayar-kategori", id), label);
                 let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
                 if on || hv > 0.0 {
-                    ui.painter().rect_filled(row, ds::R_S, if on { ds::active() } else { kit::with_alpha(ds::active(), (170.0 * hv) as u8) });
+                    ui.painter().rect_filled(row, ds::r_s(), if on { ds::active() } else { kit::with_alpha(ds::active(), (170.0 * hv) as u8) });
                 }
                 let ib = Rect::from_center_size(pos2(row.left() + 24.0, row.center().y), vec2(28.0, 28.0));
                 ui.painter().rect_filled(ib, 8.0, if on { ds::green() } else { ds::well() });
@@ -242,7 +242,7 @@ impl App {
         }
         let mut y = area.top() + ds::S1;
         let search = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 44.0));
-        ui.painter().rect_filled(search, ds::R_M, ds::item());
+        ui.painter().rect_filled(search, ds::r_m(), ds::item());
         icons::paint_at(ui.painter(), pos2(search.left() + 20.0, search.center().y), 18.0, Icon::Search, ds::text2());
         let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::title()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new(t!("ayarlar.ara")).color(ds::text3()));
         let r = kit::put(ui, "ayar-ara", Rect::from_min_max(pos2(search.left() + 40.0, search.top()), pos2(search.right() - 10.0, search.bottom())), edit);
@@ -260,14 +260,14 @@ impl App {
             let n = list.len();
             let row_h = 58.0;
             let card = kit::space(ui, vec2(w, row_h * n as f32));
-            ui.painter().rect_filled(card, ds::R_L, ds::surface());
+            ui.painter().rect_filled(card, ds::r_l(), ds::surface());
             for (i, (id, icon)) in list.into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(card.left(), card.top() + i as f32 * row_h), vec2(w, row_h));
                 let label = section_label(id);
                 let resp = kit::click(ui, r, ("ayar-kategori", id), label);
                 let press = ds::anim(ui.ctx(), resp.id.with("bas"), resp.is_pointer_button_down_on(), ds::FAST);
                 if press > 0.0 {
-                    let k = ds::R_L as u8;
+                    let k = ds::r_l() as u8;
                     let cr = match (i == 0, i + 1 == n) {
                         (true, true) => CornerRadius::same(k),
                         (true, false) => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },
@@ -346,6 +346,192 @@ impl App {
             }
         });
         FILTER.with(|f| *f.borrow_mut() = (String::new(), None, 0));
+    }
+
+    /// Tema kartları (önizlemeli), vurgu rengi, yoğunluk ve kendi tema dosyaların.
+    fn settings_themes(&mut self, ui: &mut egui::Ui, w: f32) {
+        // Kartlar: Otomatik (Gece/Gündüz sistemle), sonra bütün temalar.
+        let mut cards: Vec<(crate::ui::ThemePref, String)> = vec![(crate::ui::ThemePref::System, t!("tema.otomatik").to_string())];
+        for t in &self.themes {
+            let pref = match t.id.as_str() {
+                crate::ui::theme::GECE => crate::ui::ThemePref::Dark,
+                crate::ui::theme::GUNDUZ => crate::ui::ThemePref::Light,
+                id => crate::ui::ThemePref::Named(id.to_string()),
+            };
+            cards.push((pref, t.name.clone()));
+        }
+        const CW: f32 = 148.0;
+        const CH: f32 = 112.0;
+        const GAP: f32 = 12.0;
+        let inner = w - 36.0;
+        let cols = (((inner + GAP) / (CW + GAP)).floor() as usize).max(1);
+        let rows = cards.len().div_ceil(cols);
+        let grid_h = rows as f32 * (CH + GAP) - GAP;
+        let cur = self.theme_pref.clone();
+        let shown = self.theme_pref.resolve(ui.ctx(), &self.themes).name.clone();
+        row_block(self, ui, w, Pos::Middle, t!("ayarlar.tema"), &t!("tema.aciklama", ad = shown), grid_h, |app, ui, area| {
+            let cw = ((area.width() + GAP) / cols as f32 - GAP).min(CW + 40.0);
+            for (i, (pref, name)) in cards.iter().enumerate() {
+                let (c, r) = (i % cols, i / cols);
+                let rect = Rect::from_min_size(pos2(area.left() + c as f32 * (cw + GAP), area.top() + r as f32 * (CH + GAP)), vec2(cw, CH));
+                let resp = kit::click(ui, rect, ("tema-kart", i), name);
+                let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                let prev = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 30.0));
+                let p = ui.painter();
+                match pref {
+                    crate::ui::ThemePref::System => {
+                        let night = crate::ui::theme::builtin(crate::ui::theme::GECE);
+                        let day = crate::ui::theme::builtin(crate::ui::theme::GUNDUZ);
+                        let half = Rect::from_min_max(prev.min, pos2(prev.center().x, prev.bottom()));
+                        theme_preview(&p.with_clip_rect(half.intersect(ui.clip_rect())), prev, &night);
+                        let other = Rect::from_min_max(pos2(prev.center().x, prev.top()), prev.max);
+                        theme_preview(&p.with_clip_rect(other.intersect(ui.clip_rect())), prev, &day);
+                    }
+                    _ => {
+                        let t = pref.resolve(ui.ctx(), &app.themes);
+                        theme_preview(p, prev, t);
+                    }
+                }
+                let sel = *pref == cur;
+                let stroke = if sel { egui::Stroke::new(2.0, ds::green()) } else { egui::Stroke::new(1.0, ds::mix(ds::border(), ds::text3(), hover)) };
+                p.rect_stroke(prev, 10.0, stroke, egui::StrokeKind::Outside);
+                kit::text(ui, pos2(rect.left() + 2.0, rect.bottom() - 12.0), Align2::LEFT_CENTER, name, ds::small(), if sel { ds::text() } else { ds::text2() }, cw - 24.0);
+                if sel {
+                    icons::paint_at(ui.painter(), pos2(rect.right() - 8.0, rect.bottom() - 12.0), 14.0, Icon::Check, ds::green());
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.set_theme_pref(&ctx, pref.clone());
+                }
+            }
+        });
+        // Vurgu: tema varsayılanı, kapaktan ya da hazır/özel renk.
+        let accent = self.accent_pref;
+        row_block(self, ui, w, Pos::Middle, t!("tema.vurgu"), t!("tema.vurgu_aciklama"), 32.0, |app, ui, area| {
+            use crate::ui::theme::{ACCENTS, AccentPref};
+            let mut x = area.left();
+            for (key, label, pref) in [("tema", t!("tema.vurgu_tema"), AccentPref::Theme), ("kapak", t!("tema.vurgu_kapak"), AccentPref::Cover)] {
+                let (r, clicked) = button::chip(ui, pos2(x, area.top()), ("vurgu", key), label, accent == pref);
+                if clicked {
+                    let ctx = ui.ctx().clone();
+                    app.set_accent_pref(&ctx, pref);
+                }
+                x = r.right() + ds::S2;
+            }
+            x += ds::S2;
+            for (i, c) in ACCENTS.iter().enumerate() {
+                let center = pos2(x + 14.0, area.top() + 16.0);
+                let r = Rect::from_center_size(center, vec2(28.0, 28.0));
+                let resp = kit::click(ui, r, ("vurgu-renk", i), &crate::ui::theme::hex(*c));
+                let sel = accent == AccentPref::Fixed(*c);
+                let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                ui.painter().circle_filled(center, 11.0 + hover, *c);
+                if sel {
+                    ui.painter().circle_stroke(center, 14.5, egui::Stroke::new(2.0, ds::text()));
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.set_accent_pref(&ctx, AccentPref::Fixed(*c));
+                }
+                x += 34.0;
+            }
+            // Özel renk: egui'nin renk seçicisi.
+            let mut c = match accent {
+                AccentPref::Fixed(c) => c,
+                _ => ds::green(),
+            };
+            let r = Rect::from_min_size(pos2(x + 6.0, area.top() + 4.0), vec2(40.0, 24.0));
+            let resp = ui.put(r, |ui: &mut egui::Ui| egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque));
+            if resp.changed() {
+                let ctx = ui.ctx().clone();
+                app.set_accent_pref(&ctx, AccentPref::Fixed(c));
+            }
+        });
+        let density = self.density_pref;
+        row(self, ui, w, Pos::Middle, 84.0, t!("tema.yogunluk"), t!("tema.yogunluk_aciklama"), |app, ui, ctrl| {
+            use crate::ui::theme::Density;
+            let opts = [(None, t!("tema.vurgu_tema")), (Some(Density::Comfortable), t!("tema.rahat")), (Some(Density::Compact), t!("tema.sik"))];
+            if let Some(d) = chips(ui, ctrl, "yogunluk", &opts, density) {
+                let ctx = ui.ctx().clone();
+                app.set_density_pref(&ctx, d);
+            }
+        });
+        // Ana sayfa rafları: göster/gizle, sırala.
+        use crate::ui::pages::home::{shelf_kv, shelf_order};
+        let order = shelf_order(self.engine.db.get("ana_raflar").ok().flatten().as_deref());
+        const RH: f32 = 40.0;
+        row_block(self, ui, w, Pos::Middle, t!("ana.raflar"), t!("ana.raflar_aciklama"), order.len() as f32 * RH, |app, ui, area| {
+            let mut next = order.clone();
+            let mut changed = false;
+            for (i, (shelf, on)) in order.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * RH), vec2(area.width(), RH));
+                if i > 0 {
+                    ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, ds::divider()));
+                }
+                kit::text(ui, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, shelf.label(), ds::body(), if *on { ds::text() } else { ds::text3() }, r.width() - 160.0);
+                if button::toggle(ui, r, shelf.label(), *on) {
+                    next[i].1 = !on;
+                    changed = true;
+                }
+                let up = Rect::from_center_size(pos2(r.right() - 112.0, r.center().y), vec2(28.0, 28.0));
+                let down = Rect::from_center_size(pos2(r.right() - 80.0, r.center().y), vec2(28.0, 28.0));
+                if button::IconButton::new(Icon::ChevronUp, t!("ana.raf_yukari")).id(("raf-yukari", i)).enabled(i > 0).glyph(16.0).show(ui, up).clicked() {
+                    next.swap(i, i - 1);
+                    changed = true;
+                }
+                if button::IconButton::new(Icon::ChevronDown, t!("ana.raf_asagi")).id(("raf-asagi", i)).enabled(i + 1 < order.len()).glyph(16.0).show(ui, down).clicked() {
+                    next.swap(i, i + 1);
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = app.engine.db.set("ana_raflar", &shelf_kv(&next));
+            }
+        });
+        // Kendi temaların: klasör ve şu anki temadan düzenlenebilir kopya.
+        if !ds::phone() {
+            let n_user = self.themes.iter().filter(|t| !t.builtin).count();
+            let desc = if n_user == 0 { t!("tema.kendi_aciklama").to_string() } else { t!("tema.kendi_sayi", n = n_user).to_string() };
+            row(self, ui, w, Pos::Middle, 84.0, t!("tema.kendi"), &desc, |app, ui, ctrl| {
+                let (r, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "tema-klasor", t!("tema.klasoru_ac"), Some(Icon::Folder));
+                if b.clicked() {
+                    let dir = crate::ui::theme::user_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    open_folder(&dir);
+                }
+                let (_, b) = button::pill(ui, pos2(r.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "tema-kopya", t!("tema.kopya"), Some(Icon::Plus));
+                if b.clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.copy_current_theme(&ctx);
+                }
+            });
+        }
+    }
+
+    /// Şu anki temanın düzenlenebilir kopyasını tema klasörüne yaz, seç ve klasörü göster.
+    pub(crate) fn copy_current_theme(&mut self, ctx: &egui::Context) {
+        let dir = crate::ui::theme::user_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let t = self.theme_pref.resolve(ctx, &self.themes).clone();
+        let base: String = t.name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let mut n = 1;
+        let path = loop {
+            let p = dir.join(format!("{}{}.json", base.trim_matches('-'), if n == 1 { String::new() } else { format!("-{n}") }));
+            if !p.exists() {
+                break p;
+            }
+            n += 1;
+        };
+        match std::fs::write(&path, crate::ui::theme::example(&t)) {
+            Ok(()) => {
+                self.reload_themes();
+                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                self.set_theme_pref(ctx, crate::ui::ThemePref::Named(format!("dosya:{stem}")));
+                self.engine.notify(crate::engine::ToastKind::Success, t!("tema.kopya_tamam", dosya = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()));
+                open_folder(&dir);
+            }
+            Err(e) => self.engine.notify(crate::engine::ToastKind::Error, t!("tema.kopya_hata", hata = e)),
+        }
     }
 
     /// Performans: bellek profili ve şu anki kullanım.
@@ -867,6 +1053,14 @@ impl App {
                 }
             });
         });
+        let vstep = crate::ui::VOLUME_STEP.load(std::sync::atomic::Ordering::Relaxed);
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ses_adimi"), t!("ayarlar.ses_adimi_aciklama"), |app, ui, ctrl| {
+            let opts = [(5u8, "%5"), (10, "%10"), (20, "%20")];
+            if let Some(v) = chips(ui, ctrl, "ses-adimi", &opts, vstep) {
+                crate::ui::VOLUME_STEP.store(v, std::sync::atomic::Ordering::Relaxed);
+                let _ = app.engine.db.set("ses_adimi", &v.to_string());
+            }
+        });
         let left = sleep.and_then(|s| s.remaining()).map(|d| t!("ayarlar.dk_kaldi", n = d.as_secs().div_ceil(60)));
         let desc = match (sleep.map(|s| s.choice), left) {
             (Some(crate::engine::Sleep::EndOfTrack), _) => t!("ayarlar.uyku_parca_sonu").to_string(),
@@ -989,20 +1183,7 @@ impl App {
                 x -= ds::S2;
             }
         });
-        let pref = self.theme_pref;
-        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.tema"), "", |app, ui, ctrl| {
-            let mut x = ctrl.right();
-            for p in crate::ui::ThemePref::ALL.iter().rev() {
-                let gw = kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0;
-                x -= gw;
-                let (_, clicked) = button::chip(ui, pos2(x, ctrl.center().y - 16.0), ("tema", p.label()), p.label(), pref == *p);
-                if clicked {
-                    let ctx = ui.ctx().clone();
-                    app.set_theme_pref(&ctx, *p);
-                }
-                x -= ds::S2;
-            }
-        });
+        self.settings_themes(ui, w);
         let (glass, pill) = (self.player_glass, self.volume_pill);
         // Telefonda anlamsız (masaüstü oynatıcı çubuğu, klavyeyle ölçek).
         if !ds::phone() {
@@ -1203,6 +1384,24 @@ impl App {
         if ds::TOUCH {
             return;
         }
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.ayar_aktar"), t!("ayarlar.ayar_aktar_aciklama"), |app, ui, ctrl| {
+            let (r, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-ice", t!("ayarlar.ice_aktar"), Some(Icon::Download));
+            if b.clicked()
+                && let Some(path) = crate::dialogs::pick_json(t!("ayarlar.ice_aktar"))
+            {
+                let ctx = ui.ctx().clone();
+                app.import_settings(&ctx, &path);
+            }
+            let (_, b) = button::pill(ui, pos2(r.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "ayar-disa", t!("ayarlar.disa_aktar"), Some(Icon::Share));
+            if b.clicked()
+                && let Some(path) = crate::dialogs::save_json(t!("ayarlar.disa_aktar"), "soundify-ayarlar.json")
+            {
+                match std::fs::write(&path, app.export_settings()) {
+                    Ok(()) => app.engine.notify(crate::engine::ToastKind::Success, t!("ayarlar.disa_tamam")),
+                    Err(e) => app.engine.notify(crate::engine::ToastKind::Error, t!("ayarlar.aktar_hata", hata = e)),
+                }
+            }
+        });
         row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.veriler"), &t!("ayarlar.veriler_aciklama", yol = dir.display()), |_, ui, ctrl| {
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-klasor", t!("ayarlar.klasoru_ac"), Some(Icon::Folder));
             if resp.clicked() {
@@ -1211,38 +1410,131 @@ impl App {
         });
     }
 
+    /// Ayarlar dosyası: kişisel ayarlar (hesaplar, geçmiş, önbellek ve bu bilgisayara özgü
+    /// klasör/aygıt seçimleri hariç), kısayollar ve kullanıcı tema dosyaları.
+    pub(crate) fn export_settings(&self) -> String {
+        let mut kv = serde_json::Map::new();
+        for k in PORTABLE_KEYS {
+            if let Ok(Some(v)) = self.engine.db.get(k) {
+                kv.insert(k.to_string(), v.into());
+            }
+        }
+        let mut themes = serde_json::Map::new();
+        if let Ok(rd) = std::fs::read_dir(crate::ui::theme::user_dir()) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "json")
+                    && let (Some(name), Ok(text)) = (p.file_name(), std::fs::read_to_string(&p))
+                {
+                    themes.insert(name.to_string_lossy().to_string(), text.into());
+                }
+            }
+        }
+        serde_json::to_string_pretty(&serde_json::json!({ "soundify_ayarlar": 1, "surum": env!("CARGO_PKG_VERSION"), "ayarlar": kv, "temalar": themes })).unwrap_or_default()
+    }
+
+    /// Ayarlar dosyasını uygula: anahtarlar yazılır, tema dosyaları klasöre konur; tema, vurgu,
+    /// yoğunluk ve kısayollar hemen, geri kalanı yeniden açılışta.
+    pub(crate) fn import_settings(&mut self, ctx: &egui::Context, path: &std::path::Path) {
+        let parsed: Result<serde_json::Value, String> = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()));
+        let v = match parsed {
+            Ok(v) if v.get("soundify_ayarlar").is_some() => v,
+            Ok(_) => return self.engine.notify(crate::engine::ToastKind::Error, t!("ayarlar.aktar_hata", hata = t!("ayarlar.aktar_degil"))),
+            Err(e) => return self.engine.notify(crate::engine::ToastKind::Error, t!("ayarlar.aktar_hata", hata = e)),
+        };
+        let mut n = 0;
+        if let Some(o) = v.get("ayarlar").and_then(|o| o.as_object()) {
+            for (k, val) in o {
+                if PORTABLE_KEYS.contains(&k.as_str())
+                    && let Some(s) = val.as_str()
+                {
+                    let _ = self.engine.db.set(k, s);
+                    n += 1;
+                }
+            }
+        }
+        if let Some(o) = v.get("temalar").and_then(|o| o.as_object()) {
+            let dir = crate::ui::theme::user_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            for (name, text) in o {
+                // Yalnız düz dosya adı (klasör dışına yazılmaz).
+                let safe = std::path::Path::new(name).file_name().is_some_and(|f| f == name.as_str()) && name.ends_with(".json");
+                if safe && let Some(t) = text.as_str() {
+                    let _ = std::fs::write(dir.join(name), t);
+                }
+            }
+        }
+        let db = self.engine.db.clone();
+        let kv = |k: &str| db.get(k).ok().flatten();
+        self.reload_themes();
+        self.accent_pref = crate::ui::theme::AccentPref::from_kv(kv("vurgu").as_deref());
+        self.density_pref = match kv("yogunluk").as_deref() {
+            Some("rahat") => Some(crate::ui::theme::Density::Comfortable),
+            Some("sik") => Some(crate::ui::theme::Density::Compact),
+            _ => None,
+        };
+        self.keymap = crate::ui::keymap::Keymap::from_kv(kv("kisayollar").as_deref());
+        crate::ui::keymap::set_menu_keymap(&self.keymap);
+        let pref = crate::ui::ThemePref::from_kv(kv("tema").as_deref());
+        self.set_theme_pref(ctx, pref);
+        self.engine.notify(crate::engine::ToastKind::Success, t!("ayarlar.ice_tamam", n = n));
+    }
+
     fn settings_shortcuts(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, t!("ayarlar.klavye_kisayollari"));
-        // macOS sembolleriyle yazılır; diğer sistemlerde `kit::keys` Ctrl/Alt/Shift'e çevirir.
-        let c = "⌘";
-        let rows = [
-            (t!("ayarlar.ks_cal"), t!("ayarlar.ks_bosluk").to_string()),
-            (t!("ayarlar.ks_sonraki"), format!("⌃{c}→  /  ⌃{c}←")),
+        // Değiştirilebilenler: kısayol(lar), "Değiştir" (sıradaki tuşu bekler), değiştirildiyse sıfırla.
+        let rows: Vec<(crate::ui::actions::Action, Vec<String>, bool)> = crate::ui::keymap::DEFAULTS
+            .iter()
+            .map(|(a, _)| (*a, self.keymap.chords(*a).iter().map(|c| kit::keys(&c.display()).into_owned()).collect(), self.keymap.changed(*a)))
+            .collect();
+        let capturing = self.capturing;
+        let n = rows.len();
+        for (i, (a, keys, changed)) in rows.into_iter().enumerate() {
+            let label = crate::ui::keymap::action_label(a);
+            let mut shown = keys.join("  /  ");
+            if a == crate::ui::actions::Action::PlayPause {
+                let space = t!("ayarlar.ks_bosluk").to_string();
+                shown = if shown.is_empty() { space } else { format!("{space}  /  {shown}") };
+            }
+            if shown.is_empty() {
+                shown = t!("ayarlar.ks_yok").to_string();
+            }
+            row(self, ui, w, pos_of(i, n), 48.0, label, "", |app, ui, ctrl| {
+                let waiting = capturing == Some(a);
+                let (r, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, ("ks-degistir", i), if waiting { t!("ayarlar.ks_bekleniyor") } else { t!("ayarlar.ks_degistir") }, None);
+                if b.clicked() {
+                    app.capturing = if waiting { None } else { Some(a) };
+                }
+                let mut right = r.left() - ds::S2;
+                if changed {
+                    let reset = Rect::from_center_size(pos2(right - 14.0, ctrl.center().y), vec2(28.0, 28.0));
+                    if button::IconButton::new(Icon::Refresh, t!("ayarlar.ks_varsayilan")).id(("ks-sifirla", i)).tip(t!("ayarlar.ks_varsayilan")).glyph(16.0).show(ui, reset).clicked() {
+                        app.set_shortcut(a, None);
+                    }
+                    right = reset.left() - ds::S2;
+                }
+                let g = kit::galley(ui, &shown, ds::time(), if waiting { ds::green() } else { ds::text() }, 300.0);
+                let kr = Align2::RIGHT_CENTER.anchor_size(pos2(right, ctrl.center().y), g.size() + vec2(16.0, 8.0));
+                ui.painter().rect_filled(kr, 6.0, ds::hover());
+                ui.painter().galley_with_override_text_color(kr.min + vec2(8.0, 4.0), g, if waiting { ds::green() } else { ds::text() });
+            });
+        }
+        if cfg!(target_os = "macos") {
+            kit::space(ui, vec2(w, 6.0));
+            let r = kit::space(ui, vec2(w, 20.0));
+            kit::text(ui, r.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, t!("ayarlar.ks_macos_not"), ds::small(), ds::text3(), w - 36.0);
+        }
+        // Sabitler (değişmez): sarma, kaydırma, liste, kapat.
+        group(ui, t!("ayarlar.ks_sabit"));
+        let fixed = [
             (t!("ayarlar.ks_sar"), "⇧ →  /  ⇧ ←".to_string()),
-            (t!("ayarlar.ks_ses"), format!("{c} ↑  /  {c} ↓")),
-            (t!("ayarlar.ks_sessiz"), format!("M  /  ⌥{c} ↓")),
-            (t!("ayarlar.ks_karistir"), format!("{c} S  /  {c} R")),
-            (t!("ayarlar.ks_begen"), format!("{c} L")),
-            (t!("ayarlar.ks_ara"), format!("{c} K  /  ⇧{c} F  ·  /")),
-            (t!("ayarlar.ks_listede_ara"), format!("{c} F")),
-            (t!("ayarlar.ks_yeni_playlist"), format!("{c} N  /  ⇧{c} S")),
-            (t!("ayarlar.ks_sayfalar"), format!("{c} 1  /  {c} 2  /  {c} 3")),
-            (t!("ayarlar.ks_kuyruk"), format!("⌥{c} Q  /  ⌥{c} N  /  ⌥{c} L")),
-            (t!("ayarlar.ks_benzer"), format!("⌥{c} R  /  ⌥{c} E")),
-            (t!("ayarlar.ks_istatistik"), format!("⇧{c} I")),
-            (t!("ayarlar.ks_kenar"), format!("⌥{c} S  /  ⌥{c} A")),
-            (t!("ayarlar.ks_profil"), format!("⇧{c} P  /  {c} ,")),
-            (t!("ayarlar.ks_geri"), format!("{c} [  /  {c} ]  /  ⌥ ←  /  ⌥ →")),
-            (t!("ayarlar.ks_mini"), format!("⌥{c} M  /  {c} /")),
             (t!("ayarlar.ks_kaydir"), "Home  /  End  /  PgUp  /  PgDn".to_string()),
             (t!("ayarlar.ks_orta_tus"), t!("ayarlar.ks_orta_tus_tus").to_string()),
-            (t!("ayarlar.ks_zoom"), format!("{c} +  /  {c} −  /  {c} 0")),
-            (t!("ayarlar.ks_pencere"), format!("{c} W  /  {c} Q")),
             (t!("ayarlar.ks_liste"), "↑ ↓  /  Enter".to_string()),
             (t!("ayarlar.ks_kapat"), "Esc".to_string()),
         ];
-        let n = rows.len();
-        for (i, (what, keys)) in rows.into_iter().enumerate() {
+        let n = fixed.len();
+        for (i, (what, keys)) in fixed.into_iter().enumerate() {
             let keys = kit::keys(&keys).into_owned();
             row(self, ui, w, pos_of(i, n), 46.0, what, "", |_, ui, ctrl| {
                 let g = kit::galley(ui, &keys, ds::time(), ds::text(), 300.0);
@@ -1368,6 +1660,105 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
     row_impl(app, ui, w, pos, h, title, desc, true, None, control);
 }
 
+/// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
+/// aygıtlar yok.
+const PORTABLE_KEYS: [&str; 40] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi",
+];
+
+/// Başlık ve açıklamanın altında satır genişliğinde içerik olan satır (tema kartları, renkler).
+#[allow(clippy::too_many_arguments)]
+fn row_block(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, title: &str, desc: &str, content_h: f32, draw: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
+    let (searching, show, head) = FILTER.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.0.is_empty() {
+            return (false, true, None);
+        }
+        let hit = title.to_lowercase().contains(&f.0) || desc.to_lowercase().contains(&f.0);
+        if hit {
+            f.2 += 1;
+        }
+        (true, hit, if hit { f.1.take() } else { None })
+    });
+    if !show {
+        return;
+    }
+    if let Some(g) = head {
+        draw_group(ui, &g);
+    }
+    let pos = if searching { Pos::Only } else { pos };
+    let tw = w - 36.0;
+    let dg = (!desc.is_empty()).then(|| kit::galley_wrapped(ui, desc, ds::small(), ds::text2(), tw, 2));
+    let head_h = 18.0 + 20.0 + dg.as_ref().map_or(0.0, |g| 3.0 + g.size().y) + 14.0;
+    let r = kit::space(ui, vec2(w, head_h + content_h + 18.0));
+    if matches!(pos, Pos::First | Pos::Middle) {
+        ui.add_space(-ui.spacing().item_spacing.y);
+    }
+    let k = ds::r_m() as u8;
+    let cr = match pos {
+        Pos::Only => CornerRadius::same(k),
+        Pos::First => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },
+        Pos::Last => CornerRadius { nw: 0, ne: 0, sw: k, se: k },
+        Pos::Middle => CornerRadius::ZERO,
+    };
+    ui.painter().rect_filled(r, cr, ds::surface());
+    if matches!(pos, Pos::Middle | Pos::Last) {
+        ui.painter().line_segment([r.left_top() + vec2(18.0, 0.0), r.right_top() - vec2(18.0, 0.0)], egui::Stroke::new(1.0, ds::divider()));
+    }
+    kit::text(ui, pos2(r.left() + 18.0, r.top() + 18.0), Align2::LEFT_TOP, title, ds::title(), ds::text(), tw);
+    if let Some(g) = dg {
+        ui.painter().galley_with_override_text_color(pos2(r.left() + 18.0, r.top() + 41.0), g, ds::text2());
+    }
+    let area = Rect::from_min_size(pos2(r.left() + 18.0, r.top() + head_h), vec2(tw, content_h));
+    draw(app, ui, area);
+}
+
+/// Temanın küçük önizlemesi: zemin, kenar çubuğu ya da üst sekmeler, kartlar, oynatıcı ve vurgu.
+fn theme_preview(p: &egui::Painter, rect: Rect, t: &crate::ui::theme::Theme) {
+    use crate::ui::theme::{Backdrop, Nav};
+    let pal = t.palette;
+    let rad = 10.0;
+    match t.look.backdrop {
+        Backdrop::Solid => {
+            p.rect_filled(rect, rad, pal.bg);
+        }
+        Backdrop::Gradient { stops, .. } => {
+            crate::ui::kit::round_gradient_on(p, rect, rad, stops[0], stops[2], false);
+        }
+    }
+    let inner = rect.shrink(6.0);
+    let (side, main) = match t.look.nav {
+        Nav::Sidebar => {
+            let side = Rect::from_min_max(inner.min, pos2(inner.left() + inner.width() * 0.28, inner.bottom() - 18.0));
+            (Some(side), Rect::from_min_max(pos2(side.right() + 5.0, inner.top()), pos2(inner.right(), inner.bottom() - 18.0)))
+        }
+        Nav::TopTabs => {
+            for i in 0..3 {
+                p.rect_filled(Rect::from_min_size(pos2(inner.left() + 16.0 + i as f32 * 22.0, inner.top() + 1.0), vec2(18.0, 6.0)), 3.0, if i == 0 { pal.active } else { pal.item });
+            }
+            let side = Rect::from_min_max(pos2(inner.left(), inner.top() + 12.0), pos2(inner.left() + inner.width() * 0.24, inner.bottom() - 18.0));
+            (Some(side), Rect::from_min_max(pos2(side.right() + 5.0, inner.top() + 12.0), pos2(inner.right(), inner.bottom() - 18.0)))
+        }
+    };
+    if let Some(s) = side {
+        p.rect_filled(s, 5.0, pal.sidebar);
+        for i in 0..4 {
+            p.rect_filled(Rect::from_min_size(pos2(s.left() + 5.0, s.top() + 6.0 + i as f32 * 9.0), vec2(s.width() * if i == 0 { 0.7 } else { 0.5 }, 4.0)), 2.0, if i == 0 { pal.text } else { pal.text3 });
+        }
+    }
+    p.rect_filled(main, 5.0, pal.surface);
+    p.rect_filled(Rect::from_min_size(main.min + vec2(6.0, 6.0), vec2(main.width() * 0.5, 6.0)), 3.0, pal.text);
+    p.rect_filled(Rect::from_min_size(main.min + vec2(6.0, 16.0), vec2(main.width() * 0.35, 4.0)), 2.0, pal.text2);
+    for i in 0..3 {
+        let x = main.left() + 6.0 + i as f32 * (main.width() - 12.0) / 3.0;
+        p.rect_filled(Rect::from_min_size(pos2(x, main.top() + 26.0), vec2((main.width() - 12.0) / 3.0 - 4.0, main.height() - 32.0)), 3.0, pal.item);
+    }
+    let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 13.0), inner.max);
+    p.rect_filled(bar, 5.0, pal.popup);
+    p.circle_filled(bar.center(), 4.5, pal.green);
+    p.rect_filled(Rect::from_min_size(pos2(bar.center().x + 10.0, bar.center().y - 1.0), vec2(bar.width() * 0.3, 2.0)), 1.0, pal.track);
+}
+
 /// Sağa yaslı seçim hapları (bellek profili deseni). Tıklanan değer döner.
 fn chips<T: Copy + PartialEq>(ui: &mut egui::Ui, ctrl: Rect, salt: &str, opts: &[(T, &str)], cur: T) -> Option<T> {
     let mut x = ctrl.right();
@@ -1414,7 +1805,7 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
     if matches!(pos, Pos::First | Pos::Middle) {
         ui.add_space(-ui.spacing().item_spacing.y);
     }
-    let k = ds::R_M as u8;
+    let k = ds::r_m() as u8;
     let cr = match pos {
         Pos::Only => CornerRadius::same(k),
         Pos::First => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },

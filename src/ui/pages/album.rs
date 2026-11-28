@@ -37,8 +37,8 @@ impl App {
                 scroll(ui, ("album-y", key), |ui| {
                     let w = ui.available_width();
                     let r = kit::space(ui, vec2(w, 244.0));
-                    states::skeleton(ui, Rect::from_min_size(r.min + Vec2::splat(ds::S6), Vec2::splat(196.0)), ds::R_S);
-                    states::skeleton(ui, Rect::from_min_size(r.min + vec2(244.0, 90.0), vec2((w - 300.0).min(420.0), 40.0)), ds::R_S);
+                    states::skeleton(ui, Rect::from_min_size(r.min + Vec2::splat(ds::S6), Vec2::splat(196.0)), ds::r_s());
+                    states::skeleton(ui, Rect::from_min_size(r.min + vec2(244.0, 90.0), vec2((w - 300.0).min(420.0), 40.0)), ds::r_s());
                     states::skeleton_rows(ui, 6);
                 });
             } else if let Some(e) = failed

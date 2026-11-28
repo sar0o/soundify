@@ -16,6 +16,8 @@ mod gfx;
 mod anim;
 mod hype;
 pub(crate) mod frame;
+pub(crate) mod theme;
+pub(crate) mod keymap;
 mod sense;
 pub(crate) mod lol;
 pub(crate) mod mem;
@@ -49,6 +51,12 @@ pub use nav::Route;
 
 /// İleri/geri sarma adımı (ms): klavye (⇧ ←/→) ve medya tuşları; Ayarlar → Çalma.
 pub(crate) static SEEK_STEP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10_000);
+/// Ses kısayollarının adımı (yüzde; kv `ses_adimi`).
+pub(crate) static VOLUME_STEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(10);
+
+pub(crate) fn volume_step() -> f32 {
+    VOLUME_STEP.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
 
 pub(crate) fn seek_step() -> u64 {
     SEEK_STEP_MS.load(std::sync::atomic::Ordering::Relaxed)
@@ -182,6 +190,19 @@ pub struct App {
     pub(crate) reduce_motion: bool,
     /// Tema tercihi (koyu / açık / sistemle aynı).
     pub(crate) theme_pref: ThemePref,
+    /// Yerleşik + kullanıcı temaları (ilki Gece).
+    pub(crate) themes: Vec<theme::Theme>,
+    /// Kullanıcı tema klasörünün izi ve son bakılan an (dosya değişince yeniden yüklenir).
+    theme_stamp: u64,
+    theme_checked: f64,
+    /// Şu an gösterilen temanın kimliği (geçiş solması yalnız tema değişince).
+    theme_shown: String,
+    /// Vurgu seçimi (kv `vurgu`) ve yoğunluk (kv `yogunluk`; yoksa temanınki).
+    pub(crate) accent_pref: theme::AccentPref,
+    pub(crate) density_pref: Option<theme::Density>,
+    /// Klavye kısayolları (kv `kisayollar`) ve Ayarlar'da yeni tuşu beklenen eylem.
+    pub(crate) keymap: keymap::Keymap,
+    pub(crate) capturing: Option<actions::Action>,
     /// Dil tercihi: dil kodu ya da "sistem" (kv `dil`).
     pub(crate) lang_pref: String,
     /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
@@ -416,7 +437,20 @@ impl App {
         if !cfg!(test) {
             crate::i18n::set_lang(if lang_pref == "sistem" { crate::i18n::system_lang() } else { &lang_pref });
         }
-        ds::set_theme(theme_pref.resolve(ctx));
+        let mut themes = theme::builtins();
+        themes.extend(theme::load_user(&theme::user_dir()));
+        let accent_pref = theme::AccentPref::from_kv(kv("vurgu").as_deref());
+        let density_pref = match kv("yogunluk").as_deref() {
+            Some("rahat") => Some(theme::Density::Comfortable),
+            Some("sik") => Some(theme::Density::Compact),
+            _ => None,
+        };
+        {
+            let t = theme_pref.resolve(ctx, &themes);
+            let (p, l) = theme_parts(t, accent_pref, density_pref, None);
+            ds::set_palette(p);
+            ds::set_look(l);
+        }
         ds::apply(ctx);
         // Windows'ta pencere tutamacı gerekiyor: `new` kurar.
         let media = if cfg!(windows) { None } else { audio.as_ref().and_then(|_| media::MediaKeys::new(engine.clone(), None)) };
@@ -468,6 +502,18 @@ impl App {
             pinned: kv("sabitli").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             reduce_motion,
             theme_pref,
+            theme_stamp: theme::dir_stamp(&theme::user_dir()),
+            theme_checked: 0.0,
+            themes,
+            theme_shown: String::new(),
+            accent_pref,
+            density_pref,
+            keymap: {
+                let k = keymap::Keymap::from_kv(kv("kisayollar").as_deref());
+                keymap::set_menu_keymap(&k);
+                k
+            },
+            capturing: None,
             lang_pref,
             player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
@@ -583,6 +629,9 @@ impl App {
         // Geliştirme: SOUNDIFY_OLCEK=1.25 ölçeği zorlar (yerleşim denetimi).
         ds::set_smooth(app.mem.effects());
         ds::set_max_fps(ds::fps_from_kv(kv("kare_hizi").as_deref()));
+        if let Some(v) = kv("ses_adimi").and_then(|v| v.parse::<u8>().ok()) {
+            VOLUME_STEP.store(v.clamp(1, 50), std::sync::atomic::Ordering::Relaxed);
+        }
         ds::set_game_mode(ds::GameMode::from_kv(kv("oyun_kipi").as_deref()));
         ds::set_game_list(&kv("oyun_listesi").unwrap_or_default());
         if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
@@ -957,21 +1006,67 @@ impl App {
     }
 
     pub(crate) fn set_theme_pref(&mut self, ctx: &egui::Context, pref: ThemePref) {
-        self.theme_pref = pref;
         let _ = self.engine.db.set("tema", pref.key());
+        self.theme_pref = pref;
         self.follow_theme(ctx);
     }
 
+    pub(crate) fn set_accent_pref(&mut self, ctx: &egui::Context, pref: theme::AccentPref) {
+        let _ = self.engine.db.set("vurgu", &pref.key());
+        self.accent_pref = pref;
+        self.follow_theme(ctx);
+    }
+
+    pub(crate) fn set_density_pref(&mut self, ctx: &egui::Context, d: Option<theme::Density>) {
+        let key = match d {
+            None => "",
+            Some(theme::Density::Comfortable) => "rahat",
+            Some(theme::Density::Compact) => "sik",
+        };
+        let _ = self.engine.db.set("yogunluk", key);
+        self.density_pref = d;
+        self.follow_theme(ctx);
+    }
+
+    /// Kullanıcı tema klasörü değiştiyse temaları yeniden yükle (iki saniyede bir bakılır).
+    fn watch_user_themes(&mut self, ctx: &egui::Context) {
+        let t = ctx.input(|i| i.time);
+        if t - self.theme_checked < 2.0 {
+            return;
+        }
+        self.theme_checked = t;
+        let stamp = theme::dir_stamp(&theme::user_dir());
+        if stamp != self.theme_stamp {
+            self.theme_stamp = stamp;
+            self.reload_themes();
+            // Düzenlenen tema hemen görünsün (aynı kimlik, yeni renkler).
+            self.theme_shown.clear();
+        }
+    }
+
+    pub(crate) fn reload_themes(&mut self) {
+        let mut themes = theme::builtins();
+        themes.extend(theme::load_user(&theme::user_dir()));
+        self.themes = themes;
+    }
+
     /// Seçilen (ya da sistemin) temasına geç; değişmediyse bir şey yapmaz (her karede çağrılır:
-    /// "sistemle aynı" seçiliyken işletim sistemi teması değişince arayüz de değişir).
+    /// "sistemle aynı" seçiliyken işletim sistemi teması değişince, vurgu kapaktan geliyorsa
+    /// parça değişince de güncellenir).
     fn follow_theme(&mut self, ctx: &egui::Context) {
-        let want = self.theme_pref.resolve(ctx);
-        if ds::palette().theme != want {
-            // Ani geçiş yerine eski zeminden yumuşak geçiş (bkz. `theme_fade_overlay`).
-            if !ds::reduced(ctx) && !self.shot_mode {
+        let cover = if self.accent_pref == theme::AccentPref::Cover { self.now().art.as_deref().and_then(images::cover_color) } else { None };
+        let t = self.theme_pref.resolve(ctx, &self.themes);
+        let (p, l) = theme_parts(t, self.accent_pref, self.density_pref, cover);
+        let changed_theme = t.id != self.theme_shown;
+        if changed_theme || ds::palette() != p || ds::look() != l {
+            // Ani geçiş yerine eski zeminden yumuşak geçiş (bkz. `theme_fade_overlay`); vurgunun
+            // kapakla değişmesi solmasız.
+            if changed_theme && !self.theme_shown.is_empty() && !ds::reduced(ctx) && !self.shot_mode {
                 self.theme_fade = Some((ctx.input(|i| i.time), ds::bg()));
             }
-            ds::set_theme(want);
+            self.theme_shown = t.id.clone();
+            ds::set_palette(p);
+            ds::set_look(l);
             ds::apply(ctx);
             crate::ui::ds::tick(ctx);
         }
@@ -1194,12 +1289,35 @@ impl App {
     }
 }
 
-/// Tema tercihi (kv `tema`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Temadan, vurgu ve yoğunluk seçiminden gösterilecek palet ve görünüş. `cover`: vurgu kapaktan
+/// geliyorsa çalan parçanın baskın rengi.
+pub(crate) fn theme_parts(t: &theme::Theme, accent: theme::AccentPref, density: Option<theme::Density>, cover: Option<egui::Color32>) -> (ds::Palette, theme::Look) {
+    let mut p = t.palette;
+    let mut l = t.look;
+    let pick = match accent {
+        theme::AccentPref::Theme => None,
+        theme::AccentPref::Cover => cover,
+        theme::AccentPref::Fixed(c) => Some(c),
+    };
+    if let Some(c) = pick {
+        p.green = theme::accent_from(c, t.light());
+        // Temanın degradesi vurguyla uyuşmaz: seçilen vurgunun bir ton kaydırılmışı.
+        l.accent2 = l.accent2.map(|_| ds::spin_hue(p.green, 0.08, 1.0));
+    }
+    if let Some(d) = density {
+        l.density = d;
+    }
+    (p, l)
+}
+
+/// Tema tercihi (kv `tema`): Gece, Gündüz, sistemle aynı (Gece/Gündüz) ya da adıyla bir tema
+/// (Chill Vibes, kullanıcının dosyası).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ThemePref {
     Dark,
     Light,
     System,
+    Named(String),
 }
 
 impl ThemePref {
@@ -1207,37 +1325,42 @@ impl ThemePref {
 
     fn from_kv(v: Option<&str>) -> Self {
         match v {
-            Some("acik") => Self::Light,
+            None | Some("koyu") | Some(theme::GECE) => Self::Dark,
+            Some("acik") | Some(theme::GUNDUZ) => Self::Light,
             Some("sistem") => Self::System,
-            _ => Self::Dark,
+            Some(id) => Self::Named(id.to_string()),
         }
     }
 
-    fn key(self) -> &'static str {
+    fn key(&self) -> &str {
         match self {
             Self::Dark => "koyu",
             Self::Light => "acik",
             Self::System => "sistem",
+            Self::Named(id) => id,
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Dark => t!("uygulama.tema_koyu"),
             Self::Light => t!("uygulama.tema_acik"),
-            Self::System => t!("uygulama.tema_sistem"),
+            Self::System | Self::Named(_) => t!("uygulama.tema_sistem"),
         }
     }
 
-    fn resolve(self, ctx: &egui::Context) -> ds::Theme {
-        match self {
-            Self::Dark => ds::Theme::Dark,
-            Self::Light => ds::Theme::Light,
+    /// Bu tercihin şu an gösterilecek teması.
+    pub(crate) fn resolve<'a>(&self, ctx: &egui::Context, themes: &'a [theme::Theme]) -> &'a theme::Theme {
+        let id = match self {
+            Self::Dark => theme::GECE,
+            Self::Light => theme::GUNDUZ,
             Self::System => match ctx.system_theme() {
-                Some(egui::Theme::Light) => ds::Theme::Light,
-                _ => ds::Theme::Dark,
+                Some(egui::Theme::Light) => theme::GUNDUZ,
+                _ => theme::GECE,
             },
-        }
+            Self::Named(id) => id.as_str(),
+        };
+        themes.iter().find(|t| t.id == id).unwrap_or(&themes[0])
     }
 }
 
@@ -1298,6 +1421,7 @@ impl eframe::App for App {
         ds::set_text_boost(ctx.pixels_per_point() <= 1.25);
         #[cfg(not(target_os = "ios"))]
         ds::throttle();
+        self.watch_user_themes(&ctx);
         self.follow_theme(&ctx);
         // Pencere öne gelince beğenileri yokla: telefonda beğenilen şarkı hemen gelsin.
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);

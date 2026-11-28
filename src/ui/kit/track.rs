@@ -290,14 +290,14 @@ impl App {
             Some(vp) => {
                 let origin = ui.min_rect().top();
                 let y0 = top - origin;
-                let a = ((vp.top() - y0) / ds::ROW_H).floor().max(0.0) as usize;
-                let b = (((vp.bottom() - y0) / ds::ROW_H).ceil().max(0.0) as usize + 1).min(rows.len());
+                let a = ((vp.top() - y0) / ds::row_h()).floor().max(0.0) as usize;
+                let b = (((vp.bottom() - y0) / ds::row_h()).ceil().max(0.0) as usize + 1).min(rows.len());
                 (a.min(rows.len()), b)
             }
             None => (0, rows.len()),
         };
         if first > 0 {
-            ui.add_space(first as f32 * ds::ROW_H);
+            ui.add_space(first as f32 * ds::row_h());
         }
         let mut acts: Vec<Act> = Vec::new();
         let mut missing = Vec::new();
@@ -326,8 +326,8 @@ impl App {
             if up || down {
                 ui.data_mut(|d| d.insert_temp(sel_id, selected.unwrap()));
                 // Seçili satır görünür kalsın.
-                let y = top + selected.unwrap() as f32 * ds::ROW_H;
-                ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, ds::ROW_H)), None);
+                let y = top + selected.unwrap() as f32 * ds::row_h();
+                ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, ds::row_h())), None);
             }
         }
 
@@ -338,7 +338,7 @@ impl App {
             }
             // Dokunmatikte satır sürüklenmez: parmakla kaydırma listenin kendisine gitsin.
             let sense = if can_drag(n) && !ds::TOUCH { Sense::click_and_drag() } else { Sense::click() };
-            let (slot, resp) = ui.allocate_exact_size(vec2(w, ds::ROW_H), sense);
+            let (slot, resp) = ui.allocate_exact_size(vec2(w, ds::row_h()), sense);
             // Efektler: çıkarılan satır söner ve sola kayar; çıkınca alttakiler yukarı kayar;
             // sayfa açılırken satırlar sırayla belirir.
             let t_now = ui.input(|i| i.time);
@@ -350,7 +350,7 @@ impl App {
                 }
                 None => 0.0,
             };
-            let lift = self.collapse.as_ref().filter(|c| c.salt == tl.salt && slot.top() >= c.top - 1.0).map_or(0.0, |c| ds::ROW_H * (1.0 - ease((t_now - c.at) / SLIDE_UP)));
+            let lift = self.collapse.as_ref().filter(|c| c.salt == tl.salt && slot.top() >= c.top - 1.0).map_or(0.0, |c| ds::row_h() * (1.0 - ease((t_now - c.at) / SLIDE_UP)));
             let k = n.saturating_sub(first) as f64;
             let appear = if self.reduce_motion || k > 18.0 { 1.0 } else { ease((t_now - self.route_changed_at - k * STAGGER) / APPEAR) };
             if appear < 1.0 {
@@ -501,7 +501,7 @@ impl App {
             ui.set_opacity(opacity);
         }
         if last < rows.len() {
-            ui.add_space((rows.len() - last) as f32 * ds::ROW_H);
+            ui.add_space((rows.len() - last) as f32 * ds::row_h());
             // Aşağıdaki satırların kapakları diske önden insin (kaydırınca hazır).
             if tl.cover {
                 let px = 40.0 * ui.ctx().pixels_per_point();
@@ -513,8 +513,8 @@ impl App {
         if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
             let limit = if tl.local.is_some() || tl.spotify_list.is_some() || tl.custom.is_some() { rows.len() } else { tl.queue_manual };
             if let Some(p) = ui.ctx().pointer_interact_pos() {
-                let to = (((p.y - top) / ds::ROW_H).round().max(0.0) as usize).min(limit);
-                let y = top + to as f32 * ds::ROW_H;
+                let to = (((p.y - top) / ds::row_h()).round().max(0.0) as usize).min(limit);
+                let y = top + to as f32 * ds::row_h();
                 ui.painter().line_segment([pos2(ui.min_rect().left() + 8.0, y), pos2(ui.min_rect().left() + w - 8.0, y)], Stroke::new(2.0, ds::green()));
                 if ui.input(|i| i.pointer.any_released()) {
                     let dest = if to > d.from { to - 1 } else { to };

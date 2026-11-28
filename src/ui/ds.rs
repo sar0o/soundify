@@ -126,6 +126,22 @@ thread_local! {
     /// Bu thread'in (arayüz) o anki paleti. Testler ayrı thread'lerde koştuğu için birbirini
     /// etkilemez.
     static PALETTE: std::cell::Cell<Palette> = const { std::cell::Cell::new(DARK) };
+    /// Temanın renk dışı eksenleri (zemin, malzeme, köşe, yoğunluk, kabuk biçimi).
+    static LOOK: std::cell::Cell<super::theme::Look> = std::cell::Cell::new(super::theme::Look::default());
+}
+
+/// O anki temanın renk dışı eksenleri.
+pub(crate) fn look() -> super::theme::Look {
+    LOOK.with(|l| l.get())
+}
+
+pub(crate) fn set_look(l: super::theme::Look) {
+    LOOK.with(|c| c.set(l));
+}
+
+/// Paleti doğrudan kur (tema + vurgu seçimi).
+pub fn set_palette(p: Palette) {
+    PALETTE.with(|c| c.set(p));
 }
 
 /// O anki palet.
@@ -147,7 +163,9 @@ pub struct DarkScope(Palette);
 
 pub fn dark_scope() -> DarkScope {
     let old = palette();
-    PALETTE.with(|p| p.set(DARK));
+    // Vurgu (kullanıcının seçtiği ya da kapaktan) görselin üstünde de aynı kalır.
+    let accent = if old.theme == Theme::Light { super::theme::accent_from(old.green, false) } else { old.green };
+    PALETTE.with(|p| p.set(Palette { green: accent, ..DARK }));
     DarkScope(old)
 }
 
@@ -180,7 +198,11 @@ pub fn green() -> Color32 { palette().green }
 pub fn danger() -> Color32 { palette().danger }
 pub fn warn() -> Color32 { palette().warn }
 pub fn focus() -> Color32 { palette().focus }
-pub fn spotify() -> Color32 { palette().green }
+/// Spotify'ın kendi yeşili: vurgu rengi değişse de kaynak işareti marka renginde kalır.
+pub fn spotify() -> Color32 { if is_light() { LIGHT.green } else { DARK.green } }
+
+/// Vurgu degradesinin ikinci durağı (oynat düğmesi, afiş); temada yoksa vurgunun kendisi.
+pub fn accent2() -> Color32 { look().accent2.unwrap_or_else(green) }
 pub fn soundcloud() -> Color32 { palette().soundcloud }
 
 /// Zeminin üstüne ince örtü (üzerine gelme, ayraç, yarı saydam yüzey): koyu temada beyaz,
@@ -196,7 +218,7 @@ pub fn lift(c: Color32, k: f32) -> Color32 {
 
 /// Yeşil (ya da başka canlı) dolgunun üstündeki ikon/yazı.
 pub fn on_accent() -> Color32 {
-    Color32::BLACK
+    super::theme::on(green())
 }
 
 /// Gölgelerin rengi (açık temada daha hafif).
@@ -282,10 +304,24 @@ pub const S5: f32 = 20.0;
 pub const S6: f32 = 24.0;
 pub const S8: f32 = 32.0;
 
+/// Köşe yarıçapları (Gece). Bileşenler `r_s()`… erişimcileriyle okur: tema köşe ölçeğini değiştirir.
 pub const R_S: f32 = 8.0;
 pub const R_M: f32 = 12.0;
 pub const R_L: f32 = 18.0;
 pub const R_XL: f32 = 24.0;
+
+pub fn r_s() -> f32 {
+    R_S * look().radius
+}
+pub fn r_m() -> f32 {
+    R_M * look().radius
+}
+pub fn r_l() -> f32 {
+    R_L * look().radius
+}
+pub fn r_xl() -> f32 {
+    R_XL * look().radius
+}
 
 
 // ---------- yerleşim ----------
@@ -300,7 +336,13 @@ pub const PLAYER_H: f32 = 104.0;
 pub const ACTIVITY_W: f32 = 340.0;
 /// İçerik kenar boşluğu.
 pub const GUTTER: f32 = 28.0;
+/// Parça satırının yüksekliği (Rahat); Sıkı yoğunlukta `ROW_H_COMPACT`. Okuyan `row_h()`.
 pub const ROW_H: f32 = 56.0;
+pub const ROW_H_COMPACT: f32 = 46.0;
+
+pub fn row_h() -> f32 {
+    if look().density == super::theme::Density::Compact { ROW_H_COMPACT } else { ROW_H }
+}
 
 /// Dokunmatik ekran (telefon): üzerine gelme yok. Satırlar tek dokunuşla çalar, menü düğmeleri
 /// hep görünür, satırlar sürüklenmez (kaydırma parmağın), pencere kenarı/şeridi yok. Uzun basış
@@ -776,8 +818,11 @@ mod tests {
             let (x, y) = (lum(a), lum(b));
             (x.max(y) + 0.05) / (x.min(y) + 0.05)
         };
-        for p in [DARK, LIGHT] {
-            for bg in [p.bg, p.sidebar, p.surface, p.item] {
+        // Yerleşik bütün temalar (yarı saydam yüzeyler koyu/açık zeminde ölçülür).
+        crate::i18n::set_thread_lang(Some("tr"));
+        for p in super::super::theme::builtins().into_iter().map(|t| t.palette) {
+            let solid = |c: Color32| if c.a() == 255 { c } else { mix(p.bg, Color32::from_rgb(c.r(), c.g(), c.b()), c.a() as f32 / 255.0) };
+            for bg in [p.bg, p.sidebar, p.surface, p.item].map(solid) {
                 assert!(ratio(p.text, bg) >= 7.0, "{:?} metin {bg:?} üzerinde {}", p.theme, ratio(p.text, bg));
                 assert!(ratio(p.text2, bg) >= 4.5, "{:?} text2 {bg:?} üzerinde {}", p.theme, ratio(p.text2, bg));
                 assert!(ratio(p.label, bg) >= 4.5, "{:?} etiket {bg:?} üzerinde {}", p.theme, ratio(p.label, bg));

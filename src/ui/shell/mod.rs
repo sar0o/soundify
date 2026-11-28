@@ -282,7 +282,7 @@ impl App {
         ds::set_bottom_inset(ui.ctx(), shell.inset);
         self.last_screen = screen;
         self.shell = shell;
-        ui.painter().rect_filled(screen, 0.0, ds::bg());
+        paint_backdrop(ui.painter(), full);
         // Pencereyi üst şeritten sürükle (düğmeler bu şeridin üstüne çizildiği için tıklamayı alır).
         self.drag_strip(ui, Rect::from_min_max(screen.min, pos2(shell.side.right(), screen.top() + super::chrome::lights().y.max(ds::S5))), "kenar");
         self.drag_strip(ui, shell.topbar, "ust");
@@ -379,6 +379,16 @@ impl App {
             Route::Stats => self.stats_page(&mut child),
             Route::Settings => self.settings_page(&mut child),
         }
+    }
+}
+
+/// Pencere zemini: temanın düz rengi ya da degradesi.
+pub(crate) fn paint_backdrop(p: &egui::Painter, rect: Rect) {
+    match ds::look().backdrop {
+        crate::ui::theme::Backdrop::Solid => {
+            p.rect_filled(rect, 0.0, ds::bg());
+        }
+        crate::ui::theme::Backdrop::Gradient { stops, angle } => crate::ui::kit::gradient3(p, rect, stops, angle),
     }
 }
 

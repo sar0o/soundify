@@ -85,6 +85,52 @@ fn visible_rows_are_cached_between_frames() {
     assert!(filtered.len() < first.len() && filtered.iter().all(|&i| tracks[i].title.starts_with("Parça 99")));
 }
 
+/// Ayarlar dosyası: dışa aktarılan vurgu, kısayol ve raf sırası başka bir kurulumda geri gelir;
+/// vurgu hemen uygulanır.
+#[test]
+fn settings_export_round_trips() {
+    use crate::ui::{actions::Action, keymap::Chord, theme::AccentPref};
+    let mut a = app();
+    let ctx = a.ctx.clone();
+    let st = a.state_mut();
+    st.set_accent_pref(&ctx, AccentPref::Fixed(egui::Color32::from_rgb(90, 169, 255)));
+    st.set_shortcut(Action::Like, Chord::parse("cmd+j"));
+    let _ = st.engine.db.set("ana_raflar", r#"["albumler","-turler"]"#);
+    let file = st.export_settings();
+    assert!(!file.contains("spotify_refresh") && file.contains("\"vurgu\""), "yalnız taşınabilir ayarlar");
+    let dir = tempfile_dir();
+    let path = dir.join("ayarlar.json");
+    std::fs::write(&path, &file).unwrap();
+    let mut b = app();
+    let ctx = b.ctx.clone();
+    let st = b.state_mut();
+    st.import_settings(&ctx, &path);
+    assert_eq!(st.engine.db.get("ana_raflar").unwrap().as_deref(), Some(r#"["albumler","-turler"]"#));
+    assert_eq!(st.keymap.chords(Action::Like), [Chord::parse("cmd+j").unwrap()]);
+    assert!(matches!(st.accent_pref, AccentPref::Fixed(_)));
+    b.run_steps(2);
+    let accent = crate::ui::ds::palette().green;
+    assert_ne!(accent, crate::ui::ds::DARK.green, "vurgu hemen uygulandı");
+}
+
+fn tempfile_dir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("soundify-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Sıkı yoğunluk satırları kısaltır; tema köşe ölçeği yarıçapları büyütür.
+#[test]
+fn density_and_radius_follow_the_look() {
+    let mut h = app();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_density_pref(&ctx, Some(crate::ui::theme::Density::Compact));
+    h.run_steps(1);
+    assert_eq!(crate::ui::ds::row_h(), crate::ui::ds::ROW_H_COMPACT);
+    crate::ui::ds::set_look(crate::ui::theme::Look { radius: 1.5, ..crate::ui::ds::look() });
+    assert_eq!(crate::ui::ds::r_m(), crate::ui::ds::R_M * 1.5);
+}
+
 /// Motor ayrı thread'de çalışır: koşul sağlanana kadar kare çiz (en fazla ~3 sn).
 fn until(h: &mut Harness<'static, App>, what: &str, ok: impl Fn(&App) -> bool) {
     for _ in 0..300 {
@@ -290,6 +336,29 @@ fn activity_panel_shows_real_history() {
     for title in ["Parça 1", "Parça 2"] {
         assert!(h.query_all_by_label(title).next().is_some(), "{title} geçmişte görünmeli");
     }
+}
+
+/// Ayarlar → Kısayollar: "Değiştir"den sonraki tuş eylemin kısayolu olur, hemen çalışır,
+/// eski kısayol çalışmaz; Esc vazgeçer.
+#[test]
+fn shortcut_capture_rebinds() {
+    use crate::ui::actions::Action;
+    let mut h = app();
+    h.state_mut().capturing = Some(Action::Search);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::J);
+    h.run_steps(2);
+    assert_eq!(h.state().capturing, None);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    assert_eq!(h.state().nav.cur, Route::Home, "eski kısayol artık aramıyor");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::J);
+    h.run_steps(3);
+    assert_eq!(h.state().nav.cur, Route::Search, "yeni kısayol arıyor");
+    h.state_mut().capturing = Some(Action::Like);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().capturing, None);
+    assert!(!h.state().keymap.changed(Action::Like), "Esc değiştirmez");
 }
 
 #[test]
@@ -1315,7 +1384,7 @@ pub(super) mod shots {
         for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
             let mut h = smooth_app(size, ppp);
             h.state_mut().player_glass = false;
-            for cat in ["depolama", "gorunum", "performans"] {
+            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma"] {
                 h.state_mut().settings_anchor = Some(cat);
                 h.state_mut().go(Route::Settings);
                 h.run_steps(40);

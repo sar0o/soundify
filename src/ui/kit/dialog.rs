@@ -16,9 +16,9 @@ const DESC_MAX: usize = 300;
 
 /// Giriş kutusu zemini: diyalogdan koyu, ince kenarlı; odaktayken kenar belirginleşir.
 fn field(ui: &egui::Ui, rect: Rect, focused: bool) {
-    ui.painter().rect_filled(rect, ds::R_S, ds::bg());
+    ui.painter().rect_filled(rect, ds::r_s(), ds::bg());
     let stroke = if focused { egui::Stroke::new(1.5, ds::text2()) } else { egui::Stroke::new(1.0, ds::border()) };
-    ui.painter().rect_stroke(rect, ds::R_S, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, ds::r_s(), stroke, egui::StrokeKind::Inside);
 }
 
 /// Açılış animasyonunun kimliği: diyalog kapanınca sıfırlanır ki her açılışta yeniden oynasın.
@@ -95,8 +95,8 @@ impl App {
         let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - t) * 16.0), vec2(w, h));
         // Kartın kendisi tıklamayı yutar (perde kapatmasın).
         fg.interact(card, ui.make_persistent_id("diyalog-kart"), Sense::click());
-        shadow(&fg, card, ds::R_L, 40, [0, 16], Color32::from_black_alpha(160));
-        fg.painter().rect_filled(card, ds::R_L, ds::popup());
+        shadow(&fg, card, ds::r_l(), 40, [0, 16], Color32::from_black_alpha(160));
+        fg.painter().rect_filled(card, ds::r_l(), ds::popup());
         let inner = card.shrink(ds::S6);
         let mut close = scrim.clicked() || ui.input(|i| i.key_pressed(Key::Escape));
         let mut done = false;
@@ -125,8 +125,8 @@ impl App {
                         picked.iter().filter_map(|t| t.artwork.clone()).filter(|a| seen.insert(a.clone())).take(4).collect()
                     }
                 };
-                shadow(&fg, cover, ds::R_M, 24, [0, 8], Color32::from_black_alpha(120));
-                self.mosaic(&fg, &covers, cover, ds::R_M, Icon::Playlist);
+                shadow(&fg, cover, ds::r_m(), 24, [0, 8], Color32::from_black_alpha(120));
+                self.mosaic(&fg, &covers, cover, ds::r_m(), Icon::Playlist);
                 let sub = if picked.is_empty() {
                     if editing { t!("diyalog.kapak_alt").to_string() } else { t!("diyalog.karisik_alt").to_string() }
                 } else {
@@ -237,8 +237,8 @@ impl App {
                 // Solda kapak önizlemesi + "Kapak seç"; sağda ad, sanatçı, albüm kutuları.
                 let cover_rect = Rect::from_min_size(inner.left_top() + vec2(0.0, 52.0), Vec2::splat(156.0));
                 let shown: Vec<String> = cover.as_ref().map(|p| p.to_string_lossy().into_owned()).or_else(|| track.artwork.clone()).into_iter().collect();
-                shadow(&fg, cover_rect, ds::R_M, 24, [0, 8], Color32::from_black_alpha(120));
-                self.mosaic(&fg, &shown, cover_rect, ds::R_M, Icon::Note);
+                shadow(&fg, cover_rect, ds::r_m(), 24, [0, 8], Color32::from_black_alpha(120));
+                self.mosaic(&fg, &shown, cover_rect, ds::r_m(), Icon::Note);
                 let pick = Rect::from_min_size(pos2(cover_rect.left(), cover_rect.bottom() + ds::S3), vec2(cover_rect.width(), 36.0));
                 if button::solid(&fg, pick, "duzenle-kapak", t!("diyalog.kapak_sec"), ds::popup(), ds::text(), true).clicked()
                     && !cfg!(test)
