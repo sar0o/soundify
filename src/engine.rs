@@ -103,6 +103,8 @@ pub enum ToastAction {
     Open(ListId),
     /// Gizlenen sanatçıyı yeniden çal (anahtar, ad).
     UnhideArtist(String, String),
+    /// Temizlenen elle kuyruğu geri koy (eski sırasıyla).
+    RestoreQueue(Vec<Track>),
 }
 
 /// Öneri isteğinin amacı: sonuç nereye gidecek.
@@ -539,6 +541,8 @@ pub enum Cmd {
     QueueRemove(QueueItem),
     QueueMove { from: usize, to: usize },
     QueueClear,
+    /// Temizlenen elle kuyruğu geri koy ("Geri al").
+    RestoreQueue(Vec<Track>),
     CreateLocal { name: String, description: String, add: Vec<Track> },
     AddToLocal(i64, Vec<Track>),
     /// Düzenlenebilir Spotify playlist'ine ekle / çıkar (playlist adresi, …).
@@ -2635,10 +2639,26 @@ impl Engine {
             }
             Cmd::QueueClear => {
                 let mut st = self.st();
+                let old: Vec<Track> = st.queue.manual().cloned().collect();
                 st.queue.clear_manual();
-                st.notify(ToastKind::Info, t!("kuyruk_motor.temizlendi"));
+                if old.is_empty() {
+                    st.notify(ToastKind::Info, t!("kuyruk_motor.temizlendi"));
+                } else {
+                    st.notify_action(ToastKind::Info, t!("kuyruk_motor.temizlendi"), t!("motor.geri_al"), ToastAction::RestoreQueue(old));
+                }
                 drop(st);
                 self.after_queue_change();
+            }
+            Cmd::RestoreQueue(tracks) => {
+                let idle = self.st().queue.current().is_none();
+                {
+                    let mut st = self.st();
+                    for t in tracks {
+                        st.queue.enqueue(t);
+                    }
+                }
+                self.after_queue_change();
+                self.start_if_idle(idle);
             }
             Cmd::CreateLocal { name, description, add } => {
                 let n = add.len();

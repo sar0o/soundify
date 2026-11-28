@@ -210,6 +210,8 @@ pub struct App {
     pub(crate) ext: crate::ext::Hub,
     /// Komut paleti (açıksa), masaüstü söz penceresi, genel kısayollar (eklentiler).
     pub(crate) palette: Option<palette::Palette>,
+    /// "?" kısayol kartı açık.
+    pub(crate) shortcut_card: bool,
     pub(crate) lyric_window: lyric_window::LyricWindow,
     hotkeys: Option<hotkeys::Hotkeys>,
     /// Dil tercihi: dil kodu ya da "sistem" (kv `dil`).
@@ -526,6 +528,7 @@ impl App {
             capturing: None,
             ext: crate::ext::Hub::start(db.clone(), ext_rt),
             palette: None,
+            shortcut_card: false,
             lyric_window: lyric_window::LyricWindow::from_kv(crate::ext::enabled(&db, crate::ext::LYRICS_WINDOW), kv("eklenti:soz_penceresi:gecirgen").as_deref(), kv("eklenti:soz_penceresi:boy").as_deref()),
             hotkeys: if crate::ext::enabled(&db, crate::ext::HOTKEYS) && !cfg!(test) { hotkeys::Hotkeys::start(ctx) } else { None },
             lang_pref,
@@ -866,6 +869,14 @@ impl App {
                 audio.device = name;
                 if let Some(t) = toast {
                     self.engine.notify_keyed(ToastKind::Success, "cikis", t);
+                }
+                // Aygıta göre ekolayzer: yeni çıkışın kayıtlı ayarı (yoksa olduğu gibi).
+                if let Some(dev) = self.eq_device()
+                    && let Some(saved) = self.engine.db.get(&format!("ses_isleme:aygit:{dev}")).ok().flatten().and_then(|j| serde_json::from_str::<crate::dsp::Settings>(&j).ok())
+                    && saved != self.sound
+                {
+                    log::info!("ekolayzer: {dev} aygıtının ayarı");
+                    self.set_sound(saved);
                 }
             }
             Err(e) => self.engine.notify_keyed(ToastKind::Error, "cikis", t!("uygulama.aygit_acilamadi", hata = e)),
@@ -1547,6 +1558,7 @@ impl eframe::App for App {
         }
         let overlay_span = frame::span(frame::Part::Overlay);
         self.palette_overlay(&ctx);
+        self.shortcut_card(&ctx);
         if self.setup.is_none() && self.mini.is_none() && !self.splash_on(&ctx) {
             self.whats_new(ui);
         }

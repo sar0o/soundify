@@ -1,5 +1,10 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.4.1
+- [sihir] Shortcut card: Press "?" to see every shortcut, including the ones you changed, on one card.
+- [ses] Per-device equalizer: Keep a separate equalizer for speakers and headphones; switching output brings that device's setting automatically (Settings → Equalizer → "Remember per device").
+- [duzelt] Clearing the queue can be undone: the "Queue cleared" notification has "Undo", which brings the tracks back in their old order.
+
 ## 0.4.0
 - [sihir] Extensions: Each one turns on with a single switch in Settings → Extensions. Ones that are off don't run at all and cost no memory or frame time.
 - [sihir] Command palette (⌘K): Actions, pages, settings sections, lists and themes in one box, filtered as you type (accent-insensitive). With no match, "Search: …" opens the full search.

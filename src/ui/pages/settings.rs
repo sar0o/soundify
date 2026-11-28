@@ -821,14 +821,41 @@ impl App {
         }
         if let Ok(j) = serde_json::to_string(&s) {
             let _ = self.engine.db.set("ses_isleme", &j);
+            // Aygıta göre: bu çıkışın ayarı olarak da saklanır (kulaklığa geçince onunki gelir).
+            if let Some(dev) = self.eq_device() {
+                let _ = self.engine.db.set(&format!("ses_isleme:aygit:{dev}"), &j);
+            }
         }
         self.sound = s;
+    }
+
+    /// "Aygıta göre ekolayzer" açıksa şu anki çıkış aygıtının adı.
+    pub(crate) fn eq_device(&self) -> Option<String> {
+        if self.engine.db.get("ekolayzer_aygit").ok().flatten().as_deref() != Some("1") {
+            return None;
+        }
+        self.audio.as_ref().and_then(|a| a.opened_on.clone())
     }
 
     /// Ekolayzer: aç/kapa ve hazır ayarlar; frekans yanıtı eğrisi, 10 dikey bant ve ön
     /// kazanç. Bant çubuğuna çift tıklamak sıfırlar, üzerindeyken tekerlek ±0.5 dB oynatır.
     fn settings_eq(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, t!("ayarlar.ekolayzer"));
+        // Aygıta göre: her çıkışın (hoparlör, kulaklık) kendi ekolayzeri.
+        if self.audio.is_some() {
+            let on = self.engine.db.get("ekolayzer_aygit").ok().flatten().as_deref() == Some("1");
+            let dev = self.audio.as_ref().and_then(|a| a.opened_on.clone()).unwrap_or_default();
+            let desc = if on { t!("ayarlar.eq_aygit_simdi", ad = dev).to_string() } else { t!("ayarlar.eq_aygit_aciklama").to_string() };
+            row_switch(self, ui, w, Pos::Only, 76.0, t!("ayarlar.eq_aygit"), &desc, |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, t!("ayarlar.eq_aygit"), on) {
+                    let _ = app.engine.db.set("ekolayzer_aygit", if on { "0" } else { "1" });
+                    // Açılınca şu anki ayar bu aygıtın ayarı olur.
+                    let cur = app.sound.clone();
+                    app.set_sound(cur);
+                }
+            });
+            ui.add_space(ds::S3);
+        }
         let s = self.sound.clone();
         row(self, ui, w, Pos::First, 76.0, t!("ayarlar.ekolayzer"), "", |app, ui, ctrl| {
             if button::toggle(ui, ctrl, t!("ayarlar.ekolayzer"), s.eq) {

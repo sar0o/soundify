@@ -160,6 +160,7 @@ impl App {
             ToastAction::Requeue(t) => self.engine.send(Cmd::PlayNext(t)),
             ToastAction::Open(id) => self.go(Route::List(id)),
             ToastAction::UnhideArtist(key, name) => self.engine.send(Cmd::HideArtist(key, name, false)),
+            ToastAction::RestoreQueue(t) => self.engine.send(Cmd::RestoreQueue(t)),
         }
     }
 }

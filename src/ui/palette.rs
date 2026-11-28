@@ -224,3 +224,51 @@ mod tests {
         assert!(score("İstatistikler", "istat").is_some());
     }
 }
+
+impl App {
+    /// "?" kısayol kartı: değiştirilebilir bütün kısayollar iki sütunda; Esc, "?" ya da dışarı
+    /// tıklama kapatır.
+    pub(crate) fn shortcut_card(&mut self, ctx: &egui::Context) {
+        if !self.shortcut_card {
+            return;
+        }
+        let screen = ctx.content_rect();
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("kisayol-karti-ort"))).rect_filled(screen, 0.0, Color32::from_black_alpha(120));
+        let rows: Vec<(String, String)> = super::keymap::DEFAULTS
+            .iter()
+            .map(|(a, _)| {
+                let keys: Vec<String> = self.keymap.chords(*a).iter().map(|c| kit::keys(&c.display()).into_owned()).collect();
+                let keys = if *a == Action::PlayPause { std::iter::once(t!("ayarlar.ks_bosluk").to_string()).chain(keys).collect::<Vec<_>>() } else { keys };
+                (super::keymap::action_label(*a).to_string(), keys.join("  /  "))
+            })
+            .filter(|(_, k)| !k.is_empty())
+            .collect();
+        const ROW: f32 = 30.0;
+        let cols = if screen.width() > 1000.0 { 2 } else { 1 };
+        let per = rows.len().div_ceil(cols);
+        let col_w = 360.0;
+        let w = (cols as f32 * col_w + 48.0).min(screen.width() - 32.0);
+        let h = (per as f32 * ROW + 96.0).min(screen.height() - 40.0);
+        let rect = Rect::from_center_size(screen.center(), vec2(w, h));
+        let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
+        egui::Area::new(egui::Id::NULL.with("kisayol-karti")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+            kit::shadow(ui, rect, ds::r_l(), 40, [0, 16], ds::shadow(150));
+            ui.painter().rect_filled(rect, ds::r_l(), ds::popup());
+            kit::text(ui, rect.left_top() + vec2(24.0, 32.0), Align2::LEFT_CENTER, t!("ayarlar.klavye_kisayollari"), ds::h3(), ds::text(), w - 48.0);
+            for (i, (label, keys)) in rows.iter().enumerate() {
+                let (c, r) = (i / per, i % per);
+                let x = rect.left() + 24.0 + c as f32 * col_w;
+                let y = rect.top() + 72.0 + r as f32 * ROW;
+                kit::text(ui, pos2(x, y), Align2::LEFT_CENTER, label, ds::body(), ds::text2(), col_w * 0.5);
+                kit::text(ui, pos2(x + col_w - 24.0, y), Align2::RIGHT_CENTER, keys, ds::time(), ds::text(), col_w * 0.5);
+            }
+            if ui.input(|i| i.pointer.any_pressed()) && !ui.rect_contains_pointer(rect) {
+                close = true;
+            }
+        });
+        let _ = Sense::hover();
+        if close {
+            self.shortcut_card = false;
+        }
+    }
+}

@@ -245,6 +245,44 @@ fn create_rename_and_delete_playlist() {
     assert_ne!(h.state().nav.cur, Route::List(ListId::Local(id)), "silinen listenin sayfasında kalınmamalı");
 }
 
+/// Kuyruğu temizle → bildirimdeki "Geri al" elle kuyruğu eski sırasıyla geri koyar.
+#[test]
+fn queue_clear_can_be_undone() {
+    let mut h = app();
+    let st = &h.state().engine;
+    for i in [1, 2, 3] {
+        st.send(engine::Cmd::Enqueue(track(i)));
+    }
+    until(&mut h, "kuyrukta üç parça (biri çalıyor)", |a| {
+        let st = a.engine.state.lock().unwrap();
+        st.queue.manual_len() + st.queue.current().is_some() as usize == 3
+    });
+    let before: Vec<String> = h.state().engine.state.lock().unwrap().queue.manual().map(|t| t.title.clone()).collect();
+    h.state().engine.state.lock().unwrap().toasts.clear();
+    h.state().engine.send(engine::Cmd::QueueClear);
+    until(&mut h, "kuyruk boşalsın, geri al çıksın", |a| {
+        let st = a.engine.state.lock().unwrap();
+        st.queue.manual_len() == 0 && st.toasts.iter().any(|t| matches!(t.action, Some((_, engine::ToastAction::RestoreQueue(_)))))
+    });
+    let action = h.state().engine.state.lock().unwrap().toasts.iter().find_map(|t| t.action.clone()).unwrap().1;
+    h.state_mut().toast_action(action);
+    until(&mut h, "kuyruk geri gelsin", |a| a.engine.state.lock().unwrap().queue.manual_len() == before.len());
+    let after: Vec<String> = h.state().engine.state.lock().unwrap().queue.manual().map(|t| t.title.clone()).collect();
+    assert_eq!(after, before);
+}
+
+/// "?" kısayol kartını açar ve kapatır; yazarken açmaz.
+#[test]
+fn question_mark_opens_shortcut_card() {
+    let mut h = app();
+    h.event(egui::Event::Text("?".into()));
+    h.run_steps(2);
+    assert!(h.state().shortcut_card);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().shortcut_card);
+}
+
 #[test]
 fn track_menu_queue_and_remove() {
     let mut h = app();

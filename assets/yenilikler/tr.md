@@ -2,6 +2,11 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.4.1
+- [sihir] Kısayol kartı: "?" tuşuna basınca bütün kısayollar (senin değiştirdiklerin dahil) tek kartta görünüyor.
+- [ses] Aygıta göre ekolayzer: Hoparlör ve kulaklık için ayrı ekolayzer tutulabiliyor; çıkış değişince o aygıtın ayarı kendiliğinden geliyor (Ayarlar → Ekolayzer → "Aygıta göre hatırla").
+- [duzelt] Kuyruğu temizlemek geri alınabiliyor: "Kuyruk temizlendi" bildiriminde "Geri al" var, parçalar eski sırasıyla dönüyor.
+
 ## 0.4.0
 - [sihir] Eklentiler: Ayarlar → Eklentiler'de her biri tek anahtarla açılıyor. Kapalı olan hiç çalışmıyor; belleğe ve kare hızına etkisi sıfır.
 - [sihir] Komut paleti (⌘K): Eylemler, sayfalar, ayar bölümleri, listeler ve temalar tek kutuda; yazdıkça süzülüyor (Türkçe harf duyarsız). Eşleşme yoksa "Ara: …" genel aramayı açıyor.

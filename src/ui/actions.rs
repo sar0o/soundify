@@ -287,6 +287,14 @@ impl App {
         if self.game.is_some() || self.palette.is_some() {
             return;
         }
+        // "?": kısayol kartı (klavye düzeninden bağımsız: yazılan karaktere bakılır).
+        if !typing && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if t == "?"))) {
+            self.shortcut_card = !self.shortcut_card;
+            return;
+        }
+        if self.shortcut_card {
+            return;
+        }
         // Ayarlar → Kısayollar: "Değiştir"e basıldı, sıradaki tuş bu eylemin kısayolu (Esc vazgeçer).
         if let Some(a) = self.capturing {
             let hit = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Key { key, pressed: true, modifiers, .. } = e { Some((*key, *modifiers)) } else { None }));
