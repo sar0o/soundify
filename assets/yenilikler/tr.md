@@ -2,6 +2,16 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.4.0
+- [sihir] Eklentiler: Ayarlar → Eklentiler'de her biri tek anahtarla açılıyor. Kapalı olan hiç çalışmıyor; belleğe ve kare hızına etkisi sıfır.
+- [sihir] Komut paleti (⌘K): Eylemler, sayfalar, ayar bölümleri, listeler ve temalar tek kutuda; yazdıkça süzülüyor (Türkçe harf duyarsız). Eşleşme yoksa "Ara: …" genel aramayı açıyor.
+- [sihir] Discord durumu: Discord profilinde "Dinliyor: şarkı — sanatçı", kapak, geçen süre ve "Spotify'da aç" düğmesi görünüyor. Duraklatınca ve özel oturumda gizleniyor.
+- [istatistik] Last.fm: Dinlediklerin Last.fm hesabına işleniyor (Spotify, SoundCloud ve yerel), çalarken "şimdi dinliyor" gösteriliyor. Ağ yoksa kuyrukta bekleyip sonra gönderiliyor; özel oturumda hiçbir şey gönderilmiyor.
+- [ses] Sistem bildirimleri: Parça değişince bildirim geliyor; varsayılanı yalnız Soundify arkadayken.
+- [soz] Masaüstü söz penceresi: Her şeyin üstünde duran küçük söz şeridinde söylenen kısım parlıyor. "Tıklama geçsin" açıkken oyunun üstünde fareyi yakalamıyor; ⌃⌥Y ile açılıp kapanıyor.
+- [hiz] Genel kısayollar: Soundify öndeyken olmasa da (oyunda, tarayıcıda) ⌃⌥Boşluk çal/duraklat, ⌃⌥→/← sonraki/önceki, ⌃⌥↑/↓ ses, ⌃⌥L beğen.
+- [sihir] Yayıncı kartı (OBS): OBS'e "Tarayıcı kaynağı" olarak eklenen saydam "şimdi çalıyor" kartı (http://127.0.0.1:47333/simdi). Yalnız bu bilgisayardan erişiliyor.
+
 ## 0.3.9
 - [sihir] Yeni tema: Chill Vibes. Ayarlar → Görünüm'den seçiliyor. Şeftaliden lilaya giden degrade zeminin üstünde buzlu beyaz kartlar, mor-mavi vurgu ve siyah oynat düğmesi var.
 - [sihir] Üstte sekmeler: Chill Vibes'ta gezinme üst çubukta (Ana sayfa / Çalma listeleri / Albümler / Sanatçılar). Yanında geniş bir arama kutusu, yenilikler zili ve ayarlar menüsü duruyor.

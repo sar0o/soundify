@@ -47,12 +47,12 @@ const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
 /// Bu cihazda gösterilen kategoriler: telefonda klavye kısayolları yok; sesten söz yalnız onun
 /// sürümünde.
-fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
+pub(crate) fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
     SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && *id == "kisayollar") && !(*id == "sesten" && !crate::transcribe::available()))
 }
 
 /// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
-pub(crate) const SECTIONS: [(&str, Icon); 12] = [
+pub(crate) const SECTIONS: [(&str, Icon); 13] = [
     ("hesaplar", Icon::User),
     ("calma", Icon::Play),
     ("esitleyici", Icon::Equalizer),
@@ -60,6 +60,7 @@ pub(crate) const SECTIONS: [(&str, Icon); 12] = [
     ("sesten", Icon::Microphone),
     ("arayuz", Icon::Palette),
     ("performans", Icon::Cpu),
+    ("eklentiler", Icon::Lightning),
     ("oneriler", Icon::Sparkle),
     ("gizlilik", Icon::Lock),
     ("depolama", Icon::Folder),
@@ -77,6 +78,7 @@ pub(crate) fn section_label(id: &'static str) -> &'static str {
         "sesten" => t!("sozler.sesten_baslik"),
         "arayuz" => t!("ayarlar.gorunum"),
         "performans" => t!("ayarlar.performans"),
+        "eklentiler" => t!("eklenti.baslik"),
         "oneriler" => t!("ayarlar.oneriler"),
         "gizlilik" => t!("ayarlar.gizlilik"),
         "depolama" => t!("ayarlar.depolama"),
@@ -324,6 +326,9 @@ impl App {
             if show("performans") {
                 self.settings_performance(ui, w);
             }
+            if show("eklentiler") {
+                self.settings_extensions(ui, w);
+            }
             if show("oneriler") {
                 self.settings_recs(ui, w);
             }
@@ -532,6 +537,148 @@ impl App {
             }
             Err(e) => self.engine.notify(crate::engine::ToastKind::Error, t!("tema.kopya_hata", hata = e)),
         }
+    }
+
+    /// Eklentiler: her biri tek anahtarla açılır; açıkken kendi ayarları ve durumu görünür.
+    fn settings_extensions(&mut self, ui: &mut egui::Ui, w: f32) {
+        use crate::ext::{self, Status};
+        group(ui, t!("eklenti.baslik"));
+        let n = ext::ALL.len();
+        for (i, id) in ext::ALL.iter().copied().enumerate() {
+            // Telefonda masaüstü eklentileri yok.
+            if ds::TOUCH && id != ext::LASTFM {
+                continue;
+            }
+            let on = ext::enabled(&self.engine.db, id);
+            let (title, about) = ext_text(id);
+            let status = if on { self.ext.status(id) } else { Status::Off };
+            let desc = match &status {
+                Status::Ok(s) if !s.is_empty() => format!("{about}\n{}", t!("eklenti.durum_tamam", ayrinti = s)),
+                Status::Working => format!("{about}\n{}", t!("eklenti.durum_baglaniyor")),
+                Status::Error(e) => format!("{about}\n{}", t!("eklenti.durum_hata", hata = e)),
+                _ => about.to_string(),
+            };
+            let pos = if i == 0 { Pos::First } else if i + 1 == n && !on { Pos::Last } else { Pos::Middle };
+            row_switch(self, ui, w, pos, 92.0, title, &desc, |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, title, on) {
+                    let _ = app.engine.db.set(&format!("eklenti:{id}"), if on { "0" } else { "1" });
+                    app.ext.reconfigure();
+                    let ctx = ui.ctx().clone();
+                    app.on_extension_toggled(&ctx, id, !on);
+                }
+            });
+            if !on {
+                continue;
+            }
+            match id {
+                ext::DISCORD => {
+                    row(self, ui, w, Pos::Middle, 76.0, t!("eklenti.discord_kimlik"), t!("eklenti.discord_kimlik_aciklama"), |app, ui, ctrl| {
+                        if kv_field(app, ui, ctrl, "eklenti:discord:kimlik", "1234567890", 240.0) {
+                            app.ext.reconfigure();
+                        }
+                    });
+                }
+                ext::LASTFM => {
+                    if crate::ext::lastfm::credentials(&self.engine.db).is_none() || self.engine.db.get("eklenti:lastfm:anahtar").ok().flatten().is_some() {
+                        row(self, ui, w, Pos::Middle, 76.0, t!("eklenti.lastfm_anahtar"), t!("eklenti.lastfm_anahtar_aciklama"), |app, ui, ctrl| {
+                            let a = Rect::from_min_max(pos2(ctrl.left(), ctrl.top()), pos2(ctrl.center().x - 4.0, ctrl.bottom()));
+                            let b = Rect::from_min_max(pos2(ctrl.center().x + 4.0, ctrl.top()), ctrl.max);
+                            let c1 = kv_field(app, ui, a, "eklenti:lastfm:anahtar", "API key", a.width());
+                            let c2 = kv_field(app, ui, b, "eklenti:lastfm:gizli", "Shared secret", b.width());
+                            if c1 || c2 {
+                                app.ext.reconfigure();
+                            }
+                        });
+                    }
+                    let user = self.engine.db.get("eklenti:lastfm:kullanici").ok().flatten().filter(|u| !u.is_empty());
+                    let waiting = self.engine.db.get("eklenti:lastfm:token").ok().flatten().is_some();
+                    let desc = match (&user, waiting) {
+                        (Some(u), _) => t!("eklenti.lastfm_bagli", kullanici = u).to_string(),
+                        (None, true) => t!("eklenti.lastfm_onay_bekliyor").to_string(),
+                        (None, false) => t!("eklenti.lastfm_baglan_aciklama").to_string(),
+                    };
+                    row(self, ui, w, Pos::Middle, 76.0, t!("eklenti.lastfm_hesap"), &desc, |app, ui, ctrl| {
+                        let db = app.engine.db.clone();
+                        let engine = app.engine.clone();
+                        let ctx = ui.ctx().clone();
+                        if user.is_some() {
+                            if button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "lastfm-cikis", t!("eklenti.lastfm_cikis"), Some(Icon::Logout)).1.clicked() {
+                                crate::ext::lastfm::sign_out(&db);
+                                app.ext.reconfigure();
+                            }
+                        } else if waiting {
+                            let (r, b) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "lastfm-onay", t!("eklenti.lastfm_onayladim"), Some(Icon::Check));
+                            if b.clicked() {
+                                let reconf = app.ext.reconfigure_handle();
+                                app._rt.spawn(async move {
+                                    match crate::ext::lastfm::finish_auth(db).await {
+                                        Ok(u) => engine.notify(crate::engine::ToastKind::Success, t!("eklenti.lastfm_bagli", kullanici = u)),
+                                        Err(e) => engine.notify(crate::engine::ToastKind::Error, t!("eklenti.lastfm_hata", hata = e)),
+                                    }
+                                    reconf();
+                                    ctx.request_repaint();
+                                });
+                            }
+                            if button::pill(ui, pos2(r.left() - ds::S2, ctrl.center().y), Align2::RIGHT_CENTER, "lastfm-yeniden", t!("eklenti.lastfm_baglan"), None).1.clicked() {
+                                let _ = app.engine.db.delete("eklenti:lastfm:token");
+                            }
+                        } else if button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "lastfm-baglan", t!("eklenti.lastfm_baglan"), Some(Icon::Link)).1.clicked() {
+                            app._rt.spawn(async move {
+                                match crate::ext::lastfm::begin_auth(db).await {
+                                    Ok(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+                                    Err(e) => engine.notify(crate::engine::ToastKind::Error, t!("eklenti.lastfm_hata", hata = e)),
+                                }
+                                ctx.request_repaint();
+                            });
+                        }
+                    });
+                }
+                ext::NOTIFY => {
+                    let always = self.engine.db.get("eklenti:bildirim:her_zaman").ok().flatten().as_deref() == Some("1");
+                    row_switch(self, ui, w, Pos::Middle, 76.0, t!("eklenti.bildirim_her_zaman"), t!("eklenti.bildirim_her_zaman_aciklama"), |app, ui, ctrl| {
+                        if button::toggle(ui, ctrl, t!("eklenti.bildirim_her_zaman"), always) {
+                            let _ = app.engine.db.set("eklenti:bildirim:her_zaman", if always { "0" } else { "1" });
+                            app.ext.reconfigure();
+                        }
+                    });
+                }
+                ext::LYRICS_WINDOW => {
+                    let through = self.lyric_window.click_through;
+                    row_switch(self, ui, w, Pos::Middle, 76.0, t!("eklenti.soz_gecirgen"), t!("eklenti.soz_gecirgen_aciklama"), |app, ui, ctrl| {
+                        if button::toggle(ui, ctrl, t!("eklenti.soz_gecirgen"), through) {
+                            app.lyric_window.click_through = !through;
+                            let _ = app.engine.db.set("eklenti:soz_penceresi:gecirgen", if through { "0" } else { "1" });
+                        }
+                    });
+                    let size = self.lyric_window.size;
+                    row(self, ui, w, Pos::Middle, 76.0, t!("eklenti.soz_boyu"), "", |app, ui, ctrl| {
+                        let opts = [(0u8, t!("tema.sik")), (1, t!("tema.rahat")), (2, t!("eklenti.soz_buyuk"))];
+                        if let Some(v) = chips(ui, ctrl, "soz-pencere-boy", &opts, size) {
+                            app.lyric_window.size = v;
+                            let _ = app.engine.db.set("eklenti:soz_penceresi:boy", &v.to_string());
+                        }
+                    });
+                }
+                ext::HOTKEYS => {
+                    let rows: Vec<String> = crate::ui::hotkeys::DEFAULTS.iter().map(|(_, spec, label)| format!("{}  {}", kit::keys(&crate::ui::keymap::Chord::parse(spec).map(|c| c.display()).unwrap_or_default()), label())).collect();
+                    let text = rows.join("  ·  ");
+                    row(self, ui, w, Pos::Middle, 84.0, t!("eklenti.kisayol_listesi"), &text, |_, _, _| {});
+                }
+                ext::OBS => {
+                    let url = format!("http://127.0.0.1:{}/simdi", crate::ext::obs::PORT);
+                    row(self, ui, w, Pos::Middle, 76.0, t!("eklenti.obs_adres"), &url, |_app, ui, ctrl| {
+                        if button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "obs-kopyala", t!("eklenti.kopyala"), Some(Icon::Copy)).1.clicked() {
+                            ui.ctx().copy_text(url.clone());
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
+        // Kartın sonu.
+        let r = kit::space(ui, vec2(w, 1.0));
+        let _ = r;
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
 
     /// Performans: bellek profili ve şu anki kullanım.
@@ -1763,6 +1910,35 @@ fn theme_preview(p: &egui::Painter, rect: Rect, t: &crate::ui::theme::Theme) {
     p.rect_filled(bar, 5.0, pal.popup);
     p.circle_filled(bar.center(), 4.5, pal.green);
     p.rect_filled(Rect::from_min_size(pos2(bar.center().x + 10.0, bar.center().y - 1.0), vec2(bar.width() * 0.3, 2.0)), 1.0, pal.track);
+}
+
+/// Eklentinin adı ve açıklaması.
+fn ext_text(id: &str) -> (&'static str, &'static str) {
+    use crate::ext::*;
+    match id {
+        DISCORD => (t!("eklenti.discord"), t!("eklenti.discord_aciklama")),
+        LASTFM => (t!("eklenti.lastfm"), t!("eklenti.lastfm_aciklama")),
+        NOTIFY => (t!("eklenti.bildirim"), t!("eklenti.bildirim_aciklama")),
+        LYRICS_WINDOW => (t!("eklenti.soz_penceresi"), t!("eklenti.soz_penceresi_aciklama")),
+        PALETTE => (t!("eklenti.palet"), t!("eklenti.palet_aciklama")),
+        HOTKEYS => (t!("eklenti.genel_kisayol"), t!("eklenti.genel_kisayol_aciklama")),
+        OBS => (t!("eklenti.obs"), t!("eklenti.obs_aciklama")),
+        _ => ("", ""),
+    }
+}
+
+/// kv'ye bağlı tek satırlık metin kutusu (sağa yaslı). Değişince true.
+fn kv_field(app: &mut App, ui: &mut egui::Ui, ctrl: Rect, key: &str, hint: &str, width: f32) -> bool {
+    let id = egui::Id::NULL.with(("kv-alan", key.to_string()));
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| app.engine.db.get(key).ok().flatten().unwrap_or_default());
+    let r = Rect::from_min_max(pos2(ctrl.right() - width.min(ctrl.width()), ctrl.center().y - 16.0), pos2(ctrl.right(), ctrl.center().y + 16.0));
+    let resp = ui.put(r, egui::TextEdit::singleline(&mut text).hint_text(hint).margin(egui::vec2(10.0, 7.0)));
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    if resp.changed() {
+        let _ = app.engine.db.set(key, text.trim());
+        return true;
+    }
+    false
 }
 
 /// Sağa yaslı seçim hapları (bellek profili deseni). Tıklanan değer döner.

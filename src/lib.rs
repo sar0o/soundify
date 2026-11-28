@@ -14,6 +14,7 @@ pub mod audio;
 pub mod db;
 pub mod dsp;
 pub mod engine;
+pub mod ext;
 pub mod fonts;
 pub mod history;
 #[cfg(target_os = "ios")]

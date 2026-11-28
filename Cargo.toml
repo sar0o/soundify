@@ -1,6 +1,6 @@
 [package]
 name = "soundify"
-version = "0.3.9"
+version = "0.4.0"
 edition = "2024"
 default-run = "Soundify"
 
@@ -91,6 +91,11 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
 arboard = { version = "3", default-features = false }
 
 # iPhone: Metal (wgpu) ile çizim; Wayland/X11/pano yok; sysinfo kum havuzu (sandbox) kipinde.
+# Eklentiler (masaüstü): sistem bildirimi ve uygulama öndeyken olmasa da çalışan genel kısayollar.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+notify-rust = "4.19"
+global-hotkey = "0.10"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "wgpu", "default_fonts", "links"] }
 sysinfo = { version = "0.36", default-features = false, features = ["apple-sandbox"] }

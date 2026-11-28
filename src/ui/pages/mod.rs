@@ -14,7 +14,7 @@ mod queue;
 mod radio;
 pub(crate) mod search;
 pub(crate) mod profile;
-mod settings;
+pub(crate) mod settings;
 pub(crate) mod sort;
 pub(crate) use settings::section_label as settings_section_label;
 pub(crate) mod setup;

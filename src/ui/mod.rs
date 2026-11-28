@@ -18,6 +18,9 @@ mod hype;
 pub(crate) mod frame;
 pub(crate) mod theme;
 pub(crate) mod keymap;
+mod hotkeys;
+mod lyric_window;
+mod palette;
 mod sense;
 pub(crate) mod lol;
 pub(crate) mod mem;
@@ -203,6 +206,12 @@ pub struct App {
     /// Klavye kısayolları (kv `kisayollar`) ve Ayarlar'da yeni tuşu beklenen eylem.
     pub(crate) keymap: keymap::Keymap,
     pub(crate) capturing: Option<actions::Action>,
+    /// Eklentiler (Discord, Last.fm, bildirim, yayıncı kartı): arka plan iş parçacığı.
+    pub(crate) ext: crate::ext::Hub,
+    /// Komut paleti (açıksa), masaüstü söz penceresi, genel kısayollar (eklentiler).
+    pub(crate) palette: Option<palette::Palette>,
+    pub(crate) lyric_window: lyric_window::LyricWindow,
+    hotkeys: Option<hotkeys::Hotkeys>,
     /// Dil tercihi: dil kodu ya da "sistem" (kv `dil`).
     pub(crate) lang_pref: String,
     /// Oynatıcı çubuğu mat cam mı (kv `oynatici_zemin`), GPU efektleri.
@@ -437,6 +446,7 @@ impl App {
         if !cfg!(test) {
             crate::i18n::set_lang(if lang_pref == "sistem" { crate::i18n::system_lang() } else { &lang_pref });
         }
+        let ext_rt = rt.handle().clone();
         let mut themes = theme::builtins();
         themes.extend(theme::load_user(&theme::user_dir()));
         let accent_pref = theme::AccentPref::from_kv(kv("vurgu").as_deref());
@@ -514,6 +524,10 @@ impl App {
                 k
             },
             capturing: None,
+            ext: crate::ext::Hub::start(db.clone(), ext_rt),
+            palette: None,
+            lyric_window: lyric_window::LyricWindow::from_kv(crate::ext::enabled(&db, crate::ext::LYRICS_WINDOW), kv("eklenti:soz_penceresi:gecirgen").as_deref(), kv("eklenti:soz_penceresi:boy").as_deref()),
+            hotkeys: if crate::ext::enabled(&db, crate::ext::HOTKEYS) && !cfg!(test) { hotkeys::Hotkeys::start(ctx) } else { None },
             lang_pref,
             player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
@@ -1028,6 +1042,38 @@ impl App {
         self.follow_theme(ctx);
     }
 
+    /// Eklenti açıldı/kapandı: arayüz tarafındakiler hemen.
+    pub(crate) fn on_extension_toggled(&mut self, ctx: &egui::Context, id: &str, on: bool) {
+        match id {
+            crate::ext::LYRICS_WINDOW => self.lyric_window.open = on,
+            crate::ext::HOTKEYS => self.hotkeys = if on { hotkeys::Hotkeys::start(ctx) } else { None },
+            crate::ext::PALETTE if !on => self.palette = None,
+            _ => {}
+        }
+    }
+
+    /// Eklentilere çalanın özeti (değişince arka plana olay gider; bkz. `ext::Hub::update`).
+    fn ext_tick(&mut self, ctx: &egui::Context) {
+        let n = self.now();
+        let private = self.engine.state.lock().unwrap().private_session;
+        let track = n.track.as_ref().map(|t| crate::ext::TrackInfo {
+            key: t.like_key(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+            art: n.art.clone().or_else(|| t.artwork.clone()).filter(|u| u.starts_with("http")),
+            url: t.id.strip_prefix("spotify:track:").map(|id| format!("https://open.spotify.com/track/{id}")),
+            source: match t.source {
+                crate::model::Source::Spotify => "spotify",
+                crate::model::Source::SoundCloud => "soundcloud",
+                crate::model::Source::Local => "yerel",
+            },
+            duration_ms: n.dur.max(t.duration_ms),
+        });
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true) && !self.window_hidden;
+        self.ext.update(crate::ext::Snapshot { track, playing: n.playing, pos_ms: n.pos, private, focused });
+    }
+
     /// Kullanıcı tema klasörü değiştiyse temaları yeniden yükle (iki saniyede bir bakılır).
     fn watch_user_themes(&mut self, ctx: &egui::Context) {
         let t = ctx.input(|i| i.time);
@@ -1382,6 +1428,16 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Bellek bekçisi burada: pencere bildirim alanına gizliyken `ui` hiç çağrılmıyor.
         self.memory_watch(ctx);
+        self.ext_tick(ctx);
+        // Genel kısayollar (uygulama arkadayken de) ve söz penceresi (ana pencere gizliyken de).
+        let pressed = self.hotkeys.as_ref().map(|h| h.poll()).unwrap_or_default();
+        for g in pressed {
+            match g {
+                hotkeys::Global::Act(a) => self.act(ctx, a),
+                hotkeys::Global::LyricsWindow => self.lyric_window.open = !self.lyric_window.open,
+            }
+        }
+        self.lyric_window(ctx);
         if let Some(m) = &mut self.media {
             m.sync(&self.engine);
         }
@@ -1490,6 +1546,7 @@ impl eframe::App for App {
             ctx.input_mut(|i| *i = saved);
         }
         let overlay_span = frame::span(frame::Part::Overlay);
+        self.palette_overlay(&ctx);
         if self.setup.is_none() && self.mini.is_none() && !self.splash_on(&ctx) {
             self.whats_new(ui);
         }

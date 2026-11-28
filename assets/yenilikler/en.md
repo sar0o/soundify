@@ -1,5 +1,15 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.4.0
+- [sihir] Extensions: Each one turns on with a single switch in Settings → Extensions. Ones that are off don't run at all and cost no memory or frame time.
+- [sihir] Command palette (⌘K): Actions, pages, settings sections, lists and themes in one box, filtered as you type (accent-insensitive). With no match, "Search: …" opens the full search.
+- [sihir] Discord status: "Listening to: song — artist", the cover, elapsed time and an "Open in Spotify" button show on your Discord profile. Hidden while paused and in a private session.
+- [istatistik] Last.fm: Scrobbles what you play (Spotify, SoundCloud and local) and shows "now playing". Offline plays wait in a queue and are sent later; nothing is sent in a private session.
+- [ses] System notifications: A notification when the track changes; by default only while Soundify is in the background.
+- [soz] Desktop lyrics window: A small lyrics strip on top of everything, with the sung part lighting up. With "Click-through" on it ignores the mouse over a game; ⌃⌥Y shows or hides it.
+- [hiz] Global shortcuts: Even when Soundify isn't in front (in a game, in a browser): ⌃⌥Space play/pause, ⌃⌥→/← next/previous, ⌃⌥↑/↓ volume, ⌃⌥L like.
+- [sihir] Streamer card (OBS): A transparent "now playing" card to add to OBS as a "Browser source" (http://127.0.0.1:47333/simdi). Only reachable from this computer.
+
 ## 0.3.9
 - [sihir] New theme: Chill Vibes. Pick it in Settings → Appearance. It has frosted white cards on a peach-to-lilac gradient, a purple-blue accent and a black play button.
 - [sihir] Tabs on top: In Chill Vibes, navigation sits in the top bar (Home / Playlists / Albums / Artists), next to a wide search box, a new-releases bell and the settings menu.

@@ -284,7 +284,7 @@ impl App {
                 }
             }
         }
-        if self.game.is_some() {
+        if self.game.is_some() || self.palette.is_some() {
             return;
         }
         // Ayarlar → Kısayollar: "Değiştir"e basıldı, sıradaki tuş bu eylemin kısayolu (Esc vazgeçer).
@@ -323,10 +323,16 @@ impl App {
             }
         }
         // Kısayol tablosu (varsayılanlar + kullanıcının değiştirdikleri, bkz. `keymap`).
+        let palette = crate::ext::enabled(&self.engine.db, crate::ext::PALETTE);
         for k in &keys {
             if let Some(a) = self.keymap.lookup(m, *k, typing)
                 && !todo.contains(&a)
             {
+                // ⌘K: komut paleti açıksa (eklenti) arama yerine palet; palette "Ara: …" da var.
+                if a == Action::Search && *k == Key::K && palette {
+                    self.open_palette();
+                    continue;
+                }
                 todo.push(a);
             }
         }

@@ -361,9 +361,40 @@ fn shortcut_capture_rebinds() {
     assert!(!h.state().keymap.changed(Action::Like), "Esc değiştirmez");
 }
 
+/// ⌘K komut paletini açar (eklenti varsayılan açık); "Ara: …" satırı genel aramaya gider,
+/// listeden bir eylem Enter'la çalışır.
+#[test]
+fn command_palette_opens_and_runs() {
+    let mut h = app();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    assert!(h.state().palette.is_some(), "⌘K paleti açmalı");
+    // Hiçbir şeyle eşleşmeyen sorgu: tek satır "Ara: …".
+    h.state_mut().palette.as_mut().unwrap().query = "zqxw".into();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().palette.is_none());
+    assert_eq!(h.state().nav.cur, Route::Search);
+    assert_eq!(h.state().search, "zqxw");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    h.state_mut().palette.as_mut().unwrap().query = "istatistik".into();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().nav.cur, Route::Stats);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().palette.is_none(), "Esc kapatır");
+}
+
 #[test]
 fn search_shortcut_focuses_and_opens_search() {
     let mut h = app();
+    let _ = h.state().engine.db.set("eklenti:komut_paleti", "0");
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(3);
     assert_eq!(h.state().nav.cur, Route::Search, "⌘K arama sayfasını açmalı");
@@ -1407,6 +1438,19 @@ pub(super) mod shots {
         }
     }
 
+    /// Komut paleti: boş ve yazılmış hali.
+    #[test]
+    #[ignore]
+    fn palette_shot() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        h.state_mut().open_palette();
+        h.run_steps(20);
+        save(&mut h, "palet-bos");
+        h.state_mut().palette.as_mut().unwrap().query = "ayar".into();
+        h.run_steps(20);
+        save(&mut h, "palet-ayar");
+    }
+
     /// Ayarların bölümleri (masaüstü ve telefon): denetimler satırlara düzgün oturuyor mu.
     #[test]
     #[ignore]
@@ -1414,7 +1458,7 @@ pub(super) mod shots {
         for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
             let mut h = smooth_app(size, ppp);
             h.state_mut().player_glass = false;
-            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma"] {
+            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma", "eklentiler"] {
                 h.state_mut().settings_anchor = Some(cat);
                 h.state_mut().go(Route::Settings);
                 h.run_steps(40);

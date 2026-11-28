@@ -301,7 +301,7 @@ impl App {
 
     /// Çalan söz satırı (zamanlı sözler varsa): (satır, metin, dolma oranı). Sözler henüz
     /// yüklenmediyse istenir.
-    fn mini_lyric(&mut self, now: &crate::ui::data::Now) -> Option<(usize, String, f32)> {
+    pub(crate) fn mini_lyric(&mut self, now: &crate::ui::data::Now) -> Option<(usize, String, f32)> {
         let t = now.track.as_ref()?;
         if self.requested_pages.insert(format!("soz:{}", t.id)) {
             self.engine.send(Cmd::LoadLyrics(t.clone()));

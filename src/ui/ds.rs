@@ -634,6 +634,13 @@ pub(crate) fn set_game_list(_s: &str) {
     super::win::set_game_list(_s);
 }
 
+/// Masaüstü söz penceresi açık: ana pencere gizli olsa da sözler akmalı (en çok "arkada").
+static OVERLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_overlay(on: bool) {
+    OVERLAY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Başka ekranda tam ekran uygulama (oyun) var: arkadayken kare daha da kısılır.
 static GAME_ELSEWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -678,6 +685,12 @@ pub(crate) fn note_window(ctx: &egui::Context) {
         }
     }
     if mode == GameMode::Always && level == 1 {
+        game = true;
+    }
+    // Söz penceresi açıkken ana pencere gizli sayılmaz (saniyede bir kare sözü dondururdu);
+    // oyun varsayılır: ~15 kare.
+    if OVERLAY.load(std::sync::atomic::Ordering::Relaxed) && level == 2 {
+        level = 1;
         game = true;
     }
     GAME_ELSEWHERE.store(game, std::sync::atomic::Ordering::Relaxed);
