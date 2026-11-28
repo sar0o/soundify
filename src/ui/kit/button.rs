@@ -131,7 +131,14 @@ pub(crate) fn play_fab_in(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl eg
     let scale = 1.0 + 0.04 * hover - 0.05 * press;
     let r = d / 2.0 * scale;
     shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow((110.0 * e) as u8));
-    ui.painter().circle_filled(center, r, ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover).gamma_multiply(e));
+    let fill = ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover).gamma_multiply(e);
+    match ds::look().accent2 {
+        // Temanın vurgu degradesi (Chill Vibes: mor → mavi).
+        Some(_) => super::round_gradient_on(ui.painter(), Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, fill, ds::accent2().gamma_multiply(e), false),
+        None => {
+            ui.painter().circle_filled(center, r, fill);
+        }
+    }
     let t = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
     super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ds::on_accent().gamma_multiply(e));
     focus_ring(ui, &resp, rect, d / 2.0);

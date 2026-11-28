@@ -823,7 +823,7 @@ impl Side {
 }
 
 /// Karıştır/tekrar: açılınca simge kısa bir "pop" yapar.
-fn mode_button(ui: &egui::Ui, icon: Icon, name: &str, tip: &str, rect: Rect, on: bool) -> egui::Response {
+pub(crate) fn mode_button(ui: &egui::Ui, icon: Icon, name: &str, tip: &str, rect: Rect, on: bool) -> egui::Response {
     let t = ds::anim(ui.ctx(), ui.make_persistent_id(("mod-pop", name)), on, ds::MED);
     let pop = if on && t < 1.0 { 1.0 + 0.25 * (t * std::f32::consts::PI).sin() } else { 1.0 };
     IconButton::new(icon, name).tip(tip).active(on).glyph(18.0 * pop).show(ui, rect)

@@ -1666,6 +1666,12 @@ const PORTABLE_KEYS: [&str; 40] = [
     "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi",
 ];
 
+/// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk
+/// kaybolmasın diye menü beyazı.
+fn row_bg() -> egui::Color32 {
+    if ds::look().nav == crate::ui::theme::Nav::TopTabs { ds::popup() } else { ds::surface() }
+}
+
 /// Başlık ve açıklamanın altında satır genişliğinde içerik olan satır (tema kartları, renkler).
 #[allow(clippy::too_many_arguments)]
 fn row_block(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, title: &str, desc: &str, content_h: f32, draw: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
@@ -1701,7 +1707,7 @@ fn row_block(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, title: &str, de
         Pos::Last => CornerRadius { nw: 0, ne: 0, sw: k, se: k },
         Pos::Middle => CornerRadius::ZERO,
     };
-    ui.painter().rect_filled(r, cr, ds::surface());
+    ui.painter().rect_filled(r, cr, row_bg());
     if matches!(pos, Pos::Middle | Pos::Last) {
         ui.painter().line_segment([r.left_top() + vec2(18.0, 0.0), r.right_top() - vec2(18.0, 0.0)], egui::Stroke::new(1.0, ds::divider()));
     }
@@ -1812,7 +1818,7 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
         Pos::Last => CornerRadius { nw: 0, ne: 0, sw: k, se: k },
         Pos::Middle => CornerRadius::ZERO,
     };
-    ui.painter().rect_filled(r, cr, ds::surface());
+    ui.painter().rect_filled(r, cr, row_bg());
     if matches!(pos, Pos::Middle | Pos::Last) {
         ui.painter().line_segment([r.left_top() + vec2(18.0, 0.0), r.right_top() - vec2(18.0, 0.0)], egui::Stroke::new(1.0, ds::divider()));
     }

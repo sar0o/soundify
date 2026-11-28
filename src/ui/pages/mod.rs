@@ -83,6 +83,8 @@ pub(crate) struct Hero<'a> {
     pub tools: bool,
     /// Kapak değiştirilebilir (üzerine gelince "Kapağı değiştir" çıkar).
     pub cover_edit: bool,
+    /// Sabitleme iğnesi (afişli başlıkta; None: yok): şu an sabitli mi.
+    pub pinned: Option<bool>,
 }
 
 impl<'a> Hero<'a> {
@@ -107,6 +109,7 @@ impl<'a> Hero<'a> {
             radio: false,
             tools: false,
             cover_edit: false,
+            pinned: None,
         }
     }
 }
@@ -124,6 +127,8 @@ pub(crate) struct HeroOut {
     pub tools: Option<Rect>,
     /// Kapağa tıklandı ("Kapağı değiştir").
     pub cover_edit: bool,
+    /// İğneye tıklandı (sabitle/kaldır).
+    pub pin: bool,
 }
 
 impl App {
@@ -143,6 +148,10 @@ impl App {
     pub(crate) fn hero(&mut self, ui: &mut egui::Ui, h: Hero) -> HeroOut {
         if ds::phone() {
             return self.hero_phone(ui, h);
+        }
+        // Afişli tema (Chill Vibes): sanatçı bandı olmayan listelerde kapaktan geniş afiş.
+        if ds::look().list_header == crate::ui::theme::ListHeader::Hero && h.banner.is_none() {
+            return self.hero_banner(ui, h);
         }
         // Fotoğrafın (sanatçı bandı) üstündeki yazılar açık temada da beyaz kalır.
         let _dark = h.banner.is_some().then(ds::dark_scope);
@@ -347,7 +356,7 @@ impl App {
 
         // ---- eylemler (kartın içinde, kapağın alt çizgisinde) ----
         let cy = actions_y;
-        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit };
+        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit, pin: false };
         let mut ax = x;
         if h.playable {
             out.play = button::play_fab(ui, pos2(ax + 26.0, cy), 52.0, ("sahne-oynat", h.salt), h.playing, if h.playing { t!("sayfalar.duraklat") } else { t!("sayfalar.cal") }).clicked();
@@ -385,6 +394,90 @@ impl App {
         }
         ui.add_space(ds::S4);
         out
+    }
+
+    /// Afişli başlık (Chill Vibes): kapak bütün genişliğe yayılır, üstünde dev başlık ve
+    /// "Tür • 67 şarkı • 2 sa 31 dk", altında "⋯" ve iğne; sağda ışıltı halkalı büyük oynat.
+    fn hero_banner(&mut self, ui: &mut egui::Ui, h: Hero) -> HeroOut {
+        let w = ui.available_width();
+        let hgt = (w * 0.24).clamp(200.0, 270.0);
+        let r = kit::space(ui, vec2(w, hgt));
+        let radius = ds::r_xl();
+        let t_now = ui.input(|i| i.time);
+        let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.32) as f32).clamp(0.0, 1.0) };
+        if enter < 1.0 {
+            crate::ui::ds::tick(ui.ctx());
+        }
+        let found = h.color.or_else(|| h.cover.url().and_then(super::images::cover_color)).map(ds::ambient).unwrap_or_else(|| ds::mix(ds::green(), ds::accent2(), 0.5));
+        // Zemin: kapağın rengi, üstünde kapağın kendisi (sağa yaslı, yumuşak kenar), soldan sağa
+        // yazının okunacağı koyuluk.
+        kit::round_gradient(ui, r, radius, ds::mix(found, Color32::BLACK, 0.35), ds::mix(found, Color32::WHITE, 0.12), false);
+        match &h.cover {
+            Cover::Image(Some(u)) | Cover::Round(Some(u)) => {
+                self.backdrop(ui, Some(u), r, radius, None);
+                self.image_at(ui, Some(u), r, radius, Color32::TRANSPARENT, vec2(0.5, 0.3));
+            }
+            Cover::Mosaic(covers, _) if !covers.is_empty() => {
+                let first = covers[0].clone();
+                self.backdrop(ui, Some(&first), r, radius, None);
+            }
+            Cover::Liked => kit::liked_tile(ui, r, radius),
+            _ => {}
+        }
+        kit::round_gradient(ui, r, radius, Color32::from_black_alpha(150), Color32::from_black_alpha(10), false);
+        kit::round_gradient(ui, r, radius, Color32::from_black_alpha(0), Color32::from_black_alpha(90), true);
+        let _dark = ds::dark_scope();
+        let pad = 32.0;
+        let fade = |c: Color32| c.gamma_multiply(enter);
+        // Başlık: sığan en büyük boy.
+        let play_d = 84.0;
+        let tw = (r.width() - 2.0 * pad - play_d - 60.0).max(120.0);
+        let mut g = None;
+        for px in [72.0, 60.0, 50.0, 42.0, 34.0, 28.0] {
+            let cand = kit::galley_wrapped(ui, h.title, crate::fonts::bold(px), Color32::WHITE, tw, 1);
+            if !cand.elided {
+                g = Some(cand);
+                break;
+            }
+        }
+        let g = g.unwrap_or_else(|| kit::galley_wrapped(ui, h.title, crate::fonts::bold(28.0), Color32::WHITE, tw, 1));
+        let ty = r.top() + pad + 6.0 + (1.0 - enter) * 4.0;
+        ui.painter().galley_with_override_text_color(pos2(r.left() + pad - 3.0, ty + 3.0), g.clone(), Color32::from_black_alpha((90.0 * enter) as u8));
+        ui.painter().galley_with_override_text_color(pos2(r.left() + pad - 3.0, ty), g.clone(), fade(Color32::WHITE));
+        let mut meta: Vec<String> = vec![h.kind.to_string()];
+        meta.extend(h.chips.iter().map(|(_, t)| t.clone()));
+        let my = ty + g.size().y + 10.0;
+        kit::text(ui, pos2(r.left() + pad, my), Align2::LEFT_TOP, &meta.join("  •  "), ds::body(), fade(Color32::from_white_alpha(225)), tw);
+        // Alt satır: ⋯ ve iğne.
+        let by = r.bottom() - pad - 4.0;
+        let m = Rect::from_center_size(pos2(r.left() + pad + 10.0, by), Vec2::splat(36.0));
+        let menu = IconButton::new(Icon::Dots, t!("sahne.diger")).fg(Color32::WHITE).glyph(24.0).id(("afis-menu", h.salt)).show(ui, m);
+        let mut pin = false;
+        if let Some(p) = h.pinned {
+            let pr = Rect::from_center_size(pos2(m.right() + 22.0, by), Vec2::splat(36.0));
+            pin = IconButton::new(Icon::MapPin, if p { t!("menu.sabitleme_kaldir") } else { t!("menu.sabitle") })
+                .fg(if p { ds::green() } else { Color32::WHITE })
+                .glyph(20.0)
+                .id(("afis-igne", h.salt))
+                .show(ui, pr)
+                .clicked();
+        }
+        // Oynat: degradeli büyük daire, çevresinde yumuşak ışıltı halkası.
+        let mut play = false;
+        if h.playable {
+            let c = pos2(r.right() - pad - play_d / 2.0 - 30.0, r.center().y);
+            let pulse = if h.playing && !ds::reduced(ui.ctx()) { (t_now as f32 * 2.0).sin() * 0.5 + 0.5 } else { 0.0 };
+            if h.playing {
+                crate::ui::ds::tick(ui.ctx());
+            }
+            ui.painter().circle_filled(c, play_d / 2.0 + 26.0 + 4.0 * pulse, kit::with_alpha(ds::mix(ds::green(), Color32::WHITE, 0.4), (40.0 * enter) as u8));
+            ui.painter().circle_filled(c, play_d / 2.0 + 14.0, kit::with_alpha(ds::mix(ds::green(), Color32::WHITE, 0.3), (60.0 * enter) as u8));
+            play = button::play_fab(ui, c, play_d, ("afis-oynat", h.salt), h.playing, if h.playing { t!("sayfalar.duraklat") } else { t!("sayfalar.cal") }).clicked();
+        }
+        drop(_dark);
+        ui.add_space(ds::S4);
+        let tools = h.tools.then(|| kit::space(ui, vec2(w, 44.0)));
+        HeroOut { play, shuffle: false, save: false, pill: false, radio: false, route: None, menu, tools, cover_edit: false, pin }
     }
 
     /// Telefon başlık kartı: masaüstündeki sahnenin dikey hali. Kapağın bulanık renkleriyle
@@ -569,7 +662,7 @@ impl App {
         let gap = ds::S2;
         let row_w: f32 = items.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
         let mut ax = cx - row_w / 2.0;
-        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit };
+        let mut out = HeroOut { play: false, shuffle: false, save: false, pill: false, radio: false, route: clicked, menu: ui.interact(Rect::NOTHING, ui.make_persistent_id(("sahne-bos", h.salt)), Sense::hover()), tools: None, cover_edit, pin: false };
         if h.playable {
             out.play = button::play_fab(ui, pos2(ax + 28.0, cy), 56.0, ("sahne-oynat", h.salt), h.playing, if h.playing { t!("sayfalar.duraklat") } else { t!("sayfalar.cal") }).clicked();
             ax += 56.0 + gap;

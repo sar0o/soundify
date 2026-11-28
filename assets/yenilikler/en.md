@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.3.9
+- [sihir] New theme: Chill Vibes. Pick it in Settings → Appearance. It has frosted white cards on a peach-to-lilac gradient, a purple-blue accent and a black play button.
+- [sihir] Tabs on top: In Chill Vibes, navigation sits in the top bar (Home / Playlists / Albums / Artists), next to a wide search box, a new-releases bell and the settings menu.
+- [sihir] Sidebar with covers: "Recent" shows your lists with big covers, the track count on each cover and a speaker on the playing one. Double-click a list to play it.
+- [sihir] Banner list header: Playlists and albums open with a wide banner from the cover, with a big title, a glowing gradient play button on the right, and "⋯" and a pin below.
+- [istatistik] Listening card on the right: Shows your top artists and how long you listened today; one click takes you to your stats.
+- [ses] Full-width player: A frosted strip at the bottom, with a long progress bar right next to the controls.
+
 ## 0.3.8
 - [sihir] Theme foundation: Settings → Appearance shows themes as cards with small previews: Automatic (Night when the system is dark, Day when it's light), Night, Day and your own themes.
 - [sihir] Make your own theme: "Copy this theme" writes every color of the current theme to an editable file. Change the colors, save, and Soundify applies them right away. The file can also set a window gradient, corner roundness, density and navigation style.

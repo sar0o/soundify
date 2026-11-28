@@ -1377,6 +1377,36 @@ pub(super) mod shots {
         }
     }
 
+    /// Chill Vibes (üst sekmeler, kapaklı kenar çubuğu, afiş, tam genişlik oynatıcı): referansla
+    /// (design/refs/2-chill-vibes.webp) yan yana bakmak için.
+    #[test]
+    #[ignore]
+    fn chill_pages() {
+        for (size, tag) in [(vec2(1920.0, 1080.0), "genis"), (vec2(1280.0, 800.0), "dar")] {
+            let mut h = smooth_app(size, 1.0);
+            let ctx = h.ctx.clone();
+            h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+            h.state_mut().set_activity(true);
+            let mut t = track(1);
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, 40_000, None);
+            until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+            let id = local_playlists(h.state())[0].0;
+            for (r, name) in [(Route::List(ListId::Local(id)), "liste"), (Route::Home, "ana"), (Route::Settings, "ayarlar")] {
+                h.state_mut().go(r);
+                h.run_steps(60);
+                for _ in 0..40 {
+                    if h.state().images.values().all(|u| !u.pending) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    h.run_steps(1);
+                }
+                save(&mut h, &format!("chill-{tag}-{name}"));
+            }
+        }
+    }
+
     /// Ayarların bölümleri (masaüstü ve telefon): denetimler satırlara düzgün oturuyor mu.
     #[test]
     #[ignore]

@@ -22,11 +22,13 @@ const BOX: f32 = 34.0;
 const LABEL_GAP: f32 = 13.0;
 
 pub(crate) struct Row {
-    id: ListId,
-    name: String,
-    sub: String,
-    image: Option<String>,
-    covers: Vec<String>,
+    pub(crate) id: ListId,
+    pub(crate) name: String,
+    pub(crate) sub: String,
+    pub(crate) image: Option<String>,
+    pub(crate) covers: Vec<String>,
+    /// Parça sayısı (Chill Vibes'ta kapağın üstündeki rozet; bilinmiyorsa 0).
+    pub(crate) len: usize,
 }
 
 impl App {
@@ -246,7 +248,7 @@ impl App {
     /// Kenar çubuğu gezinme satırı: seçiliyken koyu zemin ve kutusuz beyaz ikon, değilken
     /// kutulu ikon (referans). Tıklandıysa true.
     /// Listenin üzerinde durulunca: ilk ekranın kapakları diske önden insin (açınca hazır).
-    fn prefetch_list(&self, id: &ListId) {
+    pub(crate) fn prefetch_list(&self, id: &ListId) {
         let (tracks, _, _) = self.tracks_of(id);
         let urls: Vec<String> = tracks.iter().take(30).filter_map(|t| t.artwork.as_deref().map(|u| crate::ui::data::art(u, 80.0))).collect();
         crate::ui::images::prefetch(urls.iter().map(String::as_str));
@@ -284,7 +286,9 @@ impl App {
         if phone {
             ui.painter().rect_filled(rect, 8.0, egui::Color32::WHITE);
         } else {
-            ui.painter().rect_filled(rect, ds::r_m(), if focused { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) });
+            // Saydam kenar çubuklu temada (Chill Vibes) karışım koyulaşıyordu: düz öğe rengi.
+            let idle = if ds::sidebar().a() < 255 { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) };
+            ui.painter().rect_filled(rect, ds::r_m(), if focused { ds::item() } else { idle });
             if focused {
                 ui.painter().rect_stroke(rect, ds::r_m(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             }
@@ -349,7 +353,7 @@ impl App {
     /// Kenar çubuğundaki playlist'ler: önce Soundify'ın karışık listeleri, sonra servisler.
     /// Kenar çubuğu satırları. Her karede iki listeyi kopyalayıp metinleri yeniden biçimlemek
     /// yerine kütüphanenin parmak izi değişmedikçe önceki sonuç kullanılır.
-    fn sidebar_rows(&self) -> std::sync::Arc<Vec<Row>> {
+    pub(crate) fn sidebar_rows(&self) -> std::sync::Arc<Vec<Row>> {
         let key = self.sidebar_fingerprint();
         if let Some((k, rows)) = &*self.sidebar_cache.borrow()
             && *k == key
@@ -393,11 +397,11 @@ impl App {
         let playlists = self.playlists();
         let mut rows: Vec<Row> = locals
             .into_iter()
-            .map(|p| Row { id: ListId::Local(p.id), name: p.name, sub: format!("Soundify · {}", crate::ui::data::fmt_tracks(p.len as u64)), image: None, covers: p.covers })
+            .map(|p| Row { id: ListId::Local(p.id), name: p.name, sub: format!("Soundify · {}", crate::ui::data::fmt_tracks(p.len as u64)), image: None, covers: p.covers, len: p.len })
             .chain(playlists.into_iter().filter(|p| !p.made_for_you || p.source == Source::Spotify).map(|p| {
                 // Spotify'da sahip kullanıcı kimliği (okunmaz) geliyor: parça sayısı daha anlamlı.
                 let sub = if p.len > 0 { format!("{} · {}", p.source.label(), crate::ui::data::fmt_tracks(p.len as u64)) } else { p.source.label().to_string() };
-                Row { id: ListId::Playlist(p.source, p.id), name: p.name, sub, image: p.image, covers: Vec::new() }
+                Row { id: ListId::Playlist(p.source, p.id), name: p.name, sub, image: p.image, covers: Vec::new(), len: p.len as usize }
             }))
             .collect();
         // Kütüphaneyle aynı sıra ayarı: "Son çalınan" seçiliyse (varsayılan) son çalınan listeler

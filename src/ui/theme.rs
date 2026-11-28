@@ -105,11 +105,52 @@ pub(crate) const GECE: &str = "gece";
 pub(crate) const GUNDUZ: &str = "gunduz";
 pub(crate) const CHILL: &str = "chill";
 
+/// Chill Vibes (design/refs/2-chill-vibes.webp): şeftali → pembe → lila degrade zemin, üstünde
+/// buzlu beyaz kartlar; mor-mavi vurgu, siyah oynat düğmesi. Kenar çubuğu zeminin üstünde saydam.
+const CHILL_PALETTE: Palette = Palette {
+    theme: Tone::Light,
+    bg: Color32::from_rgb(244, 230, 234),
+    sidebar: Color32::from_rgba_premultiplied(0, 0, 0, 0),
+    surface: Color32::from_rgba_premultiplied(229, 227, 233, 235),
+    panel: Color32::from_rgba_premultiplied(222, 218, 226, 228),
+    item: Color32::from_rgb(232, 229, 236),
+    hover: Color32::from_rgb(222, 219, 228),
+    active: Color32::from_rgb(214, 211, 220),
+    well: Color32::from_rgb(222, 219, 228),
+    circle: Color32::from_rgba_premultiplied(228, 226, 232, 235),
+    popup: Color32::from_rgb(252, 251, 253),
+    text: Color32::from_rgb(22, 21, 26),
+    text2: Color32::from_rgb(96, 94, 104),
+    text3: Color32::from_rgb(140, 137, 148),
+    label: Color32::from_rgb(100, 98, 108),
+    icon: Color32::from_rgb(40, 39, 46),
+    border: Color32::from_rgb(218, 214, 224),
+    divider: Color32::from_rgb(220, 216, 226),
+    track: Color32::from_rgb(200, 196, 208),
+    green: Color32::from_rgb(124, 82, 236),
+    danger: Color32::from_rgb(214, 56, 72),
+    warn: Color32::from_rgb(196, 128, 16),
+    focus: Color32::from_rgb(96, 64, 210),
+    soundcloud: Color32::from_rgb(240, 100, 0),
+};
+
+const CHILL_LOOK: Look = Look {
+    backdrop: Backdrop::Gradient { stops: [Color32::from_rgb(252, 216, 196), Color32::from_rgb(240, 208, 224), Color32::from_rgb(208, 206, 246)], angle: 40.0 },
+    material: Material::Glass,
+    radius: 1.15,
+    density: Density::Comfortable,
+    nav: Nav::TopTabs,
+    sidebar: SidebarStyle::LibraryOnly,
+    list_header: ListHeader::Hero,
+    accent2: Some(Color32::from_rgb(72, 112, 238)),
+};
+
 /// Yerleşik temalar.
 pub(crate) fn builtins() -> Vec<Theme> {
     vec![
         Theme { id: GECE.into(), name: t!("tema.gece").into(), palette: ds::DARK, look: Look::default(), builtin: true },
         Theme { id: GUNDUZ.into(), name: t!("tema.gunduz").into(), palette: ds::LIGHT, look: Look::default(), builtin: true },
+        Theme { id: CHILL.into(), name: t!("tema.chill").into(), palette: CHILL_PALETTE, look: CHILL_LOOK, builtin: true },
     ]
 }
 

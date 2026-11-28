@@ -188,6 +188,7 @@ impl App {
                 playable: !tracks.is_empty() || loading,
                 tools: !tracks.is_empty() && !matches!(id, ListId::Search),
                 cover_edit: Self::cover_key(id).is_some(),
+                pinned: Self::cover_key(id).map(|k| self.pinned.contains(&k)),
                 pill: match id {
                     ListId::Show(_) if following_show => Some((t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak"))),
                     ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
@@ -209,6 +210,16 @@ impl App {
             }
             if out.play {
                 self.play_list(&shown);
+            }
+            if out.pin
+                && let Some(key) = Self::cover_key(id)
+            {
+                if self.pinned.contains(&key) {
+                    self.pinned.retain(|k| *k != key);
+                } else {
+                    self.pinned.push(key);
+                }
+                let _ = self.engine.db.set("sabitli", &serde_json::to_string(&self.pinned).unwrap_or_default());
             }
             if out.shuffle {
                 self.play_list_shuffled(&shown);

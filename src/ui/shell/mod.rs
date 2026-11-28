@@ -8,6 +8,7 @@
 //! biçimli mini oynatıcı (`mobile.rs`).
 
 mod activity;
+mod chill;
 mod mini;
 mod mini_hex;
 mod mobile;
@@ -265,6 +266,10 @@ impl App {
         ds::set_phone(shell.tabs.is_some());
         if shell.tabs.is_some() {
             return self.phone_frame(ui, shell, screen, full);
+        }
+        // Üst sekmeli tema (Chill Vibes): kendi kabuğu.
+        if ds::look().nav == crate::ui::theme::Nav::TopTabs {
+            return self.frame_tabs(ui, screen, full, band);
         }
         // Panel açılıp kapanırken içerik genişliği panelle aynı eğride yumuşakça değişir (sayfa
         // her karede yeniden akar; kartlar ve sütunlar kayarak yerine oturur), panel sağdan kayar.

@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.3.9
+- [sihir] Yeni tema: Chill Vibes. Ayarlar → Görünüm'den seçiliyor. Şeftaliden lilaya giden degrade zeminin üstünde buzlu beyaz kartlar, mor-mavi vurgu ve siyah oynat düğmesi var.
+- [sihir] Üstte sekmeler: Chill Vibes'ta gezinme üst çubukta (Ana sayfa / Çalma listeleri / Albümler / Sanatçılar). Yanında geniş bir arama kutusu, yenilikler zili ve ayarlar menüsü duruyor.
+- [sihir] Kapaklı kenar çubuğu: Solda "Son çalınanlar" listesi büyük kapaklarla duruyor. Kapağın üstünde parça sayısı, çalan listede hoparlör işareti var; çift tıklayınca liste çalmaya başlıyor.
+- [sihir] Afişli liste başı: Liste ve albüm sayfası kapaktan geniş bir afişle açılıyor. Üstünde dev başlık, sağda ışıltılı degrade oynat düğmesi, altta "⋯" ve sabitleme iğnesi var.
+- [istatistik] Sağda dinleme kartı: En çok dinlediğin sanatçılar ve bugün ne kadar dinlediğin görünüyor; tek tıkla istatistiklere gidiliyor.
+- [ses] Tam genişlik oynatıcı: Altta buzlu şerit; denetimlerin hemen yanında uzun bir ilerleme çubuğu var.
+
 ## 0.3.8
 - [sihir] Tema altyapısı: Ayarlar → Görünüm'de temalar küçük önizlemeleriyle kart olarak duruyor: Otomatik (sistem koyuysa Gece, açıksa Gündüz), Gece, Gündüz ve kendi temaların.
 - [sihir] Kendi temanı yap: "Bu temadan kopya" o anki temanın bütün renklerini düzenlenebilir bir dosyaya yazıyor. Renkleri değiştirip kaydedince Soundify değişikliği hemen uyguluyor. Dosyada pencere zemini için degrade, köşe yuvarlaklığı, yoğunluk ve gezinme biçimi de seçilebiliyor.

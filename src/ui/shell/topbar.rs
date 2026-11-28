@@ -110,7 +110,7 @@ impl App {
     }
 
     /// Profil: fotoğraf; tıklayınca profil sayfası.
-    fn topbar_avatar(&mut self, ui: &mut egui::Ui, avatar: Rect, d: f32) {
+    pub(crate) fn topbar_avatar(&mut self, ui: &mut egui::Ui, avatar: Rect, d: f32) {
         let (name, img) = self.profile();
         let resp = kit::click(ui, avatar, "profil", t!("ust.profilim")).on_hover_text(&name);
         if resp.clicked() {
@@ -126,7 +126,7 @@ impl App {
         kit::focus_ring(ui, &resp, avatar, d / 2.0);
     }
 
-    fn account_menu(&mut self, ui: &mut egui::Ui, name: &str) {
+    pub(crate) fn account_menu(&mut self, ui: &mut egui::Ui, name: &str) {
         ui.set_min_width(250.0);
         let (sp, sc, sc_user) = {
             let st = self.engine.state.lock().unwrap();
