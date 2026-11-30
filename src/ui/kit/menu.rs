@@ -456,6 +456,10 @@ impl App {
             self.go(Route::List(id.clone()));
             ui.close();
         }
+        if matches!(self.nav.cur, Route::List(ref cur) if cur == id) && !matches!(id, ListId::Search) && item(ui, Icon::Search, t!("sahne.listede_ara")).clicked() {
+            self.find_focus = true;
+            ui.close();
+        }
         // Sabitle: kütüphanede ve kenar çubuğunda en üstte.
         if let Some(key) = Self::cover_key(id) {
             let pinned = self.pinned.contains(&key);

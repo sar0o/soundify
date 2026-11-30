@@ -79,7 +79,9 @@ impl App {
     pub(crate) fn seek_bar(&mut self, ui: &egui::Ui, rect: Rect, id: &str, now: &Now, thickness: f32) {
         let frac = self.seek_drag.unwrap_or(now.frac());
         let enabled = now.dur > 0;
-        let (resp, v) = line(ui, rect, id, t!("ortak.calma_konumu"), frac, if enabled { ds::green() } else { ds::track() }, thickness, 5000.0 / now.dur.max(1) as f32);
+        // Chill'de referanstaki gibi siyah dolgu.
+        let fill = if crate::ui::chill::active() { egui::Color32::from_rgb(8, 8, 10) } else { ds::green() };
+        let (resp, v) = line(ui, rect, id, t!("ortak.calma_konumu"), frac, if enabled { fill } else { ds::track() }, thickness, 5000.0 / now.dur.max(1) as f32);
         if !enabled {
             return;
         }

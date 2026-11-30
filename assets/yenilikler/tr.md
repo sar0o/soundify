@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.1
+- [sihir] Chill Vibes referansa birebir: Pencere düzeni referansla aynı ölçülerde. Üstte beyaz çubuk, kare düğmeler ve kayan sekme hapı var; solda kapaklı "Son çalınanlar", ortada gri kart, sağda "Sık dinlediğin sanatçılar" ve pembe "Bugün" kartı, altta gri oynatıcı duruyor. Sütun yerleri de referanstaki gibi.
+- [sihir] Kapak başlığın arkasında: Bir listeye girince o listenin kapak fotoğrafı dev başlığın hemen sağında net duruyor; kenarları kapağın bulanığına, solu başlığın arkasındaki pembe pusa eriyor. Fotoğrafın yeri başlığın uzunluğuna göre ayarlanıyor. Albümde ve sanatçıda da aynı.
+- [sihir] Geçişler: Listeden listeye geçince eski kapak yenisine çapraz söner, başlık aşağıdan çıkar, tablo ardından solarak gelir. Tablo kaydırıldıkça afiş paralaksla ince bir şeride daralır, sütun başlıkları altına yapışır.
+- [ses] Renkler çalan şarkıdan: Pencerenin pastel bulutları, oynatıcıdaki ışıltı ve alt kartın rengi çalan kapağın renginden geliyor; şarkı değişince yavaşça dönüyor.
+- [duzelt] Afiş referanstaki gibi yalın: Yalnız ⋯ ve iğne kaldı. Karıştır, kapak değiştir ve listede ara ⋯ menüsünde; arama (⌘F) ve sıralama sütun başlıklarının sağında beliriyor. Oynatıcıda ses kaydırıcısı ses simgesinin üzerine gelince açılıyor.
+
 ## 0.5.0
 - [sihir] Chill Vibes artık kendi uygulaması: Tema seçilince her sayfa kendine özgü çiziliyor. Çalma listesi referanstaki gibi kenardan kenara afişle (dev başlık, ışıltılı oynat düğmesi) ve buzlu tabloyla açılıyor; albüm ve sanatçıda kapak ya da portre afişin solunda duruyor.
 - [sihir] Chill'de yeni ekranlar: Ana sayfa selam afişiyle (bugün ne kadar dinlediğin, sağda çalan şarkı) ve Göz at, Radyo, Podcast'ler, Senin için, Yenilikler kısa yollarıyla açılıyor. Kütüphane, Albümler, Sanatçılar, Diskografi, Arama, Radyo, Podcast'ler ve Kuyruk kapak kolajlı başlıklarla geliyor.

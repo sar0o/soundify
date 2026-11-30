@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.1
+- [sihir] Chill Vibes matches the reference: The window layout uses the reference's measurements. There is a white top bar with square buttons and a sliding tab pill, cover-art "Recent" on the left, a gray card in the middle, "Top artists" and a pink "Today" card on the right, and a gray player at the bottom. Column positions match too.
+- [sihir] The cover behind the title: Open a playlist and its cover photo sits sharp right next to the huge title; its edges melt into the blurred cover and its left into a pink haze behind the title. The photo moves with the title's length. Albums and artists work the same way.
+- [sihir] Transitions: Moving between playlists crossfades the old cover into the new one, the title rises in, then the table fades in. Scrolling the table collapses the banner into a slim strip with parallax, and the column headers stick below it.
+- [ses] Colors from the playing song: The window's pastel clouds, the player glow and the bottom card take their color from the playing cover and drift when the song changes.
+- [duzelt] A clean banner like the reference: only ⋯ and pin remain. Shuffle, change cover and search in playlist are in the ⋯ menu; search (⌘F) and sort appear to the right of the column headers. In the player, the volume slider opens when you hover the volume icon.
+
 ## 0.5.0
 - [sihir] Chill Vibes is now its own app: When selected, every page is drawn in its own way. Playlists open like the reference, with an edge-to-edge banner (huge title, glowing play button) and a frosted table; albums and artists show the cover or portrait on the left of the banner.
 - [sihir] New Chill screens: Home opens with a greeting banner (how long you listened today, the playing song on the right) and shortcuts to Browse, Radio, Podcasts, Made for you and New releases. Library, Albums, Artists, Discography, Search, Radio, Podcasts and Queue come with cover-collage headers.

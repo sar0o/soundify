@@ -85,6 +85,10 @@ pub(crate) struct Hero<'a> {
     pub cover_edit: bool,
     /// Sabitleme iğnesi (afişli başlıkta; None: yok): şu an sabitli mi.
     pub pinned: Option<bool>,
+    /// Chill afişinde başlığın arkasındaki fotoğraf (kapak mozaikse ilk parçanın kapağı).
+    pub photo: Option<&'a str>,
+    /// Chill afişi kaydırıldıkça daralır: 0 tam, 1 ince şerit.
+    pub collapse: f32,
 }
 
 impl<'a> Hero<'a> {
@@ -110,6 +114,8 @@ impl<'a> Hero<'a> {
             tools: false,
             cover_edit: false,
             pinned: None,
+            photo: None,
+            collapse: 0.0,
         }
     }
 }

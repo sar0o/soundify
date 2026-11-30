@@ -318,6 +318,28 @@ pub(crate) fn heart(ui: &egui::Ui, rect: Rect, id: impl egui::AsIdSalt, liked: b
     let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.06);
     let c = rect.center();
     let size = rect.height() * 0.8 * (1.0 + 0.08 * hover - 0.12 * press);
+    if crate::ui::chill::active() {
+        // Chill (referans): koyu dolu kalp; beğenilmemişse ince çizgili kalp. Beğenince kalp
+        // esneyerek dolar, çevresinde pembe bir halka açılır.
+        let dark = ds::is_light();
+        let ink = if dark { Color32::from_rgb(40, 38, 44) } else { Color32::WHITE };
+        if liked {
+            let s = if k < 1.0 { back_out(k) } else { 1.0 };
+            icons::paint_at(ui.painter(), c, size * (0.5 + 0.5 * s), Icon::HeartFill, ink);
+            if k < 1.0 {
+                let a = ((1.0 - k) * 220.0) as u8;
+                ui.painter().circle_stroke(c, rect.height() * (0.4 + 0.55 * k), Stroke::new(2.0 * (1.0 - k), super::with_alpha(Color32::from_rgb(236, 72, 120), a)));
+            }
+        } else {
+            let col = if dark { ds::mix(Color32::from_rgb(70, 68, 76), ds::text(), hover) } else { Color32::WHITE };
+            if k < 1.0 {
+                icons::paint_at(ui.painter(), c, size * (0.6 + 0.4 * (1.0 - k)), Icon::HeartFill, ink.gamma_multiply(1.0 - k));
+            }
+            icons::paint_at(ui.painter(), c, size, Icon::Heart, col.gamma_multiply(k.max(0.2)));
+        }
+        focus_ring(ui, &resp, rect, rect.height() / 2.0);
+        return resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name);
+    }
     if liked {
         // Beğenildi: yeşil kalp esneyerek gelir (aşıp geri döner), çevresine yeşil kıvılcımlar saçılır.
         let s = if k < 1.0 { back_out(k) } else { 1.0 };

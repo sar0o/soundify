@@ -82,7 +82,7 @@ pub(crate) struct TrackList {
 }
 
 /// Chill tablosunun satır yüksekliği.
-pub(crate) const CHILL_ROW_H: f32 = 68.0;
+pub(crate) const CHILL_ROW_H: f32 = 65.0;
 
 impl TrackList {
     /// Bu tablonun satır yüksekliği.
@@ -394,7 +394,9 @@ impl App {
                 // Kenardan kenara düz gri şerit: çalan, seçili ya da üzerine gelinen satır.
                 let k = if this || is_sel { 1.0 } else { hover };
                 if k > 0.0 {
-                    ui.painter().rect_filled(rect, if tl.pad < 16.0 { 10.0 } else { 0.0 }, super::with_alpha(CHILL_ROW_TINT, (CHILL_ROW_ALPHA as f32 * k) as u8));
+                    // Kartın grisinde referanstaki koyu gri bant (218); başka zeminde saydam ton.
+                    let band = if tl.pad < 16.0 { super::with_alpha(CHILL_ROW_TINT, (CHILL_ROW_ALPHA as f32 * k) as u8) } else { super::with_alpha(crate::ui::chill::spec::ROW_ON, (255.0 * k) as u8) };
+                    ui.painter().rect_filled(rect, if tl.pad < 16.0 { 10.0 } else { 0.0 }, band);
                 }
             } else {
                 let bg = if is_sel { ds::active() } else { kit_mix_alpha(ds::item(), hover) };
@@ -804,17 +806,18 @@ impl Cols {
     /// süre (%89) · ⋯. Dar tabloda önce eklenme, sonra albüm düşer.
     fn chill(x0: f32, w: f32, tl: &TrackList) -> Self {
         let pad = tl.pad;
-        let menu_x = x0 + w - pad - 18.0;
-        let time_x = x0 + (w * 0.89).min(w - 120.0);
+        // Referans (1123 geniş kart): ⋯ sağdan 41, Süre 119, Eklenme tarihi 247, Albüm %44.7.
+        let menu_x = x0 + w - 41.0;
+        let time_x = x0 + w - 119.0;
         let show_added = tl.added && w > 860.0;
         let show_album = (tl.album || !tl.plays.is_empty()) && w > 620.0;
-        let added_x = show_added.then(|| x0 + w * 0.775);
-        let album_x = show_album.then(|| x0 + w * if show_added { 0.445 } else { 0.52 });
+        let added_x = show_added.then(|| x0 + w - 247.0);
+        let album_x = show_album.then(|| x0 + w * if show_added { 0.447 } else { 0.52 });
         let album_end = added_x.unwrap_or(time_x - 30.0);
         Self {
             num_x: x0 + pad + 4.0,
             menu_x,
-            title_x: x0 + pad + 40.0,
+            title_x: x0 + pad + 42.0,
             title_end: album_x.unwrap_or(album_end) - 8.0,
             album_x,
             album_w: album_x.map_or(0.0, |a| album_end - a),

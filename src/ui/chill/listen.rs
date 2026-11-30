@@ -3,12 +3,11 @@
 //! çalınan sanatçılar, albümde sanatçının diğerleri, sanatçıda benzerler, öteki sayfalarda sık
 //! dinlediklerin ve bugünün özeti).
 
-use eframe::egui::{self, Align2, Color32, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::{
     engine::Cmd,
-    icons::{self, Icon},
-    model::ListId,
+    icons::Icon,
     queue::QueueItem,
     ui::{App, Route, ds, kit, kit::button::IconButton},
 };
@@ -102,131 +101,93 @@ impl App {
         self.chill_wrapped(ui, card, t!("kuyruk.baslik"), &t!("chill.kuyruk_alt", n = n), &covers, |app, ui| app.queue_page(ui));
     }
 
-    /// Sağ sütun: sayfaya göre içerik. Üst kart bir kişi/yayın listesi, alt kart bugünün özeti.
+    /// Sağ sütun (referans): her sayfada "Sık dinlediğin sanatçılar" kartı ve altında bugünün
+    /// özeti.
     pub(crate) fn chill_side(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let rows = match self.nav.cur.clone() {
-            Route::List(id) if !matches!(id, ListId::Search) => Some((t!("chill.listede_en_cok").to_string(), self.list_artists(&id))),
-            Route::Album(key) => self.album_side(&key),
-            Route::Artist(key) => self.artist_side(&key),
-            _ => None,
-        };
-        match rows {
-            Some((title, rows)) if !rows.is_empty() => {
-                let top_h = (rect.height() - 190.0).max(200.0);
-                let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
-                self.side_people(ui, top, &title, &rows, None);
-                self.side_today(ui, Rect::from_min_max(pos2(rect.left(), top.bottom() + ds::S3), rect.max));
-            }
-            _ => self.listen_panel(ui, rect),
-        }
+        self.listen_panel(ui, rect);
     }
 
-    /// Listedeki parçalardan en çok geçen sanatçılar.
-    fn list_artists(&mut self, id: &ListId) -> Vec<SideRow> {
-        let (tracks, _, _) = self.tracks_of(id);
-        let mut count: Vec<(String, String, usize, Option<String>)> = Vec::new();
-        for t in tracks.iter().filter(|t| t.is_loaded()) {
-            for (name, key) in t.artist_links() {
-                match count.iter_mut().find(|c| c.1 == key) {
-                    Some(c) => c.2 += 1,
-                    None => count.push((name.to_string(), key.to_string(), 1, t.artwork.clone())),
-                }
-            }
-        }
-        count.sort_by_key(|c| std::cmp::Reverse(c.2));
-        let known = self.top_artists();
-        count
-            .into_iter()
-            .take(8)
-            .map(|(name, key, n, art)| SideRow { image: known.iter().find(|a| a.key == key).and_then(|a| a.image.clone()).or(art), name, sub: crate::ui::pages::n_tracks(n), round: false, to: Route::Artist(key) })
-            .collect()
-    }
-
-    fn album_side(&mut self, key: &str) -> Option<(String, Vec<SideRow>)> {
-        let st = self.engine.state.lock().unwrap();
-        let page = st.album_pages.get(key)?;
-        let ap = st.artist_pages.get(&page.artist_key)?;
-        let rows: Vec<SideRow> = ap
-            .albums
-            .iter()
-            .chain(ap.singles.iter())
-            .filter(|c| c.id != page.id)
-            .take(8)
-            .map(|c| SideRow {
-                name: c.name.clone(),
-                sub: [c.year.filter(|y| *y > 0).map(|y| y.to_string()), Some(crate::ui::pages::artist::kind_label(c.kind).to_string())].into_iter().flatten().collect::<Vec<_>>().join(" • "),
-                image: c.image.clone(),
-                round: false,
-                to: if c.source == crate::model::Source::SoundCloud { Route::List(ListId::Playlist(c.source, c.id.clone())) } else { Route::Album(c.id.clone()) },
-            })
-            .collect();
-        Some((t!("album.diskografi", ad = ap.name.clone()), rows))
-    }
-
-    fn artist_side(&mut self, key: &str) -> Option<(String, Vec<SideRow>)> {
-        let st = self.engine.state.lock().unwrap();
-        let p = st.artist_pages.get(key)?;
-        let rows = p.related.iter().take(8).map(|a| SideRow { name: a.name.clone(), sub: t!("sayfalar.sanatci").to_string(), image: a.image.clone(), round: true, to: Route::Artist(a.key.clone()) }).collect();
-        Some((t!("sanatci.hayranlar").to_string(), rows))
-    }
-
-    /// Üst kart: başlık, sağda "⋯" (isteğe bağlı sayfa), fotoğraflı satırlar.
+    /// Üst kart (referanstaki "Top Artists"): düz gri, 18 px gri başlık, sağda ⋯ menüsü,
+    /// 79'luk satırlar (64'lük köşeli fotoğraf, ad, alt satır); alt kenarda kırpılır.
     pub(crate) fn side_people(&mut self, ui: &mut egui::Ui, top: Rect, title: &str, rows: &[SideRow], more: Option<Route>) {
-        kit::shadow(ui, top, ds::r_xl(), 24, [0, 8], ds::shadow(36));
-        ui.painter().rect_filled(top, ds::r_xl(), ds::panel());
-        ui.painter().rect_stroke(top, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
-        let x = top.left() + ds::S5;
-        kit::text(ui, pos2(x, top.top() + 32.0), Align2::LEFT_CENTER, title, ds::title(), ds::text2(), top.width() - 80.0);
+        ui.painter().rect_filled(top, super::spec::CARD_R, Color32::from_rgba_unmultiplied(233, 232, 234, 214));
+        let x = top.left() + 32.0;
+        kit::text(ui, pos2(x, top.top() + 43.0), Align2::LEFT_CENTER, title, crate::fonts::regular(18.0), ds::text2(), top.width() - 100.0);
         let mut go = None;
-        if let Some(m) = more {
-            let mr = Rect::from_center_size(pos2(top.right() - ds::S5 - 14.0, top.top() + 32.0), Vec2::splat(30.0));
-            if IconButton::new(Icon::Dots, t!("sayfalar.tumunu_goster")).tip(t!("sayfalar.tumunu_goster")).fg(ds::text2()).glyph(20.0).show(ui, mr).clicked() {
-                go = Some(m);
+        let mr = Rect::from_center_size(pos2(top.right() - 41.0, top.top() + 43.0), Vec2::splat(32.0));
+        let mresp = IconButton::new(Icon::Dots, t!("sahne.diger")).tip(t!("sahne.diger")).fg(ds::text2()).glyph(20.0).id("chill-yan-menu").show(ui, mr);
+        kit::menu::animated(egui::Popup::menu(&mresp).align(egui::RectAlign::BOTTOM_END), &mresp, |ui| {
+            if let Some(m) = &more
+                && kit::menu::item(ui, Icon::Friends, t!("sayfalar.tumunu_goster")).clicked()
+            {
+                go = Some(m.clone());
+                ui.close();
             }
-        }
-        let list = Rect::from_min_max(pos2(top.left(), top.top() + 62.0), pos2(top.right(), top.bottom() - ds::S3));
+            if kit::menu::item(ui, Icon::Stats, t!("tema.istatistikler")).clicked() {
+                go = Some(Route::Stats);
+                ui.close();
+            }
+            if kit::menu::item(ui, Icon::Sidebar, t!("tema.panel_kapat")).clicked() {
+                self.set_activity(false);
+                ui.close();
+            }
+        });
+        let list = Rect::from_min_max(pos2(top.left(), top.top() + 78.0), pos2(top.right(), top.bottom()));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        child.set_clip_rect(list.intersect(ui.clip_rect()));
-        let n = ((list.height() / 80.0).floor() as usize).max(1);
+        child.set_clip_rect(list.intersect(ui.clip_rect()).shrink2(vec2(0.0, 0.0)));
+        let n = ((list.height() / 79.0).ceil() as usize).max(1);
         for (i, a) in rows.iter().take(n).enumerate() {
-            let r = Rect::from_min_size(pos2(list.left(), list.top() + i as f32 * 80.0), vec2(list.width(), 80.0));
+            let r = Rect::from_min_size(pos2(list.left(), list.top() + i as f32 * 79.0), vec2(list.width(), 79.0));
             let resp = child.interact(r, child.scope_id().with(("chill-yan", i)), Sense::click());
             let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
             if hover > 0.0 {
-                child.painter().rect_filled(r.shrink2(vec2(ds::S2, 2.0)), ds::r_m(), kit::with_alpha(ds::active(), (150.0 * hover) as u8));
+                child.painter().rect_filled(r.shrink2(vec2(16.0, 2.0)), 14.0, Color32::from_rgba_unmultiplied(110, 100, 120, (34.0 * hover) as u8));
             }
-            let ph = Rect::from_min_size(pos2(x, r.center().y - 32.0), Vec2::splat(64.0));
+            let base = Rect::from_min_size(pos2(x, r.center().y - 32.0), Vec2::splat(64.0));
+            let ph = Rect::from_center_size(base.center(), base.size() * (1.0 + 0.04 * hover));
+            if hover > 0.0 {
+                kit::shadow(&child, ph, 12.0, 16, [0, 5], Color32::from_black_alpha((50.0 * hover) as u8));
+            }
             self.image(&child, a.image.as_deref(), ph, if a.round { 32.0 } else { 12.0 }, ds::well());
-            let tx = ph.right() + ds::S4;
-            kit::text(&child, pos2(tx, r.center().y - 2.0), Align2::LEFT_BOTTOM, &a.name, ds::h3(), ds::text(), r.right() - tx - ds::S4);
-            kit::text(&child, pos2(tx, r.center().y + 4.0), Align2::LEFT_TOP, &a.sub, ds::body(), ds::text2(), r.right() - tx - ds::S4);
+            let tx = base.right() + 16.0;
+            kit::text(&child, pos2(tx, r.center().y - 13.0), Align2::LEFT_CENTER, &a.name, crate::fonts::regular(18.5), ds::text(), r.right() - tx - 24.0);
+            kit::text(&child, pos2(tx, r.center().y + 13.0), Align2::LEFT_CENTER, &a.sub, crate::fonts::regular(15.5), ds::text2(), r.right() - tx - 24.0);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 go = Some(a.to.clone());
             }
         }
         if rows.is_empty() {
-            kit::text_wrapped(&child, pos2(x, list.top() + 8.0), t!("tema.sanatci_yok"), ds::body(), ds::text2(), list.width() - 2.0 * ds::S5, 3);
+            kit::text_wrapped(&child, pos2(x, list.top() + 8.0), t!("tema.sanatci_yok"), ds::body(), ds::text2(), list.width() - 64.0, 3);
         }
         if let Some(r) = go {
             self.go(r);
         }
     }
 
-    /// Alt kart: bugün ne kadar dinledin, istatistikler.
+    /// Alt kart (referanstaki "Uninterrupted Music Awaits"): pembe-lila degrade (çalan
+    /// kapağın rengiyle hafifçe renklenir), 22 px başlık, alt yazı ve tam genişlik beyaz düğme.
     pub(crate) fn side_today(&mut self, ui: &mut egui::Ui, card: Rect) {
-        ui.painter().rect_filled(card, ds::r_xl(), ds::panel());
-        ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
-        let x = card.left() + ds::S5;
+        let now = self.now();
+        let art = now.art.clone().or_else(|| now.track.as_ref().and_then(|t| t.artwork.clone()));
+        let c = art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or(Color32::from_rgb(220, 160, 200));
+        let tint = super::cover_fx::anim_color(ui.ctx(), egui::Id::NULL.with("chill-bugun-renk"), super::cover_fx::pastel(c, 0.3, 0.9), 0.9);
+        let a = ds::mix(Color32::from_rgb(238, 208, 224), tint, 0.25);
+        let b = ds::mix(Color32::from_rgb(226, 206, 232), tint, 0.15);
+        kit::round_gradient(ui, card, super::spec::CARD_R, a, b, false);
+        super::cover_fx::blob(ui.painter(), card.right_top() + vec2(-60.0, 30.0), vec2(card.width() * 0.5, card.height() * 0.7), kit::with_alpha(Color32::from_rgb(244, 196, 220), 110));
+        let x = card.left() + 32.0;
         let (today_ms, _) = self.today_summary(ui.ctx());
         let title = if today_ms > 0 { t!("tema.bugun", sure = crate::ui::data::fmt_long(today_ms)) } else { t!("tema.bugun_yok").to_string() };
-        kit::text(ui, pos2(x, card.top() + 38.0), Align2::LEFT_CENTER, &title, crate::fonts::bold(20.0), ds::text(), card.width() - 2.0 * ds::S5);
-        kit::text(ui, pos2(x, card.top() + 66.0), Align2::LEFT_CENTER, t!("tema.bugun_alt"), ds::body(), ds::text2(), card.width() - 2.0 * ds::S5);
-        let b = Rect::from_min_max(pos2(x, card.bottom() - ds::S5 - 42.0), pos2(card.right() - ds::S5, card.bottom() - ds::S5));
+        kit::text(ui, pos2(x, card.top() + 45.0), Align2::LEFT_CENTER, &title, crate::fonts::bold(22.0), ds::text(), card.width() - 64.0);
+        kit::text(ui, pos2(x + 1.0, card.top() + 75.0), Align2::LEFT_CENTER, t!("tema.bugun_alt"), crate::fonts::regular(15.5), ds::text2(), card.width() - 64.0);
+        let b = Rect::from_min_max(pos2(x, card.top() + 102.0), pos2(card.right() - 31.0, card.top() + 144.0)).intersect(card.shrink(8.0));
         let resp = kit::click(ui, b, "chill-istatistik", t!("tema.istatistikler"));
         let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(b, ds::r_m(), ds::mix(Color32::WHITE, ds::hover(), hover));
-        kit::text(ui, b.center(), Align2::CENTER_CENTER, t!("tema.istatistikler"), ds::title(), ds::text(), b.width());
-        icons::paint_at(ui.painter(), pos2(b.right() - 22.0, b.center().y), 16.0, Icon::Stats, ds::text2());
+        let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+        let br = Rect::from_center_size(b.center(), b.size() * (1.0 - 0.015 * press));
+        kit::shadow(ui, br, 10.0, 12, [0, 3], Color32::from_black_alpha((14.0 + 20.0 * hover) as u8));
+        ui.painter().rect_filled(br, 10.0, Color32::WHITE);
+        kit::text(ui, br.center(), Align2::CENTER_CENTER, t!("tema.istatistikler"), crate::fonts::regular(18.0), ds::text(), br.width());
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.go(Route::Stats);
         }

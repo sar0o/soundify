@@ -94,7 +94,18 @@ impl ListView {
                 ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
                 _ => None,
             },
+            photo: self.photo(),
             ..Hero::new(salt, self.kind, &self.title, self.cover.cover())
+        }
+    }
+
+    /// Afiş fotoğrafı: listenin kendi tek kapağı; kapak yoksa, mozaikse (Spotify'ın 2×2
+    /// kapağı, yerel listeler) ya da Beğenilenler'se ilk parçanın kapağı.
+    pub(crate) fn photo(&self) -> Option<&str> {
+        let first = || self.tracks.iter().find_map(|t| t.artwork.as_deref());
+        match self.cover.cover() {
+            super::Cover::Image(Some(u)) if !u.contains("mosaic.scdn.co") => Some(u),
+            _ => first(),
         }
     }
 }

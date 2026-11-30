@@ -7,6 +7,7 @@
 //! kez yazılmaz; `covers` testleri hangi rotanın Chill ekranı olduğunu denetler.
 
 mod album;
+mod cover_fx;
 mod artist;
 mod discover;
 mod frame;
@@ -15,6 +16,7 @@ pub(crate) mod kit;
 mod library;
 mod list;
 mod listen;
+pub(crate) mod spec;
 
 use eframe::egui::{self, Rect};
 
@@ -35,7 +37,16 @@ impl App {
     pub(crate) fn chill_page_area(&mut self, ui: &mut egui::Ui, card: Rect) {
         let route = self.nav.cur.clone();
         super::pages::clear_page_marks(ui.ctx());
-        let mut child = self.page_child(ui, card);
+        // Afişli ekranlarda geçişi afiş yapar (eski kapak yenisine çapraz söner, başlık
+        // aşağıdan çıkar, tablo solarak gelir); bütün sayfa solsaydı çapraz geçiş görünmezdi.
+        let banner = matches!(route, Route::List(_) | Route::Album(_) | Route::Artist(_));
+        let mut child = if banner {
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
+            c.set_clip_rect(card.intersect(ui.clip_rect()));
+            c
+        } else {
+            self.page_child(ui, card)
+        };
         let card = child.max_rect();
         match &route {
             Route::Home => self.chill_home(&mut child, card),
@@ -58,7 +69,6 @@ impl App {
             Route::NewReleases => self.chill_new_releases(&mut child, card),
             Route::Artist(key) => self.chill_artist(&mut child, card, key),
             Route::Discography(key) => self.chill_discography(&mut child, card, key),
-            _ => {}
         }
     }
 }

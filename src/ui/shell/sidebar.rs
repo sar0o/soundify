@@ -288,17 +288,21 @@ impl App {
         } else {
             // Saydam kenar çubuklu temada (Chill Vibes) karışım koyulaşıyordu: düz öğe rengi.
             let idle = if ds::sidebar().a() < 255 { ds::item() } else { ds::mix(ds::sidebar(), ds::item(), 0.5) };
-            ui.painter().rect_filled(rect, ds::r_m(), if focused { ds::item() } else { idle });
+            let (rad, idle) = if crate::ui::chill::active() { (12.0, crate::ui::chill::spec::SEARCH) } else { (ds::r_m(), idle) };
+            ui.painter().rect_filled(rect, rad, if focused { ds::item() } else { idle });
             if focused {
                 ui.painter().rect_stroke(rect, ds::r_m(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             }
         }
-        icons::paint_at(ui.painter(), pos2(rect.left() + 20.0, rect.center().y), 20.0, Icon::Search, if phone { fg } else { ds::text2() });
+        let chill = crate::ui::chill::active();
+        icons::paint_at(ui.painter(), pos2(rect.left() + if chill { 26.0 } else { 20.0 }, rect.center().y), if chill { 23.0 } else { 20.0 }, Icon::Search, if phone { fg } else { ds::text2() });
         let clear_w = if self.search.is_empty() { 0.0 } else { 30.0 };
         // İpucu elle: egui odaktaki boş kutuda ipucunu göstermiyor (telefonda kutu açılışta odakta).
         if self.search.is_empty() {
             let (hint, font) = if ds::phone() && !ds::is_light() { (egui::Color32::from_rgb(92, 92, 92), egui::FontId::proportional(16.0)) } else { (ds::text2(), ds::body()) };
-            kit::text(ui, pos2(rect.left() + 40.0, rect.center().y), egui::Align2::LEFT_CENTER, t!("kenar.ara"), font, hint, rect.width() - 50.0);
+            // Chill: referanstaki gibi "Ne dinlemek istersin?" (18 px).
+            let (text, font) = if crate::ui::chill::active() { (t!("chill.arama_bos"), crate::fonts::regular(18.0)) } else { (t!("kenar.ara"), font) };
+            kit::text(ui, pos2(rect.left() + if crate::ui::chill::active() { 48.0 } else { 40.0 }, rect.center().y), egui::Align2::LEFT_CENTER, text, font, hint, rect.width() - 50.0);
         }
         let text_rect = Rect::from_min_max(pos2(rect.left() + 40.0, rect.top()), pos2(rect.right() - 10.0 - clear_w, rect.bottom()));
         let edit = egui::TextEdit::singleline(&mut self.search)

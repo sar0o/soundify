@@ -1599,6 +1599,30 @@ pub(super) mod shots {
         }
     }
 
+    /// Chill afişinde referanstaki gibi yalnız ⋯ ve iğne var; afişten kalkan eylemler (karıştır,
+    /// kapak, listede ara) ⋯ menüsünde duruyor ve "Listede ara" tablo başlığında aramayı açıyor.
+    #[test]
+    fn chill_banner_keeps_actions() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        let ctx = h.ctx.clone();
+        h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+        until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+        let id = local_playlists(h.state())[0].0;
+        h.state_mut().go(Route::List(ListId::Local(id)));
+        until(&mut h, "parçalar", |a| !a.tracks_of(&ListId::Local(id)).0.is_empty());
+        h.run_steps(40);
+        let banner_bottom = h.state().shell.main.top() + crate::ui::chill::spec::BANNER_H;
+        assert!(h.query_all_by_label("Karıştır").all(|n| n.rect().top() > banner_bottom), "afişte karıştır düğmesi yok (menüde)");
+        h.query_all_by_label("Diğer seçenekler").find(|n| n.rect().top() < banner_bottom).expect("afişte ⋯").click();
+        h.run_steps(12);
+        for l in ["Karıştırarak çal", "Kapağı değiştir…", "Listede ara"] {
+            assert!(h.query_all_by_label(l).next().is_some(), "⋯ menüsünde “{l}” yok");
+        }
+        click(&mut h, "Listede ara");
+        h.run_steps(30);
+        assert!(h.query_all_by_label("Listede ara").any(|n| n.rect().top() > banner_bottom && n.rect().top() < banner_bottom + 80.0), "tablo başlığında arama kutusu açılmadı");
+    }
+
     /// Chill ekranları için renkli deneme kapakları (her biri başka renk tonunda).
     pub(super) fn tinted_cover(k: usize) -> String {
         let dir = std::env::temp_dir().join("soundify-test-kapak");
@@ -1626,6 +1650,32 @@ pub(super) mod shots {
         format!("file://{}", path.display())
     }
 
+    /// Kapak: `SOUNDIFY_TEST_PHOTOS=<dizin>` verilirse oradaki gerçek fotoğraflar (`00.jpg`…,
+    /// ekran görüntüsünü referansla karşılaştırmak için; depoya girmez), yoksa renkli kapak.
+    pub(super) fn test_cover(k: usize) -> String {
+        if let Some(dir) = std::env::var_os("SOUNDIFY_TEST_PHOTOS") {
+            let n = std::fs::read_dir(&dir).map(|d| d.filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|x| x == "jpg")).count()).unwrap_or(0);
+            if n > 0 {
+                return format!("file://{}", std::path::Path::new(&dir).join(format!("{:02}.jpg", k % n)).display());
+            }
+        }
+        tinted_cover(k)
+    }
+
+    /// Gerçek fotoğraflarla gelen parça adları (`liste.tsv`: adres, ad, sanatçı, albüm, süre).
+    fn test_names() -> Option<Vec<(String, String, String, u64)>> {
+        let dir = std::env::var_os("SOUNDIFY_TEST_PHOTOS")?;
+        let text = std::fs::read_to_string(std::path::Path::new(&dir).join("liste.tsv")).ok()?;
+        let v: Vec<_> = text
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f.len() >= 5).then(|| (f[1].to_string(), f[2].to_string(), f[3].to_string(), f[4].parse().unwrap_or(180_000)))
+            })
+            .collect();
+        (v.len() >= 16).then_some(v)
+    }
+
     /// Chill ekranlarının verisi: kapaklı 16 parçalık "Chill Vibes" listesi, birkaç liste daha,
     /// dinleme geçmişi (sık dinlenen sanatçılar dolsun).
     fn chill_db() -> Arc<Db> {
@@ -1648,16 +1698,17 @@ pub(super) mod shots {
             ("Kuşlar", "Deniz Kıyısı", "Sahil"),
             ("Yıldız Tozu", "Kuzey Rüzgârı", "Mezuniyet"),
         ];
+        let names: Vec<(String, String, String, u64)> = test_names().map(|v| v.into_iter().take(16).collect()).unwrap_or_else(|| names.iter().enumerate().map(|(i, (t, a, al))| (t.to_string(), a.to_string(), al.to_string(), 150_000 + (i as u64 * 37_000) % 200_000)).collect());
         let tracks: Vec<Track> = names
             .iter()
             .enumerate()
-            .map(|(i, (t, a, al))| Track {
-                title: t.to_string(),
-                artist: a.to_string(),
-                album: al.to_string(),
-                duration_ms: 150_000 + (i as u64 * 37_000) % 200_000,
+            .map(|(i, (t, a, al, d))| Track {
+                title: t.clone(),
+                artist: a.clone(),
+                album: al.clone(),
+                duration_ms: *d,
                 artist_id: format!("sc-user:{}", a.len()),
-                artwork: Some(tinted_cover(i)),
+                artwork: Some(test_cover(i)),
                 ..Track::stub(Source::SoundCloud, format!("{}", 2000 + i))
             })
             .collect();
@@ -1675,6 +1726,58 @@ pub(super) mod shots {
             }
         }
         Arc::new(db)
+    }
+
+    /// Chill hareketleri kare kare: listeden listeye geçişte afiş fotoğrafının çapraz sönmesi
+    /// ve başlığın çıkışı; tablo kaydırılınca afişin daralması. `SOUNDIFY_TEST_SHOTS` ile.
+    #[test]
+    #[ignore]
+    fn chill_motion() {
+        let mut h = smooth_app_with(vec2(1920.0, 1080.0), 1.0, chill_db());
+        let ctx = h.ctx.clone();
+        h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+        h.state_mut().set_activity(true);
+        until(&mut h, "listeler yüklensin", |a| local_playlists(a).len() == 7);
+        let lists = local_playlists(h.state());
+        let a = lists.iter().find(|p| p.1 == "Chill Vibes").unwrap().0;
+        let b = lists.iter().find(|p| p.1 == "Odak Modu").unwrap().0;
+        let settle = |h: &mut Harness<'static, App>| {
+            h.run_steps(30);
+            for _ in 0..60 {
+                if h.state().images.values().all(|u| !u.pending) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                h.run_steps(1);
+            }
+            h.run_steps(60);
+        };
+        h.state_mut().go(Route::List(ListId::Local(b)));
+        until(&mut h, "b parçaları", |app| !app.tracks_of(&ListId::Local(b)).0.is_empty());
+        settle(&mut h);
+        h.state_mut().go(Route::List(ListId::Local(a)));
+        until(&mut h, "a parçaları", |app| app.tracks_of(&ListId::Local(a)).0.len() == 16);
+        settle(&mut h);
+        // a → b: kareler 2, 8, 16, 40 (60 kare/sn).
+        h.state_mut().go(Route::List(ListId::Local(b)));
+        let mut at = 0;
+        for f in [2, 8, 16, 40] {
+            h.run_steps(f - at);
+            at = f;
+            save(&mut h, &format!("hareket-gecis-{f:02}"));
+        }
+        settle(&mut h);
+        h.state_mut().go(Route::List(ListId::Local(a)));
+        settle(&mut h);
+        h.hover_at(egui::pos2(900.0, 700.0));
+        for (k, steps) in [(1, 2), (2, 3)] {
+            for _ in 0..steps {
+                h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -40.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+                h.run_steps(2);
+            }
+            h.run_steps(30);
+            save(&mut h, &format!("hareket-daralma-{k}"));
+        }
     }
 
     /// Chill Vibes'ın kendi ekranları (dolu veriyle): referansla yan yana bakmak için.
@@ -1707,7 +1810,7 @@ pub(super) mod shots {
                         year: Some(2024),
                         date: "14 Temmuz 2024".into(),
                         label: "Deneme Plak".into(),
-                        image: Some(tinted_cover(2)),
+                        image: Some(test_cover(2)),
                         tracks: tracks[..9].to_vec(),
                         artists: vec![("Mavi Saat".into(), "deneme-sanatci".into())],
                         copyright: vec!["© 2024 Deneme Plak".into(), "℗ 2024 Deneme Plak".into()],
@@ -1718,7 +1821,7 @@ pub(super) mod shots {
                     crate::model::ArtistPage {
                         key: "deneme-sanatci".into(),
                         name: "Mavi Saat".into(),
-                        image: Some(tinted_cover(5)),
+                        image: Some(test_cover(5)),
                         top: tracks[2..8].to_vec(),
                         top_plays: vec![48_200_000, 31_000_000, 22_400_000, 9_800_000, 4_100_000, 1_200_000],
                         monthly: Some(12_400_000),
@@ -1726,11 +1829,28 @@ pub(super) mod shots {
                         verified: true,
                         following: Some(false),
                         bio: "Deneme sanatçısı: sakin akşamlar için şarkılar yapıyor.".into(),
-                        latest_release: Some(crate::model::AlbumCard { id: "spotify:album:son".into(), name: "Son Yayın".into(), year: Some(2026), kind: "Single", image: Some(tinted_cover(9)), date: "11 Eylül 2026".into(), ..Default::default() }),
-                        albums: (0..6).map(|k| crate::model::AlbumCard { id: format!("spotify:album:d{k}"), name: format!("Yayın {}", k + 1), year: Some(2018 + k as i32), kind: "Albüm", image: Some(tinted_cover(k + 3)), ..Default::default() }).collect(),
+                        latest_release: Some(crate::model::AlbumCard { id: "spotify:album:son".into(), name: "Son Yayın".into(), year: Some(2026), kind: "Single", image: Some(test_cover(9)), date: "11 Eylül 2026".into(), ..Default::default() }),
+                        albums: (0..6).map(|k| crate::model::AlbumCard { id: format!("spotify:album:d{k}"), name: format!("Yayın {}", k + 1), year: Some(2018 + k as i32), kind: "Albüm", image: Some(test_cover(k + 3)), ..Default::default() }).collect(),
                         ..Default::default()
                     },
                 );
+            }
+            {
+                // Sık dinlenen sanatçılar (motor bunu kütüphaneden kurar; testte elle).
+                let mut seen = Vec::new();
+                let mut st = h.state().engine.state.lock().unwrap();
+                st.top_artists = tracks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| {
+                        let name = t.artist.split(',').next().unwrap_or("").trim().to_string();
+                        if seen.contains(&name) {
+                            return None;
+                        }
+                        seen.push(name.clone());
+                        Some(crate::model::ArtistInfo { key: format!("sc-user:{}", name.len()), name, source: Source::SoundCloud, image: Some(test_cover(i + 16)), tracks: 40 - i as u32 * 3, albums: 9 - (i as u32 % 7) })
+                    })
+                    .collect();
             }
             let mut t = tracks[0].clone();
             t.artwork = tracks[0].artwork.clone();
