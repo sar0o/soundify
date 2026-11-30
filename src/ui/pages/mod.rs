@@ -153,7 +153,21 @@ impl App {
         if ds::phone() {
             return self.hero_phone(ui, h);
         }
-        // Afişli tema (Chill Vibes): sanatçı bandı olmayan listelerde kapaktan geniş afiş.
+        // Chill: iç boşluklu sayfalarda (profil, kuyruk…) da Chill afişi, bütün düğmeleriyle.
+        if crate::ui::chill::active() {
+            let w = ui.available_width();
+            let r = kit::space(ui, vec2(w, crate::ui::chill::kit::banner_h(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 1200.0)))));
+            let side = h.banner.is_none();
+            let tools = h.tools;
+            let mut out = self.chill_banner_in(ui, r, h, side, true);
+            if tools && out.tools.is_none() {
+                ui.add_space(ds::S3);
+                out.tools = Some(kit::space(ui, vec2(w, 44.0)));
+            }
+            ui.add_space(ds::S4);
+            return out;
+        }
+        // Afişli tema (kullanıcı teması, üst sekmesiz): sanatçı bandı olmayan listelerde kapaktan geniş afiş.
         if ds::look().list_header == crate::ui::theme::ListHeader::Hero && h.banner.is_none() {
             return self.hero_banner(ui, h);
         }

@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.0
+- [sihir] Chill Vibes is now its own app: When selected, every page is drawn in its own way. Playlists open like the reference, with an edge-to-edge banner (huge title, glowing play button) and a frosted table; albums and artists show the cover or portrait on the left of the banner.
+- [sihir] New Chill screens: Home opens with a greeting banner (how long you listened today, the playing song on the right) and shortcuts to Browse, Radio, Podcasts, Made for you and New releases. Library, Albums, Artists, Discography, Search, Radio, Podcasts and Queue come with cover-collage headers.
+- [ses] Listening room: In Chill, Now Playing merges the content card with the right column. The stage (backdrops, hype, lyrics, comments) is on the left and "Up next" on the right; double-click jumps to that track.
+- [istatistik] The right column follows the page: the artists that appear most in a playlist, the artist's other releases on an album, similar artists on an artist page.
+- [duzelt] The Chill banner header was missing shuffle, save, radio, follow and change-cover buttons; they are all back.
+
 ## 0.4.2
 - [hiz] Lower memory on Windows again: 0.3.7 cut back memory trimming too far to avoid stutter, which pushed the number in Task Manager up. Soundify now trims every 30 seconds while in the background or hidden, and in the foreground when it is over budget and you haven't touched the mouse or keyboard for 3 seconds, so scrolling stays smooth.
 - [sihir] Dial: Stations built from your own listening history at the top of Home: "3 years ago" and what you discovered this time of year, unreleased uploads, remixes, your most played. Tap a record to start a station; no network or service connection needed.

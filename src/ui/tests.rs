@@ -1559,6 +1559,46 @@ pub(super) mod shots {
         }
     }
 
+    /// Chill Vibes'ta her rota kendi ekranıyla çizilir: hiçbiri çökmez, metinler üst üste binmez.
+    #[test]
+    fn chill_draws_every_route() {
+        let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+        let ctx = h.ctx.clone();
+        h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+        h.run_steps(5);
+        assert!(crate::ui::chill::active(), "Chill etkin");
+        until(&mut h, "kayıtlı playlist yüklensin", |a| local_playlists(a).len() == 1);
+        let id = local_playlists(h.state())[0].0;
+        let routes = [
+            Route::Home,
+            Route::Search,
+            Route::Browse,
+            Route::Category("spotify:page:yok".into()),
+            Route::Radio,
+            Route::Podcasts,
+            Route::Library,
+            Route::List(ListId::Local(id)),
+            Route::List(ListId::LikedAll),
+            Route::MadeForYou,
+            Route::NewReleases,
+            Route::Albums,
+            Route::Album("yok".into()),
+            Route::Artists,
+            Route::Artist("ad:Yok".into()),
+            Route::Discography("ad:Yok".into()),
+            Route::NowPlaying,
+            Route::Queue,
+            Route::Profile,
+            Route::Stats,
+            Route::Settings,
+        ];
+        for r in routes {
+            h.state_mut().go(r.clone());
+            h.run_steps(8);
+            assert_eq!(h.state().nav.cur, r);
+        }
+    }
+
     /// Chill ekranları için renkli deneme kapakları (her biri başka renk tonunda).
     pub(super) fn tinted_cover(k: usize) -> String {
         let dir = std::env::temp_dir().join("soundify-test-kapak");
@@ -1702,6 +1742,14 @@ pub(super) mod shots {
                 (Route::Albums, "albumler"),
                 (Route::Artists, "sanatcilar"),
                 (Route::Artist("deneme-sanatci".into()), "sanatci"),
+                (Route::Home, "ana"),
+                (Route::NowPlaying, "simdi"),
+                (Route::Queue, "kuyruk"),
+                (Route::Stats, "istatistik"),
+                (Route::Settings, "ayarlar"),
+                (Route::Profile, "profil"),
+                (Route::Search, "arama"),
+                (Route::Radio, "radyo"),
             ];
             for (r, name) in routes {
                 if only.as_ref().is_some_and(|o| !o.iter().any(|x| x == name)) {

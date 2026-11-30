@@ -144,10 +144,13 @@ impl App {
         };
         scroll(ui, ("kategori", uri), |ui| {
             let w = ui.available_width();
-            let head = kit::space(ui, vec2(w, 150.0));
-            let base = Color32::from_rgb(color[0], color[1], color[2]);
-            kit::round_gradient(ui, head, ds::r_l(), base, ds::mix(base, ds::bg(), 0.85), true);
-            kit::text(ui, head.left_bottom() + vec2(ds::S6, -ds::S6), Align2::LEFT_BOTTOM, &title, crate::fonts::bold(48.0), Color32::WHITE, w - 48.0);
+            // Chill ekranı başlığı kendi afişinde çizdi.
+            if !self.chill_titled {
+                let head = kit::space(ui, vec2(w, 150.0));
+                let base = Color32::from_rgb(color[0], color[1], color[2]);
+                kit::round_gradient(ui, head, ds::r_l(), base, ds::mix(base, ds::bg(), 0.85), true);
+                kit::text(ui, head.left_bottom() + vec2(ds::S6, -ds::S6), Align2::LEFT_BOTTOM, &title, crate::fonts::bold(48.0), Color32::WHITE, w - 48.0);
+            }
             match (shelves, failed) {
                 (Some(sh), _) if sh.is_empty() => {
                     states::empty(ui, "kategori-bos", Icon::Browse, t!("gozat.kategori_bos"), t!("gozat.kategori_bos_ipucu"), None);

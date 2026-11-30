@@ -41,13 +41,19 @@ fn banner_icon(ui: &egui::Ui, c: egui::Pos2, icon: Icon, name: &str, id: impl eg
 }
 
 impl App {
+    pub(crate) fn chill_banner(&mut self, ui: &mut egui::Ui, r: Rect, h: Hero, side_cover: bool) -> HeroOut {
+        self.chill_banner_in(ui, r, h, side_cover, false)
+    }
+
     /// Kenardan kenara afiş (referanstaki "Chill Vibes" başlığı): kapak bütün genişliğe yayılır,
     /// üstünde dev beyaz başlık ve "Tür • 67 şarkı • 2 sa 31 dk", altta ⋯ / iğne / karıştır /
     /// kaydet / takip / radyo / kapak değiştir; sağda ışıltılı oynat. `r` kartın üst bandı: üst
     /// köşeler kartla birlikte yuvarlak, alt kenar düz (tablo hemen altında başlar).
     /// `tools`: alt satırın sağında süzgeç ve sıralama için yer.
     /// `side_cover`: albüm gibi kapağın kendisi solda kare olarak durur, zemin kapağın bulanığı.
-    pub(crate) fn chill_banner(&mut self, ui: &mut egui::Ui, r: Rect, h: Hero, side_cover: bool) -> HeroOut {
+    /// `inset`: kartın içinde (iç boşluklu sayfalarda) dört köşesi yuvarlak; değilse kartın üst
+    /// bandı (alt kenar düz).
+    pub(crate) fn chill_banner_in(&mut self, ui: &mut egui::Ui, r: Rect, h: Hero, side_cover: bool, inset: bool) -> HeroOut {
         let radius = ds::r_xl();
         let t_now = ui.input(|i| i.time);
         let enter = if ds::reduced(ui.ctx()) { 1.0 } else { (((t_now - self.route_changed_at) / 0.32) as f32).clamp(0.0, 1.0) };
@@ -57,7 +63,7 @@ impl App {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("chill-afis", h.salt)).max_rect(r));
         child.set_clip_rect(r.intersect(ui.clip_rect()));
         // Alt köşeler kırpılsın diye görseller kartın altına taşan dikdörtgene çizilir.
-        let full = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + radius + 2.0));
+        let full = if inset { r } else { Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + radius + 2.0)) };
         let found = h.color.or_else(|| cover_url(&h.cover).and_then(crate::ui::images::cover_color)).map(ds::ambient).unwrap_or_else(|| ds::mix(ds::green(), ds::accent2(), 0.5));
         kit::round_gradient(&child, full, radius, ds::mix(found, Color32::from_rgb(236, 150, 190), 0.35), ds::mix(found, ds::accent2(), 0.3), false);
         match &h.cover {

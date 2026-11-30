@@ -33,10 +33,11 @@ impl App {
         let tint = art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or_else(|| ds::mix(ds::green(), ds::accent2(), 0.5));
         kit::round_gradient(&child, full, radius, ds::mix(tint, Color32::from_rgb(244, 160, 190), 0.55), ds::mix(ds::accent2(), Color32::WHITE, 0.1), false);
         if art.is_some() {
-            // Çalan kapağın bulanığı sağda, sola doğru pembe pusla söner.
-            let right = Rect::from_min_max(pos2(r.left() + r.width() * 0.45, full.top()), full.max);
-            self.backdrop(&child, art.as_deref(), right, radius, None);
-            kit::round_gradient(&child, Rect::from_min_max(pos2(right.left() - 2.0, full.top()), pos2(right.left() + right.width() * 0.6, full.bottom())), 0.0, ds::mix(tint, Color32::from_rgb(244, 160, 190), 0.55), Color32::TRANSPARENT, false);
+            // Çalan kapağın bulanığı bütün afişte; soldan pembe pus yazının arkasını açar, sağa
+            // doğru kapak görünür (dikiş yok).
+            self.backdrop(&child, art.as_deref(), full, radius, None);
+            let haze = ds::mix(tint, Color32::from_rgb(244, 160, 190), 0.55);
+            kit::round_gradient(&child, full, radius, kit::with_alpha(haze, 245), kit::with_alpha(haze, 40), false);
         }
         let pad = 32.0;
         let title = self.greeting_text();

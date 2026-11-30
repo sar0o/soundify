@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.0
+- [sihir] Chill Vibes artık kendi uygulaması: Tema seçilince her sayfa kendine özgü çiziliyor. Çalma listesi referanstaki gibi kenardan kenara afişle (dev başlık, ışıltılı oynat düğmesi) ve buzlu tabloyla açılıyor; albüm ve sanatçıda kapak ya da portre afişin solunda duruyor.
+- [sihir] Chill'de yeni ekranlar: Ana sayfa selam afişiyle (bugün ne kadar dinlediğin, sağda çalan şarkı) ve Göz at, Radyo, Podcast'ler, Senin için, Yenilikler kısa yollarıyla açılıyor. Kütüphane, Albümler, Sanatçılar, Diskografi, Arama, Radyo, Podcast'ler ve Kuyruk kapak kolajlı başlıklarla geliyor.
+- [ses] Dinleme odası: Chill'de Şimdi çalıyor içerik kartıyla sağ sütunu birleştiriyor. Solda sahne (zeminler, coşku, sözler, yorumlar), sağda "Sıradaki" sütunu var; çift tıklayınca o parçaya atlıyor.
+- [istatistik] Sağ sütun sayfaya göre değişiyor: Listede o listede en çok geçen sanatçılar, albümde sanatçının diğer yayınları, sanatçıda benzer sanatçılar gösteriliyor.
+- [duzelt] Chill'de afişli başlık karıştır, kaydet, radyo, takip et ve kapak değiştir düğmelerini göstermiyordu; hepsi geri geldi.
+
 ## 0.4.2
 - [hiz] Windows'ta bellek yine düşük: 0.3.7'de takılma olmasın diye bellek boşaltmayı fazla kısmıştım, Görev Yöneticisi'ndeki bellek bu yüzden yükselmişti. Artık Soundify arkadayken ya da gizliyken 30 saniyede bir, öndeyken de sınırı aşınca ve sen fareye/klavyeye 3 saniyedir dokunmuyorken boşaltılıyor; kaydırırken takılma olmuyor.
 - [sihir] Kadran: Ana sayfanın tepesinde kendi dinleme geçmişinden kurulan istasyonlar: "3 yıl önce" ve yılın bu zamanı tanıştıkların, kayıt dışı yüklemeler, remiksler, en çok çaldıkların. Plakaya basınca istasyon çalmaya başlıyor; ağ ya da servis bağlantısı gerekmiyor.

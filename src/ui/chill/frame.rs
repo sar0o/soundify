@@ -3,7 +3,7 @@
 //! içerik kartı, sağda "Sık dinlediklerin" kartı, en altta tam genişlik oynatıcı şeridi.
 //! Sayfalar `chill::*` ekranlarından; Chill ekranı olmayan rota kartın içinde ortak sayfayla.
 
-use eframe::egui::{self, Align2, Color32, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Stroke, Vec2, pos2, vec2};
 
 use crate::ui::shell::{Shell, paint_backdrop};
 use crate::{
@@ -76,8 +76,13 @@ impl App {
             let _s = crate::ui::frame::span(crate::ui::frame::Part::Sidebar);
             self.library_side(ui, shell.side, shell.rail);
         }
-        // İçerik kartı: buzlu beyaz, sayfa içinde kırpılır.
-        let card = shell.main;
+        // İçerik kartı: buzlu beyaz, sayfa içinde kırpılır. Şimdi çalıyor'da kart sağ sütunu da
+        // kaplar (tek "dinleme odası").
+        let room = self.nav.cur == Route::NowPlaying;
+        let card = match shell.activity {
+            Some(a) if room => shell.main.union(a),
+            _ => shell.main,
+        };
         kit::shadow(ui, card, ds::r_xl(), 24, [0, 8], ds::shadow(40));
         ui.painter().rect_filled(card, ds::r_xl(), ds::surface());
         ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
@@ -86,11 +91,13 @@ impl App {
             let _s = crate::ui::frame::span(crate::ui::frame::Part::Page);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
             child.set_clip_rect(card.shrink(1.0).intersect(ui.clip_rect()));
-            self.chill_page_area(&mut child, card, shell.content);
+            self.chill_page_area(&mut child, card);
         }
-        if let Some(a) = shell.activity {
+        if let Some(a) = shell.activity
+            && !room
+        {
             let _s = crate::ui::frame::span(crate::ui::frame::Part::Activity);
-            self.listen_panel(ui, a);
+            self.chill_side(ui, a);
         }
         {
             let _s = crate::ui::frame::span(crate::ui::frame::Part::Player);
@@ -268,73 +275,16 @@ impl App {
     }
 
     /// Sağ kart: sık dinlediğin sanatçılar (fotoğraf, ad, parça sayısı) ve altta bugünün özeti.
-    fn listen_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        kit::shadow(ui, rect, ds::r_xl(), 24, [0, 8], ds::shadow(36));
+    pub(crate) fn listen_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let top_h = (rect.height() - 190.0).max(200.0);
         let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
-        ui.painter().rect_filled(top, ds::r_xl(), ds::panel());
-        ui.painter().rect_stroke(top, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
-        let x = top.left() + ds::S5;
-        kit::text(ui, pos2(x, top.top() + 32.0), Align2::LEFT_CENTER, t!("tema.sik_dinlediklerin"), ds::title(), ds::text2(), top.width() - 80.0);
-        let more = Rect::from_center_size(pos2(top.right() - ds::S5 - 14.0, top.top() + 32.0), Vec2::splat(30.0));
-        let mut go = None;
-        if IconButton::new(Icon::Dots, t!("sayfalar.tumunu_goster")).tip(t!("sayfalar.tumunu_goster")).fg(ds::text2()).glyph(20.0).show(ui, more).clicked() {
-            go = Some(Route::Artists);
-        }
-        let artists = self.top_artists();
-        let list = Rect::from_min_max(pos2(top.left(), top.top() + 62.0), pos2(top.right(), top.bottom() - ds::S3));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        child.set_clip_rect(list.intersect(ui.clip_rect()));
-        let rows = ((list.height() / 80.0).floor() as usize).max(1);
-        for (i, a) in artists.iter().take(rows).enumerate() {
-            let r = Rect::from_min_size(pos2(list.left(), list.top() + i as f32 * 80.0), vec2(list.width(), 80.0));
-            let resp = child.interact(r, child.scope_id().with(("chill-sanatci", i)), Sense::click());
-            let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-            if hover > 0.0 {
-                child.painter().rect_filled(r.shrink2(vec2(ds::S2, 2.0)), ds::r_m(), kit::with_alpha(ds::active(), (150.0 * hover) as u8));
-            }
-            let ph = Rect::from_min_size(pos2(x, r.center().y - 32.0), Vec2::splat(64.0));
-            self.image(&child, a.image.as_deref(), ph, 12.0, ds::well());
-            let tx = ph.right() + ds::S4;
-            kit::text(&child, pos2(tx, r.center().y - 2.0), Align2::LEFT_BOTTOM, &a.name, ds::h3(), ds::text(), r.right() - tx - ds::S4);
-            kit::text(&child, pos2(tx, r.center().y + 4.0), Align2::LEFT_TOP, &crate::ui::pages::n_tracks(a.tracks as usize), ds::body(), ds::text2(), r.right() - tx - ds::S4);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                go = Some(Route::Artist(a.key.clone()));
-            }
-        }
-        if artists.is_empty() {
-            kit::text_wrapped(&child, pos2(x, list.top() + 8.0), t!("tema.sanatci_yok"), ds::body(), ds::text2(), list.width() - 2.0 * ds::S5, 3);
-        }
-        // Alt kart: bugün ne kadar dinledin, istatistikler.
-        let card = Rect::from_min_max(pos2(rect.left(), top.bottom() + ds::S3), rect.max);
-        ui.painter().rect_filled(card, ds::r_xl(), ds::panel());
-        ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
-        let id = ui.make_persistent_id("chill-bugun");
-        let t = ui.input(|i| i.time);
-        let cached: Option<(f64, u64)> = ui.data(|d| d.get_temp(id));
-        let today_ms = match cached {
-            Some((at, ms)) if t - at < 10.0 => ms,
-            _ => {
-                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                let ms = self.engine.db.daily_listening(2).unwrap_or_default().iter().find(|d| d.0 == today).map_or(0, |d| d.1);
-                ui.data_mut(|d| d.insert_temp(id, (t, ms)));
-                ms
-            }
-        };
-        let title = if today_ms > 0 { t!("tema.bugun", sure = crate::ui::data::fmt_long(today_ms)) } else { t!("tema.bugun_yok").to_string() };
-        kit::text(ui, pos2(x, card.top() + 38.0), Align2::LEFT_CENTER, &title, crate::fonts::bold(20.0), ds::text(), card.width() - 2.0 * ds::S5);
-        kit::text(ui, pos2(x, card.top() + 66.0), Align2::LEFT_CENTER, t!("tema.bugun_alt"), ds::body(), ds::text2(), card.width() - 2.0 * ds::S5);
-        let b = Rect::from_min_max(pos2(x, card.bottom() - ds::S5 - 42.0), pos2(card.right() - ds::S5, card.bottom() - ds::S5));
-        let resp = kit::click(ui, b, "chill-istatistik", t!("tema.istatistikler"));
-        let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-        ui.painter().rect_filled(b, ds::r_m(), ds::mix(Color32::WHITE, ds::hover(), hover));
-        kit::text(ui, b.center(), Align2::CENTER_CENTER, t!("tema.istatistikler"), ds::title(), ds::text(), b.width());
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            go = Some(Route::Stats);
-        }
-        if let Some(r) = go {
-            self.go(r);
-        }
+        let rows: Vec<super::listen::SideRow> = self
+            .top_artists()
+            .into_iter()
+            .map(|a| super::listen::SideRow { name: a.name.clone(), sub: crate::ui::pages::n_tracks(a.tracks as usize), image: a.image.clone(), round: false, to: Route::Artist(a.key.clone()) })
+            .collect();
+        self.side_people(ui, top, t!("tema.sik_dinlediklerin"), &rows, Some(Route::Artists));
+        self.side_today(ui, Rect::from_min_max(pos2(rect.left(), top.bottom() + ds::S3), rect.max));
     }
 
     /// Alt şerit: solda kapak + ad + kalp; ortada önceki / siyah oynat / sonraki, süre ve uzun

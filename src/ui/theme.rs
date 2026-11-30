@@ -6,6 +6,10 @@
 //! kenarda mı üstte mi, kenar çubuğunda ne var, liste başlığı afişli mi). Sayfalar ve bileşenler
 //! aynı kalır; renkleri ve ölçüleri `ds`'den okur.
 //!
+//! Tek istisna Chill Vibes: üst sekmeli gezinme (`Nav::TopTabs`) seçilince her sayfa
+//! `ui::chill` ekranlarıyla çizilir. Orada da yalnız çizim ayrıdır; veri, komut ve eylemler
+//! ortak fonksiyonlarda (bkz. `ui/chill/mod.rs`).
+//!
 //! Yerleşik temalar: Gece (koyu), Gündüz (açık), Chill Vibes. Kullanıcı temaları
 //! `<ayar klasörü>/temalar/*.json` (bkz. `parse` ve `EXAMPLE`); dosya değişince yeniden yüklenir.
 

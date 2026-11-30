@@ -1335,8 +1335,14 @@ impl App {
         if ds::is_light() {
             kit::shadow(&child, r, ds::r_xl(), 20, [0, 4], ds::shadow(60));
         }
-        child.painter().rect_filled(r, ds::r_xl(), ds::surface());
-        child.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
+        if crate::ui::chill::active() {
+            // Chill: buzlu kartın üstünde daha açık, beyaz kenarlı kart.
+            child.painter().rect_filled(r, ds::r_xl(), Color32::from_white_alpha(150));
+            child.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(210)), egui::StrokeKind::Inside);
+        } else {
+            child.painter().rect_filled(r, ds::r_xl(), ds::surface());
+            child.painter().rect_stroke(r, ds::r_xl(), Stroke::new(1.0, ds::veil(8)), egui::StrokeKind::Inside);
+        }
         Some(add(self, &mut child, r))
     }
 

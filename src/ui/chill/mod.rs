@@ -8,11 +8,13 @@
 
 mod album;
 mod artist;
+mod discover;
 mod frame;
 mod home;
 pub(crate) mod kit;
 mod library;
 mod list;
+mod listen;
 
 use eframe::egui::{self, Rect};
 
@@ -25,24 +27,28 @@ pub(crate) fn active() -> bool {
     ds::look().nav == super::theme::Nav::TopTabs && !ds::phone()
 }
 
-/// Bu rotanın Chill'e özgü ekranı var mı (yoksa ortak sayfa kartın içinde çizilir).
-pub(crate) fn covers(r: &Route) -> bool {
-    matches!(r, Route::List(_) | Route::Album(_) | Route::Library | Route::Albums | Route::Artists | Route::MadeForYou | Route::NewReleases | Route::Artist(_) | Route::Discography(_) | Route::Home)
-}
-
 impl App {
-    /// İçerik kartı: Chill ekranı varsa kartın tamamına (kenardan kenara afiş, tablo), yoksa
-    /// ortak sayfa kartın iç boşluklu alanına.
-    pub(crate) fn chill_page_area(&mut self, ui: &mut egui::Ui, card: Rect, content: Rect) {
+    /// İçerik kartı: her rotanın Chill ekranı kartın tamamına çizilir (kenardan kenara afiş,
+    /// tablo; iç boşluklu sayfalar kendi boşluğunu bırakır).
+    ///
+    /// Eşleme bilerek joker kolsuz: yeni bir rota eklenince Chill ekranı yazılmadan derlenmez.
+    pub(crate) fn chill_page_area(&mut self, ui: &mut egui::Ui, card: Rect) {
         let route = self.nav.cur.clone();
-        if !covers(&route) {
-            return self.page_area(ui, content);
-        }
         super::pages::clear_page_marks(ui.ctx());
         let mut child = self.page_child(ui, card);
         let card = child.max_rect();
         match &route {
             Route::Home => self.chill_home(&mut child, card),
+            Route::Search => self.chill_search(&mut child, card),
+            Route::Browse => self.chill_browse(&mut child, card),
+            Route::Category(uri) => self.chill_category(&mut child, card, uri),
+            Route::Radio => self.chill_radio(&mut child, card),
+            Route::Podcasts => self.chill_podcasts(&mut child, card),
+            Route::NowPlaying => self.chill_now(&mut child, card),
+            Route::Queue => self.chill_queue(&mut child, card),
+            Route::Profile => self.chill_profile(&mut child, card),
+            Route::Stats => self.chill_stats(&mut child, card),
+            Route::Settings => self.chill_settings(&mut child, card),
             Route::List(id) => self.chill_list(&mut child, card, id),
             Route::Album(key) => self.chill_album(&mut child, card, key),
             Route::Library => self.chill_library(&mut child, card),
