@@ -254,6 +254,8 @@ pub struct App {
     ws_trimmed: f64,
     /// Pencere görünür ama arkada (Windows): o zamandan beri.
     unfocused_since: Option<f64>,
+    /// Son fare/klavye/kaydırma hareketi (öndeyken boşaltma yalnız kullanıcı dururken).
+    last_input: f64,
     /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
     pub(crate) window_hidden: bool,
     /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
@@ -554,6 +556,7 @@ impl App {
             frame_hud: std::env::var_os("SOUNDIFY_KARE").is_some() || db.get("kare_gostergesi").ok().flatten().as_deref() == Some("1"),
             ws_trimmed: f64::NEG_INFINITY,
             unfocused_since: None,
+            last_input: 0.0,
             window_hidden: false,
             mem_floor: 0,
             mem_trimmed: false,
@@ -934,7 +937,10 @@ impl App {
     /// Beş saniyede bir: ayak izi profilin hedefini aşarsa boşalt. Pencere küçültülünce de
     /// (görünmeyen kapaklar bellekte durmasın).
     fn memory_watch(&mut self, ctx: &egui::Context) {
-        let t = ctx.input(|i| i.time);
+        let (t, busy) = ctx.input(|i| (i.time, !i.events.is_empty() || i.pointer.any_down() || i.pointer.is_moving() || i.smooth_scroll_delta != egui::Vec2::ZERO));
+        if busy {
+            self.last_input = t;
+        }
         if t - self.mem_checked < 5.0 {
             return;
         }
@@ -965,24 +971,26 @@ impl App {
                 ctx.forget_all_images();
                 self.trim_memory(ctx);
             }
-            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 2 dk'da bir
-            // (her boşaltma sonraki karelerde sayfa hatası demek; gizliyken kare zaten saniyede bir).
-            if t - self.ws_trimmed > 120.0 {
+            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 30 sn'de bir.
+            // Ekranda bir şey yok, sonraki karelerin sayfa hatası kimseye görünmez.
+            if t - self.ws_trimmed > 30.0 {
                 self.ws_trimmed = t;
                 mem::release();
+                crate::compact_heap();
                 crate::trim_working_set();
             }
             return;
         }
         // Windows: pencere görünür ama başka bir uygulama önde (pencereli oyun, tarayıcı): 20 sn
-        // sonra görünmeyen görseller bırakılır ve çalışma kümesi boşaltılır, sonra en çok 2 dk'da
-        // bir (30 sn'de bir boşaltmak arkadaki pencerenin her karesine sayfa hatası ekliyordu).
+        // sonra görünmeyen görseller bırakılır ve çalışma kümesi 30 sn'de bir boşaltılır. Arkadaki
+        // pencere saniyede birkaç kare çizer; yalnız o karelerin dokunduğu sayfalar geri gelir.
         if cfg!(windows) && ds::background() == 1 {
             let since = *self.unfocused_since.get_or_insert(t);
-            if t - since > 20.0 && t - self.ws_trimmed > 120.0 {
+            if t - since > 20.0 && t - self.ws_trimmed > 30.0 {
                 self.ws_trimmed = t;
                 self.evict_hidden(ctx);
                 mem::release();
+                crate::compact_heap();
                 crate::trim_working_set();
             }
             return;
@@ -1000,11 +1008,15 @@ impl App {
         if rested && fp > self.mem.budget_mb() << 20 && fp > self.mem_floor + slack {
             log::debug!("bellek: {} MB, görünmeyen görseller ve önbellekler boşaltılıyor", fp >> 20);
             self.trim_memory(ctx);
-            // Öndeyken çalışma kümesi boşaltılmaz: ekrandaki her şey sonraki karelerde sayfa hatasıyla
-            // geri yükleniyor, kaydırma takılıyordu. Arkaya geçince (yukarıda) boşaltılır.
-            if cfg!(windows) {
-                self.ws_trimmed = t;
-            }
+            self.mem_trimmed = true;
+        }
+        // Windows, öndeyken: hedef aşılınca çalışma kümesi de boşaltılır (Görev Yöneticisi'nin
+        // gösterdiği yalnız gerçekten kullanılan kalır), en çok 30 sn'de bir ve yalnız kullanıcı
+        // 3 sn'dir dokunmuyorsa. Boşaltmadan sonra ekrandaki sayfalar ilk karelerde geri yüklenir;
+        // kaydırırken ya da tıklarken olursa takılma hissedilir, dururken fark edilmez.
+        if cfg!(windows) && rested && fp > self.mem.budget_mb() << 20 && t - self.last_input > 3.0 {
+            self.ws_trimmed = t;
+            crate::trim_working_set();
             self.mem_trimmed = true;
         }
     }

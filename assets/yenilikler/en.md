@@ -1,5 +1,9 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.4.2
+- [hiz] Lower memory on Windows again: 0.3.7 cut back memory trimming too far to avoid stutter, which pushed the number in Task Manager up. Soundify now trims every 30 seconds while in the background or hidden, and in the foreground when it is over budget and you haven't touched the mouse or keyboard for 3 seconds, so scrolling stays smooth.
+- [sihir] Dial: Stations built from your own listening history at the top of Home: "3 years ago" and what you discovered this time of year, unreleased uploads, remixes, your most played. Tap a record to start a station; no network or service connection needed.
+
 ## 0.4.1
 - [sihir] Shortcut card: Press "?" to see every shortcut, including the ones you changed, on one card.
 - [ses] Per-device equalizer: Keep a separate equalizer for speakers and headphones; switching output brings that device's setting automatically (Settings → Equalizer → "Remember per device").

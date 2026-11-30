@@ -2,6 +2,10 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.4.2
+- [hiz] Windows'ta bellek yine düşük: 0.3.7'de takılma olmasın diye bellek boşaltmayı fazla kısmıştım, Görev Yöneticisi'ndeki bellek bu yüzden yükselmişti. Artık Soundify arkadayken ya da gizliyken 30 saniyede bir, öndeyken de sınırı aşınca ve sen fareye/klavyeye 3 saniyedir dokunmuyorken boşaltılıyor; kaydırırken takılma olmuyor.
+- [sihir] Kadran: Ana sayfanın tepesinde kendi dinleme geçmişinden kurulan istasyonlar: "3 yıl önce" ve yılın bu zamanı tanıştıkların, kayıt dışı yüklemeler, remiksler, en çok çaldıkların. Plakaya basınca istasyon çalmaya başlıyor; ağ ya da servis bağlantısı gerekmiyor.
+
 ## 0.4.1
 - [sihir] Kısayol kartı: "?" tuşuna basınca bütün kısayollar (senin değiştirdiklerin dahil) tek kartta görünüyor.
 - [ses] Aygıta göre ekolayzer: Hoparlör ve kulaklık için ayrı ekolayzer tutulabiliyor; çıkış değişince o aygıtın ayarı kendiliğinden geliyor (Ayarlar → Ekolayzer → "Aygıta göre hatırla").

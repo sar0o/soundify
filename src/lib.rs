@@ -116,7 +116,7 @@ pub fn memory_footprint() -> Option<u64> {
 }
 
 /// Bu iş parçacığının ayırıcısındaki boş sayfaları sisteme geri ver (`force`: bütün süreç).
-/// mimalloc yalnız Apple/Linux'ta; Windows'ta sistem yığını (`release_free_memory` birleştirir).
+/// mimalloc yalnız Apple/Linux'ta; Windows'ta sistem yığını (`compact_heap` birleştirir).
 pub fn heap_collect(force: bool) {
     #[cfg(not(windows))]
     // SAFETY: mimalloc'un kendi toplayıcısı; her iş parçacığından çağrılabilir.
@@ -139,12 +139,23 @@ pub fn release_free_memory() -> usize {
         // SAFETY: boş bölge işaretçisi "bütün bölgeler" demek; hedef 0 = olabildiğince.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
     }
-    // Windows'ta bilerek bir şey yapılmaz: `HeapCompact` süreç yığınını (ekran sürücüsü, SQLite ve
-    // ses de orada) birleştirme boyunca kilitliyor, ölçülebilir takılma yapıyordu. Boş sayfaları
-    // sisteme geri vermek `trim_working_set`'in işi.
+    // Windows'ta burada bir şey yapılmaz: yığın birleştirme (`compact_heap`) kilit tuttuğu için
+    // yalnız pencere arkadayken çağrılır; bu fonksiyon öndeyken de çağrılıyor.
     #[cfg(not(target_os = "macos"))]
     {
         0
+    }
+}
+
+/// Windows: süreç yığınındaki boş blokları birleştirip sisteme geri ver (C tarafı: SQLite, ekran
+/// sürücüsü; Rust da Windows'ta sistem yığınını kullanıyor). Birleştirme boyunca yığın kilitli
+/// kaldığı için yalnız pencere arkadayken ya da gizliyken çağrılır. Diğer sistemlerde bir şey yapmaz.
+pub fn compact_heap() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+        // SAFETY: sürecin kendi varsayılan yığını; HeapCompact yalnız boş blokları birleştirir.
+        unsafe { HeapCompact(GetProcessHeap(), 0) };
     }
 }
 
