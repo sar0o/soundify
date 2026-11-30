@@ -136,107 +136,107 @@ impl App {
         }
         let vis = (open_k.min(1.0) * (1.0 - close_k)).clamp(0.0, 1.0);
         let screen = ui.ctx().viewport_rect();
-        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("yenilikler"));
-        let mut fg = ui.new_child(egui::UiBuilder::new().max_rect(screen).layer_id(layer));
-        fg.set_clip_rect(screen);
-        fg.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((160.0 * vis) as u8));
-        let scrim = fg.interact(screen, egui::Id::NULL.with("yenilikler-perde"), Sense::click());
+        let ctx = ui.ctx().clone();
+        kit::overlay(&ctx, egui::Id::NULL.with("yenilikler"), screen, |fg| {
+            fg.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((160.0 * vis) as u8));
+            let scrim = fg.interact(screen, egui::Id::NULL.with("yenilikler-perde"), Sense::click());
 
-        // ---- yerleşim: maddelerin gerçek yüksekliği ----
-        let w = 560.0f32.min(screen.width() - 32.0);
-        let inner_w = w - 2.0 * ds::S6;
-        let text_w = inner_w - 52.0;
-        let head_h = 92.0;
-        let foot_h = 72.0;
-        let multi = wn.sections.len() > 1;
-        let mut body_h = ds::S4;
-        let mut blocks: Vec<(Option<String>, Vec<(Icon, std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>)>)> = Vec::new();
-        for sec in &wn.sections {
-            let mut items = Vec::new();
-            if multi {
-                body_h += 34.0;
-            }
-            for it in &sec.items {
-                let tg = kit::galley_wrapped(&fg, &it.title, ds::title_bold(), ds::text(), text_w, 2);
-                let bg = kit::galley_wrapped(&fg, &it.body, ds::small(), ds::text2(), text_w, 6);
-                body_h += (tg.size().y + 4.0 + bg.size().y).max(36.0) + ds::S5;
-                items.push((it.icon, tg, bg));
-            }
-            blocks.push((multi.then(|| sec.version.clone()), items));
-        }
-        let max_h = (screen.height() * 0.84).min(720.0);
-        let h = (head_h + body_h + foot_h).min(max_h);
-        let e = 1.0 - (1.0 - open_k).powi(3);
-        let pop = e * (1.0 - 0.04 * close_k);
-        let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - e) * 12.0 + close_k * 8.0), vec2(w, h) * (0.97 + 0.03 * pop));
-        fg.set_opacity(vis);
-        kit::shadow(&fg, card, ds::r_xl(), 40, [0, 18], Color32::from_black_alpha(90));
-        fg.painter().rect_filled(card, ds::r_xl(), ds::surface());
-        fg.painter().rect_stroke(card, ds::r_xl(), egui::Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
-        // Kartın kendi tıklaması (karartmaya geçmesin).
-        let _ = fg.interact(card, egui::Id::NULL.with("yenilikler-kart"), Sense::click());
-
-        // ---- başlık: düz yazı, sağda kapat ----
-        let head = Rect::from_min_size(card.min, vec2(card.width(), head_h.min(card.height())));
-        let tx = head.left() + ds::S6;
-        let ver = wn.sections.first().map(|s| s.version.clone()).unwrap_or_default();
-        kit::text(&fg, pos2(tx, head.top() + 46.0), Align2::LEFT_BOTTOM, t!("yenilikler.baslik"), crate::fonts::bold(22.0), ds::text(), card.width() - 2.0 * ds::S6 - 44.0);
-        kit::text(&fg, pos2(tx, head.top() + 52.0), Align2::LEFT_TOP, &t!("yenilikler.alt", surum = ver), ds::small(), ds::text2(), card.width() - 2.0 * ds::S6 - 44.0);
-        let close = Rect::from_center_size(pos2(head.right() - ds::S6 + 2.0, head.top() + 36.0), Vec2::splat(32.0));
-        let cr = kit::click(&fg, close, "yenilikler-kapat", t!("yenilikler.kapat"));
-        let ch = ds::anim(fg.ctx(), cr.id.with("h"), cr.hovered(), ds::FAST);
-        if ch > 0.0 {
-            fg.painter().circle_filled(close.center(), 16.0, kit::with_alpha(ds::hover(), (255.0 * ch) as u8));
-        }
-        icons::paint_at(fg.painter(), close.center(), 16.0, Icon::Close, ds::text2());
-        fg.painter().line_segment([pos2(head.left() + ds::S6, head.bottom()), pos2(head.right() - ds::S6, head.bottom())], egui::Stroke::new(1.0, ds::veil(10)));
-
-        // ---- maddeler (kaydırılabilir), sırayla kayarak gelir ----
-        let body = Rect::from_min_max(pos2(card.left(), head.bottom()), pos2(card.right(), card.bottom() - foot_h));
-        let mut bui = fg.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(ds::S6, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-        bui.set_clip_rect(body.intersect(screen));
-        let mut idx = 0usize;
-        egui::ScrollArea::vertical().id_salt("yenilikler-kaydir").auto_shrink(false).show(&mut bui, |ui| {
-            ui.add_space(ds::S4);
-            for (label, items) in &blocks {
-                if let Some(v) = label {
-                    let (r, _) = ui.allocate_exact_size(vec2(inner_w, 34.0), Sense::hover());
-                    kit::text_spaced_font(ui, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, &format!("SOUNDIFY {v}"), crate::fonts::bold(11.0), 1.2, ds::text3());
+            // ---- yerleşim: maddelerin gerçek yüksekliği ----
+            let w = 560.0f32.min(screen.width() - 32.0);
+            let inner_w = w - 2.0 * ds::S6;
+            let text_w = inner_w - 52.0;
+            let head_h = 92.0;
+            let foot_h = 72.0;
+            let multi = wn.sections.len() > 1;
+            let mut body_h = ds::S4;
+            let mut blocks: Vec<(Option<String>, Vec<(Icon, std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>)>)> = Vec::new();
+            for sec in &wn.sections {
+                let mut items = Vec::new();
+                if multi {
+                    body_h += 34.0;
                 }
-                for (icon, tg, bg) in items {
-                    let ih = (tg.size().y + 4.0 + bg.size().y).max(36.0);
-                    let (r, _) = ui.allocate_exact_size(vec2(inner_w, ih + ds::S5), Sense::hover());
-                    let delay = 0.08 + 0.03 * idx as f32;
-                    let k = if reduced { 1.0 } else { ((since - delay) / 0.25).clamp(0.0, 1.0) };
-                    let e = 1.0 - (1.0 - k).powi(3);
-                    let dx = (1.0 - e) * 6.0;
-                    let a = |c: Color32| c.gamma_multiply(e);
-                    let ic = pos2(r.left() + 18.0 + dx, r.top() + 18.0);
-                    ui.painter().circle_filled(ic, 18.0, a(ds::item()));
-                    icons::paint_at(ui.painter(), ic, 17.0, *icon, a(ds::text2()));
-                    let x = r.left() + 52.0 + dx;
-                    ui.painter().galley_with_override_text_color(pos2(x, r.top()), tg.clone(), a(ds::text()));
-                    ui.painter().galley_with_override_text_color(pos2(x, r.top() + tg.size().y + 4.0), bg.clone(), a(ds::text2()));
-                    idx += 1;
+                for it in &sec.items {
+                    let tg = kit::galley_wrapped(fg, &it.title, ds::title_bold(), ds::text(), text_w, 2);
+                    let bg = kit::galley_wrapped(fg, &it.body, ds::small(), ds::text2(), text_w, 6);
+                    body_h += (tg.size().y + 4.0 + bg.size().y).max(36.0) + ds::S5;
+                    items.push((it.icon, tg, bg));
                 }
+                blocks.push((multi.then(|| sec.version.clone()), items));
             }
+            let max_h = (screen.height() * 0.84).min(720.0);
+            let h = (head_h + body_h + foot_h).min(max_h);
+            let e = 1.0 - (1.0 - open_k).powi(3);
+            let pop = e * (1.0 - 0.04 * close_k);
+            let card = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - e) * 12.0 + close_k * 8.0), vec2(w, h) * (0.97 + 0.03 * pop));
+            fg.set_opacity(vis);
+            kit::shadow(fg, card, ds::r_xl(), 40, [0, 18], Color32::from_black_alpha(90));
+            fg.painter().rect_filled(card, ds::r_xl(), ds::surface());
+            fg.painter().rect_stroke(card, ds::r_xl(), egui::Stroke::new(1.0, ds::veil(14)), egui::StrokeKind::Inside);
+            // Kartın kendi tıklaması (karartmaya geçmesin).
+            let _ = fg.interact(card, egui::Id::NULL.with("yenilikler-kart"), Sense::click());
+
+            // ---- başlık: düz yazı, sağda kapat ----
+            let head = Rect::from_min_size(card.min, vec2(card.width(), head_h.min(card.height())));
+            let tx = head.left() + ds::S6;
+            let ver = wn.sections.first().map(|s| s.version.clone()).unwrap_or_default();
+            kit::text(fg, pos2(tx, head.top() + 46.0), Align2::LEFT_BOTTOM, t!("yenilikler.baslik"), crate::fonts::bold(22.0), ds::text(), card.width() - 2.0 * ds::S6 - 44.0);
+            kit::text(fg, pos2(tx, head.top() + 52.0), Align2::LEFT_TOP, &t!("yenilikler.alt", surum = ver), ds::small(), ds::text2(), card.width() - 2.0 * ds::S6 - 44.0);
+            let close = Rect::from_center_size(pos2(head.right() - ds::S6 + 2.0, head.top() + 36.0), Vec2::splat(32.0));
+            let cr = kit::click(fg, close, "yenilikler-kapat", t!("yenilikler.kapat"));
+            let ch = ds::anim(fg.ctx(), cr.id.with("h"), cr.hovered(), ds::FAST);
+            if ch > 0.0 {
+                fg.painter().circle_filled(close.center(), 16.0, kit::with_alpha(ds::hover(), (255.0 * ch) as u8));
+            }
+            icons::paint_at(fg.painter(), close.center(), 16.0, Icon::Close, ds::text2());
+            fg.painter().line_segment([pos2(head.left() + ds::S6, head.bottom()), pos2(head.right() - ds::S6, head.bottom())], egui::Stroke::new(1.0, ds::veil(10)));
+
+            // ---- maddeler (kaydırılabilir), sırayla kayarak gelir ----
+            let body = Rect::from_min_max(pos2(card.left(), head.bottom()), pos2(card.right(), card.bottom() - foot_h));
+            let mut bui = fg.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(ds::S6, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            bui.set_clip_rect(body.intersect(screen));
+            let mut idx = 0usize;
+            egui::ScrollArea::vertical().id_salt("yenilikler-kaydir").auto_shrink(false).show(&mut bui, |ui| {
+                ui.add_space(ds::S4);
+                for (label, items) in &blocks {
+                    if let Some(v) = label {
+                        let (r, _) = ui.allocate_exact_size(vec2(inner_w, 34.0), Sense::hover());
+                        kit::text_spaced_font(ui, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, &format!("SOUNDIFY {v}"), crate::fonts::bold(11.0), 1.2, ds::text3());
+                    }
+                    for (icon, tg, bg) in items {
+                        let ih = (tg.size().y + 4.0 + bg.size().y).max(36.0);
+                        let (r, _) = ui.allocate_exact_size(vec2(inner_w, ih + ds::S5), Sense::hover());
+                        let delay = 0.08 + 0.03 * idx as f32;
+                        let k = if reduced { 1.0 } else { ((since - delay) / 0.25).clamp(0.0, 1.0) };
+                        let e = 1.0 - (1.0 - k).powi(3);
+                        let dx = (1.0 - e) * 6.0;
+                        let a = |c: Color32| c.gamma_multiply(e);
+                        let ic = pos2(r.left() + 18.0 + dx, r.top() + 18.0);
+                        ui.painter().circle_filled(ic, 18.0, a(ds::item()));
+                        icons::paint_at(ui.painter(), ic, 17.0, *icon, a(ds::text2()));
+                        let x = r.left() + 52.0 + dx;
+                        ui.painter().galley_with_override_text_color(pos2(x, r.top()), tg.clone(), a(ds::text()));
+                        ui.painter().galley_with_override_text_color(pos2(x, r.top() + tg.size().y + 4.0), bg.clone(), a(ds::text2()));
+                        idx += 1;
+                    }
+                }
+            });
+
+            // ---- alt: "Harika" ve bütün sürüm notları ----
+            let foot = Rect::from_min_max(pos2(card.left(), card.bottom() - foot_h), card.max);
+            fg.painter().line_segment([pos2(foot.left() + ds::S6, foot.top()), pos2(foot.right() - ds::S6, foot.top())], egui::Stroke::new(1.0, ds::veil(10)));
+            let ok_g = kit::galley(fg, t!("yenilikler.tamam"), ds::title_bold(), ds::on_accent(), 200.0);
+            let ok = Rect::from_min_size(pos2(foot.right() - ds::S6 - ok_g.size().x - 48.0, foot.center().y - 22.0), vec2(ok_g.size().x + 48.0, 44.0));
+            let ok_resp = kit::button::solid(fg, ok, "yenilikler-tamam", t!("yenilikler.tamam"), ds::green(), ds::on_accent(), true);
+            let (_, all) = kit::button::link(fg, pos2(foot.left() + ds::S6, foot.center().y), Align2::LEFT_CENTER, "yenilikler-tumu", t!("yenilikler.tum_notlar"), ds::body(), ds::text2(), ok.left() - foot.left() - 2.0 * ds::S6);
+            if all {
+                fg.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/sar0o/soundify-releases/releases"));
+            }
+            let esc = fg.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter));
+            if (ok_resp.clicked() || cr.clicked() || scrim.clicked() || esc) && wn.closing_at.is_none() {
+                wn.closing_at = Some(now);
+            }
+            crate::ui::ds::tick(fg.ctx());
         });
-
-        // ---- alt: "Harika" ve bütün sürüm notları ----
-        let foot = Rect::from_min_max(pos2(card.left(), card.bottom() - foot_h), card.max);
-        fg.painter().line_segment([pos2(foot.left() + ds::S6, foot.top()), pos2(foot.right() - ds::S6, foot.top())], egui::Stroke::new(1.0, ds::veil(10)));
-        let ok_g = kit::galley(&fg, t!("yenilikler.tamam"), ds::title_bold(), ds::on_accent(), 200.0);
-        let ok = Rect::from_min_size(pos2(foot.right() - ds::S6 - ok_g.size().x - 48.0, foot.center().y - 22.0), vec2(ok_g.size().x + 48.0, 44.0));
-        let ok_resp = kit::button::solid(&fg, ok, "yenilikler-tamam", t!("yenilikler.tamam"), ds::green(), ds::on_accent(), true);
-        let (_, all) = kit::button::link(&fg, pos2(foot.left() + ds::S6, foot.center().y), Align2::LEFT_CENTER, "yenilikler-tumu", t!("yenilikler.tum_notlar"), ds::body(), ds::text2(), ok.left() - foot.left() - 2.0 * ds::S6);
-        if all {
-            fg.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/sar0o/soundify-releases/releases"));
-        }
-        let esc = fg.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter));
-        if (ok_resp.clicked() || cr.clicked() || scrim.clicked() || esc) && wn.closing_at.is_none() {
-            wn.closing_at = Some(now);
-        }
-        crate::ui::ds::tick(fg.ctx());
     }
 }
 

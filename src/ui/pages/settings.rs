@@ -440,14 +440,28 @@ impl App {
                 }
                 x += 34.0;
             }
-            // Özel renk: egui'nin renk seçicisi.
-            let mut c = match accent {
-                AccentPref::Fixed(c) => c,
-                _ => ds::green(),
+            // Özel renk: hazır renklerle aynı yuvarlak göz, üstünde palet simgesi. Eskiden
+            // egui'nin dört köşe düğmesi `ui.put` ile konuyordu; hem sıraya oturmuyor hem de
+            // akış imlecini geri çekip sonraki ayar satırını üstüne bindiriyordu.
+            let custom = match accent {
+                AccentPref::Fixed(c) if !ACCENTS.contains(&c) => Some(c),
+                _ => None,
             };
-            let r = Rect::from_min_size(pos2(x + 6.0, area.top() + 4.0), vec2(40.0, 24.0));
-            let resp = ui.put(r, |ui: &mut egui::Ui| egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque));
-            if resp.changed() {
+            let mut c = custom.unwrap_or_else(ds::green);
+            let center = pos2(x + 14.0, area.top() + 16.0);
+            let r = Rect::from_center_size(center, vec2(28.0, 28.0));
+            let resp = kit::click(ui, r, "vurgu-ozel", t!("tema.vurgu_ozel")).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+            ui.painter().circle_filled(center, 11.0 + hover, c);
+            icons::paint_at(ui.painter(), center, 14.0, Icon::Palette, crate::ui::theme::on(c));
+            if custom.is_some() {
+                ui.painter().circle_stroke(center, 14.5, egui::Stroke::new(2.0, ds::text()));
+            }
+            let picked = crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
+                ui.set_min_width(240.0);
+                egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque)
+            });
+            if picked == Some(true) {
                 let ctx = ui.ctx().clone();
                 app.set_accent_pref(&ctx, AccentPref::Fixed(c));
             }
@@ -733,9 +747,10 @@ impl App {
         });
         if cfg!(windows) && mode == ds::GameMode::Auto {
             row(self, ui, w, Pos::Middle, 84.0, t!("ayarlar.oyun_listesi"), t!("ayarlar.oyun_listesi_aciklama"), |app, ui, ctrl| {
-                let edit = Rect::from_min_max(pos2(ctrl.right() - 260.0, ctrl.center().y - 16.0), pos2(ctrl.right(), ctrl.center().y + 16.0));
+                // Kutu denetim alanına sığsın: sabit 260 px dar pencerede açıklamanın üstüne taşıyordu.
+                let edit = Rect::from_min_max(pos2(ctrl.right() - 260.0f32.min(ctrl.width()), ctrl.center().y - 16.0), pos2(ctrl.right(), ctrl.center().y + 16.0));
                 let mut text = app.game_list_edit.take().unwrap_or_else(|| app.engine.db.get("oyun_listesi").ok().flatten().unwrap_or_default());
-                let r = ui.put(edit, egui::TextEdit::singleline(&mut text).hint_text("valorant.exe, cs2.exe").margin(egui::vec2(10.0, 7.0)));
+                let r = kit::put(ui, "oyun-listesi", edit, egui::TextEdit::singleline(&mut text).hint_text("valorant.exe, cs2.exe").margin(egui::vec2(10.0, 7.0)));
                 if r.changed() {
                     let _ = app.engine.db.set("oyun_listesi", text.trim());
                     ds::set_game_list(&text);
@@ -1241,7 +1256,7 @@ impl App {
             (Some(_), Some(l)) => t!("ayarlar.uyku_kalan", kalan = l),
             _ => t!("ayarlar.uyku_aciklama").to_string(),
         };
-        row(self, ui, w, Pos::Last, 76.0, t!("ayarlar.uyku"), &desc, |app, ui, ctrl| {
+        row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar.uyku"), &desc, |app, ui, ctrl| {
             let cur = SLEEP_CHOICES.iter().find(|(c, _)| *c == sleep.map(|s| s.choice)).map_or(t!("ayarlar.kapali"), |c| c.1);
             let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-uyku", cur, Some(Icon::Moon));
             crate::ui::kit::menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
@@ -1254,6 +1269,32 @@ impl App {
             });
             if sleep.is_some() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs(10));
+            }
+        });
+        // Parça girişleri: telif yemesin diye başı boş bırakılmış yüklemelerde şarkı hep
+        // işaretlenen yerden başlar. İşaret parça menüsünden konur, burada görülür ve silinir.
+        const IH: f32 = 44.0;
+        let intros = self.engine.db.intro_skips();
+        let rows = intros.len().max(1) as f32;
+        row_block(self, ui, w, Pos::Last, t!("ayarlar.giris_atlama"), t!("ayarlar.giris_atlama_aciklama"), rows * IH, |app, ui, area| {
+            if intros.is_empty() {
+                kit::text(ui, pos2(area.left(), area.top() + IH / 2.0), Align2::LEFT_CENTER, t!("ayarlar.giris_atlama_bos"), ds::body(), ds::text3(), area.width());
+                return;
+            }
+            for (i, (key, ms, title, artist)) in intros.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * IH), vec2(area.width(), IH));
+                if i > 0 {
+                    ui.painter().line_segment([r.left_top(), r.right_top()], egui::Stroke::new(1.0, ds::divider()));
+                }
+                let time = crate::model::fmt_duration(*ms);
+                let tw = kit::galley(ui, &time, ds::body(), ds::text2(), 90.0).size().x;
+                let del = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), egui::Vec2::splat(30.0));
+                kit::text(ui, pos2(r.left(), r.center().y - 9.0), Align2::LEFT_TOP, title, ds::body(), ds::text(), r.width() - tw - 72.0);
+                kit::text(ui, pos2(r.left(), r.center().y + 9.0), Align2::LEFT_CENTER, artist, ds::small(), ds::text3(), r.width() - tw - 72.0);
+                kit::text(ui, pos2(del.left() - 12.0, r.center().y), Align2::RIGHT_CENTER, &time, ds::body(), ds::text2(), 90.0);
+                if button::IconButton::new(Icon::Trash, t!("ortak.sil")).glyph(16.0).show(ui, del).clicked() {
+                    let _ = app.engine.db.delete(key);
+                }
             }
         });
     }
@@ -1424,6 +1465,22 @@ impl App {
                 let _ = app.engine.db.set("cosku", if app.hype_on { "1" } else { "0" });
             }
         });
+        // Coşku gecikmesi: uygulamanın ölçtüğü çıkış gecikmesinin üstüne kullanıcının elle
+        // kaydırması. Bluetooth kulaklıkta, televizyonda ya da bazı ses kartı sürücülerinde
+        // ses, uygulamanın göremediği kadar daha geç duyuluyor.
+        if hype {
+            let off = self.hype_offset;
+            let auto = self.audio.as_ref().map_or(0.0, |a| a.output.meter.lead());
+            let desc = t!("ayarlar_ek.cosku_gecikme_aciklama", olculen = (auto * 1000.0).round() as i64);
+            row(self, ui, w, Pos::Middle, 84.0, t!("ayarlar_ek.cosku_gecikme"), &desc, |app, ui, ctrl| {
+                let opts = [(-0.08f32, "-80 ms"), (0.0, "0"), (0.08, "+80 ms"), (0.16, "+160 ms"), (0.30, "+300 ms")];
+                let cur = opts.iter().map(|(v, _)| *v).min_by(|a, b| (a - off).abs().total_cmp(&(b - off).abs())).unwrap_or(0.0);
+                if let Some(v) = chips(ui, ctrl, "cosku-gecikme", &opts, cur) {
+                    app.hype_offset = v;
+                    let _ = app.engine.db.set("cosku_gecikme", &v.to_string());
+                }
+            });
+        }
         // Telefonda mini oynatıcı, kenar çubuğu, panel sütunu ve pencere kapatma yok: grup burada biter.
         let surprise_pos = if ds::TOUCH { Pos::Last } else { Pos::Middle };
         row_switch(self, ui, w, surprise_pos, 76.0, t!("ayarlar_ek.surpriz"), t!("ayarlar_ek.surpriz_aciklama"), |app, ui, ctrl| {
@@ -1647,6 +1704,7 @@ impl App {
             Some("sik") => Some(crate::ui::theme::Density::Compact),
             _ => None,
         };
+        self.hype_offset = kv("cosku_gecikme").and_then(|v| v.parse().ok()).unwrap_or(0.0);
         self.keymap = crate::ui::keymap::Keymap::from_kv(kv("kisayollar").as_deref());
         crate::ui::keymap::set_menu_keymap(&self.keymap);
         let pref = crate::ui::ThemePref::from_kv(kv("tema").as_deref());
@@ -1768,10 +1826,15 @@ impl App {
             }
         });
         if open {
+            // Açılan liste kartın devamıdır: üstündeki satıra bitişik, aynı zemin, aynı
+            // ayırıcı. Önceden kendi başına, köşesiz ve başka renkte bir kutu olarak
+            // satırların arasına düşüyordu.
             let text = credits().join("\n");
             let g = kit::galley_wrapped(ui, &text, ds::small(), ds::text2(), w - 36.0, 60);
             let r = kit::space(ui, vec2(w, g.size().y + 28.0));
-            ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 0.0, ds::item());
+            ui.add_space(-ui.spacing().item_spacing.y);
+            ui.painter().rect_filled(r, CornerRadius::ZERO, row_bg());
+            ui.painter().line_segment([r.left_top() + vec2(18.0, 0.0), r.right_top() - vec2(18.0, 0.0)], egui::Stroke::new(1.0, ds::divider()));
             ui.painter().galley(pos2(r.left() + 18.0, r.top() + 14.0), g, ds::text2());
         }
         // Bellek: işletim sisteminin gördüğü ayak izi (Etkinlik Monitörü'ndeki değer).
@@ -1836,8 +1899,8 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
 
 /// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
 /// aygıtlar yok.
-const PORTABLE_KEYS: [&str; 40] = [
-    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi",
+const PORTABLE_KEYS: [&str; 41] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme",
 ];
 
 /// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk
@@ -1959,7 +2022,7 @@ fn kv_field(app: &mut App, ui: &mut egui::Ui, ctrl: Rect, key: &str, hint: &str,
     let id = egui::Id::NULL.with(("kv-alan", key.to_string()));
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| app.engine.db.get(key).ok().flatten().unwrap_or_default());
     let r = Rect::from_min_max(pos2(ctrl.right() - width.min(ctrl.width()), ctrl.center().y - 16.0), pos2(ctrl.right(), ctrl.center().y + 16.0));
-    let resp = ui.put(r, egui::TextEdit::singleline(&mut text).hint_text(hint).margin(egui::vec2(10.0, 7.0)));
+    let resp = kit::put(ui, ("kv-alan", key.to_string()), r, egui::TextEdit::singleline(&mut text).hint_text(hint).margin(egui::vec2(10.0, 7.0)));
     ui.data_mut(|d| d.insert_temp(id, text.clone()));
     if resp.changed() {
         let _ = app.engine.db.set(key, text.trim());
@@ -2080,8 +2143,6 @@ fn credits() -> Vec<String> {
         "librespot — librespot-org (MIT)".into(),
         "egui / eframe — Emil Ernerfeldt (MIT / Apache-2.0)".into(),
         t!("ayarlar.k_rust").to_string(),
-        t!("ayarlar.k_samanyolu").to_string(),
-        t!("ayarlar.k_kutup").to_string(),
         t!("ayarlar.k_sozler").to_string(),
         t!("ayarlar.k_fotograflar").to_string(),
         t!("ayarlar.k_marka").to_string(),

@@ -253,6 +253,41 @@ fn share_url(t: &Track) -> Option<String> {
 }
 
 impl App {
+    /// "Girişi atla": bazı yüklemelerin ilk dakikası telif yemesin diye boş bırakılıyor. Parça
+    /// çalarken müziğin başladığı yerde işaretlenir; o parça her çalışında oradan başlar.
+    /// İşaret parçaya bağlıdır (Ayarlar → Oynatma → "Parça girişleri" hepsini gösterir).
+    fn intro_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+        if !t.is_loaded() {
+            return;
+        }
+        let saved = self.engine.db.intro_skip(t);
+        // Bu parça şu an çalıyorsa konumu işaret olarak sunulur.
+        let here = {
+            let st = self.engine.state.lock().unwrap();
+            st.queue.current().filter(|c| c.source == t.source && c.id == t.id).map(|_| st.position_ms())
+        };
+        if saved == 0 && here.is_none_or(|p| p < 1_000) {
+            return;
+        }
+        submenu(ui, Icon::Timer, t!("menu.giris"), |ui| {
+            ui.set_min_width(240.0);
+            if let Some(pos) = here.filter(|p| *p >= 1_000) {
+                if item(ui, Icon::Countdown, &t!("menu.giris_buradan", sure = crate::model::fmt_duration(pos))).clicked() {
+                    let _ = self.engine.db.set_intro_skip(t, pos);
+                    self.engine.notify(ToastKind::Success, t!("menu.giris_ayarlandi", sure = crate::model::fmt_duration(pos)));
+                    ui.close();
+                }
+            } else {
+                heading(ui, t!("menu.giris_ipucu"));
+            }
+            if saved > 0 && item(ui, Icon::Refresh, &t!("menu.giris_sifirla", sure = crate::model::fmt_duration(saved))).clicked() {
+                let _ = self.engine.db.set_intro_skip(t, 0);
+                self.engine.notify(ToastKind::Info, t!("menu.giris_kaldirildi"));
+                ui.close();
+            }
+        });
+    }
+
     /// Parça menüsünün içeriği.
     pub(crate) fn track_menu_body(&mut self, ui: &mut egui::Ui, t: &Track, extras: &[Extra]) -> Option<Pick> {
         let mut pick = None;
@@ -291,6 +326,7 @@ impl App {
             self.dialog = Some(Dialog::edit_local(t.clone()));
             ui.close();
         }
+        self.intro_menu(ui, t);
         sep(ui);
         let locals = self.locals();
         submenu(ui, Icon::ListPlus, t!("ortak.playliste_ekle"), |ui| {

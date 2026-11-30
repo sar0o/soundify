@@ -1374,6 +1374,7 @@ impl Engine {
                 let mut st = self.st();
                 st.playlists.retain(|old| !groups.contains(&group(old)) && !pls.iter().any(|n| n.id == old.id));
                 st.playlists.append(&mut pls);
+                dedupe_playlists(&mut st.playlists);
                 st.playlists.sort_by_key(|p| p.source == Source::SoundCloud);
                 if let Ok(json) = serde_json::to_string(&st.playlists) {
                     drop(st);
@@ -4067,7 +4068,9 @@ impl Engine {
             st.lists.insert(ListId::Liked(source), ListState { tracks: Arc::new(tracks), loading: false, error: None });
             any = true;
         }
-        if let Some(pls) = self.db.get("liste:playlistler").ok().flatten().and_then(|j| serde_json::from_str::<Vec<PlaylistInfo>>(&j).ok()) {
+        if let Some(mut pls) = self.db.get("liste:playlistler").ok().flatten().and_then(|j| serde_json::from_str::<Vec<PlaylistInfo>>(&j).ok()) {
+            // Eski önbelleklerde aynı playlist iki kez yazılı olabilir.
+            dedupe_playlists(&mut pls);
             self.st().playlists = pls;
             any = true;
         }
@@ -4577,6 +4580,13 @@ impl Engine {
         }
     }
 
+    /// Kuyruktaki parçanın işaretli giriş atlaması. Parçanın sonuna taşan bir işaret yok sayılır.
+    fn intro_skip_of_current(&self) -> u64 {
+        let Some(t) = self.st().queue.current().cloned() else { return 0 };
+        let ms = self.db.intro_skip(&t);
+        if ms > 0 && t.duration_ms > 0 && ms + 5_000 >= t.duration_ms { 0 } else { ms }
+    }
+
     /// Elle başlatılan çalma: yeni parça hemen, eski kısa bir kısılmayla.
     fn play_current(&mut self, start_ms: u64) {
         self.play_current_with(start_ms, 0, MANUAL_FADE_OUT_MS);
@@ -4586,6 +4596,10 @@ impl Engine {
     /// kısılıp durur; yeni deste `fade_in_ms` içinde açılır (crossfade'de ikisi eşit).
     fn play_current_with(&mut self, start_ms: u64, fade_in_ms: u64, fade_out_ms: u64) {
         self.wake_audio();
+        // Parçanın atlanacak girişi (Ayarlar → Oynatma → "Parça girişleri"): bazı yüklemelerin
+        // ilk dakikası telif yemesin diye boştur. Yalnız baştan başlayan çalmada uygulanır;
+        // kaydedilen konumdan devam ederken ya da elle atlarken karışmaz.
+        let start_ms = if start_ms == 0 { self.intro_skip_of_current() } else { start_ms };
         // Spotify parçası: "telefonda göster" açıksa Connect oynatıcısında (telefon görür).
         if self.play_here(start_ms) {
             return;
@@ -5986,6 +6000,16 @@ fn text_fingerprint(lines: &[(u64, String)]) -> u64 {
     crate::lyralign::fingerprint(&texts)
 }
 
+/// Aynı playlist listede iki kez görünmesin: ilk kopyası kalır.
+///
+/// Spotify'ın kök listesi bir playlist'i iki klasörde de sayabiliyor, SoundCloud'un kütüphanesi
+/// aynı listeyi hem "senin" hem "beğendiğin" olarak verebiliyor, eski bir önbellekten de ikinci
+/// kopya kalmış olabilir. İkinci kopya serviste bulunmadığı için kullanıcı onu silemiyordu.
+fn dedupe_playlists(pls: &mut Vec<PlaylistInfo>) {
+    let mut seen = HashSet::new();
+    pls.retain(|p| seen.insert((p.source, p.id.clone())));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6069,6 +6093,16 @@ mod tests {
     fn interleave_alternates_and_keeps_leftovers() {
         assert_eq!(interleave(vec![1, 3, 5, 7], vec![2, 4]), vec![1, 2, 3, 4, 5, 7]);
         assert_eq!(interleave(Vec::<u8>::new(), vec![9]), vec![9]);
+    }
+
+    /// Aynı playlist iki kez gelirse kadranda tek görünsün (kullanıcı ikinci kopyayı
+    /// servisten silemiyordu); farklı servislerdeki aynı kimlik ayrı listelerdir.
+    #[test]
+    fn the_same_playlist_is_listed_once() {
+        let p = |src: Source, id: &str, name: &str| PlaylistInfo { source: src, id: id.into(), name: name.into(), ..Default::default() };
+        let mut pls = vec![p(Source::SoundCloud, "9", "racks"), p(Source::Spotify, "a", "Başka"), p(Source::SoundCloud, "9", "racks"), p(Source::Spotify, "9", "Aynı kimlik, başka servis")];
+        dedupe_playlists(&mut pls);
+        assert_eq!(pls.iter().map(|p| (p.source, p.id.as_str())).collect::<Vec<_>>(), [(Source::SoundCloud, "9"), (Source::Spotify, "a"), (Source::Spotify, "9")]);
     }
 
     #[test]

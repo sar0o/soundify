@@ -620,6 +620,28 @@ pub(crate) fn vscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt,
     egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(&mut child, |ui| add(ui)).inner
 }
 
+/// Ekranı kaplayan ön katman (yenilikler kartı, diyalog): egui'nin `Area` defterine kayıtlı.
+///
+/// Ham `LayerId` ile açılan bir katman bu deftere yazılmaz; `Context::layer_id_at` onu
+/// göremediği için `rect_contains_pointer` o katmanda hep `false` döner. Sonucu: katmandaki
+/// `ScrollArea` fare tekerleğini hiç almıyordu (yalnız çubuğu sürükleyince kayıyordu) ve
+/// çubuk "bölgenin üstündeyim" animasyonunu alamadığından tam üstüne gelinceye dek görünmez,
+/// gelince bir anda tam görünür oluyordu. Alan olarak açmak ikisini de düzeltir.
+pub(crate) fn overlay<R>(ctx: &egui::Context, id: egui::Id, screen: Rect, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .show(ctx, |fg| {
+            // Kayıtlı dikdörtgen ekranın tamamı olsun: karartma da, kartın dışına gelen
+            // tekerlek olayları da bu katmana düşsün.
+            fg.allocate_rect(screen, Sense::hover());
+            fg.set_clip_rect(screen);
+            add(fg)
+        })
+        .inner
+}
+
 /// Akış düzeninde sabit boyutlu alan ayırır (kaydırma bölgelerinde serbest çizim için).
 pub(crate) fn alloc(ui: &mut egui::Ui, size: Vec2) -> (Rect, Response) {
     ui.allocate_exact_size(size, Sense::click())
@@ -638,7 +660,10 @@ pub(crate) fn section(ui: &mut egui::Ui, id: &str, title: &str, more: Option<&st
     let w = ui.available_width();
     ui.add_space(ds::S6);
     let r = space(ui, vec2(w, 32.0));
-    text(ui, r.left_center(), Align2::LEFT_CENTER, title, ds::h2(), ds::text(), w * 0.7);
+    // Sağda bağlantı yoksa başlık bütün satırı kullanabilir: "SoundCloud · …" gibi uzun
+    // başlıklar %70'te boşuna kesiliyordu.
+    let title_w = if more.is_some() { w * 0.7 } else { w };
+    text(ui, r.left_center(), Align2::LEFT_CENTER, title, ds::h2(), ds::text(), title_w);
     let mut clicked = false;
     if let Some(label) = more {
         let g = galley(ui, label, ds::title_bold(), ds::text2(), 220.0);

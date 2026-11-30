@@ -225,6 +225,9 @@ pub struct Meter {
     /// Son vuruşun bandı: 0 = bas (davul/808), 1 = bas üstü (trampet, hi-hat). Kapağı yalnız
     /// davul itsin diye ayrılır.
     beat_band: std::sync::atomic::AtomicU32,
+    /// Musluktan geçen sesin kulağa varmasına kalan süre (sn, f32 bitleri): çıkış kuyruğunda
+    /// bekleyen ses. Coşku efektleri bu kadar geciktirilir, yoksa sesin önünde giderler.
+    lead: std::sync::atomic::AtomicU32,
 }
 
 /// Spektrum bandı sayısı (25 Hz – 20 kHz, log aralıklı).
@@ -274,6 +277,13 @@ impl Meter {
     /// Patlama sayacı: bas enerjisi birkaç saniyelik ortalamasının çok üstüne çıktı.
     pub fn drops(&self) -> u32 {
         self.drops.load(Relaxed)
+    }
+
+    /// Şu an ölçülen sesin duyulmasına kalan süre (sn): ses kartının kuyruğunda bekleyen ses.
+    /// Musluk mikserin çıkışında durur, ama yazdığı ses aygıtın tamponu boşalana dek
+    /// duyulmaz; tampon derinliği cihazdan cihaza (ve Windows/macOS arasında) değişir.
+    pub fn lead(&self) -> f32 {
+        f32::from_bits(self.lead.load(Relaxed))
     }
 
     fn store(&self, level: f32, bass: f32) {
@@ -397,6 +407,9 @@ impl Output {
             beat: BeatDetector::new(CHUNK_MS),
             beat_hi: BeatDetector::high(CHUNK_MS),
             since_beat: 0,
+            frames: 0,
+            started: None,
+            lead: 0.0,
             ring: vec![0.0; FFT_N],
             ring_pos: 0,
             fft_re: vec![0.0; FFT_N],
@@ -422,6 +435,12 @@ struct Tap {
     beat_hi: BeatDetector,
     /// Son yayımlanan vuruştan bu yana dilim (iki bant aynı vuruşu iki kez saymasın).
     since_beat: u32,
+    /// Çıkış gecikmesinin ölçümü: üretilen kare sayısı ve ilk dilimin duvar saati. Üretilen
+    /// ses süresi ile geçen gerçek süre arasındaki fark, aygıtın kuyruğunda bekleyen sestir.
+    frames: u64,
+    started: Option<Instant>,
+    /// Yumuşatılmış gecikme (sn): tek tek dilimler işletim sisteminin zamanlamasıyla titrer.
+    lead: f32,
     /// Spektrum için son `FFT_N` tek kanal örnek (halka).
     ring: Vec<f32>,
     ring_pos: usize,
@@ -431,7 +450,37 @@ struct Tap {
     fft_im: Vec<f32>,
 }
 
+/// Aygıtın kuyruğunda bekleyen ses (sn): üretilen sesin süresi eksi çalma başladığından beri
+/// geçen gerçek süre. Çalma gerçek zamanda aktığı için ikisi aynı hızda artar; aradaki fark
+/// ilk doldurmadan kalan, yani tampon derinliğidir.
+fn queued_secs(frames: u64, since_start: Duration) -> f64 {
+    frames as f64 / MASTER_RATE as f64 - since_start.as_secs_f64()
+}
+
 impl Tap {
+    /// Çıkış gecikmesi: şimdi ölçtüğümüz sesin duyulmasına ne kadar var?
+    ///
+    /// Musluk mikserin çıkışındadır, ama rodio aygıtın tamponunu önceden doldurur: yazdığımız
+    /// ses, o tampon boşalana dek duyulmaz. Tampon derinliği doğrudan okunamıyor, ama şöyle
+    /// ölçülebilir: üretilen sesin süresi (`frames/rate`) ile çalma başladığından beri geçen
+    /// gerçek süre arasındaki fark, tam da kuyrukta bekleyen sestir — çalma gerçek zamanda
+    /// aktığı için ikisi aynı hızda artar, aradaki sabit fark ilk doldurmadan kalandır.
+    ///
+    /// Coşku efektleri bu kadar geciktirilince sesle aynı anda olur. Ölçmeden önce efektler
+    /// aygıta göre 10 ms ile 300 ms arası öndeydi: "bazen tutuyor, bazen tutmuyor"un sebebi.
+    fn measure_lead(&mut self) {
+        let now = Instant::now();
+        let started = *self.started.get_or_insert(now);
+        self.frames += (TAP_CHUNK / 2) as u64;
+        let queued = queued_secs(self.frames, now.duration_since(started));
+        // Tek dilimler işletim sisteminin zamanlamasıyla titrer; ~2 sn'lik yumuşatma ve
+        // makul bir sınır (çok uzun bir sapma = aygıt uyudu/geri geldi, ölçüm bozuk).
+        let want = (queued as f32).clamp(0.0, 0.5);
+        let a = CHUNK_MS / 1000.0 / 2.0;
+        self.lead += a * (want - self.lead);
+        self.meter.lead.store(self.lead.to_bits(), Relaxed);
+    }
+
     /// Halkadaki son `FFT_N` örneğin spektrumu (Hann pencereli), bantlara toplanır.
     fn spectrum(&mut self) {
         let n = FFT_N;
@@ -545,6 +594,7 @@ impl Iterator for Tap {
             }
             self.buf.clear();
             self.pos = 0;
+            self.measure_lead();
             if !self.active.load(Relaxed) {
                 self.buf.resize(TAP_CHUNK, 0.0);
                 self.meter.store(0.0, 0.0);
@@ -716,6 +766,26 @@ pub fn perceptual(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Çıkış gecikmesi ölçümü: aygıt önce tamponunu doldurur (musluk art arda çağrılır, gerçek
+    /// zaman neredeyse hiç geçmez), sonra gerçek zamanda tüketir. Ölçülen değer tampon
+    /// derinliğinde durmalı — efektleri bu kadar geciktiriyoruz.
+    #[test]
+    fn the_output_queue_is_measured_from_production_against_the_clock() {
+        let chunk = (TAP_CHUNK / 2) as u64;
+        // Ön doldurma: 8 dilim (~93 ms) neredeyse anında üretilir.
+        let prefill = 8 * chunk;
+        let depth = prefill as f64 / MASTER_RATE as f64;
+        assert!((queued_secs(prefill, Duration::ZERO) - depth).abs() < 1e-9, "ön doldurma tampon derinliğidir");
+        // Sonra gerçek zamanda akar: her dilim kendi süresi kadar sonra üretilir, fark sabit kalır.
+        for i in 1..200u64 {
+            let frames = prefill + i * chunk;
+            let elapsed = Duration::from_secs_f64(i as f64 * chunk as f64 / MASTER_RATE as f64);
+            assert!((queued_secs(frames, elapsed) - depth).abs() < 1e-6, "dilim {i}: gecikme sabit kalmalı");
+        }
+        // Aygıt daha derin tamponluysa ölçüm de büyür (bu yüzden sabit bir sayı yazamıyoruz).
+        assert!(queued_secs(32 * chunk, Duration::ZERO) > queued_secs(prefill, Duration::ZERO));
+    }
 
     /// Do majör akoru (Do–Mi–Sol) kromada o üç notayı yakar, ötekileri değil.
     #[test]

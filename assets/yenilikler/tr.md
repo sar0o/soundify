@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.3
+- [duzelt] Coşku modu sesle aynı anda: Efektler bugüne dek sesin önünde gidiyordu. Ses kartının kuyruğunda bekleyen ses artık ölçülüyor ve görüntü tam o kadar geciktiriliyor; tampon derinliği cihazdan cihaza değiştiği için "bazen tutuyor, bazen tutmuyor" oluyordu. Bluetooth kulaklık gibi uygulamanın göremediği gecikmeler için Ayarlar → Görünüm'de "Coşku gecikmesi" var.
+- [sihir] Parça girişleri: Telif yemesin diye ilk dakikası boş bırakılmış yüklemeler için, parça menüsünde "Girişi atla" → "Buradan başlat". O parça her çalışında oradan başlıyor. İşaretlediklerin Ayarlar → Çalma → "Parça girişleri"nde duruyor.
+- [duzelt] Yenilikler kartı fare tekerleğiyle kayıyor: Kart egui'nin alan defterine yazılmadığından tekerlek ona hiç ulaşmıyordu; kaydırma çubuğu da yalnız tam üstüne gelince bir anda beliriyordu, artık yumuşakça açılıp kapanıyor. Aynı sorun diyaloglarda da vardı.
+- [duzelt] Aynı playlist iki kez görünmüyor: Spotify'ın kök listesi bir playlist'i iki klasörde sayabiliyor, SoundCloud kütüphanesi aynı listeyi hem senin hem beğendiğin olarak verebiliyor. İkinci kopya servisten silinemediği için listede kalıyordu.
+- [duzelt] Ayarlarda hizalanmayan satırlar: Vurgu rengindeki özel renk seçicisi ve Performans'taki "Oyunlarım" kutusu akış imlecini geri çekip sonraki satırı üstüne bindiriyordu. Özel renk artık hazır renklerle aynı yuvarlak göz. "Lisanslar ve teşekkürler" açılınca kartın devamı olarak çiziliyor, araya düşen köşesiz bir kutu olarak değil.
+- [sihir] Yeni zemin — Kum tepeleri: Büyük oynatıcıda akşam göğü, ufka inen güneş ve üst üste binen kum sırtları; renkler kapaktan geliyor. Kutup ışıkları, yıldızlar ve dalgalar kaldırıldı (eski seçimin kendiliğinden kum tepelerine geçiyor); iki fotoğraf da uygulamadan çıktığı için indirme küçüldü.
+
 ## 0.5.2
 - [sihir] Chill Vibes referansa birebir: Pencere düzeni referansla aynı ölçülerde. Üstte beyaz çubuk, kare düğmeler ve kayan sekme hapı var; solda kapaklı "Son çalınanlar", ortada gri kart, sağda "Sık dinlediğin sanatçılar" ve pembe "Bugün" kartı, altta gri oynatıcı duruyor. Sütun yerleri de referanstaki gibi.
 - [sihir] Kapak başlığın arkasında: Bir listeye girince o listenin kapak fotoğrafı dev başlığın hemen sağında net duruyor; kenarları kapağın bulanığına, solu başlığın arkasındaki pembe pusa eriyor. Fotoğrafın yeri başlığın uzunluğuna göre ayarlanıyor. Albümde ve sanatçıda da aynı.

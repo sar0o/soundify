@@ -1,5 +1,6 @@
 # Themes (Settings → Appearance)
 [tema]
+vurgu_ozel = "Custom colour"
 gece = "Night"
 gunduz = "Day"
 chill = "Chill Vibes"

@@ -1,5 +1,6 @@
 # Temalar (Ayarlar → Görünüm)
 [tema]
+vurgu_ozel = "Özel renk"
 gece = "Gece"
 gunduz = "Gündüz"
 chill = "Chill Vibes"

@@ -357,7 +357,8 @@ pub(crate) fn section(ui: &mut egui::Ui, id: impl egui::AsIdSalt, title: &str, m
     let w = ui.available_width();
     ui.add_space(ds::S5);
     let r = kit::space(ui, vec2(w, 34.0));
-    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, crate::fonts::bold(22.0), ds::text(), w - 160.0);
+    // Sağda bağlantı yoksa başlık bütün satırı kullanabilir (uzun raf adları kesilmesin).
+    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, crate::fonts::bold(22.0), ds::text(), if more.is_some() { w - 160.0 } else { w });
     let mut clicked = false;
     if let Some(m) = more {
         let g = kit::galley(ui, m, ds::title(), ds::text2(), 200.0);

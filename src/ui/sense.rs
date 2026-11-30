@@ -410,12 +410,93 @@ impl Sense {
     }
 }
 
+/// Ses ölçümünün bir karelik görüntüsü (sayaçlar dâhil).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Heard {
+    pub level: f32,
+    pub bass: f32,
+    pub beats: u32,
+    pub strength: f32,
+    pub drops: u32,
+    pub beat_band: u8,
+    pub db: [f32; SPECTRUM],
+    pub chroma: [f32; 12],
+}
+
+impl Default for Heard {
+    fn default() -> Self {
+        Self { level: 0.0, bass: 0.0, beats: 0, strength: 0.0, drops: 0, beat_band: 0, db: [-120.0; SPECTRUM], chroma: [0.0; 12] }
+    }
+}
+
+/// Ses kartının kuyruğu kadar geciktirilmiş ölçüm hattı.
+///
+/// Musluk mikserin çıkışında durur: oradan okunan ses aygıtın tamponu boşalana dek
+/// duyulmaz (`audio::Meter::lead`). Efektleri aynı kadar geciktirmezsek sesin önünde
+/// giderler — ve tampon derinliği cihazdan cihaza değiştiği için gecikme de değişir, yani
+/// "bazen tutuyor, bazen tutmuyor" olur. Burada her karenin ölçümü "duyulacağı an" ile
+/// kuyruğa konur, o an gelince çıkarılır.
+///
+/// Vuruş ve patlama sayaç olduğu için ara kareler kaybolsa da vuruş kaybolmaz: sırası gelen
+/// en yeni görüntünün sayacı, o ana dek olan bütün vuruşları zaten içerir.
+#[derive(Default)]
+pub(crate) struct Delay {
+    q: std::collections::VecDeque<(f64, Heard)>,
+    last: Heard,
+}
+
+/// Kuyrukta en çok bu kadar kare tutulur (0,5 sn gecikme × 240 Hz'den bol).
+const DELAY_MAX: usize = 160;
+
+impl Delay {
+    /// `lead`: ölçülen sesin duyulmasına kalan süre (sn).
+    pub(crate) fn push(&mut self, now: f64, lead: f32, m: Heard) {
+        if self.q.len() >= DELAY_MAX {
+            self.q.pop_front();
+        }
+        self.q.push_back((now + lead.clamp(0.0, 0.6) as f64, m));
+    }
+
+    /// Sırası gelen en yeni görüntü. Hiçbiri gelmediyse en son verilen (ilk `lead` saniyede
+    /// sessizlik yerine dondurulmuş son kare: açılışta efektler sıfırdan değil kaldığı yerden).
+    pub(crate) fn take(&mut self, now: f64) -> Heard {
+        while self.q.front().is_some_and(|(at, _)| *at <= now) {
+            self.last = self.q.pop_front().expect("ön").1;
+        }
+        self.last
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.q.clear();
+        self.last = Heard::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn spec(f: impl Fn(f32) -> f32) -> [f32; SPECTRUM] {
         std::array::from_fn(|i| f(spectrum_freq(i)))
+    }
+
+    /// Ölçüm, sesin duyulacağı ana dek bekler; vuruş sayacı olduğu için arada atlanan kareler
+    /// vuruş kaybettirmez.
+    #[test]
+    fn the_measurement_waits_until_the_sound_is_heard() {
+        let mut d = Delay::default();
+        let at = |n: u32| Heard { beats: n, level: n as f32, ..Heard::default() };
+        // 120 ms gecikmeyle beslenen kareler, 120 ms sonra çıkmalı.
+        for i in 0..6u32 {
+            d.push(i as f64 * 0.02, 0.12, at(i));
+        }
+        assert_eq!(d.take(0.05).beats, 0, "daha duyulmadı: ilk kare bile erken");
+        assert_eq!(d.take(0.125).beats, 0, "t=0'daki kare tam şimdi duyuldu");
+        assert_eq!(d.take(0.19).beats, 3, "t=0,06'ya kadarki kareler duyuldu");
+        // Birkaç kare atlansa da sayaç o ana dek olan bütün vuruşları taşır.
+        assert_eq!(d.take(0.30).beats, 5);
+        d.clear();
+        assert_eq!(d.take(10.0).beats, 0, "parça değişti: hat boşaldı");
     }
 
     #[test]

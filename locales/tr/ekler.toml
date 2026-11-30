@@ -14,11 +14,10 @@ kapak_kare = "Kare kapak"
 kapak_plak = "Dönen plak"
 cosku_uzakta = "Coşku modu bu cihazda çalan sese tepki verir; şu an başka cihazda çalıyor"
 zemin_renk_agi = "Renk ağı"
-zemin_muzik = "Müzikle"
-zemin_dalgalar = "Dalgalar"
-zemin_yildizlar = "Yıldızlar"
 
 [ayarlar_ek]
+cosku_gecikme = "Coşku gecikmesi"
+cosku_gecikme_aciklama = "Efektler sese göre erken ya da geç geliyorsa kaydır. Ölçülen çıkış gecikmesi: {olculen} ms (Bluetooth kulaklıkta uygulamanın göremediği kadarı da var)."
 cosku = "Coşku modu"
 cosku_aciklama = "Büyük oynatıcıda vuruşlarla ışık, kıvılcım ve parlayan sözler"
 surpriz = "Sanatçı sürprizleri"

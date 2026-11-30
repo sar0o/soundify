@@ -159,6 +159,12 @@ milyon = "{n} Mn"
 binlik = "."
 
 [menu]
+giris = "Girişi atla"
+giris_buradan = "Buradan başlat ({sure})"
+giris_sifirla = "Atlamayı kaldır ({sure})"
+giris_ipucu = "Parça çalarken, müziğin başladığı yerde işaretle"
+giris_ayarlandi = "Giriş atlanıyor: {sure}"
+giris_kaldirildi = "Giriş atlama kaldırıldı"
 duzenle = "Düzenle"
 disa_aktar_baslik = "Listeyi dışa aktar"
 csv_baslik = "Başlık,Sanatçı,Albüm,Süre (sn),Servis,Adres"

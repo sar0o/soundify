@@ -46,7 +46,6 @@ mod vinyl;
 mod scenes;
 mod splash;
 mod whats_new;
-mod sky;
 
 use std::collections::{HashMap, HashSet};
 
@@ -227,12 +226,18 @@ pub struct App {
     pub(crate) sense: sense::Sense,
     /// Algının takip ettiği parça (değişince tempo/söz durumu sıfırlanır).
     pub(crate) sense_track: String,
+    /// Ses ölçümünün gecikme hattı ve bu karede "duyulan" ölçüm: efektler sesin önünde
+    /// gitmesin (bkz. `sense::Delay`). Kare başına bir kez doldurulur; coşku sahnesi de,
+    /// oynat düğmesinin nabzı da aynı görüntüyü okur.
+    pub(crate) beat_delay: sense::Delay,
+    pub(crate) heard: sense::Heard,
+    /// Kullanıcının elle kaydırması (sn, kv `cosku_gecikme`): uygulamanın göremediği
+    /// gecikmeler için (Bluetooth kulaklık, televizyon, ses kartı sürücüsü).
+    pub(crate) hype_offset: f32,
     /// Büyük oynatıcıda kapak plak olarak (kv `kapak_stili` = "plak") ve plağın dönüşü.
     pub(crate) cover_vinyl: bool,
     pub(crate) vinyl: vinyl::Vinyl,
     pub(crate) scenes: scenes::Scenes,
-    /// Fotoğraflı zeminler (gökyüzü, kutup ışığı).
-    pub(crate) sky: sky::Sky,
     /// Büyük oynatıcıda son fare/klavye hareketi (odak: bir süre kıpırdamazsa üst denetimler söner).
     pub(crate) np_active_at: f64,
     /// Gizli oyun (Konami kodu).
@@ -543,10 +548,12 @@ impl App {
             hype: hype::Hype::default(),
             sense: sense::Sense::default(),
             sense_track: String::new(),
+            beat_delay: sense::Delay::default(),
+            heard: sense::Heard::default(),
+            hype_offset: kv("cosku_gecikme").and_then(|v| v.parse().ok()).unwrap_or(0.0),
             cover_vinyl: kv("kapak_stili").as_deref() == Some("plak"),
             vinyl: vinyl::Vinyl::default(),
             scenes: scenes::Scenes::default(),
-            sky: sky::Sky::default(),
             np_active_at: 0.0,
             konami: easter::Konami::default(),
             game: None,
@@ -1449,6 +1456,38 @@ fn system_reduce_motion() -> bool {
         .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
 }
 
+impl App {
+    /// Bu karede duyulan sesin ölçümü.
+    ///
+    /// Musluk mikserin çıkışında durur: oradan okuduğumuz ses, aygıtın tamponu boşalana dek
+    /// duyulmaz. Ölçüm "duyulacağı an" ile kuyruğa konur, o an gelince çıkar. Böylece coşku
+    /// sahnesi de oynat düğmesinin nabzı da sesle aynı anda vurur — ölçmeden önce aygıta göre
+    /// 10 ms ile 300 ms arası öndeydiler ("bazen tutuyor, bazen tutmuyor"un sebebi).
+    fn tick_heard(&mut self, now: f64) {
+        let Some(a) = &self.audio else {
+            self.heard = sense::Heard::default();
+            return;
+        };
+        let m = &a.output.meter;
+        let (beats, strength) = m.beats();
+        // Spektrum yalnız isteyen varken hesaplanır: `Meter::spectrum` çağrısı ses iş
+        // parçacığını yarım saniyeliğine yetkilendirir. Ekolayzer ekranı kendi istiyor.
+        let want_spectrum = self.hype_on;
+        let got = sense::Heard {
+            level: m.level(),
+            bass: m.bass(),
+            beats,
+            strength,
+            drops: m.drops(),
+            beat_band: m.beat_band(),
+            db: if want_spectrum { m.spectrum() } else { [-120.0; crate::audio::SPECTRUM] },
+            chroma: if want_spectrum { m.chroma() } else { [0.0; 12] },
+        };
+        self.beat_delay.push(now, m.lead() + self.hype_offset, got);
+        self.heard = self.beat_delay.take(now);
+    }
+}
+
 impl eframe::App for App {
     /// Pencere gizliyken ya da küçültülmüşken de çalışır (arayüz çizilmez): medya tuşları ve
     /// sistemin "Şimdi çalıyor" bilgisi, bildirim alanı simgesi, kapanış ve güncelleme.
@@ -1498,6 +1537,7 @@ impl eframe::App for App {
         if self.dialog.is_none() {
             kit::dialog::reset_anim(&ctx);
         }
+        self.tick_heard(ctx.input(|i| i.time));
         ds::note_window(&ctx);
         // Düşük DPI Windows ekranı: yazıya yarım punto destek (monitör değişince de güncel kalır).
         #[cfg(windows)]

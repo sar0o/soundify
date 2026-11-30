@@ -1223,6 +1223,43 @@ impl Db {
         self.remember(key, None);
         Ok(())
     }
+
+    // ---------- parça girişleri ----------
+
+    /// Bu parçanın atlanacak girişi (ms). Bazı yüklemelerin ilk dakikası telif yemesin diye
+    /// boş bırakılır; işaretlenen parça her çalışında oradan başlar.
+    pub fn intro_skip(&self, t: &Track) -> u64 {
+        self.get(&intro_key(t)).ok().flatten().and_then(|v| v.split('\u{1f}').next()?.parse().ok()).unwrap_or(0)
+    }
+
+    /// `ms` 0 ise işaret kaldırılır. Etiket yalnız ayarlardaki listede görünür.
+    pub fn set_intro_skip(&self, t: &Track, ms: u64) -> Result<()> {
+        let key = intro_key(t);
+        match ms {
+            0 => self.delete(&key),
+            ms => self.set(&key, &format!("{ms}\u{1f}{}\u{1f}{}", t.title, t.artist)),
+        }
+    }
+
+    /// İşaretli bütün girişler: (anahtar, ms, başlık, sanatçı). Ayarlardaki liste için.
+    pub fn intro_skips(&self) -> Vec<(String, u64, String, String)> {
+        let mut out: Vec<(String, u64, String, String)> = self
+            .kv_prefix("giris:")
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let mut p = v.split('\u{1f}');
+                let ms: u64 = p.next()?.parse().ok()?;
+                Some((k, ms, p.next().unwrap_or_default().to_string(), p.next().unwrap_or_default().to_string()))
+            })
+            .collect();
+        out.sort_by(|a, b| a.2.cmp(&b.2));
+        out
+    }
+}
+
+fn intro_key(t: &Track) -> String {
+    format!("giris:{}", t.like_key())
 }
 
 #[cfg(test)]
@@ -1231,6 +1268,25 @@ mod tests {
 
     fn t(source: Source, id: &str, title: &str) -> Track {
         Track { title: title.into(), artist: "a".into(), duration_ms: 1000, album: "alb".into(), ..Track::stub(source, id.into()) }
+    }
+
+    /// Girişi atlanan parçalar: işaret parçaya bağlı, 0 vermek işareti kaldırır, listede
+    /// başlık ve sanatçı da durur (ayarlardaki satır parça kütüphanede olmasa da dolu çıksın).
+    #[test]
+    fn marked_intros_are_per_track_and_listed() {
+        let db = Db::in_memory().unwrap();
+        let a = t(Source::SoundCloud, "c1", "At The Gates");
+        let b = t(Source::Spotify, "s1", "Başka");
+        assert_eq!(db.intro_skip(&a), 0, "işaretlenmemiş parçada atlama yok");
+        db.set_intro_skip(&a, 60_000).unwrap();
+        assert_eq!(db.intro_skip(&a), 60_000);
+        assert_eq!(db.intro_skip(&b), 0, "işaret yalnız o parçaya");
+        let list = db.intro_skips();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].1, list[0].2.as_str(), list[0].3.as_str()), (60_000, "At The Gates", "a"));
+        db.set_intro_skip(&a, 0).unwrap();
+        assert_eq!(db.intro_skip(&a), 0);
+        assert!(db.intro_skips().is_empty());
     }
 
     #[test]

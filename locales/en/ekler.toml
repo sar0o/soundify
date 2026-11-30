@@ -14,11 +14,10 @@ kapak_kare = "Square cover"
 kapak_plak = "Spinning vinyl"
 cosku_uzakta = "Hype mode reacts to audio playing on this device; it's playing on another device right now"
 zemin_renk_agi = "Color mesh"
-zemin_muzik = "Music-reactive"
-zemin_dalgalar = "Waves"
-zemin_yildizlar = "Stars"
 
 [ayarlar_ek]
+cosku_gecikme = "Hype delay"
+cosku_gecikme_aciklama = "Nudge this if the effects run ahead of or behind the sound. Measured output delay: {olculen} ms (Bluetooth headphones add more than the app can see)."
 cosku = "Hype mode"
 cosku_aciklama = "Beat-reactive light, sparks and glowing lyrics in the big player"
 surpriz = "Artist surprises"

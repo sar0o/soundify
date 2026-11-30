@@ -72,9 +72,6 @@ impl App {
             Backdrop::Fluid if !self.mem.effects() => Backdrop::Cover,
             m => m,
         };
-        if !matches!(mode, Backdrop::Stars | Backdrop::Aurora) {
-            self.sky.release();
-        }
         match mode {
             Backdrop::Cover => {
                 self.backdrop(ui, now.art.as_deref(), stage, ds::r_xl(), live.then_some(t_now));
@@ -94,10 +91,8 @@ impl App {
                     self.backdrop(ui, now.art.as_deref(), stage, ds::r_xl(), live.then_some(t_now));
                 }
             }
-            Backdrop::Aurora => self.sky.paint(ui, stage, ds::r_xl(), crate::ui::sky::Photo::Aurora, if live { t_now } else { 0.0 }, self.energy()),
+            Backdrop::Dunes => dunes(ui, stage, tint, if live { t_now } else { 0.0 }),
             Backdrop::Mesh => mesh(ui, stage, tint, if live { t_now } else { 0.0 }),
-            Backdrop::Waves => waves(ui, stage, tint, t_now, self.energy(), live),
-            Backdrop::Stars => self.sky.paint(ui, stage, ds::r_xl(), crate::ui::sky::Photo::Stars, if live { t_now } else { 0.0 }, self.energy()),
             Backdrop::Plain => {}
         }
         if let Some(c) = lyric_tint {
@@ -110,22 +105,24 @@ impl App {
         // Coşku modu: vuruşlarda nabız, kıvılcım, hafif sarsıntı. Sanatçı sürprizi: süzülen simgeler.
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         let energy = if now.playing { self.energy() } else { 0.0 };
+        // Ölçüm, sesin duyulacağı ana dek bekletilmiş hâliyle alınır (`App::tick_heard`):
+        // efektler sesin önünde gitmesin.
+        let heard = self.heard;
         // Vuruşlar ses iş parçacığından (sayaç): kare hızından bağımsız, kaçmaz.
-        let (beats, drops, beat_band) = self.audio.as_ref().map_or(((0, 0.0), 0, 0), |a| (a.output.meter.beats(), a.output.meter.drops(), a.output.meter.beat_band()));
+        let (beats, drops, beat_band) = ((heard.beats, heard.strength), heard.drops, heard.beat_band);
         // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
-        let (level, bass) = self.audio.as_ref().map_or((0.0, 0.0), |a| (a.output.meter.level(), a.output.meter.bass()));
+        let (level, bass) = (heard.level, heard.bass);
         let beat = if self.hype_on && now.playing {
             // Müzik algısı: spektrum sürekli okunur (`Meter::spectrum` ses iş parçacığını yarım
             // saniyeliğine yetkilendirir; coşku kapanınca FFT kendiliğinden durur).
             if self.sense_track != t.id {
                 self.sense_track = t.id.clone();
                 self.sense.reset();
+                self.beat_delay.clear();
             }
-            if let Some(a) = &self.audio {
-                self.sense.feed(&a.output.meter.spectrum(), dt);
-                // Nota/akor: ışığın rengi şarkının tonuna göre kayar.
-                self.sense.feed_chroma(&a.output.meter.chroma(), dt);
-            }
+            self.sense.feed(&heard.db, dt);
+            // Nota/akor: ışığın rengi şarkının tonuna göre kayar.
+            self.sense.feed_chroma(&heard.chroma, dt);
             // Vuruş ızgarası: yakalayıcı gecikse de efektler şarkının nabzıyla yürür.
             self.sense.tick(t_now, dt);
             // Söz akışı: zamanlı sözlerden "vokal var / satır başladı / enstrümantal boşluk".
@@ -272,16 +269,15 @@ impl App {
             crate::ui::kit::menu::popup_menu(&zresp, egui::RectAlign::BOTTOM_END, |ui| {
                 ui.set_min_width(260.0);
                 type Group<'a> = (&'a str, &'a [(Backdrop, Icon, &'a str)]);
-                let groups: [Group; 4] = [
+                let groups: [Group; 3] = [
                     (
                         t!("simdi.zemin_kapak"),
                         &[(Backdrop::Cover, Icon::Disc, t!("simdi.zemin_bulanik")), (Backdrop::Mesh, Icon::Palette, t!("simdi.zemin_renk_agi")), (Backdrop::Pixel, Icon::Grid, t!("simdi.zemin_pikselli"))],
                     ),
                     (t!("simdi.zemin_sanatci"), &[(Backdrop::Artist, Icon::User, t!("simdi.zemin_fotograflar"))]),
-                    (t!("simdi.zemin_muzik"), &[(Backdrop::Waves, Icon::Waveform, t!("simdi.zemin_dalgalar")), (Backdrop::Stars, Icon::Sparkle, t!("simdi.zemin_yildizlar"))]),
                     (
                         t!("simdi.zemin_temalar"),
-                        &[(Backdrop::Fluid, Icon::Drop, t!("simdi.zemin_akiskan")), (Backdrop::Aurora, Icon::Moon, t!("simdi.zemin_aurora")), (Backdrop::Plain, Icon::Square, t!("simdi.zemin_duz"))],
+                        &[(Backdrop::Fluid, Icon::Drop, t!("simdi.zemin_akiskan")), (Backdrop::Dunes, Icon::Sun, t!("simdi.zemin_kumul")), (Backdrop::Plain, Icon::Square, t!("simdi.zemin_duz"))],
                     ),
                 ];
                 for (gi, (head, items)) in groups.iter().enumerate() {
@@ -754,7 +750,8 @@ impl App {
 
     /// Çıkan sesin anlık gücü (bas ağırlıklı, 0..1); ses çıkışı yoksa 0.
     pub(crate) fn energy(&self) -> f32 {
-        self.audio.as_ref().map_or(0.0, |a| (a.output.meter.bass() * 0.65 + a.output.meter.level() * 0.35).clamp(0.0, 1.0))
+        // Geciktirilmiş ölçümden: canlı zeminler de sesle aynı anda nefes alsın.
+        (self.heard.bass * 0.65 + self.heard.level * 0.35).clamp(0.0, 1.0)
     }
 
     /// Söz önizlemesindeki canlı satır: satır değişince eskisi yukarı kayıp söner, yenisi aşağıdan
@@ -1133,14 +1130,11 @@ enum Backdrop {
     Pixel,
     /// Sanatçı fotoğrafları (hafif bulanık, yavaş yakınlaşan slayt).
     Artist,
-    /// Temalar: akışkan mermer (GPU), kutup ışıkları, düz.
+    /// Temalar: akışkan mermer (GPU), kum tepeleri, düz.
     Fluid,
-    Aurora,
+    Dunes,
     /// Kapağın renklerinden akan renk ağı (Apple Music'teki gibi).
     Mesh,
-    /// Müziğe tepki veren dalgalar ve yıldızlar.
-    Waves,
-    Stars,
     Plain,
 }
 
@@ -1150,11 +1144,11 @@ impl Backdrop {
             Some("piksel") => Backdrop::Pixel,
             Some("sanatci") => Backdrop::Artist,
             Some("akiskan") => Backdrop::Fluid,
-            Some("aurora") => Backdrop::Aurora,
             Some("renk_agi") => Backdrop::Mesh,
-            Some("dalga") => Backdrop::Waves,
-            Some("yildiz") => Backdrop::Stars,
             Some("duz") => Backdrop::Plain,
+            // Kaldırılan zeminler: kutup ışıkları ve yıldızlar yerine kum tepeleri, müziğe
+            // tepki veren dalgalar yerine kapak. Eski ayar kendiliğinden yenisine geçer.
+            Some("kumul" | "aurora" | "yildiz") => Backdrop::Dunes,
             _ => Backdrop::Cover,
         }
     }
@@ -1165,10 +1159,8 @@ impl Backdrop {
             Backdrop::Pixel => "piksel",
             Backdrop::Artist => "sanatci",
             Backdrop::Fluid => "akiskan",
-            Backdrop::Aurora => "aurora",
+            Backdrop::Dunes => "kumul",
             Backdrop::Mesh => "renk_agi",
-            Backdrop::Waves => "dalga",
-            Backdrop::Stars => "yildiz",
             Backdrop::Plain => "duz",
         }
     }
@@ -1202,31 +1194,76 @@ fn mesh(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64) {
     }
 }
 
-/// Dalgalar: ekran boyunca ince ışık şeritleri; genlikleri çalan sesin gücüyle büyür.
-fn waves(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64, energy: f32, live: bool) {
-    ui.painter().rect_filled(stage, ds::r_xl(), ds::mix(Color32::from_rgb(6, 6, 10), tint, 0.1));
+/// Kum tepeleri: akşam göğü, ufka inen güneş ve üst üste binen kum sırtları.
+///
+/// "Temalar" grubundaki sakin zemin: müziğe tepki vermez, kapağın renginden boyanır ve kamera
+/// çok yavaş gezinir (uzak sırtlar az, yakın sırtlar çok kayar). Elle çizilir — fotoğraf
+/// taşımaz, her kapakta başka bir akşam olur.
+fn dunes(ui: &egui::Ui, stage: Rect, tint: Color32, t: f64) {
+    let t = t as f32;
     let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
-    let t = if live { t as f32 } else { 0.0 };
-    let cols = [tint, hue_shift(tint, 0.1), hue_shift(tint, -0.12), ds::mix(tint, Color32::WHITE, 0.4)];
-    for (i, c) in cols.iter().enumerate() {
-        let fi = i as f32;
-        let amp = stage.height() * (0.05 + 0.04 * fi / 3.0) * (0.5 + 1.6 * energy);
-        let y0 = stage.center().y + (fi - 1.5) * stage.height() * 0.08;
-        let n = 120;
-        let pts: Vec<egui::Pos2> = (0..=n)
-            .map(|k| {
-                let x = stage.left() + stage.width() * k as f32 / n as f32;
-                let u = k as f32 / n as f32 * std::f32::consts::TAU;
-                let y = y0 + amp * ((u * (1.5 + 0.4 * fi) + t * (0.8 + 0.3 * fi)).sin() + 0.35 * (u * 3.7 - t * 1.3 + fi).sin());
-                pos2(x, y)
-            })
-            .collect();
-        for (w, a) in [(14.0, 18u8), (6.0, 50), (2.0, 200)] {
-            painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(w, kit::with_alpha(*c, a))));
-        }
+    // Renkler kapaktan yalnız tonu alır; doygunluk ve parlaklık burada belirlenir. Kapağın
+    // kendi rengi (`ambient`) koyu ve soluk olduğundan ondan türetilen akşam da soluk
+    // kalıyordu; ayrıca büyük oynatıcı zeminin üstüne koyu bir degrade seriyor.
+    let hue = egui::ecolor::Hsva::from(tint).h;
+    let col = |dh: f32, s: f32, v: f32| Color32::from(egui::ecolor::Hsva::new((hue + dh).rem_euclid(1.0), s, v, 1.0));
+    let warm = col(0.04, 0.42, 1.0);
+    let night = col(-0.06, 0.78, 0.17);
+    // Ufuk ortanın biraz altında: üstte akşam göğü, altta kum.
+    let horizon = stage.top() + stage.height() * 0.52;
+    let sky = Rect::from_min_max(stage.min, pos2(stage.right(), horizon));
+    painter.rect_filled(stage, ds::r_xl(), night);
+    kit::round_gradient_on(&painter, sky, 0.0, night, col(0.01, 0.62, 0.72), true);
+    // Güneş: ufka değmek üzere, çok yavaş alçalıp yükselir. En yakın sırt alt yarısını
+    // keser — ortada asılı duran parlak bir top gibi durmasın.
+    let sun = pos2(stage.left() + stage.width() * (0.52 + 0.03 * (t * 0.013).sin()), horizon - stage.height() * (0.03 + 0.015 * (t * 0.017).cos()));
+    let rs = stage.height() * 0.06;
+    for k in 0..24 {
+        let f = 1.0 - k as f32 / 24.0;
+        painter.circle_filled(sun, rs * (1.0 + 7.0 * f), kit::with_alpha(warm, (6.0 + 12.0 * (1.0 - f)) as u8));
     }
-    if live {
-        crate::ui::ds::tick(ui.ctx());
+    painter.circle_filled(sun, rs, ds::mix(warm, Color32::WHITE, 0.5));
+    // Ufuk pusu: sırtların arkasındaki ışık şeridi.
+    kit::round_gradient_on(&painter, Rect::from_min_max(pos2(stage.left(), horizon - stage.height() * 0.12), pos2(stage.right(), horizon + stage.height() * 0.02)), 0.0, Color32::TRANSPARENT, kit::with_alpha(warm, 120), true);
+    // Sırtlar: uzaktan yakına. Her biri iki sinüsün toplamı — tekrar etmeyen, yumuşak bir çizgi.
+    const RIDGES: usize = 5;
+    for i in 0..RIDGES {
+        let fi = i as f32;
+        let depth = fi / (RIDGES - 1) as f32;
+        // Uzak sırta güneş vuruyor (açık ve sıcak), yakın sırt gölgede (koyu ve mor).
+        let body = col(0.035 - 0.07 * depth, 0.3 + 0.45 * depth, 0.78 - 0.66 * depth);
+        let base = horizon - stage.height() * 0.015 + depth * stage.height() * 0.56;
+        let amp = stage.height() * (0.025 + 0.06 * depth);
+        let drift = t * (0.004 + 0.012 * depth);
+        let n = 96;
+        let line = |k: usize| {
+            let u = k as f32 / n as f32;
+            let x = stage.left() + stage.width() * u;
+            let w = u * (1.3 + 0.9 * fi) + drift + fi * 2.3;
+            pos2(x, base + amp * (w.sin() + 0.45 * (w * 2.3 + fi).sin()))
+        };
+        let mut m = egui::Mesh::default();
+        for k in 0..=n {
+            let p = line(k);
+            m.colored_vertex(p, body);
+            m.colored_vertex(pos2(p.x, stage.bottom()), ds::mix(body, night, 0.6));
+            if k > 0 {
+                let v = (k as u32 - 1) * 2;
+                m.add_triangle(v, v + 1, v + 2);
+                m.add_triangle(v + 1, v + 2, v + 3);
+            }
+        }
+        painter.add(m);
+        // Sırtın tepesinde güneşten gelen ince kenar ışığı (yakın sırtlarda sönük).
+        let rim = kit::with_alpha(ds::mix(warm, Color32::WHITE, 0.55), (170.0 * (1.0 - depth) + 25.0) as u8);
+        painter.add(egui::Shape::line((0..=n).map(line).collect(), egui::Stroke::new(1.6, rim)));
+    }
+    // Kumun üstünde süzülen ince toz: sahneyi canlı tutar, dikkat dağıtmaz.
+    for k in 0..14 {
+        let fk = k as f32;
+        let x = stage.left() + stage.width() * (((fk * 0.37 + t * 0.006).fract() + 1.0) % 1.0);
+        let y = horizon + stage.height() * (0.02 + 0.42 * ((fk * 0.611).fract()));
+        painter.circle_filled(pos2(x, y), 1.0 + 0.8 * (fk * 0.31).fract(), kit::with_alpha(warm, 70));
     }
 }
 

@@ -334,6 +334,22 @@ fn question_mark_opens_shortcut_card() {
     assert!(!h.state().shortcut_card);
 }
 
+/// Yenilikler kartı fare tekerleğini almalı. Ham `LayerId` ile açılan katman egui'nin alan
+/// defterinde olmadığından `rect_contains_pointer` hep false dönüyor, kart ne tekerlekle
+/// kayıyor ne de kaydırma çubuğunu yumuşakça gösterebiliyordu.
+#[test]
+fn whats_new_card_takes_the_mouse_wheel() {
+    let mut h = app();
+    h.state_mut().whats_new = Some(crate::ui::whats_new::WhatsNew::recent());
+    h.run_steps(4);
+    let mid = h.ctx.viewport_rect().center();
+    h.hover_at(mid);
+    h.run_steps(2);
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("yenilikler"));
+    assert_eq!(h.ctx.layer_id_at(mid), Some(layer), "kart en üstteki katman değil");
+    assert!(h.ctx.rect_contains_pointer(layer, egui::Rect::from_center_size(mid, vec2(200.0, 200.0))), "tekerlek kartın kaydırma bölgesine ulaşmıyor");
+}
+
 #[test]
 fn track_menu_queue_and_remove() {
     let mut h = app();
@@ -1910,10 +1926,15 @@ pub(super) mod shots {
         for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
             let mut h = smooth_app(size, ppp);
             h.state_mut().player_glass = false;
-            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma", "eklentiler"] {
+            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma", "eklentiler", "hakkinda"] {
                 h.state_mut().settings_anchor = Some(cat);
                 h.state_mut().go(Route::Settings);
                 h.run_steps(40);
+                // "Hakkında"da lisans listesi açık çizilsin (satırların arasına doğru otursun).
+                if cat == "hakkinda" && h.query_all_by_label(t!("ayarlar.goster")).next().is_some() {
+                    click(&mut h, t!("ayarlar.goster"));
+                    h.run_steps(20);
+                }
                 save(&mut h, &format!("ayar-{tag}-{cat}"));
             }
         }
@@ -2007,17 +2028,24 @@ pub(super) mod shots {
         }
     }
 
-    /// Fotoğraflı zeminler: yıldızlar ve kutup ışığı.
+    /// "Temalar" zeminleri: kum tepeleri ve renk ağı (eski kv'ler kum tepelerine düşer).
     #[test]
     #[ignore]
-    fn photo_backdrops() {
-        for (key, name) in [("yildiz", "yildiz"), ("aurora", "kutup")] {
+    fn theme_backdrops() {
+        for (key, name) in [("kumul", "kumul"), ("aurora", "eski-aurora"), ("renk_agi", "renk-agi")] {
             let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
             let _ = h.state().engine.db.set("simdi_zemin", key);
             let mut t = track(1);
             t.artwork = Some(cover_art());
             playing(&mut h, t, 40_000, None);
             h.state_mut().go(Route::NowPlaying);
+            // Zeminin rengi kapaktan gelir: kapak yüklenmeden çekilen görüntü gerçeği göstermez.
+            for _ in 0..200 {
+                h.run_steps(2);
+                if h.state().images.values().all(|u| !u.pending) {
+                    break;
+                }
+            }
             h.run_steps(90);
             save(&mut h, &format!("zemin-{name}"));
         }

@@ -487,8 +487,9 @@ impl App {
         if resp.clicked() {
             ui.ctx().data_mut(|dd| dd.insert_temp(ring_id, t_now));
         } else if enabled && now.playing && self.mem.effects() {
-            if let Some(a) = &self.audio {
-                let (beats, strength) = a.output.meter.beats();
+            if self.audio.is_some() {
+                // Geciktirilmiş ölçüm: halka sesle aynı anda açılsın (bkz. `App::tick_heard`).
+                let (beats, strength) = (self.heard.beats, self.heard.strength);
                 let seen_id = resp.id.with("vurus");
                 let seen: Option<u32> = ui.ctx().data(|dd| dd.get_temp(seen_id));
                 if seen != Some(beats) {

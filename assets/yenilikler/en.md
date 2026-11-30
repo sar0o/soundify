@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.3
+- [duzelt] Hype mode now moves with the sound: the effects used to run ahead of it. Soundify now measures how much audio is still queued in the sound card and delays the visuals by exactly that much — buffer depth differs from device to device, which is why it sometimes looked right and sometimes did not. For delays the app cannot see (Bluetooth headphones), Settings → Appearance has "Hype delay".
+- [sihir] Track intros: for uploads whose first minute is left silent to dodge copyright, the track menu has "Skip the intro" → "Start from here". That track then always starts from that point. Everything you marked is listed under Settings → Playback → "Track intros".
+- [duzelt] The What's new card scrolls with the mouse wheel: the card was not registered in egui's area book, so the wheel never reached it, and the scrollbar only appeared when the pointer was exactly on it. It now fades in and out. Dialogs had the same problem.
+- [duzelt] A playlist is no longer listed twice: Spotify's root list can count one playlist in two folders, and the SoundCloud library can return the same list as both yours and liked. The second copy could not be deleted from the service, so it stayed in the list.
+- [duzelt] Misaligned rows in Settings: the custom colour picker under Accent colour and the "My games" box under Performance pulled the layout cursor back and let the next row overlap them. The custom colour is now the same round swatch as the presets. "Licences and thanks" is drawn as a continuation of the card instead of a square box dropped between rows.
+- [sihir] A new backdrop — Dunes: an evening sky, a sun on the horizon and overlapping sand ridges in the big player, coloured from the cover art. Aurora, Stars and Waves are gone (an old choice switches to Dunes by itself); dropping the two photos also made the download smaller.
+
 ## 0.5.2
 - [sihir] Chill Vibes matches the reference: The window layout uses the reference's measurements. There is a white top bar with square buttons and a sliding tab pill, cover-art "Recent" on the left, a gray card in the middle, "Top artists" and a pink "Today" card on the right, and a gray player at the bottom. Column positions match too.
 - [sihir] The cover behind the title: Open a playlist and its cover photo sits sharp right next to the huge title; its edges melt into the blurred cover and its left into a pink haze behind the title. The photo moves with the title's length. Albums and artists work the same way.

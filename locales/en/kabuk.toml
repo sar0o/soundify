@@ -159,6 +159,12 @@ milyon = "{n}M"
 binlik = ","
 
 [menu]
+giris = "Skip the intro"
+giris_buradan = "Start from here ({sure})"
+giris_sifirla = "Remove the skip ({sure})"
+giris_ipucu = "While the track plays, mark where the music starts"
+giris_ayarlandi = "Intro skipped: {sure}"
+giris_kaldirildi = "Intro skip removed"
 duzenle = "Edit"
 disa_aktar_baslik = "Export playlist"
 csv_baslik = "Title,Artist,Album,Duration (s),Service,URL"
