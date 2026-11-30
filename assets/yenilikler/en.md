@@ -1,6 +1,6 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
-## 0.5.1
+## 0.5.2
 - [sihir] Chill Vibes matches the reference: The window layout uses the reference's measurements. There is a white top bar with square buttons and a sliding tab pill, cover-art "Recent" on the left, a gray card in the middle, "Top artists" and a pink "Today" card on the right, and a gray player at the bottom. Column positions match too.
 - [sihir] The cover behind the title: Open a playlist and its cover photo sits sharp right next to the huge title; its edges melt into the blurred cover and its left into a pink haze behind the title. The photo moves with the title's length. Albums and artists work the same way.
 - [sihir] Transitions: Moving between playlists crossfades the old cover into the new one, the title rises in, then the table fades in. Scrolling the table collapses the banner into a slim strip with parallax, and the column headers stick below it.

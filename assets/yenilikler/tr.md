@@ -2,7 +2,7 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
-## 0.5.1
+## 0.5.2
 - [sihir] Chill Vibes referansa birebir: Pencere düzeni referansla aynı ölçülerde. Üstte beyaz çubuk, kare düğmeler ve kayan sekme hapı var; solda kapaklı "Son çalınanlar", ortada gri kart, sağda "Sık dinlediğin sanatçılar" ve pembe "Bugün" kartı, altta gri oynatıcı duruyor. Sütun yerleri de referanstaki gibi.
 - [sihir] Kapak başlığın arkasında: Bir listeye girince o listenin kapak fotoğrafı dev başlığın hemen sağında net duruyor; kenarları kapağın bulanığına, solu başlığın arkasındaki pembe pusa eriyor. Fotoğrafın yeri başlığın uzunluğuna göre ayarlanıyor. Albümde ve sanatçıda da aynı.
 - [sihir] Geçişler: Listeden listeye geçince eski kapak yenisine çapraz söner, başlık aşağıdan çıkar, tablo ardından solarak gelir. Tablo kaydırıldıkça afiş paralaksla ince bir şeride daralır, sütun başlıkları altına yapışır.
