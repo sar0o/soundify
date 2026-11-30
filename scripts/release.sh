@@ -63,7 +63,15 @@ fi
 (cd "$OUT/pub" && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 # Özet listesini imzala (Ed25519): uygulama imzası tutmayan güncellemeyi kurmaz.
 # (Hata ayıklama derlemesi yeter; yayın derlemesi bütün bağımlılıkları yeniden derliyordu.)
-cargo run -q --bin imzala -- "$OUT/pub/SHA256SUMS.txt"
+# IMZALA ile hazır bir imzalayıcı gösterilebilir — diskte yer darken `target/debug` silinip
+# imzalayıcı sıcak `target/release` ağacından kullanılır:
+#   cargo build --release --bin imzala
+#   IMZALA=target/release/imzala YEREL=1 scripts/release.sh
+if [[ -n "${IMZALA:-}" ]]; then
+  "$IMZALA" "$OUT/pub/SHA256SUMS.txt"
+else
+  cargo run -q --bin imzala -- "$OUT/pub/SHA256SUMS.txt"
+fi
 
 if ! gh repo view "$REPO_PUB" >/dev/null 2>&1; then
   gh repo create "$REPO_PUB" --public --description "Soundify sürümleri (kurulum dosyaları; uygulama buradan güncellenir)"
