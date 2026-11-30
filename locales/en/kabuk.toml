@@ -232,6 +232,8 @@ olustur = "Create"
 onbellek_temizlendi = "Cover cache cleared"
 
 [satir]
+eklenme_tarihi = "Date added"
+sure = "Time"
 album = "Album"
 sirala = "Sort by {ad}"
 baslik = "Title"

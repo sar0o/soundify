@@ -1,11 +1,11 @@
 //! Üst sekmeli kabuk (Chill Vibes, design/refs/2-chill-vibes.webp): degrade zeminin üstünde
 //! en üstte logo + sekmeler + geniş arama, solda kapaklı "Son çalınanlar" listesi, ortada buzlu
 //! içerik kartı, sağda "Sık dinlediklerin" kartı, en altta tam genişlik oynatıcı şeridi.
-//! Sayfalar ve bileşenler Gece'dekiyle aynı; yalnız kabuk farklı.
+//! Sayfalar `chill::*` ekranlarından; Chill ekranı olmayan rota kartın içinde ortak sayfayla.
 
 use eframe::egui::{self, Align2, Color32, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
-use super::{Shell, paint_backdrop};
+use crate::ui::shell::{Shell, paint_backdrop};
 use crate::{
     engine::Cmd,
     queue::Repeat,
@@ -69,11 +69,11 @@ impl App {
         let now = self.now();
         self.player_track_change(&now, ui.input(|i| i.time));
         {
-            let _s = super::super::frame::span(super::super::frame::Part::Topbar);
+            let _s = crate::ui::frame::span(crate::ui::frame::Part::Topbar);
             self.tabs_topbar(ui, shell.topbar);
         }
         {
-            let _s = super::super::frame::span(super::super::frame::Part::Sidebar);
+            let _s = crate::ui::frame::span(crate::ui::frame::Part::Sidebar);
             self.library_side(ui, shell.side, shell.rail);
         }
         // İçerik kartı: buzlu beyaz, sayfa içinde kırpılır.
@@ -83,20 +83,20 @@ impl App {
         ui.painter().rect_stroke(card, ds::r_xl(), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
         self.wash_slot = None;
         {
-            let _s = super::super::frame::span(super::super::frame::Part::Page);
+            let _s = crate::ui::frame::span(crate::ui::frame::Part::Page);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
             child.set_clip_rect(card.shrink(1.0).intersect(ui.clip_rect()));
-            self.page_area(&mut child, shell.content);
+            self.chill_page_area(&mut child, card, shell.content);
         }
         if let Some(a) = shell.activity {
-            let _s = super::super::frame::span(super::super::frame::Part::Activity);
+            let _s = crate::ui::frame::span(crate::ui::frame::Part::Activity);
             self.listen_panel(ui, a);
         }
         {
-            let _s = super::super::frame::span(super::super::frame::Part::Player);
+            let _s = crate::ui::frame::span(crate::ui::frame::Part::Player);
             self.tabs_player(ui, shell.player);
         }
-        let _s = super::super::frame::span(super::super::frame::Part::Overlay);
+        let _s = crate::ui::frame::span(crate::ui::frame::Part::Overlay);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
         self.title_band(ui, band);
         self.dialog(ui);
@@ -400,11 +400,11 @@ impl App {
             Repeat::All => (Icon::Repeat, t!("oynatici.tekrar_tumu")),
             Repeat::One => (Icon::RepeatOne, t!("oynatici.tekrar_tek")),
         };
-        if super::player::mode_button(ui, ricon, t!("oynatici.tekrarla"), rtip, rp, now.repeat != Repeat::Off).clicked() {
+        if crate::ui::shell::player::mode_button(ui, ricon, t!("oynatici.tekrarla"), rtip, rp, now.repeat != Repeat::Off).clicked() {
             self.engine.send(Cmd::CycleRepeat);
         }
         let sh = Rect::from_center_size(pos2(rp.left() - ds::S4 - 16.0, cy), Vec2::splat(32.0));
-        if super::player::mode_button(ui, Icon::Shuffle, t!("oynatici.karistir"), t!("oynatici.karistir_ac_ipucu"), sh, now.shuffle).clicked() {
+        if crate::ui::shell::player::mode_button(ui, Icon::Shuffle, t!("oynatici.karistir"), t!("oynatici.karistir_ac_ipucu"), sh, now.shuffle).clicked() {
             self.engine.send(Cmd::ToggleShuffle);
         }
         let right_end = sh.left() - ds::S6;

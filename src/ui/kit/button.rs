@@ -151,8 +151,16 @@ pub(crate) fn chip(ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt, text
     let rect = Rect::from_min_size(pos, vec2(g.size().x + 28.0, 32.0));
     let resp = super::click(ui, rect, ("cip", id), text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    let (bg, fg) = if selected { (ds::text(), ds::bg()) } else { (ds::mix(ds::item(), ds::hover(), hover), ds::text()) };
-    ui.painter().rect_filled(rect, rect.height() / 2.0, bg);
+    // Chill: üst sekmelerle aynı gri hap (seçili dolu, değilse yalnız üzerine gelince).
+    let chill = crate::ui::chill::active();
+    let (bg, fg) = match (chill, selected) {
+        (true, true) => (ds::active(), ds::text()),
+        (true, false) => (with_alpha(ds::active(), (160.0 * hover) as u8), ds::text2()),
+        (false, true) => (ds::text(), ds::bg()),
+        (false, false) => (ds::mix(ds::item(), ds::hover(), hover), ds::text()),
+    };
+    let rad = if chill { ds::r_m() } else { rect.height() / 2.0 };
+    ui.painter().rect_filled(rect, rad, bg);
     let g = galley(ui, text, ds::body(), fg, 260.0);
     ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(rect.center(), g.size()).min, g, fg);
     focus_ring(ui, &resp, rect, rect.height() / 2.0);
@@ -166,7 +174,13 @@ pub(crate) fn pill(ui: &egui::Ui, anchor: egui::Pos2, align: Align2, id: impl eg
     let rect = align.anchor_size(anchor, vec2(g.size().x + 32.0 + iw, 34.0));
     let resp = super::click(ui, rect, ("hap", id), text);
     let hover = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
-    ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::mix(ds::text3(), ds::text(), hover)), egui::StrokeKind::Inside);
+    if crate::ui::chill::active() {
+        // Chill: beyaz zeminli yumuşak düğme, ince kenar.
+        ui.painter().rect_filled(rect, rect.height() / 2.0, ds::mix(Color32::from_white_alpha(190), Color32::WHITE, hover));
+        ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::border()), egui::StrokeKind::Inside);
+    } else {
+        ui.painter().rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, ds::mix(ds::text3(), ds::text(), hover)), egui::StrokeKind::Inside);
+    }
     let mut x = rect.left() + 16.0;
     if let Some(ic) = icon {
         icons::paint_at(ui.painter(), pos2(x + 8.0, rect.center().y), 17.0, ic, ds::text());

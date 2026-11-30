@@ -35,24 +35,24 @@ const VERIFIED: Color32 = Color32::from_rgb(61, 145, 244);
 /// Spotify düzeninde "Son yayın" sütununun genişliği.
 const SIDE_W: f32 = 320.0;
 
-/// Sayfanın iki düzende de kullanılan verisi.
-struct ArtistCtx {
-    key: String,
-    name: String,
-    page: Option<ArtistPage>,
-    portrait: Option<String>,
-    liked: Vec<Track>,
-    playable: Vec<Track>,
-    play: PlayContext,
-    this_ctx: bool,
-    playing: bool,
-    loading: bool,
-    failed: Option<String>,
+/// Sayfanın iki düzende (ve Chill'de) kullanılan verisi.
+pub(crate) struct ArtistCtx {
+    pub key: String,
+    pub name: String,
+    pub page: Option<ArtistPage>,
+    pub portrait: Option<String>,
+    pub liked: Vec<Track>,
+    pub playable: Vec<Track>,
+    pub play: PlayContext,
+    pub this_ctx: bool,
+    pub playing: bool,
+    pub loading: bool,
+    pub failed: Option<String>,
 }
 
 /// SoundCloud sanatçı sayfası sekmeleri.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum ScTab {
+pub(crate) enum ScTab {
     #[default]
     All,
     Popular,
@@ -65,13 +65,18 @@ enum ScTab {
 
 impl App {
     pub(crate) fn artist_page(&mut self, ui: &mut egui::Ui, key: &str) {
+        let c = self.artist_view(key);
+        if key.starts_with("sc-user:") { self.sc_artist(ui, &c) } else { self.sp_artist(ui, &c) }
+    }
+
+    /// Sanatçı sayfasının verisi; başka sayfadan "çal" ile gelindiyse parçalar hazır olunca çalar.
+    pub(crate) fn artist_view(&mut self, key: &str) -> ArtistCtx {
         let c = self.artist_ctx(key);
-        // Başka sayfadan "çal" ile gelindi: parçalar hazır olunca çal.
         if self.autoplay.as_deref() == Some(key) && !c.playable.is_empty() {
             self.autoplay = None;
             self.play_tracks(c.playable.clone(), 0, c.play.clone());
         }
-        if key.starts_with("sc-user:") { self.sc_artist(ui, &c) } else { self.sp_artist(ui, &c) }
+        c
     }
 
     fn artist_ctx(&self, key: &str) -> ArtistCtx {
@@ -98,10 +103,18 @@ impl App {
 
     // ---------------------------------------------------------------- Spotify düzeni
 
-    fn sp_artist(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+    pub(crate) fn sp_artist(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
         scroll(ui, ("sanatci", c.key.as_str()), |ui| {
-            let w = ui.available_width();
             self.artist_hero(ui, c);
+            self.sp_artist_body(ui, c);
+        });
+    }
+
+    /// Spotify sanatçı sayfasının sahne altı: popüler + son yayın, beğendiklerin, diskografi,
+    /// "şurada da var", listeler, benzerler, hakkında.
+    pub(crate) fn sp_artist_body(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+        {
+            let w = ui.available_width();
             self.artist_states(ui, c);
             self.sp_popular(ui, c, w);
             self.liked_section(ui, c);
@@ -122,11 +135,11 @@ impl App {
                 self.artist_cards(ui, "benzer", &p.related, true);
             }
             self.artist_about(ui, c, p, w);
-        });
+        }
     }
 
     /// Popüler parçalar ve (genişse) yanında son yayın kartı.
-    fn sp_popular(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, w: f32) {
+    pub(crate) fn sp_popular(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, w: f32) {
         let Some(p) = &c.page else { return };
         if p.top.is_empty() {
             return;
@@ -200,7 +213,7 @@ impl App {
     }
 
     /// Diskografi: sekmeler (popüler yayınlar, albümler, single'lar, derlemeler) ve "Tümünü göster".
-    fn sp_discography(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage) {
+    pub(crate) fn sp_discography(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage) {
         let tabs: Vec<(String, &Vec<AlbumCard>)> = [
             (t!("sanatci.populer_yayinlar").to_string(), &p.popular),
             (count_label(t!("sayfalar.albumler"), p.totals[0], p.albums.len()), &p.albums),
@@ -241,14 +254,22 @@ impl App {
 
     // ---------------------------------------------------------------- SoundCloud düzeni
 
-    fn sc_artist(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+    pub(crate) fn sc_artist(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
         let tab_id = ui.make_persistent_id(("sc-sekme", c.key.as_str()));
         let mut tab: ScTab = ui.data(|d| d.get_temp(tab_id)).unwrap_or_default();
         // Uzun sekmelerde (bütün parçalar, repostlar) yalnız görünen satırlar çizilir.
         super::dev_scroll(egui::ScrollArea::vertical()).id_salt(("sc-sanatci", c.key.as_str())).auto_shrink(false).show_viewport(ui, |ui, viewport| {
             super::note_scroll(ui.ctx(), viewport.top());
-            let w = ui.available_width();
             self.artist_hero(ui, c);
+            self.sc_artist_body(ui, c, viewport, tab_id, &mut tab);
+        });
+    }
+
+    /// SoundCloud sanatçı sayfasının sahne altı: sekmeler ve içerikleri (`viewport`: uzun
+    /// listelerde yalnız görünen satırlar).
+    pub(crate) fn sc_artist_body(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, viewport: Rect, tab_id: egui::Id, tab: &mut ScTab) {
+        {
+            let w = ui.available_width();
             self.artist_states(ui, c);
             let Some(p) = c.page.clone() else {
                 self.liked_section(ui, c);
@@ -275,25 +296,25 @@ impl App {
                 _ => true,
             })
             .collect();
-            if !tabs.iter().any(|(t, _)| *t == tab) {
-                tab = ScTab::All;
+            if !tabs.iter().any(|(t, _)| *t == *tab) {
+                *tab = ScTab::All;
             }
             ui.add_space(ds::S2);
             let row = kit::space(ui, vec2(w, 36.0));
             let mut x = row.left();
             for (t, label) in &tabs {
-                let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("sc-sekme", c.key.as_str(), *t as u8), label, tab == *t);
+                let (r, clicked) = button::chip(ui, pos2(x, row.top()), ("sc-sekme", c.key.as_str(), *t as u8), label, *tab == *t);
                 if clicked {
-                    tab = *t;
-                    ui.data_mut(|d| d.insert_temp(tab_id, tab));
-                    if let Some(id) = sc_tab_list(&c.key, tab) {
+                    *tab = *t;
+                    ui.data_mut(|d| d.insert_temp(tab_id, *tab));
+                    if let Some(id) = sc_tab_list(&c.key, *tab) {
                         self.ensure_list(&id);
                     }
                 }
                 x = r.right() + ds::S2;
             }
             ui.add_space(ds::S2);
-            match tab {
+            match *tab {
                 ScTab::All => self.sc_overview(ui, c, &p, tab_id),
                 ScTab::Popular => {
                     let tl = TrackList { album: false, source_dot: false, ..TrackList::new(format!("sc-populer-{}", c.key), PlayAs::Tracks(c.play.clone())) };
@@ -302,7 +323,7 @@ impl App {
                     self.track_rows(ui, &tl, &p.top, &rows, Some(viewport));
                 }
                 ScTab::Tracks | ScTab::Reposts => {
-                    let id = sc_tab_list(&c.key, tab).expect("liste sekmesi");
+                    let id = sc_tab_list(&c.key, *tab).expect("liste sekmesi");
                     // Bir kez istenir (eskiden her karede: boş ya da hatalı liste sürekli yeniden
                     // indiriliyor, hata kutusu titriyordu). Yeniden deneme düğmesi ayrıca ister.
                     if self.requested_pages.insert(format!("sc-sekme:{id:?}")) {
@@ -317,27 +338,27 @@ impl App {
                             if kit::states::error(ui, "sc-liste-hata", &t!("sanatci.liste_alinamadi", hata = e), true) {
                                 self.engine.send(Cmd::LoadList(id.clone()));
                             }
-                        } else if tab == ScTab::Reposts {
+                        } else if *tab == ScTab::Reposts {
                             states::empty(ui, "repost-yok", Icon::Repeat, t!("sanatci.repost_yok"), t!("sanatci.repost_yok_ipucu"), None);
                         } else {
                             states::empty(ui, "parca-yok", Icon::Note, t!("liste.parca_yok"), "", None);
                         }
                     } else {
-                        let tl = TrackList { album: false, source_dot: false, ..TrackList::new(format!("sc-liste-{}-{:?}", c.key, tab), PlayAs::List(id.clone())) };
+                        let tl = TrackList { album: false, source_dot: false, ..TrackList::new(format!("sc-liste-{}-{:?}", c.key, *tab), PlayAs::List(id.clone())) };
                         let rows: Vec<usize> = (0..tracks.len()).collect();
                         self.track_rows(ui, &tl, &tracks, &rows, Some(viewport));
                     }
                 }
                 ScTab::Albums | ScTab::Playlists => {
-                    let list = if tab == ScTab::Albums { &p.albums } else { &p.singles };
+                    let list = if *tab == ScTab::Albums { &p.albums } else { &p.singles };
                     ui.add_space(ds::S3);
                     let cards = album_cards(list);
-                    if let Some((i, o)) = self.card_grid(ui, &format!("sc-izgara-{:?}", tab), &cards, 160.0)
+                    if let Some((i, o)) = self.card_grid(ui, &format!("sc-izgara-{:?}", *tab), &cards, 160.0)
                         && (o.open || o.play)
                     {
                         self.open_release(&list[i], o.play);
                     }
-                    if (tab == ScTab::Albums && p.albums.len() >= 24) || (tab == ScTab::Playlists && p.singles.len() >= 24) {
+                    if (*tab == ScTab::Albums && p.albums.len() >= 24) || (*tab == ScTab::Playlists && p.singles.len() >= 24) {
                         let r = kit::space(ui, vec2(w, 40.0));
                         if button::link(ui, r.left_center(), Align2::LEFT_CENTER, "sc-tum-yayin", t!("sanatci.tum_albumler"), ds::title_bold(), ds::text2(), 300.0).1 {
                             self.go(Route::Discography(c.key.clone()));
@@ -347,7 +368,7 @@ impl App {
                 ScTab::About => self.artist_about(ui, c, &p, w),
             }
             ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
-        });
+        }
     }
 
     /// "Tümü" sekmesi: popüler ve son yüklenenlerden beşer, albümler, playlist'ler, benzerler.
@@ -400,47 +421,14 @@ impl App {
     /// kapak bandı; solda yuvarlak portre, ad, rozet, sayılar; çal, karıştır, takip et /
     /// SoundCloud'da aç, radyo ve diğer seçenekler.
     fn artist_hero(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+        let out = self.hero(ui, artist_hero_spec(c));
+        self.apply_artist_hero(ui.ctx(), c, &out);
+    }
+
+    /// Sahne eylemleri ve "⋯" menüsü (iki tema).
+    pub(crate) fn apply_artist_hero(&mut self, ctx: &egui::Context, c: &ArtistCtx, out: &super::HeroOut) {
         let p = c.page.clone();
         let source = if c.key.starts_with("sc-user:") { Source::SoundCloud } else { Source::Spotify };
-        let mut chips = Vec::new();
-        if let Some(p) = &p {
-            if let Some(m) = p.monthly {
-                chips.push((Icon::Headphones, t!("sanatci.aylik_n", n = compact(m))));
-            }
-            if let Some(f) = p.followers {
-                chips.push((Icon::Users, super::n_followers(f)));
-            }
-            if let Some(r) = p.world_rank {
-                chips.push((Icon::Trophy, t!("sanatci.dunyada", n = r)));
-            }
-            if !p.location.is_empty() {
-                chips.push((Icon::MapPin, p.location.clone()));
-            }
-            if let Some(n) = p.track_count.filter(|n| *n > 0) {
-                chips.push((Icon::Note, if n == 1 { t!("sayfalar.parca_bir").to_string() } else { t!("sayfalar.parca", n = grouped(n)) }));
-            }
-        }
-        if !c.liked.is_empty() {
-            chips.push((Icon::Heart, t!("sanatci.kutuphanende", n = c.liked.len())));
-        }
-        let pill = match (&p, source) {
-            (Some(p), Source::Spotify) => p.following.map(|f| if f { (t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak")) } else { (t!("sayfalar.takip_et"), Icon::UserPlus, t!("sanatci.takip_ipucu")) }),
-            (Some(p), Source::SoundCloud) => p.url.as_ref().map(|_| (t!("sayfalar.soundcloud_da_ac"), Icon::External, t!("sanatci.sc_ipucu"))),
-            _ => None,
-        };
-        let hero = Hero {
-            source: Some(source),
-            banner: p.as_ref().and_then(|p| p.banner.as_deref()),
-            color: p.as_ref().and_then(|p| p.color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
-            verified: p.as_ref().is_some_and(|p| p.verified),
-            chips,
-            playing: c.playing,
-            playable: !c.playable.is_empty(),
-            pill,
-            radio: !c.playable.is_empty(),
-            ..Hero::new(&c.key, t!("sayfalar.sanatci"), &c.name, Cover::Round(c.portrait.as_deref()))
-        };
-        let out = self.hero(ui, hero);
         if out.play {
             if c.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(c.playable.clone(), 0, c.play.clone()) }
         }
@@ -459,9 +447,12 @@ impl App {
         {
             match (source, p.following, &p.url) {
                 (Source::Spotify, Some(f), _) => self.engine.send(Cmd::FollowArtist(c.key.clone(), !f)),
-                (Source::SoundCloud, _, Some(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+                (Source::SoundCloud, _, Some(url)) => ctx.open_url(egui::OpenUrl::new_tab(url)),
                 _ => {}
             }
+        }
+        if let Some(r) = &out.route {
+            self.go(r.clone());
         }
         crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| {
             if menu::item(ui, Icon::Disc, t!("sanatci.butun_yayinlar")).clicked() {
@@ -489,7 +480,7 @@ impl App {
     }
 
     /// Yükleniyor / hata / bulunamadı durumları.
-    fn artist_states(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+    pub(crate) fn artist_states(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
         if c.page.is_some() {
             return;
         }
@@ -505,7 +496,7 @@ impl App {
     }
 
     /// Kütüphanedeki parçaları (iki servis; konuk olduğu parçalar dahil).
-    fn liked_section(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
+    pub(crate) fn liked_section(&mut self, ui: &mut egui::Ui, c: &ArtistCtx) {
         if c.liked.is_empty() {
             return;
         }
@@ -521,7 +512,7 @@ impl App {
         self.track_rows(ui, &tl, &c.liked, &rows, None);
     }
 
-    fn artist_playlists(&mut self, ui: &mut egui::Ui, p: &ArtistPage) {
+    pub(crate) fn artist_playlists(&mut self, ui: &mut egui::Ui, p: &ArtistPage) {
         if p.playlists.is_empty() {
             return;
         }
@@ -539,7 +530,7 @@ impl App {
     }
 
     /// Hakkında: portre, sayılar, biyografi (açılır), bağlantılar; genişse yanında şehirler.
-    fn artist_about(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage, w: f32) {
+    pub(crate) fn artist_about(&mut self, ui: &mut egui::Ui, c: &ArtistCtx, p: &ArtistPage, w: f32) {
         if p.bio.trim().is_empty() && p.followers.is_none() && p.links.is_empty() {
             return;
         }
@@ -700,11 +691,7 @@ impl App {
             kit::text(ui, r.right_center(), Align2::RIGHT_CENTER, &sub, ds::body(), ds::text2(), 200.0);
             ui.add_space(ds::S2);
             let row = kit::space(ui, vec2(w, 36.0));
-            let labels: Vec<String> = if sc {
-                vec![t!("sayfalar.tumu").into(), t!("sayfalar.albumler").into(), t!("sayfalar.playlistler").into()]
-            } else {
-                vec![t!("sayfalar.tumu").into(), count_label(t!("sayfalar.albumler"), totals[0], 0), count_label(t!("sanatci.single_ep"), totals[1], 0), count_label(t!("sanatci.derlemeler"), totals[2], 0)]
-            };
+            let labels = disco_labels(sc, totals);
             let mut x = row.left();
             for (i, label) in labels.iter().enumerate() {
                 let (cr, clicked) = button::chip(ui, pos2(x, row.top()), ("disko-suz", key, i), label, filter == i as u8);
@@ -733,28 +720,11 @@ impl App {
                 }
                 return;
             }
-            let mut items: Vec<&AlbumCard> = disc
-                .items
-                .iter()
-                .filter(|a| match (sc, filter) {
-                    (_, 0) => true,
-                    (true, 1) => a.kind == "Albüm",
-                    (true, _) => a.kind == "Playlist",
-                    (false, 1) => a.kind == "Albüm",
-                    (false, 2) => matches!(a.kind, "Single" | "EP"),
-                    (false, _) => a.kind == "Derleme",
-                })
-                .collect();
-            // Servis en yeniyi önce verir; SoundCloud'da albüm ve playlist'ler karışık gelir.
-            items.sort_by_key(|a| std::cmp::Reverse(a.year.unwrap_or(0)));
-            if oldest {
-                items.reverse();
-            }
-            if items.is_empty() {
+            let owned = disco_items(&disc.items, sc, filter, oldest);
+            if owned.is_empty() {
                 states::empty(ui, "disko-bos", Icon::Disc, t!("sanatci.tur_yok"), t!("sanatci.tur_yok_ipucu"), None);
                 return;
             }
-            let owned: Vec<AlbumCard> = items.into_iter().cloned().collect();
             let cards = album_cards(&owned);
             if let Some((i, o)) = self.card_grid(ui, &format!("disko-izgara-{filter}-{oldest}"), &cards, 160.0)
                 && (o.open || o.play)
@@ -763,6 +733,36 @@ impl App {
             }
         });
     }
+}
+
+/// Diskografi süzgeç adları (SoundCloud: tümü / albümler / listeler; Spotify: + single, derleme).
+pub(crate) fn disco_labels(sc: bool, totals: [u32; 3]) -> Vec<String> {
+    if sc {
+        vec![t!("sayfalar.tumu").into(), t!("sayfalar.albumler").into(), t!("sayfalar.playlistler").into()]
+    } else {
+        vec![t!("sayfalar.tumu").into(), count_label(t!("sayfalar.albumler"), totals[0], 0), count_label(t!("sanatci.single_ep"), totals[1], 0), count_label(t!("sanatci.derlemeler"), totals[2], 0)]
+    }
+}
+
+/// Süzülmüş ve sıralanmış yayınlar (servis en yeniyi önce verir; SoundCloud'da karışık).
+pub(crate) fn disco_items(items: &[AlbumCard], sc: bool, filter: u8, oldest: bool) -> Vec<AlbumCard> {
+    let mut v: Vec<AlbumCard> = items
+        .iter()
+        .filter(|a| match (sc, filter) {
+            (_, 0) => true,
+            (true, 1) => a.kind == "Albüm",
+            (true, _) => a.kind == "Playlist",
+            (false, 1) => a.kind == "Albüm",
+            (false, 2) => matches!(a.kind, "Single" | "EP"),
+            (false, _) => a.kind == "Derleme",
+        })
+        .cloned()
+        .collect();
+    v.sort_by_key(|a| std::cmp::Reverse(a.year.unwrap_or(0)));
+    if oldest {
+        v.reverse();
+    }
+    v
 }
 
 /// "Albümler 33" (toplam biliniyorsa), yoksa yalnız ad.
@@ -828,4 +828,48 @@ pub(crate) fn album_cards_with_artist(cards: &[AlbumCard]) -> Vec<Card> {
 
 pub(crate) fn album_cards(cards: &[AlbumCard]) -> Vec<Card> {
     cards.iter().map(|a| Card::new(&a.name, release_sub(a), a.image.clone()).art(Art::Square)).collect()
+}
+
+/// Sanatçı sahnesi: portre, bant, rozet, sayılar, çal / karıştır / takip / radyo.
+pub(crate) fn artist_hero_spec(c: &ArtistCtx) -> Hero<'_> {
+    let p = c.page.as_ref();
+    let source = if c.key.starts_with("sc-user:") { Source::SoundCloud } else { Source::Spotify };
+    let mut chips = Vec::new();
+    if let Some(p) = p {
+        if let Some(m) = p.monthly {
+            chips.push((Icon::Headphones, t!("sanatci.aylik_n", n = compact(m))));
+        }
+        if let Some(f) = p.followers {
+            chips.push((Icon::Users, super::n_followers(f)));
+        }
+        if let Some(r) = p.world_rank {
+            chips.push((Icon::Trophy, t!("sanatci.dunyada", n = r)));
+        }
+        if !p.location.is_empty() {
+            chips.push((Icon::MapPin, p.location.clone()));
+        }
+        if let Some(n) = p.track_count.filter(|n| *n > 0) {
+            chips.push((Icon::Note, if n == 1 { t!("sayfalar.parca_bir").to_string() } else { t!("sayfalar.parca", n = grouped(n)) }));
+        }
+    }
+    if !c.liked.is_empty() {
+        chips.push((Icon::Heart, t!("sanatci.kutuphanende", n = c.liked.len())));
+    }
+    let pill = match (p, source) {
+        (Some(p), Source::Spotify) => p.following.map(|f| if f { (t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak")) } else { (t!("sayfalar.takip_et"), Icon::UserPlus, t!("sanatci.takip_ipucu")) }),
+        (Some(p), Source::SoundCloud) => p.url.as_ref().map(|_| (t!("sayfalar.soundcloud_da_ac"), Icon::External, t!("sanatci.sc_ipucu"))),
+        _ => None,
+    };
+    Hero {
+        source: Some(source),
+        banner: p.and_then(|p| p.banner.as_deref()),
+        color: p.and_then(|p| p.color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
+        verified: p.is_some_and(|p| p.verified),
+        chips,
+        playing: c.playing,
+        playable: !c.playable.is_empty(),
+        pill,
+        radio: !c.playable.is_empty(),
+        ..Hero::new(&c.key, t!("sayfalar.sanatci"), &c.name, Cover::Round(c.portrait.as_deref()))
+    }
 }

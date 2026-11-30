@@ -8,12 +8,11 @@
 //! biçimli mini oynatıcı (`mobile.rs`).
 
 mod activity;
-mod chill;
 mod mini;
 mod mini_hex;
 mod mobile;
 pub(crate) use mini::Mini;
-mod player;
+pub(crate) mod player;
 pub(crate) use player::PlayerFx;
 mod sidebar;
 pub(crate) use sidebar::Row as SidebarRow;
@@ -332,10 +331,9 @@ impl App {
         self.dialog(ui);
     }
 
-    /// Geçerli sayfa (kırpılmış). Sayfa değişince içerik kısa bir solmayla gelir.
-    fn page_area(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        // Kaydırma ve başlık işaretleri her karede sayfadan yeniden gelir.
-        super::pages::clear_page_marks(ui.ctx());
+    /// Sayfanın çizileceği alt arayüz: kırpılmış; sayfa yeni açıldıysa giriş geçişiyle
+    /// (masaüstünde solarak 10 pt aşağıdan yükselir, telefonda yana kayar).
+    pub(crate) fn page_child(&mut self, ui: &mut egui::Ui, rect: Rect) -> egui::Ui {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let now = ui.input(|i| i.time);
@@ -362,6 +360,14 @@ impl App {
             child = moved;
             crate::ui::ds::tick(ui.ctx());
         }
+        child
+    }
+
+    /// Geçerli sayfa (kırpılmış). Sayfa değişince içerik kısa bir solmayla gelir.
+    pub(crate) fn page_area(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        // Kaydırma ve başlık işaretleri her karede sayfadan yeniden gelir.
+        super::pages::clear_page_marks(ui.ctx());
+        let mut child = self.page_child(ui, rect);
         match self.nav.cur.clone() {
             Route::Home => self.home_page(&mut child),
             Route::Search => self.search_page(&mut child),

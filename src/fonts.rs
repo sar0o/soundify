@@ -25,6 +25,11 @@ pub fn bold(size: f32) -> FontId {
     FontId::new((size * 2.0).round() / 2.0, FontFamily::Name(BOLD.into()))
 }
 
+/// Normal yazı (boy yarım noktaya yuvarlanır; bkz. `bold`).
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional((size * 2.0).round() / 2.0)
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {

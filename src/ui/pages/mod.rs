@@ -1,11 +1,11 @@
 //! Sayfalar: içerik alanına çizilir (kabuk `shell`'de). Ortak parçalar burada: sayfa başlığı,
 //! liste/albüm/sanatçı başlık bloğu, eylem çubuğu ve süzgeç kutusu.
 
-mod album;
-mod artist;
+pub(crate) mod album;
+pub(crate) mod artist;
 mod browse;
 pub(crate) mod home;
-mod library;
+pub(crate) mod library;
 pub(crate) mod list;
 pub(crate) mod lyrics;
 pub(crate) mod now;
@@ -134,6 +134,10 @@ pub(crate) struct HeroOut {
 impl App {
     /// Sayfa başlığı (h1) ve isteğe bağlı alt yazı.
     pub(crate) fn page_title(&self, ui: &mut egui::Ui, title: &str, sub: Option<&str>) {
+        // Chill ekranı başlığı kendi afişinde çizdi.
+        if self.chill_titled {
+            return;
+        }
         let w = ui.available_width();
         ui.add_space(ds::S2);
         let r = kit::space(ui, vec2(w, 36.0));
@@ -720,6 +724,11 @@ impl App {
 /// "12 parça" (İngilizcede tekil/çoğul ayrı: "1 track", "12 tracks").
 pub(crate) fn n_tracks(n: usize) -> String {
     if n == 1 { t!("sayfalar.parca_bir").to_string() } else { t!("sayfalar.parca", n = n) }
+}
+
+/// "18 liste".
+pub(crate) fn n_lists(n: usize) -> String {
+    t!("chill.liste_sayisi", n = n)
 }
 
 /// "12 bölüm" (podcast).

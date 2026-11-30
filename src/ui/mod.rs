@@ -5,6 +5,7 @@
 //! bileşenleriyle ve `ds` tokenlarıyla çizilir.
 
 mod actions;
+mod chill;
 mod chrome;
 mod data;
 mod easter;
@@ -254,6 +255,8 @@ pub struct App {
     ws_trimmed: f64,
     /// Pencere görünür ama arkada (Windows): o zamandan beri.
     unfocused_since: Option<f64>,
+    /// Chill ekranı sayfa başlığını kendi afişinde çizdi (ortak sayfanın `page_title`'ı çizmez).
+    pub(crate) chill_titled: bool,
     /// Son fare/klavye/kaydırma hareketi (öndeyken boşaltma yalnız kullanıcı dururken).
     last_input: f64,
     /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
@@ -557,6 +560,7 @@ impl App {
             ws_trimmed: f64::NEG_INFINITY,
             unfocused_since: None,
             last_input: 0.0,
+            chill_titled: false,
             window_hidden: false,
             mem_floor: 0,
             mem_trimmed: false,

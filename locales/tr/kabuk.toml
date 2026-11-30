@@ -232,6 +232,8 @@ olustur = "Oluştur"
 onbellek_temizlendi = "Kapak önbelleği temizlendi"
 
 [satir]
+eklenme_tarihi = "Eklenme tarihi"
+sure = "Süre"
 album = "Albüm"
 sirala = "{ad} kolonuna göre sırala"
 baslik = "Başlık"

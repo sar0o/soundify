@@ -19,8 +19,89 @@ use crate::{
     },
 };
 
+/// Liste sayfasının kapağı (sahibi `ListView`; çizerken `Cover`'a döner).
+pub(crate) enum ListCover {
+    Liked,
+    Mosaic(Vec<String>, Icon),
+    Icon(Icon),
+    Image(Option<String>),
+}
+
+impl ListCover {
+    pub(crate) fn cover(&self) -> Cover<'_> {
+        match self {
+            ListCover::Liked => Cover::Liked,
+            ListCover::Mosaic(c, i) => Cover::Mosaic(c, *i),
+            ListCover::Icon(i) => Cover::Icon(*i),
+            ListCover::Image(u) => Cover::Image(u.as_deref()),
+        }
+    }
+}
+
+/// Liste sayfasının verisi: iki tema (varsayılan ve Chill) aynı paketi çizer. Veri isteği,
+/// süzme, sıralama ve satır ayarları burada; çizim yok.
+pub(crate) struct ListView {
+    /// Gösterilen liste (Beğenilenler'de kaynak çipi seçiliyse o servisinki).
+    pub shown: ListId,
+    pub tracks: std::sync::Arc<Vec<Track>>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub title: String,
+    pub kind: &'static str,
+    pub desc: String,
+    pub owner: Option<String>,
+    pub source: Option<Source>,
+    pub cover: ListCover,
+    /// Toplam süre (ms).
+    pub total: u64,
+    pub podcast: bool,
+    pub playing: bool,
+    pub following_show: bool,
+    /// Bu listeye parça eklenebilir (öneriler).
+    pub editable: bool,
+    pub sortable: bool,
+    pub rows: Vec<usize>,
+    pub sort_cx: super::sort::SortCtx,
+    pub tl: TrackList,
+}
+
+impl ListView {
+    /// Bilgi hapları: (sahip,) parça/bölüm sayısı, toplam süre.
+    pub(crate) fn chips(&self) -> Vec<(Icon, String)> {
+        let mut chips = vec![(if self.podcast { Icon::Microphone } else { Icon::Note }, if self.podcast { super::n_episodes(self.tracks.len()) } else { super::n_tracks(self.tracks.len()) })];
+        if self.total > 0 {
+            chips.push((Icon::Clock, fmt_long(self.total)));
+        }
+        if let Some(o) = &self.owner {
+            chips.insert(0, (Icon::User, o.clone()));
+        }
+        chips
+    }
+
+    /// Başlık sahnesi (iki tema da bu alanlarla çizer).
+    pub(crate) fn hero<'a>(&'a self, app: &App, id: &ListId, salt: &'a str) -> Hero<'a> {
+        Hero {
+            source: self.source,
+            desc: &self.desc,
+            chips: self.chips(),
+            playing: self.playing,
+            playable: !self.tracks.is_empty() || self.loading,
+            tools: !self.tracks.is_empty() && !matches!(id, ListId::Search),
+            cover_edit: App::cover_key(id).is_some(),
+            pinned: App::cover_key(id).map(|k| app.pinned.contains(&k)),
+            pill: match id {
+                ListId::Show(_) if self.following_show => Some((t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak"))),
+                ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
+                _ => None,
+            },
+            ..Hero::new(salt, self.kind, &self.title, self.cover.cover())
+        }
+    }
+}
+
 impl App {
-    pub(crate) fn list_page(&mut self, ui: &mut egui::Ui, id: &ListId) {
+    /// Liste sayfasının verisi (bkz. `ListView`).
+    pub(crate) fn list_view(&mut self, id: &ListId) -> ListView {
         // Beğenilenler: kaynak çipi seçiliyse o servisin listesi.
         let shown = match (id, self.liked_source) {
             (ListId::LikedAll, Some(s)) => ListId::Liked(s),
@@ -55,10 +136,6 @@ impl App {
         };
         let title = self.list_name(id);
         let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-        let mut meta = super::n_tracks(tracks.len());
-        if total > 0 {
-            meta.push_str(&format!(", {}", fmt_long(total)));
-        }
         let (kind, desc, owner) = match id {
             ListId::LikedAll | ListId::Liked(_) => (t!("sayfalar.playlist"), t!("liste.begeniler_alt").to_string(), None),
             ListId::Local(_) => (t!("sayfalar.soundify_playlisti"), local.as_ref().map(|p| p.description.clone()).unwrap_or_default(), Some("Soundify".to_string())),
@@ -89,7 +166,7 @@ impl App {
             ),
         };
         let cover_url = pl.as_ref().and_then(|p| p.image.clone()).or_else(|| show.as_ref().and_then(|s| s.image.clone()));
-        let covers = match id {
+        let covers: Vec<String> = match id {
             // Karışım: sanatçı fotoğraflarından mozaik.
             ListId::Mix(i) => self.engine.state.lock().unwrap().mixes.get(*i).map(|m| m.artists.iter().filter_map(|a| a.image.clone()).take(4).collect()).unwrap_or_default(),
             // İstasyon: ilk parçaların farklı kapaklarından mozaik.
@@ -98,6 +175,19 @@ impl App {
                 tracks.iter().filter_map(|t| t.artwork.clone()).filter(|a| seen.insert(a.clone())).take(4).collect()
             }
             _ => local.as_ref().map(|p| p.covers.clone()).unwrap_or_default(),
+        };
+        let cover = match id {
+            ListId::LikedAll | ListId::Liked(_) => ListCover::Liked,
+            ListId::Local(_) => ListCover::Mosaic(covers, Icon::Playlist),
+            ListId::Mix(_) => ListCover::Mosaic(covers, Icon::Sparkle),
+            ListId::Station => ListCover::Mosaic(covers, Icon::Radio),
+            ListId::Recent => ListCover::Icon(Icon::History),
+            ListId::Top => ListCover::Icon(Icon::Stats),
+            ListId::Radio => ListCover::Icon(Icon::Radio),
+            ListId::LocalFiles => ListCover::Icon(Icon::Folder),
+            ListId::Chart(..) => ListCover::Icon(Icon::Fire),
+            ListId::Episodes => ListCover::Icon(Icon::Microphone),
+            _ => ListCover::Image(cover_url),
         };
         let playing_ctx = self.is_context(&Context::List(shown.clone())) || self.is_context(&Context::List(id.clone()));
         let playing = playing_ctx && self.now().playing;
@@ -151,79 +241,143 @@ impl App {
             album_head: if matches!(id, ListId::Show(_) | ListId::Episodes) { t!("liste.yayin_tarihi") } else { t!("sayfalar.album") },
             ..TrackList::new(format!("liste-{id:?}"), PlayAs::List(shown.clone()))
         };
+        let editable = matches!(id, ListId::Local(_) | ListId::LikedAll) || pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify);
+        ListView {
+            source: match id {
+                ListId::Playlist(s, _) | ListId::Liked(s) => Some(*s),
+                ListId::Chart(..) | ListId::ArtistTracks(_) | ListId::ArtistReposts(_) => Some(Source::SoundCloud),
+                _ => None,
+            },
+            podcast: matches!(id, ListId::Show(_) | ListId::Episodes),
+            shown,
+            tracks,
+            loading,
+            error,
+            title,
+            kind,
+            desc,
+            owner,
+            cover,
+            total,
+            playing,
+            following_show,
+            editable,
+            sortable: sortable_list(id),
+            rows,
+            sort_cx,
+            tl,
+        }
+    }
+
+    /// Başlık sahnesinden gelen eylemler (iki tema da aynı yoldan uygular).
+    pub(crate) fn apply_list_hero(&mut self, id: &ListId, v: &ListView, out: &super::HeroOut) {
+        if out.cover_edit {
+            self.pick_cover(id);
+        }
+        if out.pill
+            && let ListId::Show(uri) = id
+        {
+            self.engine.send(crate::engine::Cmd::FollowShow(uri.clone(), !v.following_show));
+        }
+        if let Some(r) = &out.route {
+            self.go(r.clone());
+        }
+        if out.play {
+            self.play_list(&v.shown);
+        }
+        if out.pin {
+            self.toggle_pin(id);
+        }
+        if out.shuffle {
+            self.play_list_shuffled(&v.shown);
+        }
+    }
+
+    /// Listeyi sabitle / sabitlemeyi kaldır (kv `sabitli`).
+    pub(crate) fn toggle_pin(&mut self, id: &ListId) {
+        let Some(key) = Self::cover_key(id) else { return };
+        if self.pinned.contains(&key) {
+            self.pinned.retain(|k| *k != key);
+        } else {
+            self.pinned.push(key);
+        }
+        let _ = self.engine.db.set("sabitli", &serde_json::to_string(&self.pinned).unwrap_or_default());
+    }
+
+    /// Beğenilenler'in kaynak seçicisi (Tümü / Spotify / SoundCloud); `at` sol orta.
+    pub(crate) fn liked_source_picker(&mut self, ui: &mut egui::Ui, at: egui::Pos2) {
+        let items: [(u8, &str, Option<Icon>); 3] = [(0, t!("sayfalar.tumu"), None), (1, "Spotify", Some(Icon::SpotifyLogo)), (2, "SoundCloud", Some(Icon::SoundCloudLogo))];
+        let cur = match self.liked_source {
+            None => 0,
+            Some(Source::Spotify) => 1,
+            Some(Source::SoundCloud) => 2,
+            Some(Source::Local) => 0,
+        };
+        if let Some(i) = button::segmented(ui, at, "begeni-kaynak", &items, cur) {
+            self.liked_source = match i {
+                1 => Some(Source::Spotify),
+                2 => Some(Source::SoundCloud),
+                _ => None,
+            };
+            self.sort = None;
+        }
+    }
+
+    /// Boş liste: tür bazında boş durum (Soundify listesinde parça bulucu, yerel dosyalarda
+    /// klasör ekleme). Dönen: çizildi.
+    pub(crate) fn list_empty(&mut self, ui: &mut egui::Ui, id: &ListId, v: &ListView) {
+        if let Some(e) = &v.error
+            && kit::states::error(ui, "liste-hata", &t!("liste.yuklenemedi", hata = e), true)
+        {
+            self.engine.send(crate::engine::Cmd::LoadList(v.shown.clone()));
+        }
+        if v.loading {
+            states::skeleton_rows(ui, 8);
+        } else if v.error.is_none() {
+            let (icon, t, hint, action) = match id {
+                ListId::Local(_) => (Icon::Playlist, t!("liste.bos_playlist"), t!("liste.bos_playlist_ipucu"), Some(t!("liste.parca_ara"))),
+                ListId::LikedAll | ListId::Liked(_) => (Icon::Heart, t!("liste.begeni_yok"), t!("liste.begeni_yok_ipucu"), Some(t!("liste.parca_ara"))),
+                ListId::Recent => (Icon::History, t!("sayfalar.gecmis_bos"), t!("sayfalar.gecmis_bos_ipucu"), None),
+                _ => (Icon::Note, t!("liste.parca_yok"), "", None),
+            };
+            if let ListId::Local(pid) = id {
+                // Boş durum, arama kutusu ve sonuçlar tek ortalı sütunda.
+                states::empty(ui, "liste-bos", icon, t, t!("liste.bos_playlist_ara"), None);
+                self.playlist_finder(ui, *pid, &v.tracks, true);
+            } else if matches!(id, ListId::LocalFiles) {
+                // Klasör yok: kayıpsız dinleme için ayarlara (klasör ekle).
+                if states::empty(ui, "yerel-bos", Icon::Folder, t!("yerel.bos"), t!("yerel.bos_ipucu"), Some(t!("yerel.klasor_ekle"))) {
+                    self.settings_cat = "kalite";
+                    self.go(crate::ui::Route::Settings);
+                }
+            } else if states::empty(ui, "liste-bos", icon, t, hint, action) {
+                self.search_focus = true;
+                self.go(crate::ui::Route::Search);
+            }
+        }
+    }
+
+    /// Tablonun altı: Soundify listesinde parça bulucu, eklenebilir listelerde öneriler.
+    pub(crate) fn list_after_rows(&mut self, ui: &mut egui::Ui, id: &ListId, v: &ListView) {
+        if let ListId::Local(pid) = id {
+            self.playlist_finder(ui, *pid, &v.tracks, false);
+        }
+        // Eklenebilir listelerde: öneri motorundan bu listeye benzeyen parçalar.
+        if v.editable && self.filter.is_empty() {
+            self.suggestions(ui, id, &v.tracks);
+        }
+    }
+
+    pub(crate) fn list_page(&mut self, ui: &mut egui::Ui, id: &ListId) {
+        let v = self.list_view(id);
+        let ListView { tracks, rows, tl, sort_cx, .. } = &v;
+        let (tracks, rows, tl, sort_cx) = (tracks.clone(), rows.clone(), tl, sort_cx);
 
         super::dev_scroll(egui::ScrollArea::vertical()).id_salt(("liste", format!("{id:?}"))).auto_shrink(false).show_viewport(ui, |ui, viewport| {
             super::note_scroll(ui.ctx(), viewport.top());
-            let cover = match id {
-                ListId::LikedAll | ListId::Liked(_) => Cover::Liked,
-                ListId::Local(_) => Cover::Mosaic(&covers, Icon::Playlist),
-                ListId::Mix(_) => Cover::Mosaic(&covers, Icon::Sparkle),
-                ListId::Station => Cover::Mosaic(&covers, Icon::Radio),
-                ListId::Recent => Cover::Icon(Icon::History),
-                ListId::Top => Cover::Icon(Icon::Stats),
-                ListId::Radio => Cover::Icon(Icon::Radio),
-                ListId::LocalFiles => Cover::Icon(Icon::Folder),
-                ListId::Chart(..) => Cover::Icon(Icon::Fire),
-                ListId::Episodes => Cover::Icon(Icon::Microphone),
-                _ => Cover::Image(cover_url.as_deref()),
-            };
-            let podcast = matches!(id, ListId::Show(_) | ListId::Episodes);
-            let mut chips = vec![(if podcast { Icon::Microphone } else { Icon::Note }, if podcast { super::n_episodes(tracks.len()) } else { super::n_tracks(tracks.len()) })];
-            if total > 0 {
-                chips.push((Icon::Clock, fmt_long(total)));
-            }
-            if let Some(o) = &owner {
-                chips.insert(0, (Icon::User, o.clone()));
-            }
             let salt = format!("{id:?}");
-            let hero = Hero {
-                source: match id {
-                    ListId::Playlist(s, _) | ListId::Liked(s) => Some(*s),
-                    ListId::Chart(..) | ListId::ArtistTracks(_) | ListId::ArtistReposts(_) => Some(Source::SoundCloud),
-                    _ => None,
-                },
-                desc: &desc,
-                chips,
-                playing,
-                playable: !tracks.is_empty() || loading,
-                tools: !tracks.is_empty() && !matches!(id, ListId::Search),
-                cover_edit: Self::cover_key(id).is_some(),
-                pinned: Self::cover_key(id).map(|k| self.pinned.contains(&k)),
-                pill: match id {
-                    ListId::Show(_) if following_show => Some((t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak"))),
-                    ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
-                    _ => None,
-                },
-                ..Hero::new(&salt, kind, &title, cover)
-            };
-            let out = self.hero(ui, hero);
-            if out.cover_edit {
-                self.pick_cover(id);
-            }
-            if out.pill
-                && let ListId::Show(uri) = id
-            {
-                self.engine.send(crate::engine::Cmd::FollowShow(uri.clone(), !following_show));
-            }
-            if let Some(r) = out.route {
-                self.go(r);
-            }
-            if out.play {
-                self.play_list(&shown);
-            }
-            if out.pin
-                && let Some(key) = Self::cover_key(id)
-            {
-                if self.pinned.contains(&key) {
-                    self.pinned.retain(|k| *k != key);
-                } else {
-                    self.pinned.push(key);
-                }
-                let _ = self.engine.db.set("sabitli", &serde_json::to_string(&self.pinned).unwrap_or_default());
-            }
-            if out.shuffle {
-                self.play_list_shuffled(&shown);
-            }
+            let out = self.hero(ui, v.hero(self, id, &salt));
+            self.apply_list_hero(id, &v, &out);
             if !matches!(id, ListId::Search) {
                 crate::ui::kit::menu::animated(egui::Popup::menu(&out.menu), &out.menu, |ui| self.list_menu_body(ui, id));
             }
@@ -231,28 +385,14 @@ impl App {
                 // Beğenilenler: hangi servis (solda, kayan vurgulu).
                 let mut left = tr.left();
                 if matches!(id, ListId::LikedAll) {
-                    let items: [(u8, &str, Option<Icon>); 3] = [(0, t!("sayfalar.tumu"), None), (1, "Spotify", Some(Icon::SpotifyLogo)), (2, "SoundCloud", Some(Icon::SoundCloudLogo))];
-                    let cur = match self.liked_source {
-                        None => 0,
-                        Some(Source::Spotify) => 1,
-                        Some(Source::SoundCloud) => 2,
-                        Some(Source::Local) => 0,
-                    };
-                    if let Some(i) = button::segmented(ui, pos2(tr.left(), tr.center().y), "begeni-kaynak", &items, cur) {
-                        self.liked_source = match i {
-                            1 => Some(Source::Spotify),
-                            2 => Some(Source::SoundCloud),
-                            _ => None,
-                        };
-                        self.sort = None;
-                    }
+                    self.liked_source_picker(ui, pos2(tr.left(), tr.center().y));
                     left += 330.0;
                 }
                 // Önce listede arama kutusu (140–220), yanına sıralama: yer darsa sıralama yalnız
                 // simge olur. (Eskiden önce sıralama yer alıyordu; Beğenilenler'de kaynak seçicisiyle
                 // birlikte arama kutusu çoğu pencere boyunda hiç çıkmıyordu.)
                 let room = tr.right() - left;
-                let sortable = sortable_list(id);
+                let sortable = v.sortable;
                 let full_sort = if sortable { self.sort_button_width(ui) + ds::S3 } else { 0.0 };
                 let icon_sort = if sortable { 40.0 + ds::S3 } else { 0.0 };
                 let compact = room - 140.0 < full_sort;
@@ -262,63 +402,25 @@ impl App {
                     self.filter_box(ui, tr.right_center(), fw);
                 }
                 if sortable && room >= sort_w {
-                    self.sort_button(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0), compact, &sort_cx);
+                    self.sort_button(ui, tr.right_center() - vec2(if fw >= 140.0 { fw + ds::S3 } else { 0.0 }, 0.0), compact, sort_cx);
                 }
-            } else if ds::phone() && sortable_list(id) && !tracks.is_empty() {
+            } else if ds::phone() && v.sortable && !tracks.is_empty() {
                 // Telefonda araç çubuğu yok: sıralama başlığın altında.
-                self.sort_bar_phone(ui, &sort_cx);
-            }
-
-            if let Some(e) = &error
-                && tracks.is_empty()
-                && kit::states::error(ui, "liste-hata", &t!("liste.yuklenemedi", hata = e), true)
-            {
-                self.engine.send(crate::engine::Cmd::LoadList(shown.clone()));
+                self.sort_bar_phone(ui, sort_cx);
             }
             if tracks.is_empty() {
-                if loading {
-                    states::skeleton_rows(ui, 8);
-                } else if error.is_none() {
-                    let (icon, t, hint, action) = match id {
-                        ListId::Local(_) => (Icon::Playlist, t!("liste.bos_playlist"), t!("liste.bos_playlist_ipucu"), Some(t!("liste.parca_ara"))),
-                        ListId::LikedAll | ListId::Liked(_) => (Icon::Heart, t!("liste.begeni_yok"), t!("liste.begeni_yok_ipucu"), Some(t!("liste.parca_ara"))),
-                        ListId::Recent => (Icon::History, t!("sayfalar.gecmis_bos"), t!("sayfalar.gecmis_bos_ipucu"), None),
-                        _ => (Icon::Note, t!("liste.parca_yok"), "", None),
-                    };
-                    if let ListId::Local(pid) = id {
-                        // Boş durum, arama kutusu ve sonuçlar tek ortalı sütunda.
-                        states::empty(ui, "liste-bos", icon, t, t!("liste.bos_playlist_ara"), None);
-                        self.playlist_finder(ui, *pid, &tracks, true);
-                    } else if matches!(id, ListId::LocalFiles) {
-                        // Klasör yok: kayıpsız dinleme için ayarlara (klasör ekle).
-                        if states::empty(ui, "yerel-bos", Icon::Folder, t!("yerel.bos"), t!("yerel.bos_ipucu"), Some(t!("yerel.klasor_ekle"))) {
-                            self.settings_cat = "kalite";
-                            self.go(crate::ui::Route::Settings);
-                        }
-                    } else if states::empty(ui, "liste-bos", icon, t, hint, action) {
-                        self.search_focus = true;
-                        self.go(crate::ui::Route::Search);
-                    }
-                }
+                self.list_empty(ui, id, &v);
                 return;
             }
-            let sortable = sortable_list(id);
-            self.track_header(ui, &tl, sortable);
+            self.track_header(ui, tl, v.sortable);
             if rows.is_empty() {
                 let w = ui.available_width();
                 let r = kit::space(ui, vec2(w, 60.0));
                 kit::text(ui, r.left_center() + vec2(ds::S4, 0.0), Align2::LEFT_CENTER, &t!("liste.eslesme_yok", q = self.filter), ds::body(), ds::text2(), w);
                 return;
             }
-            self.track_rows(ui, &tl, &tracks, &rows, Some(viewport));
-            if let ListId::Local(pid) = id {
-                self.playlist_finder(ui, *pid, &tracks, false);
-            }
-            // Eklenebilir listelerde: öneri motorundan bu listeye benzeyen parçalar.
-            let editable = matches!(id, ListId::Local(_) | ListId::LikedAll) || pl.as_ref().is_some_and(|p| p.editable && p.source == Source::Spotify);
-            if editable && self.filter.is_empty() {
-                self.suggestions(ui, id, &tracks);
-            }
+            self.track_rows(ui, tl, &tracks, &rows, Some(viewport));
+            self.list_after_rows(ui, id, &v);
             ui.add_space(ds::S8 + ds::bottom_inset(ui.ctx()));
         });
     }

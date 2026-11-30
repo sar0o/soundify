@@ -134,6 +134,11 @@ pub(crate) fn fmt_date(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format(t!("bicim.tarih")).to_string()).unwrap_or_default()
 }
 
+/// Gün.ay.yıl ("22.6.2024"; Chill tablosunun eklenme sütunu).
+pub(crate) fn fmt_day(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%-d.%-m.%Y").to_string()).unwrap_or_default()
+}
+
 pub(crate) fn fmt_ago(ms: i64) -> String {
     let secs = (chrono::Utc::now().timestamp_millis() - ms).max(0) / 1000;
     match secs {

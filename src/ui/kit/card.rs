@@ -176,6 +176,9 @@ impl App {
 
     /// Yatay kart şeridi (raflar). Tıklanan kartın indeksi ve eylemi.
     pub(crate) fn card_row(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card], art: f32) -> Option<(usize, CardOut)> {
+        if crate::ui::chill::active() {
+            return self.chill_card_row(ui, salt, cards, art + 12.0);
+        }
         let art = if ds::phone() { PHONE_ART } else { art };
         let gap = if ds::phone() { ds::S3 } else { ds::S2 };
         let cs = card_size(art);
@@ -197,6 +200,9 @@ impl App {
 
     /// Kart ızgarası: sütun sayısı genişliğe göre, kartlar satırı boşluksuz doldurur.
     pub(crate) fn card_grid(&mut self, ui: &mut egui::Ui, salt: &str, cards: &[Card], min_art: f32) -> Option<(usize, CardOut)> {
+        if crate::ui::chill::active() {
+            return self.chill_card_grid(ui, salt, cards, min_art + 12.0);
+        }
         let w = ui.available_width();
         let gap = ds::S4;
         let min_w = card_size(min_art).x;

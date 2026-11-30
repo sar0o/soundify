@@ -90,6 +90,8 @@ pub enum Icon {
     Cloud,
     Verified,
     MapPin,
+    /// Raptiye (sabitle).
+    PushPin,
     Lyrics,
     Moon,
     Timer,
@@ -226,6 +228,7 @@ impl Icon {
             Cloud => (0xE1AA, false),
             Verified => (0xE606, true),
             MapPin => (0xE316, false),
+            PushPin => (0xE3E2, false),
             Lyrics => (0xE75C, false),
             Moon => (0xE330, false),
             Timer => (0xE492, false),

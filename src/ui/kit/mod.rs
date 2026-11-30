@@ -570,13 +570,15 @@ pub(crate) fn hscroll<R>(ui: &mut egui::Ui, rect: Rect, id: impl egui::AsIdSalt 
     let max = (out.content_size.x - out.inner_rect.width()).max(0.0);
     // Kenarlarda devamı olduğunu gösteren yumuşak solma (kart kenarda aniden kesilmesin).
     let fade = 56.0;
+    // Chill'de şerit buzlu kartın üstünde: solma kartın rengine (pencere zemini degrade).
+    let edge = if crate::ui::chill::active() { ds::surface() } else { ds::bg() };
     if offset < max - 1.0 {
         let f = Rect::from_min_max(pos2(rect.right() - fade, rect.top()), rect.max);
-        round_gradient(ui, f, 0.0, Color32::TRANSPARENT, ds::bg(), false);
+        round_gradient(ui, f, 0.0, Color32::TRANSPARENT, edge, false);
     }
     if offset > 1.0 {
         let f = Rect::from_min_max(rect.min, pos2(rect.left() + fade, rect.bottom()));
-        round_gradient(ui, f, 0.0, ds::bg(), Color32::TRANSPARENT, false);
+        round_gradient(ui, f, 0.0, edge, Color32::TRANSPARENT, false);
     }
     // Kaydırma okları: şeridin üstüne gelince solarak ve kenardan kayarak gelir, çıkınca aynı
     // yoldan gider (aniden belirip kaybolmazlar).
@@ -630,6 +632,9 @@ pub(crate) fn space(ui: &mut egui::Ui, size: Vec2) -> Rect {
 
 /// Bölüm başlığı + sağda isteğe bağlı "Tümünü göster"; bağlantı tıklandıysa true.
 pub(crate) fn section(ui: &mut egui::Ui, id: &str, title: &str, more: Option<&str>) -> bool {
+    if crate::ui::chill::active() {
+        return crate::ui::chill::section(ui, id, title, more);
+    }
     let w = ui.available_width();
     ui.add_space(ds::S6);
     let r = space(ui, vec2(w, 32.0));

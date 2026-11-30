@@ -72,11 +72,26 @@ pub(crate) struct TrackList {
     pub plays: Vec<u64>,
     /// Albüm sütununun başlığı (podcast bölümlerinde "Yayın tarihi").
     pub album_head: &'static str,
+    /// Chill Vibes tablosu (design/refs/2-chill-vibes.webp): yazılı sütun başlıkları, 52 pt
+    /// kapak, kenardan kenara gri satır vurgusu, çalanda ▶, gün.ay.yıl eklenme tarihi. Davranış
+    /// (seçim, sürükleme, menüler, geri al) aynı.
+    pub chill: bool,
+    /// Chill tablosunun yan boşluğu: kenardan kenara tablolarda (liste, albüm) 32, iç boşluklu
+    /// gövdelerde 4.
+    pub pad: f32,
 }
 
+/// Chill tablosunun satır yüksekliği.
+pub(crate) const CHILL_ROW_H: f32 = 68.0;
+
 impl TrackList {
+    /// Bu tablonun satır yüksekliği.
+    pub fn row_h(&self) -> f32 {
+        if self.chill { CHILL_ROW_H } else { ds::row_h() }
+    }
+
     pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {
-        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, spotify_list: None, custom: None, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: t!("satir.album") }
+        Self { salt: salt.into(), play, cover: true, album: true, added: false, source_dot: true, local: None, spotify_edit: false, spotify_list: None, custom: None, queue_manual: 0, numbers: true, plays: Vec::new(), album_head: t!("satir.album"), chill: crate::ui::chill::active(), pad: 4.0 }
     }
 }
 
@@ -222,10 +237,11 @@ impl App {
             return;
         }
         let w = ui.available_width();
-        let r = space(ui, vec2(w, 36.0));
+        let r = space(ui, vec2(w, if tl.chill { 48.0 } else { 36.0 }));
         let cols = Cols::of(r.left(), w, tl);
+        let head_font = if tl.chill { ds::body() } else { ds::small() };
         let mut col = |x: f32, align: Align2, name: &str, key: Option<SortCol>| {
-            let g = super::galley(ui, name, ds::small(), ds::text2(), 200.0);
+            let g = super::galley(ui, name, head_font.clone(), ds::text2(), 200.0);
             let rect = align.anchor_size(pos2(x, r.center().y), g.size());
             let Some(k) = key.filter(|_| sortable) else {
                 ui.painter().galley_with_override_text_color(rect.min, g, ds::text2());
@@ -248,13 +264,18 @@ impl App {
                 };
             }
         };
-        col(r.left() + 24.0, Align2::CENTER_CENTER, "#", None);
+        col(cols.num_x, Align2::CENTER_CENTER, "#", None);
         col(cols.title_x, Align2::LEFT_CENTER, t!("satir.baslik"), Some(SortCol::Title));
         if let Some(x) = cols.album_x {
             col(x, Align2::LEFT_CENTER, tl.album_head, Some(SortCol::Album));
         }
         if let Some(x) = cols.added_x {
-            col(x, Align2::LEFT_CENTER, t!("satir.eklenme"), Some(SortCol::Added));
+            col(x, Align2::LEFT_CENTER, if tl.chill { t!("satir.eklenme_tarihi") } else { t!("satir.eklenme") }, Some(SortCol::Added));
+        }
+        if tl.chill {
+            // Chill: saat simgesi yerine yazılı "Süre"; çizgi yok.
+            col(cols.time_x, Align2::LEFT_CENTER, t!("satir.sure"), Some(SortCol::Duration));
+            return;
         }
         let clock = pos2(cols.time_x, r.center().y);
         if sortable {
@@ -281,6 +302,7 @@ impl App {
         if ds::phone() {
             return self.phone_track_rows(ui, tl, tracks, rows, viewport);
         }
+        let rh = tl.row_h();
         let now = self.now();
         let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
         let w = ui.available_width();
@@ -290,14 +312,14 @@ impl App {
             Some(vp) => {
                 let origin = ui.min_rect().top();
                 let y0 = top - origin;
-                let a = ((vp.top() - y0) / ds::row_h()).floor().max(0.0) as usize;
-                let b = (((vp.bottom() - y0) / ds::row_h()).ceil().max(0.0) as usize + 1).min(rows.len());
+                let a = ((vp.top() - y0) / rh).floor().max(0.0) as usize;
+                let b = (((vp.bottom() - y0) / rh).ceil().max(0.0) as usize + 1).min(rows.len());
                 (a.min(rows.len()), b)
             }
             None => (0, rows.len()),
         };
         if first > 0 {
-            ui.add_space(first as f32 * ds::row_h());
+            ui.add_space(first as f32 * rh);
         }
         let mut acts: Vec<Act> = Vec::new();
         let mut missing = Vec::new();
@@ -326,8 +348,8 @@ impl App {
             if up || down {
                 ui.data_mut(|d| d.insert_temp(sel_id, selected.unwrap()));
                 // Seçili satır görünür kalsın.
-                let y = top + selected.unwrap() as f32 * ds::row_h();
-                ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, ds::row_h())), None);
+                let y = top + selected.unwrap() as f32 * rh;
+                ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, rh)), None);
             }
         }
 
@@ -338,7 +360,7 @@ impl App {
             }
             // Dokunmatikte satır sürüklenmez: parmakla kaydırma listenin kendisine gitsin.
             let sense = if can_drag(n) && !ds::TOUCH { Sense::click_and_drag() } else { Sense::click() };
-            let (slot, resp) = ui.allocate_exact_size(vec2(w, ds::row_h()), sense);
+            let (slot, resp) = ui.allocate_exact_size(vec2(w, rh), sense);
             // Efektler: çıkarılan satır söner ve sola kayar; çıkınca alttakiler yukarı kayar;
             // sayfa açılırken satırlar sırayla belirir.
             let t_now = ui.input(|i| i.time);
@@ -350,7 +372,7 @@ impl App {
                 }
                 None => 0.0,
             };
-            let lift = self.collapse.as_ref().filter(|c| c.salt == tl.salt && slot.top() >= c.top - 1.0).map_or(0.0, |c| ds::row_h() * (1.0 - ease((t_now - c.at) / SLIDE_UP)));
+            let lift = self.collapse.as_ref().filter(|c| c.salt == tl.salt && slot.top() >= c.top - 1.0).map_or(0.0, |c| rh * (1.0 - ease((t_now - c.at) / SLIDE_UP)));
             let k = n.saturating_sub(first) as f64;
             let appear = if self.reduce_motion || k > 18.0 { 1.0 } else { ease((t_now - self.route_changed_at - k * STAGGER) / APPEAR) };
             if appear < 1.0 {
@@ -368,47 +390,61 @@ impl App {
             let over = resp.contains_pointer() || resp.context_menu_opened();
             let is_sel = selected == Some(n);
             let hover = ds::anim(ui.ctx(), resp.id.with("h"), over, ds::FAST);
-            let bg = if is_sel { ds::active() } else { kit_mix_alpha(ds::item(), hover) };
-            if this {
-                ui.painter().rect_filled(rect, 8.0, super::with_alpha(ds::green(), 14));
-            }
-            if bg != Color32::TRANSPARENT {
-                ui.painter().rect_filled(rect, 8.0, bg);
+            if tl.chill {
+                // Kenardan kenara düz gri şerit: çalan, seçili ya da üzerine gelinen satır.
+                let k = if this || is_sel { 1.0 } else { hover };
+                if k > 0.0 {
+                    ui.painter().rect_filled(rect, if tl.pad < 16.0 { 10.0 } else { 0.0 }, super::with_alpha(CHILL_ROW_TINT, (CHILL_ROW_ALPHA as f32 * k) as u8));
+                }
+            } else {
+                let bg = if is_sel { ds::active() } else { kit_mix_alpha(ds::item(), hover) };
+                if this {
+                    ui.painter().rect_filled(rect, 8.0, super::with_alpha(ds::green(), 14));
+                }
+                if bg != Color32::TRANSPARENT {
+                    ui.painter().rect_filled(rect, 8.0, bg);
+                }
             }
             focus_ring(ui, &resp, rect, 6.0);
             let cy = rect.center().y;
-            let accent = if this { ds::green() } else { ds::text() };
+            let accent = if this && !tl.chill { ds::green() } else { ds::text() };
 
             // # sütunu: numara · çalıyorsa ekolayzır · üzerine gelince oynat/duraklat
-            let num = Rect::from_center_size(pos2(rect.left() + 24.0, cy), Vec2::splat(30.0));
+            let num = Rect::from_center_size(pos2(cols.num_x, cy), Vec2::splat(30.0));
             if over {
                 let name = if this && now.playing { t!("ortak.duraklat") } else { t!("ortak.cal") };
                 let ic = if this && now.playing { Icon::Pause } else { Icon::Play };
                 if IconButton::new(ic, name).id((tl.salt.as_str(), "cal", n)).fg(ds::text()).glyph(16.0).show(ui, num).clicked() {
                     acts.push(if this { Act::Toggle } else { Act::Play(n) });
                 }
+            } else if this && tl.chill {
+                // Chill: çalan satırda sade ▶ (duraklatılmışsa da).
+                icons::paint_at(ui.painter(), num.center(), 16.0, Icon::Play, ds::text());
             } else if this && now.playing {
                 equalizer(ui, Rect::from_center_size(num.center(), Vec2::splat(14.0)), true);
             } else if tl.numbers {
-                text(ui, num.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), ds::body(), if this { ds::green() } else { ds::text2() }, 40.0);
+                let f = if tl.chill { crate::fonts::regular(17.0) } else { ds::body() };
+                text(ui, num.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), f, if this && !tl.chill { ds::green() } else { ds::text2() }, 40.0);
             }
 
             // Başlık + sanatçı(lar)
             let mut tx = cols.title_x;
+            let (cs, cr) = if tl.chill { (52.0, 6.0) } else { (40.0, 4.0) };
             if tl.cover {
-                let c = Rect::from_min_size(pos2(tx, cy - 20.0), Vec2::splat(40.0));
-                self.image(ui, t.artwork.as_deref(), c, 4.0, ds::well());
-                tx = c.right() + 12.0;
+                let c = Rect::from_min_size(pos2(tx, cy - cs / 2.0), Vec2::splat(cs));
+                self.image(ui, t.artwork.as_deref(), c, cr, ds::well());
+                tx = c.right() + if tl.chill { 12.0 } else { 12.0 };
             }
             let tw = (cols.title_end - tx - 8.0).max(60.0);
-            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, ds::title(), accent, tw);
+            let (tf, af) = if tl.chill { (crate::fonts::regular(17.5), crate::fonts::regular(15.0)) } else { (ds::title(), ds::small()) };
+            text(ui, pos2(tx, cy - 1.0), Align2::LEFT_BOTTOM, if t.is_loaded() { &t.title } else { "…" }, tf, accent, tw);
             let mut ax = tx;
-            if tl.source_dot {
+            if tl.source_dot && !tl.chill {
                 ui.painter().circle_filled(pos2(ax + 3.5, cy + 10.0), 3.0, ds::source(t.source));
                 ax += 12.0;
             }
             if !t.artist.is_empty()
-                && let (_, Some(key)) = button::artist_links(ui, pos2(ax, cy + 2.0), Align2::LEFT_TOP, (tl.salt.as_str(), n), t, ds::small(), ds::text2(), tw - (ax - tx))
+                && let (_, Some(key)) = button::artist_links(ui, pos2(ax, cy + 2.0), Align2::LEFT_TOP, (tl.salt.as_str(), n), t, af.clone(), ds::text2(), tw - (ax - tx))
             {
                 acts.push(Act::Artist(key));
             }
@@ -419,23 +455,29 @@ impl App {
                 && tl.plays.is_empty()
             {
                 let maxw = cols.album_w - 16.0;
+                let f = if tl.chill { crate::fonts::regular(15.5) } else { ds::small() };
                 if t.source == Source::Spotify {
-                    let (_, clicked) = button::link(ui, pos2(x, cy), Align2::LEFT_CENTER, (tl.salt.as_str(), "album", n), &t.album, ds::small(), ds::text2(), maxw);
+                    let (_, clicked) = button::link(ui, pos2(x, cy), Align2::LEFT_CENTER, (tl.salt.as_str(), "album", n), &t.album, f, ds::text2(), maxw);
                     if clicked {
                         acts.push(Act::Album(t.id.clone()));
                     }
                 } else {
-                    text(ui, pos2(x, cy), Align2::LEFT_CENTER, &t.album, ds::small(), ds::text2(), maxw);
+                    text(ui, pos2(x, cy), Align2::LEFT_CENTER, &t.album, f, ds::text2(), maxw);
                 }
             }
             if let (Some(x), Some(at)) = (cols.added_x, t.added_at) {
-                text(ui, pos2(x, cy), Align2::LEFT_CENTER, &fmt_added(at), ds::small(), ds::text2(), 130.0);
+                if tl.chill {
+                    text(ui, pos2(x, cy), Align2::LEFT_CENTER, &crate::ui::data::fmt_day(at), crate::fonts::regular(15.5), ds::text2(), 130.0);
+                } else {
+                    text(ui, pos2(x, cy), Align2::LEFT_CENTER, &fmt_added(at), ds::small(), ds::text2(), 130.0);
+                }
             }
             // Kalp (beğenildiyse hep, değilse üzerine gelince ⊕), süre, menü. Çıkarılmayı
             // bekleyen satırda ⊕ ve solunda "Geri al" (kalan süre dolan halkayla).
             let liked = self.is_liked(t) && pending.is_none();
-            if liked || over || pending.is_some() {
-                let h = Rect::from_center_size(pos2(cols.time_x - 46.0, cy), Vec2::splat(20.0));
+            // Chill: kalp yalnız üzerine gelince (referansta satırda kalp yok).
+            if (liked && !tl.chill) || over || pending.is_some() {
+                let h = Rect::from_center_size(pos2(cols.time_x - if tl.chill { 30.0 } else { 46.0 }, cy), Vec2::splat(20.0));
                 if button::heart(ui, h, (tl.salt.as_str(), n), liked).clicked() {
                     acts.push(Act::Like(t.clone()));
                 }
@@ -453,7 +495,11 @@ impl App {
                 ui.set_opacity(opacity * appear * 0.5);
             }
             if t.duration_ms > 0 {
-                text(ui, pos2(cols.time_x, cy), Align2::CENTER_CENTER, &fmt_duration(t.duration_ms), ds::time(), ds::text2(), 60.0);
+                if tl.chill {
+                    text(ui, pos2(cols.time_x, cy), Align2::LEFT_CENTER, &fmt_duration(t.duration_ms), crate::fonts::regular(15.5), ds::text2(), 60.0);
+                } else {
+                    text(ui, pos2(cols.time_x, cy), Align2::CENTER_CENTER, &fmt_duration(t.duration_ms), ds::time(), ds::text2(), 60.0);
+                }
             }
             let mut extras = Vec::new();
             if let Some(pid) = tl.local {
@@ -470,8 +516,8 @@ impl App {
             if matches!(&tl.play, PlayAs::List(ListId::Radio | ListId::Station | ListId::Mix(_))) {
                 extras.push(Extra::Hide);
             }
-            if over || ds::TOUCH || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
-                let m = Rect::from_center_size(pos2(rect.right() - 22.0, cy), Vec2::splat(30.0));
+            if over || ds::TOUCH || (tl.chill && this) || super::menu::row_menu_active(ui, (tl.salt.as_str(), n)) {
+                let m = Rect::from_center_size(pos2(cols.menu_x, cy), Vec2::splat(30.0));
                 if self.track_menu_button(ui, m, (tl.salt.as_str(), n), t, &extras) == Some(Pick::PlayNow) {
                     acts.push(Act::Play(n));
                 }
@@ -492,7 +538,7 @@ impl App {
             // Sürükle-bırak sıralama
             if can_drag(n) && !ds::TOUCH {
                 if over && !drag_here {
-                    icons::paint_at(ui.painter(), pos2(rect.left() + 6.0, cy), 14.0, Icon::Drag, ds::text3());
+                    icons::paint_at(ui.painter(), pos2(rect.left() + if tl.chill { 12.0 } else { 6.0 }, cy), 14.0, Icon::Drag, ds::text3());
                 }
                 if resp.drag_started() {
                     self.row_drag = Some(RowDrag { salt: tl.salt.clone(), from: n });
@@ -501,7 +547,7 @@ impl App {
             ui.set_opacity(opacity);
         }
         if last < rows.len() {
-            ui.add_space((rows.len() - last) as f32 * ds::row_h());
+            ui.add_space((rows.len() - last) as f32 * rh);
             // Aşağıdaki satırların kapakları diske önden insin (kaydırınca hazır).
             if tl.cover {
                 let px = 40.0 * ui.ctx().pixels_per_point();
@@ -513,8 +559,8 @@ impl App {
         if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
             let limit = if tl.local.is_some() || tl.spotify_list.is_some() || tl.custom.is_some() { rows.len() } else { tl.queue_manual };
             if let Some(p) = ui.ctx().pointer_interact_pos() {
-                let to = (((p.y - top) / ds::row_h()).round().max(0.0) as usize).min(limit);
-                let y = top + to as f32 * ds::row_h();
+                let to = (((p.y - top) / rh).round().max(0.0) as usize).min(limit);
+                let y = top + to as f32 * rh;
                 ui.painter().line_segment([pos2(ui.min_rect().left() + 8.0, y), pos2(ui.min_rect().left() + w - 8.0, y)], Stroke::new(2.0, ds::green()));
                 if ui.input(|i| i.pointer.any_released()) {
                     let dest = if to > d.from { to - 1 } else { to };
@@ -710,6 +756,10 @@ fn kit_mix_alpha(c: Color32, t: f32) -> Color32 {
 
 /// Kolon konumları (satır başlığıyla satırlar aynı hesabı kullanır).
 struct Cols {
+    /// "#" sütununun ortası.
+    num_x: f32,
+    /// Satır menüsünün ("⋯") ortası.
+    menu_x: f32,
     title_x: f32,
     title_end: f32,
     album_x: Option<f32>,
@@ -721,6 +771,9 @@ struct Cols {
 impl Cols {
     /// `x0`: satırın sol kenarı (ekran koordinatı), `w`: satır genişliği.
     fn of(x0: f32, w: f32, tl: &TrackList) -> Self {
+        if tl.chill {
+            return Self::chill(x0, w, tl);
+        }
         let left = x0 + 48.0;
         let time_x = x0 + w - 76.0;
         let show_album = (tl.album || !tl.plays.is_empty()) && w > 600.0;
@@ -734,6 +787,8 @@ impl Cols {
             (None, 0.0)
         };
         Self {
+            num_x: x0 + 24.0,
+            menu_x: x0 + w - 22.0,
             title_x: left,
             title_end: album_x.unwrap_or(right),
             album_x,
@@ -743,6 +798,35 @@ impl Cols {
         }
     }
 }
+
+impl Cols {
+    /// Chill tablosu (referansın oranları): # · kapak+başlık · albüm (%45) · eklenme (%77) ·
+    /// süre (%89) · ⋯. Dar tabloda önce eklenme, sonra albüm düşer.
+    fn chill(x0: f32, w: f32, tl: &TrackList) -> Self {
+        let pad = tl.pad;
+        let menu_x = x0 + w - pad - 18.0;
+        let time_x = x0 + (w * 0.89).min(w - 120.0);
+        let show_added = tl.added && w > 860.0;
+        let show_album = (tl.album || !tl.plays.is_empty()) && w > 620.0;
+        let added_x = show_added.then(|| x0 + w * 0.775);
+        let album_x = show_album.then(|| x0 + w * if show_added { 0.445 } else { 0.52 });
+        let album_end = added_x.unwrap_or(time_x - 30.0);
+        Self {
+            num_x: x0 + pad + 4.0,
+            menu_x,
+            title_x: x0 + pad + 40.0,
+            title_end: album_x.unwrap_or(album_end) - 8.0,
+            album_x,
+            album_w: album_x.map_or(0.0, |a| album_end - a),
+            added_x,
+            time_x,
+        }
+    }
+}
+
+/// Chill satır vurgusu (buzlu kartın üstünde gri).
+const CHILL_ROW_TINT: Color32 = Color32::from_rgb(110, 106, 122);
+const CHILL_ROW_ALPHA: u8 = 34;
 
 /// "Çalıyor" göstergesi: üç ekolayzır çubuğu. Animasyon yalnız çalarken ve hareket
 /// azaltılmamışken (durağan hâli de anlaşılır).
