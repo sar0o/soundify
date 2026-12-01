@@ -4,6 +4,8 @@
 #[macro_use]
 pub mod i18n;
 pub mod attribution;
+pub mod autostart;
+pub mod awake;
 pub mod dialogs;
 #[cfg(target_os = "ios")]
 pub mod ios;

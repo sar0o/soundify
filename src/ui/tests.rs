@@ -443,6 +443,27 @@ fn activity_panel_shows_real_history() {
     }
 }
 
+/// Ayarlar → Başlangıç: açma/kapama tercihleri kalıcı; "açılış sayfası" bir sonraki açılışta
+/// gerçekten o sayfayı getirir.
+#[test]
+fn startup_settings_persist_and_pick_the_first_page() {
+    let mut h = app();
+    h.state_mut().settings_anchor = Some("baslangic");
+    h.state_mut().go(Route::Settings);
+    h.run_steps(10);
+    click(&mut h, "Çalarken bilgisayar uyumasın");
+    assert!(h.state().awake_pref, "tercih uygulamada açılmalı");
+    assert_eq!(h.state().engine.db.get("uyutma").unwrap().as_deref(), Some("1"), "uyku kilidi kalıcı olmalı");
+    click(&mut h, "Kaldığın yerden devam et");
+    assert_eq!(h.state().engine.db.get("acilista_cal").unwrap().as_deref(), Some("1"), "açılışta çalma kalıcı olmalı");
+
+    // Kayıtlı açılış sayfasıyla yeniden açılınca ana sayfa yerine o gelir.
+    let db = seeded_db();
+    db.set("acilis_sayfasi", "liked").unwrap();
+    let h = app_with(vec2(1440.0, 900.0), db);
+    assert_eq!(h.state().nav.cur, Route::List(ListId::LikedAll), "kayıtlı açılış sayfası açılmalı");
+}
+
 /// Ayarlar → Kısayollar: "Değiştir"den sonraki tuş eylemin kısayolu olur, hemen çalışır,
 /// eski kısayol çalışmaz; Esc vazgeçer.
 #[test]
@@ -1945,7 +1966,7 @@ pub(super) mod shots {
         for (size, ppp, tag) in [(vec2(1440.0, 900.0), 1.0, "masa"), (vec2(390.0, 844.0), 2.0, "tel")] {
             let mut h = smooth_app(size, ppp);
             h.state_mut().player_glass = false;
-            for cat in ["depolama", "arayuz", "performans", "kisayollar", "calma", "eklentiler", "hakkinda"] {
+            for cat in ["depolama", "arayuz", "performans", "baslangic", "kisayollar", "calma", "eklentiler", "hakkinda"] {
                 h.state_mut().settings_anchor = Some(cat);
                 h.state_mut().go(Route::Settings);
                 h.run_steps(40);

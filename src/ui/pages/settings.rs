@@ -48,13 +48,14 @@ const ZOOMS: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 /// Bu cihazda gösterilen kategoriler: telefonda klavye kısayolları yok; sesten söz yalnız onun
 /// sürümünde.
 pub(crate) fn sections() -> impl Iterator<Item = (&'static str, Icon)> {
-    SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && *id == "kisayollar") && !(*id == "sesten" && !crate::transcribe::available()))
+    SECTIONS.into_iter().filter(|(id, _)| !(ds::TOUCH && (*id == "kisayollar" || *id == "baslangic")) && !(*id == "sesten" && !crate::transcribe::available()))
 }
 
 /// Kategoriler (soldaki liste): (kimlik, simge); adı `section_label` verir (seçili dilde).
-pub(crate) const SECTIONS: [(&str, Icon); 13] = [
+pub(crate) const SECTIONS: [(&str, Icon); 14] = [
     ("hesaplar", Icon::User),
     ("calma", Icon::Play),
+    ("baslangic", Icon::Rocket),
     ("esitleyici", Icon::Equalizer),
     ("kalite", Icon::Waveform),
     ("sesten", Icon::Microphone),
@@ -73,6 +74,7 @@ pub(crate) fn section_label(id: &'static str) -> &'static str {
     match id {
         "hesaplar" => t!("ayarlar.hesaplar"),
         "calma" => t!("ayarlar.calma"),
+        "baslangic" => t!("baslangic.baslik"),
         "esitleyici" => t!("ayarlar.ekolayzer"),
         "kalite" => t!("ayarlar.ses_kalitesi"),
         "sesten" => t!("sozler.sesten_baslik"),
@@ -353,6 +355,9 @@ impl App {
             }
             if show("calma") {
                 self.settings_playback(ui, w);
+            }
+            if show("baslangic") && !ds::TOUCH {
+                self.settings_startup(ui, w);
             }
             if show("esitleyici") {
                 self.settings_eq(ui, w);
@@ -1345,6 +1350,67 @@ impl App {
         });
     }
 
+    /// Başlangıç: bilgisayar açılınca Soundify, sessiz açılış, kaldığın yerden devam, açılış
+    /// sayfası ve çalarken uyku kilidi. Telefonda yok (orada başlangıç kaydı diye bir şey yok).
+    fn settings_startup(&mut self, ui: &mut egui::Ui, w: f32) {
+        group(ui, t!("baslangic.baslik"));
+        let (auto, quiet) = crate::autostart::state();
+        let can = crate::autostart::supported();
+        let desc = match can {
+            true => t!("baslangic.acilinca_aciklama"),
+            false => t!("baslangic.desteklenmiyor"),
+        };
+        row_switch(self, ui, w, Pos::First, 76.0, t!("baslangic.acilinca"), desc, |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("baslangic.acilinca"), auto && can) && can {
+                app.set_autostart(!auto, quiet);
+            }
+        });
+        if auto && can {
+            row_switch(self, ui, w, Pos::Middle, 76.0, t!("baslangic.sessiz"), t!("baslangic.sessiz_aciklama"), |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, t!("baslangic.sessiz"), quiet) {
+                    app.set_autostart(true, !quiet);
+                }
+            });
+        }
+        let resume = self.engine.db.get("acilista_cal").ok().flatten().as_deref() == Some("1");
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("baslangic.devam"), t!("baslangic.devam_aciklama"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, t!("baslangic.devam"), resume) {
+                let _ = app.engine.db.set("acilista_cal", if resume { "0" } else { "1" });
+            }
+        });
+        let page = self.engine.db.get("acilis_sayfasi").ok().flatten().unwrap_or_default();
+        row(self, ui, w, Pos::Middle, 76.0, t!("baslangic.sayfa"), t!("baslangic.sayfa_aciklama"), |app, ui, ctrl| {
+            let cur = start_page_label(&page);
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "ayar-acilis", cur, Some(Icon::Home));
+            menu::animated(egui::Popup::menu(&resp), &resp, |ui| {
+                for id in START_PAGES {
+                    if menu::item(ui, if id == page { Icon::Check } else { Icon::ChevronRight }, start_page_label(id)).clicked() {
+                        let _ = app.engine.db.set("acilis_sayfasi", id);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        // Uyku kilidi yalnız macOS ve Windows'ta: Linux'ta sistemden sisteme değişiyor.
+        if cfg!(any(target_os = "macos", windows)) {
+            let awake = self.awake_pref;
+            row_switch(self, ui, w, Pos::Last, 76.0, t!("baslangic.uyutma"), t!("baslangic.uyutma_aciklama"), |app, ui, ctrl| {
+                if button::toggle(ui, ctrl, t!("baslangic.uyutma"), awake) {
+                    app.awake_pref = !awake;
+                    let _ = app.engine.db.set("uyutma", if app.awake_pref { "1" } else { "0" });
+                }
+            });
+        }
+    }
+
+    /// Başlangıç kaydını yaz; olmadıysa nedenini söyle (izin, salt okunur disk).
+    fn set_autostart(&mut self, on: bool, hidden: bool) {
+        match crate::autostart::set(on, hidden) {
+            Ok(()) => self.engine.notify(crate::engine::ToastKind::Success, if on { t!("baslangic.kuruldu") } else { t!("baslangic.kaldirildi") }.to_string()),
+            Err(e) => self.engine.notify(crate::engine::ToastKind::Error, t!("baslangic.olmadi", hata = e)),
+        }
+    }
+
     fn settings_quality(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, t!("ayarlar.ses_kalitesi"));
         let (quality, normalize) = {
@@ -1841,6 +1907,7 @@ impl App {
             _ => None,
         };
         self.hype_offset = kv("cosku_gecikme").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        self.awake_pref = kv("uyutma").as_deref() == Some("1");
         crate::ui::chill::prefs::set(crate::ui::chill::prefs::load(kv));
         self.keymap = crate::ui::keymap::Keymap::from_kv(kv("kisayollar").as_deref());
         crate::ui::keymap::set_menu_keymap(&self.keymap);
@@ -1993,6 +2060,22 @@ impl App {
     }
 }
 
+/// Açılışta açılacak sayfalar: kayıtlı değer `SOUNDIFY_ROUTE` ile aynı adları kullanır
+/// (bkz. `App::build`); boş değer ana sayfa.
+const START_PAGES: [&str; 6] = ["", "library", "liked", "list:recent", "browse", "now"];
+
+/// Açılış sayfasının seçili dildeki adı.
+fn start_page_label(id: &str) -> &'static str {
+    match id {
+        "library" => t!("baslangic.sayfa_kitaplik"),
+        "liked" => t!("kenar.begenilenler"),
+        "list:recent" => t!("kenar.son_calinanlar"),
+        "browse" => t!("kenar.goz_at"),
+        "now" => t!("baslangic.sayfa_caliniyor"),
+        _ => t!("kenar.ana_sayfa"),
+    }
+}
+
 fn group(ui: &mut egui::Ui, title: &str) {
     // Aramada başlık ilk eşleşen satıra dek bekler.
     if FILTER.with(|f| {
@@ -2037,8 +2120,8 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
 
 /// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
 /// aygıtlar yok.
-const PORTABLE_KEYS: [&str; 49] = [
-    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti",
+const PORTABLE_KEYS: [&str; 52] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "acilista_cal", "acilis_sayfasi", "uyutma", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti",
 ];
 
 /// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk

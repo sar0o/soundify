@@ -1,6 +1,6 @@
 [package]
 name = "soundify"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 default-run = "Soundify"
 
@@ -76,7 +76,7 @@ libmimalloc-sys = { version = "0.1", default-features = false, features = ["exte
 
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Memory", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Power", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Shell"] }
 # Bildirim alanı simgesi: "kapatınca arka planda çal" açıkken pencere gizlenir, simgeden geri açılır.
 tray-icon = { version = "0.26", default-features = false }
 # Sesten söz eklentisi (whisper.cpp, işlemcide): yalnız `sesten-soz` özelliğiyle, yardımcı programda.

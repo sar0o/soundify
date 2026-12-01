@@ -2,6 +2,12 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.5
+- [sihir] Bilgisayar açılınca Soundify: Ayarlar → Başlangıç. Oturum açıldığında uygulama kendiliğinden gelir; "Sessizce başla" ile pencereyi açmadan, arka planda hazır bekler (Windows'ta bildirim alanından, macOS'ta Dock'tan açılır).
+- [sihir] Kaldığın yerden devam: Açılışta son parça durduğu saniyeden kendiliğinden çalmaya başlar. Hesap bağlanana kadar bekler, bağlanmazsa sessizce vazgeçer.
+- [sihir] Açılış sayfası: Soundify'ın hangi sayfayla açılacağını seç — ana sayfa, kütüphane, beğenilenler, son çalınanlar, göz at ya da çalınıyor.
+- [hiz] Çalarken bilgisayar uyumasın: Müzik sürerken sistem uykuya geçmiyor; ekran yine kararıyor, müzik durunca kilit bırakılıyor.
+
 ## 0.5.4
 - [sihir] Chill Vibes'ın kendi oynatıcısı: Ses kaydırıcısı ses simgesinin sağında hep açık, yanında sözler ve kuyruk düğmeleri. Kapak müzikle hafifçe nefes alıyor ve üstünde küçük bir ekolayzer oynuyor; oynat düğmesinin ışığı sesin gücüyle büyüyor, güçlü vuruşta dışa halka atıyor; ilerleme kapağın renginden siyaha akıyor ve ucu parlıyor. Şarkı değişince ad kayarak geliyor, uzun ad üzerine gelince kayıyor.
 - [sihir] Chill büyük oynatıcısı: Açık, pastel bir dinleme odası. Büyük kapağın yanında canlı söz kartı (söz yoksa sıradaki), gri kare eylem düğmeleri ve degradeli oynat düğmesi var. Sözler, künye ve yorumlar sekmelerinde oda yumuşakça kapağın koyu rengine dönüyor.

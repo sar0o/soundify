@@ -266,6 +266,14 @@ pub struct App {
     last_input: f64,
     /// Pencere bildirim alanına gizlendi (Windows; `ui` bu sürede çağrılmaz).
     pub(crate) window_hidden: bool,
+    /// `--gizli` ile açıldı (bilgisayar açılınca sessizce): ilk karede pencere gizlenir ve
+    /// bildirim alanı simgesi kurulur. Kullanıcı pencereyi bir kez açınca düşer.
+    pub(crate) start_hidden: bool,
+    /// Çalarken bilgisayarın uykuya geçmesini tutan sistem kilidi (bkz. `crate::awake`).
+    awake: crate::awake::Awake,
+    pub(crate) awake_pref: bool,
+    /// Açılışta kaldığın yerden çalmaya devam: kuyruktaki parça çalınabilir olunca bir kez.
+    resume_at_start: bool,
     /// Son boşaltmadan sonra ölçülen ayak izi (bayt): bunun belirgin üstüne çıkmadıkça yeniden
     /// boşaltılmaz (profilin hedefi ulaşılamayacak kadar düşükse her beş saniyede görseller
     /// silinip yeniden yüklenmesin).
@@ -285,7 +293,7 @@ pub struct App {
     pub(crate) nav_dir: i8,
     /// Tema geçişi: başladığı an ve eski zemin rengi.
     theme_fade: Option<(f64, egui::Color32)>,
-    /// `SOUNDIFY_GIZLE` bir kez uygulandı.
+    /// Pencere kendiliğinden bir kez gizlendi (`--gizli` sessiz açılış ya da `SOUNDIFY_GIZLE`).
     hidden_once: bool,
     /// Ses ayarı eski büyük hap mı (kv `ses_stili`).
     pub(crate) volume_pill: bool,
@@ -414,7 +422,8 @@ impl App {
         chill::prefs::set(chill::prefs::load(kv));
         // Geliştirme: SOUNDIFY_ROUTE açılış sayfası ("artist:<anahtar>", "album:<anahtar>",
         // "search:<sorgu>", "list:<recent|top>" de olur).
-        let route_env = std::env::var("SOUNDIFY_ROUTE").unwrap_or_default();
+        // Ayarlardaki "açılışta şu sayfa" aynı adları kullanır; geliştirme değişkeni önce gelir.
+        let route_env = std::env::var("SOUNDIFY_ROUTE").ok().or_else(|| kv("acilis_sayfasi")).unwrap_or_default();
         let mut start_search = None;
         let start = match route_env.as_str() {
             r if r.starts_with("artist:") => Route::Artist(r["artist:".len()..].to_string()),
@@ -429,25 +438,23 @@ impl App {
             "list:recent" => Route::List(ListId::Recent),
             "list:top" => Route::List(ListId::Top),
             "made" => Route::MadeForYou,
-            _ => match std::env::var("SOUNDIFY_ROUTE").as_deref() {
-            Ok("library") => Route::Library,
-            Ok("stats") => Route::Stats,
-            Ok("yenilikler") => Route::NewReleases,
-            Ok("profile") => Route::Profile,
-            Ok("settings") => Route::Settings,
-            Ok("now") => Route::NowPlaying,
-            Ok("sozler") | Ok("kunye") => Route::NowPlaying,
-            Ok("liked") => Route::List(ListId::LikedAll),
-            Ok("albums") => Route::Albums,
-            Ok("artists") => Route::Artists,
-            Ok("browse") => Route::Browse,
-            Ok("radio") => Route::Radio,
-            Ok("yerel") => Route::List(ListId::LocalFiles),
-            Ok("podcast") => Route::Podcasts,
-            Ok("queue") => Route::Queue,
-            Ok("search") => Route::Search,
+            "library" => Route::Library,
+            "stats" => Route::Stats,
+            "yenilikler" => Route::NewReleases,
+            "profile" => Route::Profile,
+            "settings" => Route::Settings,
+            "now" => Route::NowPlaying,
+            "sozler" | "kunye" => Route::NowPlaying,
+            "liked" => Route::List(ListId::LikedAll),
+            "albums" => Route::Albums,
+            "artists" => Route::Artists,
+            "browse" => Route::Browse,
+            "radio" => Route::Radio,
+            "yerel" => Route::List(ListId::LocalFiles),
+            "podcast" => Route::Podcasts,
+            "queue" => Route::Queue,
+            "search" => Route::Search,
             _ => Route::Home,
-            },
         };
         let reduce_motion = kv("hareketi_azalt").map(|v| v == "1").unwrap_or_else(system_reduce_motion);
         ds::set_reduced(ctx, reduce_motion);
@@ -570,6 +577,10 @@ impl App {
             last_input: 0.0,
             chill_titled: false,
             window_hidden: false,
+            start_hidden: std::env::args().any(|a| a == crate::autostart::HIDDEN_FLAG),
+            awake: crate::awake::Awake::default(),
+            awake_pref: kv("uyutma").as_deref() == Some("1"),
+            resume_at_start: kv("acilista_cal").as_deref() == Some("1"),
             mem_floor: 0,
             mem_trimmed: false,
             cache_pruned: 0.0,
@@ -1328,11 +1339,11 @@ impl App {
 impl App {
     /// Bildirim alanı simgesi: ayar açıkken kurulur, kapalıyken gizlenir; komutları işlenir.
     fn tray_tick(&mut self, ctx: &egui::Context) {
-        if self.close_to_background && self.tray.is_none() && self.audio.is_some() {
+        if (self.close_to_background || self.start_hidden) && self.tray.is_none() && self.audio.is_some() {
             self.tray = tray::Tray::new(ctx);
         }
         let Some(tray) = &mut self.tray else { return };
-        if !self.close_to_background {
+        if !self.close_to_background && !self.start_hidden {
             // Ayar kapatıldı: simge kalkar (pencere gizliyse önce geri gelir).
             self.tray = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -1347,6 +1358,7 @@ impl App {
             match cmd {
                 tray::TrayCmd::Show => {
                     self.window_hidden = false;
+                    self.start_hidden = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1490,6 +1502,37 @@ impl App {
     }
 }
 
+impl App {
+    /// Her karede (pencere gizliyken de): uyku kilidi, sessiz açılışta pencerenin gizlenmesi ve
+    /// "açılışta kaldığın yerden" ilk oynatması.
+    fn startup_tick(&mut self, ctx: &egui::Context) {
+        let (playing, resume) = {
+            let st = self.engine.state.lock().unwrap();
+            let resume = self.resume_at_start
+                && st.queue.current().is_some_and(|t| match t.source {
+                    crate::model::Source::Local => true,
+                    crate::model::Source::Spotify => matches!(st.spotify, crate::engine::Conn::Ready),
+                    crate::model::Source::SoundCloud => matches!(st.soundcloud, crate::engine::Conn::Ready),
+                });
+            (st.playing, resume)
+        };
+        self.awake.set(self.awake_pref && playing);
+        // Servis bağlanana dek bekler; hiç bağlanmazsa hiç çalmaz (hata bildirimi çıkmasın).
+        if resume && !playing {
+            self.resume_at_start = false;
+            self.engine.send(crate::engine::Cmd::TogglePlay);
+        } else if resume {
+            self.resume_at_start = false;
+        }
+        // `--gizli`: tepsi simgesi kurulduktan sonraki ilk karede gizlen (Windows'ta simgeye,
+        // macOS'ta Dock'a). Pencere bir an görünür; eframe açılmadan gizleyemiyor.
+        if self.start_hidden && !self.hidden_once && ctx.cumulative_frame_nr() >= 2 {
+            self.hidden_once = true;
+            self.act(ctx, actions::Action::HideWindow);
+        }
+    }
+}
+
 impl eframe::App for App {
     /// Pencere gizliyken ya da küçültülmüşken de çalışır (arayüz çizilmez): medya tuşları ve
     /// sistemin "Şimdi çalıyor" bilgisi, bildirim alanı simgesi, kapanış ve güncelleme.
@@ -1511,6 +1554,7 @@ impl eframe::App for App {
         }
         #[cfg(windows)]
         self.tray_tick(ctx);
+        self.startup_tick(ctx);
         // Güncelleme kurulumu başladı: uygulama kapanır (kurulum yerine yazıp yeniden açar).
         if !self.quitting && self.engine.state.lock().unwrap().update.restart {
             self.quitting = true;

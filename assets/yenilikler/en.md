@@ -1,5 +1,11 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.5
+- [sihir] Soundify when the computer starts: Settings → Startup. The app comes up on its own when you log in; with "Start quietly" it waits in the background with no window (open it from the notification area on Windows, the Dock on macOS).
+- [sihir] Pick up where you left off: On startup the last track resumes from the second it stopped. It waits for the account to connect, and quietly gives up if it never does.
+- [sihir] Start page: Choose the page Soundify opens on — home, library, liked songs, recently played, browse or now playing.
+- [hiz] Keep the computer awake while playing: The system will not sleep while music is on; the display still dims, and the lock is released as soon as playback stops.
+
 ## 0.5.4
 - [sihir] Chill Vibes gets its own player bar: the volume slider is always open to the right of the volume icon, next to new lyrics and queue buttons. The cover gently breathes with the music and shows a small equalizer; the play button's glow swells with the sound and rings out on strong beats; the progress bar flows from the cover's colour into black with a glowing tip. When the song changes the title slides in, and long titles scroll on hover.
 - [sihir] Chill big player: a bright, pastel listening room with a big cover, a live lyrics card (or what's next), grey square action buttons and a gradient play button. On the lyrics, credits and comments tabs the room fades into the cover's dark colour.
