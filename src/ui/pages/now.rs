@@ -102,95 +102,8 @@ impl App {
         if live {
             crate::ui::ds::tick(ui.ctx());
         }
-        // Coşku modu: vuruşlarda nabız, kıvılcım, hafif sarsıntı. Sanatçı sürprizi: süzülen simgeler.
-        let dt = ui.input(|i| i.stable_dt).min(0.05);
-        let energy = if now.playing { self.energy() } else { 0.0 };
-        // Ölçüm, sesin duyulacağı ana dek bekletilmiş hâliyle alınır (`App::tick_heard`):
-        // efektler sesin önünde gitmesin.
-        let heard = self.heard;
-        // Vuruşlar ses iş parçacığından (sayaç): kare hızından bağımsız, kaçmaz.
-        let (beats, drops, beat_band) = ((heard.beats, heard.strength), heard.drops, heard.beat_band);
-        // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
-        let (level, bass) = (heard.level, heard.bass);
-        let beat = if self.hype_on && now.playing {
-            // Müzik algısı: spektrum sürekli okunur (`Meter::spectrum` ses iş parçacığını yarım
-            // saniyeliğine yetkilendirir; coşku kapanınca FFT kendiliğinden durur).
-            if self.sense_track != t.id {
-                self.sense_track = t.id.clone();
-                self.sense.reset();
-                self.beat_delay.clear();
-            }
-            self.sense.feed(&heard.db, dt);
-            // Nota/akor: ışığın rengi şarkının tonuna göre kayar.
-            self.sense.feed_chroma(&heard.chroma, dt);
-            // Vuruş ızgarası: yakalayıcı gecikse de efektler şarkının nabzıyla yürür.
-            self.sense.tick(t_now, dt);
-            // Söz akışı: zamanlı sözlerden "vokal var / satır başladı / enstrümantal boşluk".
-            let lp = self.lyric_pos(&t.id, now.pos);
-            match &lyrics {
-                Some(Ok(Some(l))) if l.synced => {
-                    let line = current_line(l, lp);
-                    let cur = line.map(|i| (i, lp.saturating_sub(l.lines[i].0)));
-                    let gap = l.lines.iter().map(|(at, _)| *at).find(|at| *at > lp).map(|at| at - lp);
-                    self.sense.lyric_flow(cur, gap, dt);
-                    // Kelime zamanlı sözlerde o an söylenen kelime: her kelimede kısa vuruş.
-                    let word = line.and_then(|i| {
-                        let w = l.words.get(i)?;
-                        let n = w.iter().take_while(|(at, _)| *at <= lp).count();
-                        (n > 0).then(|| (i, n - 1))
-                    });
-                    self.sense.word(word, dt);
-                }
-                _ => {
-                    self.sense.lyric_flow(None, None, dt);
-                    self.sense.word(None, dt);
-                }
-            }
-            self.hype.feed(level, bass, dt);
-            let b = self.hype.update(beats, drops, beat_band, dt);
-            if b.is_some() {
-                self.sense.beat(t_now);
-            }
-            b
-        } else {
-            self.hype.feed(0.0, 0.0, dt);
-            self.hype.idle(beats, drops, dt);
-            None
-        };
-        let pulse = if self.hype_on && now.playing { self.sense.pulse(t_now) } else { crate::ui::sense::Pulse::default() };
+        let shake = self.now_hype(ui, &t, &now, &lyrics, stage, tint, t_now);
         let reduced = ds::reduced(ui.ctx());
-        let stage_painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
-        if self.surprises
-            && !reduced
-            // Hafif profil: sahne her kare çizim ister, profili dinlesin.
-            && self.mem.effects()
-            && let Some(scene) = crate::ui::scenes::scene_for(&t.artist)
-        {
-            // En çok dinlenen sanatçılara özel ayrıntılı sahne.
-            let punch = if self.hype_on { self.hype.punch() } else { 0.0 };
-            let cover = self.cover_texture(ui, now.art.as_deref(), 640.0);
-            let frame = crate::ui::scenes::Frame { stage, t: t_now, energy, punch, cover, pulse };
-            // Oynatıcı çubuğunun altına taşmasın (film çizikleri çubuğun üstünde görünüyordu).
-            let above_bar = stage.with_max_y(stage.bottom() - ds::bottom_inset(ui.ctx()));
-            self.scenes.draw(ui.ctx(), &ui.painter().with_clip_rect(above_bar.intersect(ui.clip_rect())), scene, &frame);
-            crate::ui::ds::tick(ui.ctx());
-        }
-        let shake = if self.hype_on && !reduced {
-            if let Some(b) = beat
-                && self.np_cover.is_positive()
-            {
-                self.hype.burst(self.np_cover, b, t_now, pulse.bpm > 0.0 || pulse.kick > 0.0);
-            }
-            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects(), &pulse);
-            // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye
-            // çalarken her kare çizilir.
-            if now.playing || self.hype.busy() {
-                crate::ui::ds::tick(ui.ctx());
-            }
-            self.hype.shake()
-        } else {
-            Vec2::ZERO
-        };
 
         // ---- sekmeler ----
         let mut tabs: Vec<(u8, &str, Option<Icon>)> = vec![(0, t!("simdi.sekme_oynatici"), Some(Icon::Disc)), (1, t!("simdi.sekme_sozler"), Some(Icon::Lyrics))];
@@ -331,6 +244,102 @@ impl App {
                 };
                 self.now_player(ui, body, &t, &now, preview, has_lyrics, enter, t_now);
             }
+        }
+    }
+
+    /// Coşku ve sanatçı sahnesi: bu karede duyulan ölçümle müzik algısını besler, vuruşta
+    /// kıvılcım/halka çizer ve kapağın sarsıntısını döner. İki büyük oynatıcı da (varsayılan ve
+    /// Chill) aynı mantığı kullanır.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn now_hype(&mut self, ui: &mut egui::Ui, t: &Track, now: &Now, lyrics: &Option<Result<Option<crate::model::Lyrics>, String>>, stage: Rect, tint: Color32, t_now: f64) -> Vec2 {
+        // Coşku modu: vuruşlarda nabız, kıvılcım, hafif sarsıntı. Sanatçı sürprizi: süzülen simgeler.
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        let energy = if now.playing { self.energy() } else { 0.0 };
+        // Ölçüm, sesin duyulacağı ana dek bekletilmiş hâliyle alınır (`App::tick_heard`):
+        // efektler sesin önünde gitmesin.
+        let heard = self.heard;
+        // Vuruşlar ses iş parçacığından (sayaç): kare hızından bağımsız, kaçmaz.
+        let (beats, drops, beat_band) = ((heard.beats, heard.strength), heard.drops, heard.beat_band);
+        // Anlık ses düzeyi ve bas enerjisi: coşku vuruş aralarında da şarkıyla nefes alır.
+        let (level, bass) = (heard.level, heard.bass);
+        let beat = if self.hype_on && now.playing {
+            // Müzik algısı: spektrum sürekli okunur (`Meter::spectrum` ses iş parçacığını yarım
+            // saniyeliğine yetkilendirir; coşku kapanınca FFT kendiliğinden durur).
+            if self.sense_track != t.id {
+                self.sense_track = t.id.clone();
+                self.sense.reset();
+                self.beat_delay.clear();
+            }
+            self.sense.feed(&heard.db, dt);
+            // Nota/akor: ışığın rengi şarkının tonuna göre kayar.
+            self.sense.feed_chroma(&heard.chroma, dt);
+            // Vuruş ızgarası: yakalayıcı gecikse de efektler şarkının nabzıyla yürür.
+            self.sense.tick(t_now, dt);
+            // Söz akışı: zamanlı sözlerden "vokal var / satır başladı / enstrümantal boşluk".
+            let lp = self.lyric_pos(&t.id, now.pos);
+            match &lyrics {
+                Some(Ok(Some(l))) if l.synced => {
+                    let line = current_line(l, lp);
+                    let cur = line.map(|i| (i, lp.saturating_sub(l.lines[i].0)));
+                    let gap = l.lines.iter().map(|(at, _)| *at).find(|at| *at > lp).map(|at| at - lp);
+                    self.sense.lyric_flow(cur, gap, dt);
+                    // Kelime zamanlı sözlerde o an söylenen kelime: her kelimede kısa vuruş.
+                    let word = line.and_then(|i| {
+                        let w = l.words.get(i)?;
+                        let n = w.iter().take_while(|(at, _)| *at <= lp).count();
+                        (n > 0).then(|| (i, n - 1))
+                    });
+                    self.sense.word(word, dt);
+                }
+                _ => {
+                    self.sense.lyric_flow(None, None, dt);
+                    self.sense.word(None, dt);
+                }
+            }
+            self.hype.feed(level, bass, dt);
+            let b = self.hype.update(beats, drops, beat_band, dt);
+            if b.is_some() {
+                self.sense.beat(t_now);
+            }
+            b
+        } else {
+            self.hype.feed(0.0, 0.0, dt);
+            self.hype.idle(beats, drops, dt);
+            None
+        };
+        let pulse = if self.hype_on && now.playing { self.sense.pulse(t_now) } else { crate::ui::sense::Pulse::default() };
+        let reduced = ds::reduced(ui.ctx());
+        let stage_painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
+        if self.surprises
+            && !reduced
+            // Hafif profil: sahne her kare çizim ister, profili dinlesin.
+            && self.mem.effects()
+            && let Some(scene) = crate::ui::scenes::scene_for(&t.artist)
+        {
+            // En çok dinlenen sanatçılara özel ayrıntılı sahne.
+            let punch = if self.hype_on { self.hype.punch() } else { 0.0 };
+            let cover = self.cover_texture(ui, now.art.as_deref(), 640.0);
+            let frame = crate::ui::scenes::Frame { stage, t: t_now, energy, punch, cover, pulse };
+            // Oynatıcı çubuğunun altına taşmasın (film çizikleri çubuğun üstünde görünüyordu).
+            let above_bar = stage.with_max_y(stage.bottom() - ds::bottom_inset(ui.ctx()));
+            self.scenes.draw(ui.ctx(), &ui.painter().with_clip_rect(above_bar.intersect(ui.clip_rect())), scene, &frame);
+            crate::ui::ds::tick(ui.ctx());
+        }
+        if self.hype_on && !reduced {
+            if let Some(b) = beat
+                && self.np_cover.is_positive()
+            {
+                self.hype.burst(self.np_cover, b, t_now, pulse.bpm > 0.0 || pulse.kick > 0.0);
+            }
+            self.hype.draw(&stage_painter, stage, self.np_cover, tint, t_now, dt, self.mem.effects(), &pulse);
+            // Duraklatılınca kıvılcımlar sönene dek; sonra çizim durur. Vuruşlar akıcı olsun diye
+            // çalarken her kare çizilir.
+            if now.playing || self.hype.busy() {
+                crate::ui::ds::tick(ui.ctx());
+            }
+            self.hype.shake()
+        } else {
+            Vec2::ZERO
         }
     }
 
@@ -801,7 +810,7 @@ impl App {
 
     /// Künye: rol gruplarına göre (sanatçı, söz ve beste, yapım ve mühendislik) kişiler ve
     /// rolleri; Spotify'da sayfası olan kişiye tıklayınca sanatçı sayfası. Altta plak şirketi.
-    fn now_credits(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track) {
+    pub(crate) fn now_credits(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track) {
         // Motor tek parçanın künyesini tutar: yuvada başka parçanınki bitmiş duruyorsa bunun
         // isteği sürmüyor demektir (geri dönülen parçada döner durumda kalıyordu), yeniden istenir.
         let other_done = self.engine.state.lock().unwrap().credits.as_ref().is_some_and(|(id, _)| *id != t.id);
@@ -878,7 +887,7 @@ impl App {
     }
 
     /// SoundCloud yorumları, parçadaki zamanına göre; çalan ana yakın olanlar vurgulu.
-    fn now_comments(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now) {
+    pub(crate) fn now_comments(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now) {
         let comments = self.engine.state.lock().unwrap().comments.clone().filter(|(id, _)| *id == t.id).map(|(_, r)| r);
         let list = match comments {
             None => {

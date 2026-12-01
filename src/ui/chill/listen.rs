@@ -28,9 +28,9 @@ impl App {
     pub(crate) fn chill_now(&mut self, ui: &mut egui::Ui, card: Rect) {
         let wide = card.width() >= 1180.0 && self.now().track.is_some();
         let stage = if wide { Rect::from_min_max(card.min, pos2(card.right() - NEXT_W, card.bottom())) } else { card };
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("chill-oda").max_rect(stage.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("chill-oda").max_rect(stage).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(stage.intersect(ui.clip_rect()));
-        self.now_playing_page(&mut child);
+        self.chill_room(&mut child, stage);
         if wide {
             let col = Rect::from_min_max(pos2(stage.right(), card.top()), card.max).shrink2(vec2(ds::S4, ds::S5));
             self.up_next(ui, col);
@@ -38,7 +38,7 @@ impl App {
     }
 
     /// "Sıradaki": elle eklenenler ve bağlamın sıradakileri; tıklayınca oraya atlar.
-    fn up_next(&mut self, ui: &mut egui::Ui, col: Rect) {
+    pub(super) fn up_next(&mut self, ui: &mut egui::Ui, col: Rect) {
         let (manual, upcoming, ctx_name) = {
             let st = self.engine.state.lock().unwrap();
             let manual: Vec<crate::model::Track> = st.queue.manual().cloned().collect();
@@ -110,7 +110,7 @@ impl App {
     /// Üst kart (referanstaki "Top Artists"): düz gri, 18 px gri başlık, sağda ⋯ menüsü,
     /// 79'luk satırlar (64'lük köşeli fotoğraf, ad, alt satır); alt kenarda kırpılır.
     pub(crate) fn side_people(&mut self, ui: &mut egui::Ui, top: Rect, title: &str, rows: &[SideRow], more: Option<Route>) {
-        ui.painter().rect_filled(top, super::spec::CARD_R, Color32::from_rgba_unmultiplied(233, 232, 234, 214));
+        ui.painter().rect_filled(top, super::prefs::card_r(), Color32::from_rgba_unmultiplied(233, 232, 234, 214));
         let x = top.left() + 32.0;
         kit::text(ui, pos2(x, top.top() + 43.0), Align2::LEFT_CENTER, title, crate::fonts::regular(18.0), ds::text2(), top.width() - 100.0);
         let mut go = None;
@@ -173,7 +173,7 @@ impl App {
         let tint = super::cover_fx::anim_color(ui.ctx(), egui::Id::NULL.with("chill-bugun-renk"), super::cover_fx::pastel(c, 0.3, 0.9), 0.9);
         let a = ds::mix(Color32::from_rgb(238, 208, 224), tint, 0.25);
         let b = ds::mix(Color32::from_rgb(226, 206, 232), tint, 0.15);
-        kit::round_gradient(ui, card, super::spec::CARD_R, a, b, false);
+        kit::round_gradient(ui, card, super::prefs::card_r(), a, b, false);
         super::cover_fx::blob(ui.painter(), card.right_top() + vec2(-60.0, 30.0), vec2(card.width() * 0.5, card.height() * 0.7), kit::with_alpha(Color32::from_rgb(244, 196, 220), 110));
         let x = card.left() + 32.0;
         let (today_ms, _) = self.today_summary(ui.ctx());

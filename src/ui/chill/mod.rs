@@ -16,6 +16,9 @@ pub(crate) mod kit;
 mod library;
 mod list;
 mod listen;
+mod now;
+mod player;
+pub(crate) mod prefs;
 pub(crate) mod spec;
 
 use eframe::egui::{self, Rect};

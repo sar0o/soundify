@@ -3,21 +3,21 @@
 //! içerik kartı, sağda "Sık dinlediklerin" kartı, en altta tam genişlik oynatıcı şeridi.
 //! Sayfalar `chill::*` ekranlarından; Chill ekranı olmayan rota kartın içinde ortak sayfayla.
 
-use eframe::egui::{self, Align2, Color32, Rect, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
 
 use crate::ui::shell::Shell;
 use crate::{
     engine::Cmd,
-    queue::Repeat,
+
     icons::{self, Icon},
     model::{Context, ListId},
     ui::{
         App, Route, ds,
-        kit::{self, button, button::IconButton},
+        kit::{self, button::IconButton},
     },
 };
 
-use super::spec::{CARD_R, GAP, PANEL_W, PLAYER_GAP, PLAYER_H, SIDE_COVER as COVER, SIDE_ROW as ROW, SIDE_W, TOP_H};
+use super::spec::{GAP, PANEL_W, PLAYER_GAP, PLAYER_H, SIDE_COVER as COVER, SIDE_ROW as ROW, SIDE_W, TOP_H};
 const SIDE_RAIL: f32 = 96.0;
 
 /// Sekmeler: (hedef, ad, hangi sayfalarda seçili görünür).
@@ -89,8 +89,8 @@ impl App {
             _ => shell.main,
         };
         // Referansta kart düz gri, gölgesi yok denecek kadar az.
-        kit::shadow(ui, card, CARD_R, 24, [0, 6], ds::shadow(12));
-        ui.painter().rect_filled(card, CARD_R, super::spec::GRAY);
+        kit::shadow(ui, card, super::prefs::card_r(), 24, [0, 6], ds::shadow(12));
+        ui.painter().rect_filled(card, super::prefs::card_r(), super::spec::GRAY);
         self.wash_slot = None;
         {
             let _s = crate::ui::frame::span(crate::ui::frame::Part::Page);
@@ -121,9 +121,14 @@ impl App {
         use super::cover_fx::{anim_color, blob, pastel};
         let p = ui.painter();
         p.rect_filled(full, 0.0, super::spec::WHITE);
+        let mode = super::prefs::get().backdrop;
+        if mode == super::prefs::Backdrop::Plain {
+            return;
+        }
         let now = self.now();
         let art = now.art.clone().or_else(|| now.track.as_ref().and_then(|t| t.artwork.clone()));
-        let c = art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or(Color32::from_rgb(214, 150, 176));
+        let fixed = Color32::from_rgb(214, 150, 176);
+        let c = if mode == super::prefs::Backdrop::Fixed { fixed } else { art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or(fixed) };
         let ctx = ui.ctx();
         let pink = anim_color(ctx, egui::Id::NULL.with("chill-bulut-pembe"), ds::mix(pastel(c, 0.4, 0.88), Color32::from_rgb(226, 178, 200), 0.55), 0.9);
         let peach = anim_color(ctx, egui::Id::NULL.with("chill-bulut-seftali"), ds::mix(pastel(c, 0.35, 0.86), Color32::from_rgb(226, 182, 166), 0.6), 0.9);
@@ -145,7 +150,8 @@ impl App {
         // Logo: vurgu degradeli köşeleri yuvarlak kare, içinde nota.
         let logo = Rect::from_center_size(pos2(x + D / 2.0, cy), Vec2::splat(D));
         let lr = kit::click(ui, logo, "chill-logo", t!("tema.sekme_ana"));
-        kit::round_gradient(ui, logo, TOP_BTN_R, Color32::from_rgb(236, 110, 150), Color32::from_rgb(120, 92, 236), true);
+        let stops = super::prefs::get().accent.stops(None);
+        kit::round_gradient(ui, logo, TOP_BTN_R, stops[0], stops[2], true);
         icons::paint_at(ui.painter(), logo.center(), 24.0, Icon::Note, Color32::WHITE);
         if lr.clicked() {
             self.go(Route::Home);
@@ -211,6 +217,11 @@ impl App {
             if kit::menu::item(ui, Icon::Friends, if self.show_activity { t!("tema.panel_kapat") } else { t!("tema.panel_ac") }).clicked() {
                 let on = !self.show_activity;
                 self.set_activity(on);
+                ui.close();
+            }
+            if kit::menu::item(ui, Icon::Palette, t!("chill.kisisellestir")).clicked() {
+                self.settings_anchor = Some("arayuz");
+                go = Some(Route::Settings);
                 ui.close();
             }
             ui.separator();
@@ -372,6 +383,14 @@ impl App {
     pub(crate) fn listen_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
         // Referans: üst kart y 74–765, alt kart 777–952 (175), arası 12.
         let low_h = 175.0f32.min(rect.height() * 0.4);
+        if super::prefs::get().side == super::prefs::Side::UpNext && self.nav.cur != Route::NowPlaying {
+            // Sıradaki: aynı gri kartta, altında bugünün özeti.
+            let top = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - low_h - GAP));
+            ui.painter().rect_filled(top, super::prefs::card_r(), Color32::from_rgba_unmultiplied(233, 232, 234, 214));
+            self.up_next(ui, top.shrink2(vec2(24.0, 24.0)));
+            self.side_today(ui, Rect::from_min_max(pos2(rect.left(), rect.bottom() - low_h), rect.max));
+            return;
+        }
         let top = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - low_h - GAP));
         let rows: Vec<super::listen::SideRow> = self
             .top_artists()
@@ -387,171 +406,6 @@ impl App {
         self.side_people(ui, top, t!("chill.sik_sanatcilar"), &rows, Some(Route::Artists));
         self.side_today(ui, Rect::from_min_max(pos2(rect.left(), rect.bottom() - low_h), rect.max));
     }
-
-    /// Alt şerit (referans): gri buzlu zemin, solda kapağın renginden ışıltı; kapak + ad +
-    /// kalp, ortada önceki / siyah oynat / sonraki, süre ve uzun siyah ilerleme; sağda karıştır,
-    /// tekrar, ses (üzerine gelince ses kaydırıcısı açılır), büyük oynatıcı.
-    fn tabs_player(&mut self, ui: &mut egui::Ui, bar: Rect) {
-        use super::cover_fx::{anim_color, blob, crossfade};
-        let now = self.now();
-        let art = now.art.clone().or_else(|| now.track.as_ref().and_then(|t| t.artwork.clone()));
-        ui.painter().rect_filled(bar, 0.0, Color32::from_rgba_unmultiplied(229, 229, 230, 196));
-        let cy = bar.center().y;
-        let has = now.track.is_some();
-        // ---- sol: kapağın ışıltısı, kapak, ad, kalp ----
-        let cover = Rect::from_min_size(pos2(bar.left() + 21.0, cy - 37.0), Vec2::splat(74.0));
-        let col = art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient);
-        let glow = anim_color(ui.ctx(), egui::Id::NULL.with("chill-oynatici-isik"), col.map(|c| super::cover_fx::pastel(c, 0.55, 0.86)).unwrap_or(Color32::from_rgba_unmultiplied(0, 0, 0, 0)), 0.6);
-        if glow.a() > 0 {
-            let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-            clipped.set_clip_rect(bar.intersect(ui.clip_rect()));
-            blob(clipped.painter(), cover.center() + vec2(30.0, 6.0), vec2(250.0, 110.0), kit::with_alpha(glow, 170));
-        }
-        match &now.track {
-            Some(t) => {
-                let cr = kit::click(ui, cover, "chill-kapak", t!("oynatici.simdi_ac"));
-                let hv = ds::anim(ui.ctx(), cr.id.with("h"), cr.hovered(), ds::FAST);
-                let shown = Rect::from_center_size(cover.center(), cover.size() * (1.0 + 0.03 * hv));
-                kit::shadow(ui, shown, 12.0, 20, [0, 6], kit::with_alpha(col.unwrap_or(Color32::BLACK), (90.0 + 40.0 * hv) as u8));
-                // Parça değişince kapak çapraz söner.
-                let (cur, prev, k) = crossfade(ui.ctx(), egui::Id::NULL.with("chill-oynatici-kapak"), art.as_deref(), 0.4);
-                if let Some(p) = &prev {
-                    self.image(ui, Some(p), shown, 12.0, ds::well());
-                }
-                let mut top = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-                top.set_opacity(k);
-                self.image(&top, cur.as_deref(), shown, 12.0, if prev.is_some() { Color32::TRANSPARENT } else { ds::well() });
-                if cr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.open_now_playing();
-                }
-                let tx = cover.right() + 10.0;
-                let heart_x = bar.left() + 295.0;
-                let tw = heart_x - 22.0 - tx;
-                kit::text(ui, pos2(tx, cy - 13.0), Align2::LEFT_CENTER, &t.title, crate::fonts::regular(18.5), ds::text(), tw);
-                kit::text(ui, pos2(tx, cy + 13.0), Align2::LEFT_CENTER, &t.artist, crate::fonts::regular(15.5), ds::text2(), tw);
-                let hr = Rect::from_center_size(pos2(heart_x, cy), Vec2::splat(30.0));
-                // Kalbe basınca "pop": 1 → 1.25 → 1.
-                let pop_id = egui::Id::NULL.with("chill-kalp-pop");
-                let resp = button::heart(ui, hr, "chill-kalp", now.liked);
-                if resp.clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(pop_id, ui.input(|i| i.time)));
-                    self.engine.send(Cmd::ToggleLike(t.clone()));
-                }
-                if let Some(t0) = ui.ctx().data(|d| d.get_temp::<f64>(pop_id)) {
-                    let k = ((ui.input(|i| i.time) - t0) / 0.26) as f32;
-                    if k < 1.0 && !ds::reduced(ui.ctx()) {
-                        ui.painter().circle_stroke(hr.center(), 15.0 + 10.0 * k, Stroke::new(2.0 * (1.0 - k), kit::with_alpha(Color32::from_rgb(236, 72, 120), (200.0 * (1.0 - k)) as u8)));
-                        ds::tick(ui.ctx());
-                    }
-                }
-            }
-            None => {
-                ui.painter().rect_filled(cover, 12.0, ds::well());
-                icons::paint_at(ui.painter(), cover.center(), 24.0, Icon::Note, ds::text3());
-                kit::text(ui, pos2(cover.right() + 10.0, cy), Align2::LEFT_CENTER, t!("oynatici.bos_baslik"), ds::title(), ds::text2(), 220.0);
-            }
-        }
-        // ---- sağ: genişlet, ses, tekrar, karıştır (referans: sağdan 43, 340, 392, 445) ----
-        // Dar pencerede orta ve sağ bloklar birbirine yaklaşır (referans 1900 genişlikte).
-        let r0 = bar.right();
-        let sq = ((bar.width() - 1300.0) / 600.0).clamp(0.0, 1.0);
-        let lerp = |a: f32, b: f32| a + (b - a) * sq;
-        let exp = Rect::from_center_size(pos2(r0 - 43.0, cy), Vec2::splat(34.0));
-        if IconButton::new(Icon::Expand, t!("oynatici.simdi_ac")).tip(t!("oynatici.simdi_ac")).fg(ds::icon_color()).glyph(22.0).enabled(has).show(ui, exp).clicked() {
-            self.open_now_playing();
-        }
-        let vol = Rect::from_center_size(pos2(r0 - lerp(150.0, 340.0), cy), Vec2::splat(34.0));
-        self.chill_volume(ui, vol, &now);
-        let rp = Rect::from_center_size(pos2(vol.center().x - 52.0, cy), Vec2::splat(34.0));
-        let (ricon, rtip) = match now.repeat {
-            Repeat::Off => (Icon::Repeat, t!("oynatici.tekrar_kapali")),
-            Repeat::All => (Icon::Repeat, t!("oynatici.tekrar_tumu")),
-            Repeat::One => (Icon::RepeatOne, t!("oynatici.tekrar_tek")),
-        };
-        if crate::ui::shell::player::mode_button(ui, ricon, t!("oynatici.tekrarla"), rtip, rp, now.repeat != Repeat::Off).clicked() {
-            self.engine.send(Cmd::CycleRepeat);
-        }
-        let sh = Rect::from_center_size(pos2(rp.center().x - 53.0, cy), Vec2::splat(34.0));
-        if crate::ui::shell::player::mode_button(ui, Icon::Shuffle, t!("oynatici.karistir"), t!("oynatici.karistir_ac_ipucu"), sh, now.shuffle).clicked() {
-            self.engine.send(Cmd::ToggleShuffle);
-        }
-        // ---- orta: önceki (511), oynat (580), sonraki (648), süre, ilerleme ----
-        let prev = Rect::from_center_size(pos2(bar.left() + lerp(390.0, 511.0), cy), Vec2::splat(36.0));
-        if IconButton::new(Icon::Prev, t!("ortak.onceki")).fg(ds::icon_color()).glyph(22.0).enabled(has).show(ui, prev).clicked() {
-            self.engine.send(Cmd::Prev);
-        }
-        let play_c = pos2(prev.center().x + 69.0, cy);
-        let play = Rect::from_center_size(play_c, Vec2::splat(54.0));
-        let presp = kit::click(ui, play, "chill-oynat", if now.playing { t!("ortak.duraklat") } else { t!("ortak.cal") });
-        let hv = ds::anim(ui.ctx(), presp.id.with("h"), presp.hovered(), ds::FAST);
-        let pr = ds::anim(ui.ctx(), presp.id.with("p"), presp.is_pointer_button_down_on(), 0.08);
-        ui.painter().circle_filled(play_c, 27.0 * (1.0 + 0.04 * hv - 0.05 * pr), Color32::from_rgb(10, 10, 12));
-        let tp = ds::anim(ui.ctx(), presp.id.with("ikon"), now.playing, 0.26);
-        kit::morph::play_pause(ui.painter(), play_c + vec2(if tp < 0.5 { 1.5 } else { 0.0 }, 0.0), 19.0, tp, Color32::WHITE);
-        if presp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && has {
-            self.engine.send(Cmd::TogglePlay);
-        }
-        let next = Rect::from_center_size(pos2(play_c.x + 68.0, cy), Vec2::splat(36.0));
-        if IconButton::new(Icon::Next, t!("ortak.sonraki")).fg(ds::icon_color()).glyph(22.0).enabled(has).show(ui, next).clicked() {
-            self.engine.send(Cmd::Next);
-        }
-        let pos = self.seek_drag.map(|f| (f as f64 * now.dur as f64) as u64).unwrap_or(now.pos).min(now.dur);
-        let (a, b) = if has && now.dur > 0 { (fmt_clock(pos), crate::model::fmt_duration(now.dur)) } else { ("00:00".into(), "0:00".into()) };
-        let font = crate::fonts::regular(16.0);
-        kit::text(ui, pos2(next.center().x + 84.0, cy), Align2::CENTER_CENTER, &a, font.clone(), ds::text2(), 80.0);
-        let bar_l = next.center().x + 118.0;
-        let bar_r = (sh.center().x - 110.0).max(bar_l + 40.0);
-        let seek = Rect::from_min_max(pos2(bar_l, cy - 2.0), pos2(bar_r, cy + 2.0));
-        self.seek_bar(ui, seek, "chill-ilerleme", &now, 4.0);
-        kit::text(ui, pos2(bar_r + 11.0, cy), Align2::LEFT_CENTER, &b, font, ds::text2(), 80.0);
-    }
-
-    /// Ses: simge (tıklayınca sessiz); üzerine gelince üstünde beyaz bir hapta kaydırıcı açılır,
-    /// tekerlek sesi değiştirir.
-    fn chill_volume(&mut self, ui: &mut egui::Ui, vol: Rect, now: &crate::ui::data::Now) {
-        let level = if now.muted { 0.0 } else { now.volume };
-        let vicon = if level <= 0.0 { Icon::Mute } else if level < 0.5 { Icon::VolumeLow } else { Icon::Volume };
-        let resp = IconButton::new(vicon, if now.muted { t!("oynatici.sesi_ac") } else { t!("oynatici.sessize_al") }).fg(ds::icon_color()).glyph(22.0).show(ui, vol);
-        if resp.clicked() {
-            self.toggle_mute();
-        }
-        if resp.hovered() {
-            let d = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
-            if d.abs() > 0.1 {
-                self.engine.send(Cmd::SetVolume((level + d * 0.0015).clamp(0.0, 1.0)));
-            }
-        }
-        let pop = Rect::from_center_size(pos2(vol.center().x, vol.top() - 34.0), vec2(176.0, 44.0));
-        let id = egui::Id::NULL.with("chill-ses-acik");
-        let pointer = ui.input(|i| i.pointer.hover_pos());
-        let near = pointer.is_some_and(|p| pop.expand(6.0).contains(p) || vol.expand(4.0).contains(p) || Rect::from_min_max(pos2(vol.left(), pop.bottom()), pos2(vol.right(), vol.top())).contains(p));
-        let dragging = ui.ctx().data(|d| d.get_temp::<bool>(id.with("surukle"))).unwrap_or(false) && ui.input(|i| i.pointer.primary_down());
-        let open = ds::anim(ui.ctx(), id, near || dragging, 0.16);
-        if open <= 0.01 {
-            return;
-        }
-        egui::Area::new(id.with("alan")).order(egui::Order::Foreground).fixed_pos(pop.min - vec2(0.0, 6.0 * (1.0 - open))).show(ui.ctx(), |ui| {
-            ui.set_opacity(open);
-            let r = Rect::from_min_size(ui.cursor().min, pop.size());
-            kit::shadow(ui, r, 22.0, 18, [0, 6], Color32::from_black_alpha(40));
-            ui.painter().rect_filled(r, 22.0, Color32::WHITE);
-            let s = Rect::from_min_max(pos2(r.left() + 14.0, r.center().y - 10.0), pos2(r.right() - 14.0, r.center().y + 10.0));
-            let before = level;
-            if let Some(v) = kit::slider::volume(ui, s, now.volume, now.muted) {
-                self.engine.send(Cmd::SetVolume(v));
-            }
-            let _ = before;
-            let held = ui.input(|i| i.pointer.primary_down()) && ui.rect_contains_pointer(r);
-            ui.ctx().data_mut(|d| d.insert_temp(id.with("surukle"), held || dragging));
-            ui.allocate_rect(r, egui::Sense::hover());
-        });
-    }
-}
-
-/// "00:57": referanstaki gibi iki haneli dakika.
-fn fmt_clock(ms: u64) -> String {
-    let s = ms / 1000;
-    if s >= 3600 { crate::model::fmt_duration(ms) } else { format!("{:02}:{:02}", s / 60, s % 60) }
 }
 
 #[cfg(test)]

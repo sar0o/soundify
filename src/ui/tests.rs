@@ -1864,12 +1864,13 @@ pub(super) mod shots {
                             return None;
                         }
                         seen.push(name.clone());
-                        Some(crate::model::ArtistInfo { key: format!("sc-user:{}", name.len()), name, source: Source::SoundCloud, image: Some(test_cover(i + 16)), tracks: 40 - i as u32 * 3, albums: 9 - (i as u32 % 7) })
+                        Some(crate::model::ArtistInfo { key: format!("sc-user:{}", name.len()), name, source: Source::SoundCloud, image: Some(test_cover(i + 16)), tracks: 40u32.saturating_sub(i as u32 * 3).max(1), albums: 9 - (i as u32 % 7) })
                     })
                     .collect();
             }
-            let mut t = tracks[0].clone();
-            t.artwork = tracks[0].artwork.clone();
+            // `SOUNDIFY_CHILL_PARCA=<n>`: çalan parça (renkli kapakla bakmak için).
+            let pick = std::env::var("SOUNDIFY_CHILL_PARCA").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(tracks.len() - 1);
+            let t = tracks[pick].clone();
             playing(&mut h, t, 57_000, None);
             let routes = [
                 (Route::List(ListId::Local(id)), "liste"),
@@ -1902,6 +1903,24 @@ pub(super) mod shots {
                 }
                 h.run_steps(5);
                 save(&mut h, &format!("chill2-{tag}-{name}"));
+            }
+            // Üst çubuktaki ⋯ menüsü (Chill'in kendi menüsü) ve Görünüm → Chill Vibes.
+            if tag == "genis" && only.as_ref().is_none_or(|o| o.iter().any(|x| x == "menu")) {
+                h.state_mut().go(Route::Home);
+                h.run_steps(30);
+                h.get_by_label("Ayarlar ve istatistikler").click();
+                h.run_steps(30);
+                save(&mut h, "chill2-genis-menu");
+                h.key_press(egui::Key::Escape);
+                h.run_steps(10);
+            }
+            if tag == "genis" && only.as_ref().is_none_or(|o| o.iter().any(|x| x == "gorunum")) {
+                h.set_size(vec2(1920.0, 2300.0));
+                h.state_mut().settings_anchor = Some("arayuz");
+                h.state_mut().go(Route::Settings);
+                h.run_steps(60);
+                save(&mut h, "chill2-genis-gorunum");
+                h.set_size(size);
             }
         }
     }

@@ -81,13 +81,10 @@ pub(crate) struct TrackList {
     pub pad: f32,
 }
 
-/// Chill tablosunun satır yüksekliği.
-pub(crate) const CHILL_ROW_H: f32 = 65.0;
-
 impl TrackList {
     /// Bu tablonun satır yüksekliği.
     pub fn row_h(&self) -> f32 {
-        if self.chill { CHILL_ROW_H } else { ds::row_h() }
+        if self.chill { crate::ui::chill::prefs::row_h() } else { ds::row_h() }
     }
 
     pub fn new(salt: impl Into<String>, play: PlayAs) -> Self {

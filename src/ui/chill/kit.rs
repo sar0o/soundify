@@ -64,13 +64,14 @@ pub(crate) fn glow_play_tinted(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl eg
     let k = d / super::spec::PLAY_D;
     let e = enter.clamp(0.0, 1.0);
     // Dış hale (açık, sıcak) ve iç hale (mor): referansta ~80 ve ~56 yarıçap.
-    let outer = ds::mix(tint, Color32::from_rgb(236, 206, 200), 0.45);
-    let inner = ds::mix(tint, Color32::from_rgb(150, 112, 210), 0.55);
+    let stops = super::prefs::get().accent.stops(Some(tint));
+    let outer = ds::mix(tint, ds::mix(stops[0], Color32::WHITE, 0.55), 0.45);
+    let inner = ds::mix(tint, stops[1], 0.55);
     super::cover_fx::blob(ui.painter(), c, Vec2::splat((d / 2.0 + 46.0 * k) * (1.0 + 0.06 * pulse + 0.04 * hover)), kit::with_alpha(outer, (120.0 * e) as u8));
     ui.painter().circle_filled(c, (d / 2.0 + 19.0 * k) * (1.0 + 0.05 * pulse), kit::with_alpha(inner, ((58.0 + 20.0 * hover) * e) as u8));
     let r = d / 2.0 * (1.0 + 0.04 * hover - 0.05 * press);
     kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 4.0 * k), Vec2::splat(r * 2.0)), r, 18, [0, 6], Color32::from_rgba_unmultiplied(70, 40, 140, (70.0 * e) as u8));
-    diag_disc(ui.painter(), c, r, [Color32::from_rgb(228, 128, 116), Color32::from_rgb(126, 88, 206), Color32::from_rgb(92, 72, 214)], e);
+    diag_disc(ui.painter(), c, r, stops, e);
     let tp = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
     kit::morph::play_pause(ui.painter(), c + vec2(if tp < 0.5 { 2.0 * k } else { 0.0 }, 0.0), d * 0.3 * (1.0 + 0.04 * hover), tp, Color32::WHITE.gamma_multiply(e));
     resp.on_hover_text(name)
@@ -104,7 +105,7 @@ impl App {
     pub(crate) fn chill_banner_in(&mut self, ui: &mut egui::Ui, r: Rect, h: Hero, side_cover: bool, inset: bool) -> HeroOut {
         use super::cover_fx::{blob, crossfade, ease_out, grid, pastel, smooth};
         use super::spec::{BANNER_MINI, BANNER_PAD as PAD, PLAY_D, PLAY_FROM_RIGHT, PLAY_Y, TITLE_PX};
-        let radius = super::spec::CARD_R;
+        let radius = super::prefs::card_r();
         let ctx = ui.ctx().clone();
         let t_now = ui.input(|i| i.time);
         let reduced = ds::reduced(&ctx);
@@ -135,10 +136,12 @@ impl App {
         kit::round_gradient(&child, full, radius, ds::mix(haze, Color32::WHITE, 0.08), ds::mix(tint, Color32::from_rgb(200, 190, 210), 0.5), false);
         let (cur, prev, k) = crossfade(&ctx, egui::Id::NULL.with("chill-afis-gecis"), photo.or(h.banner), 0.45);
         let painter = child.painter().clone();
-        if let Some(p) = &prev {
+        let style = super::prefs::get().banner;
+        let blurred = style != super::prefs::Banner::Color;
+        if blurred && let Some(p) = &prev {
             self.backdrop(&child, Some(p), full, radius, None);
         }
-        if cur.is_some() {
+        if blurred && cur.is_some() {
             // Yeni bulanık zemin eskisinin üstüne solarak gelir.
             let mut layer = child.new_child(egui::UiBuilder::new().max_rect(full));
             layer.set_opacity(k);
@@ -168,7 +171,7 @@ impl App {
         let ty = r.top() + PAD + (1.0 - enter) * 10.0 - shift * 0.6;
         let title_rect = Rect::from_min_size(pos2(left - 3.0, ty), g.size());
         // ---- net fotoğraf: başlığın sağında, kenarları bulanığa söner ----
-        if !side_cover {
+        if !side_cover && style == super::prefs::Banner::Photo {
             if let Some(b) = h.banner {
                 // Geniş sanatçı bandı: kartın sağ yanını doldurur, sola doğru söner.
                 let br = Rect::from_min_max(pos2(r.left() + r.width() * 0.28, r.top() - shift * 0.5), pos2(r.right(), r.bottom() - shift * 0.5));
@@ -526,7 +529,7 @@ impl App {
     pub(crate) fn chill_head(&mut self, ui: &mut egui::Ui, card: Rect, title: &str, meta: &str, covers: &[Option<String>]) -> f32 {
         use super::cover_fx::{blob, crossfade, ease_out, grid, pastel, smooth};
         let r = Rect::from_min_size(card.min, vec2(card.width(), HEAD_H));
-        let radius = super::spec::CARD_R;
+        let radius = super::prefs::card_r();
         let full = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + radius + 2.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         child.set_clip_rect(r.intersect(ui.clip_rect()));
@@ -544,10 +547,11 @@ impl App {
         let haze = ds::mix(pastel(tint, 0.55, 0.78), Color32::from_rgb(206, 128, 160), 0.42);
         kit::round_gradient(&child, full, radius, ds::mix(haze, Color32::WHITE, 0.08), ds::mix(tint, Color32::from_rgb(200, 190, 210), 0.5), false);
         let (cur, prev, k) = crossfade(&ctx, egui::Id::NULL.with("chill-bas-gecis"), first, 0.45);
-        if let Some(p) = &prev {
+        let blurred = super::prefs::get().banner != super::prefs::Banner::Color;
+        if blurred && let Some(p) = &prev {
             self.backdrop(&child, Some(p), full, radius, None);
         }
-        if cur.is_some() {
+        if blurred && cur.is_some() {
             let mut layer = child.new_child(egui::UiBuilder::new().max_rect(full));
             layer.set_opacity(k);
             layer.set_clip_rect(child.clip_rect());

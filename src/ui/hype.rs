@@ -55,13 +55,17 @@ pub(crate) struct Hype {
     spark: f32,
     /// Vuruş ızgarasına kilitli nefes (kapağın ölçeğine eklenir).
     breath: f32,
+    /// Son algılanan ölçü başı (0..1): davul dalgasını büyütür.
+    downbeat: f32,
 }
 
 impl Hype {
     /// Kapak yayı: hafif yaylı (sönüm ~0,55), vuruştan sonra bir kez taşıp oturur.
     fn spring(&mut self, dt: f32) {
         let dt = dt.min(1.0 / 20.0);
-        let (k, c) = (230.0, 17.0);
+        // Sert yay (tepe ~45 ms): yumuşak yay vuruştan ~80 ms sonra tepe yapıyordu, kapak
+        // sesin gerisinde kalıyordu.
+        let (k, c) = (900.0, 36.0);
         self.kick_v += (-k * self.kick - c * self.kick_v) * dt;
         self.kick += self.kick_v * dt;
     }
@@ -99,7 +103,7 @@ impl Hype {
         // Güçlü vuruş kapağı belirgin, hafif vuruş neredeyse hiç itmez (karesel). Hi-hat/trampet
         // bandından gelen vuruş kapağı neredeyse hiç itmez: kapağı davul oynatır.
         let push = if band == 0 { 1.0 } else { 0.22 };
-        self.kick_v += push * (0.45 * strength * strength + if drop { 0.25 } else { 0.0 });
+        self.kick_v += push * (0.9 * strength * strength + if drop { 0.5 } else { 0.0 });
         self.kick += self.kick_v * dt.min(1.0 / 20.0);
         if drop {
             self.drop = 1.0;
@@ -136,12 +140,10 @@ impl Hype {
         let hits = [pulse.kick_hit, pulse.snare_hit, pulse.hat_hit];
         let edges: [f32; 3] = std::array::from_fn(|i| (hits[i] - self.prev_hits[i]).max(0.0));
         self.prev_hits = hits;
-        // Davul: ölçünün ilk vuruşunda daha geniş dalga (ölçü başı duyulur, görünür de olsun).
-        if edges[0] > 0.18 {
-            let strength = (hits[0] * (1.0 + 0.6 * pulse.downbeat)).min(1.0);
-            self.rings[self.next_ring] = (now, strength);
-            self.next_ring = (self.next_ring + 1) % self.rings.len();
-        }
+        // Davul dalgasını yakalayıcının vuruşu açar (`burst`): spektrum bandı FFT penceresi ve
+        // zarf yüzünden ~30 ms geç kalıyordu. Ölçü başı burada yalnız dalgayı büyütür.
+        self.downbeat = pulse.downbeat;
+        let _ = edges[0];
         // Trampet/alkış: sırayla bir sağa bir sola yalayan ışık.
         if edges[1] > 0.20 {
             let dir = if self.next_slap.is_multiple_of(2) { 1.0 } else { -1.0 };
@@ -179,8 +181,10 @@ impl Hype {
         // Spektrum varken dalgaları bant vuruşları açar (davul davul gibi, hi-hat hi-hat gibi).
         // Spektrum yoksa (uzak cihazda çalıyor, ilk kareler) yakalayıcının vuruşu dalgayı açar;
         // zayıf vuruşlar ve tiz bant sahneyi doldurmasın.
-        if !spectrum && beat.band == 0 && beat.strength > 0.25 {
-            self.rings[self.next_ring] = (now, beat.strength.max(if beat.drop { 1.0 } else { 0.0 }));
+        let _ = spectrum;
+        if beat.band == 0 && beat.strength > 0.25 {
+            let s = (beat.strength * (1.0 + 0.6 * self.downbeat)).min(1.0);
+            self.rings[self.next_ring] = (now, s.max(if beat.drop { 1.0 } else { 0.0 }));
             self.next_ring = (self.next_ring + 1) % self.rings.len();
         }
     }
@@ -194,9 +198,10 @@ impl Hype {
     pub(crate) fn draw(&mut self, p: &egui::Painter, stage: Rect, cover: Rect, tint: Color32, now: f64, dt: f32, rich: bool, pulse: &Pulse) {
         self.hats = pulse.hats;
         self.band_events(pulse, now, dt);
-        // Hızlı yükseliş (~60 ms), sönüş `punch` ile.
+        // Anında yükseliş, sönüş `punch` ile.
         let target = self.punch();
-        self.glow = if target > self.glow { self.glow + (target - self.glow) * (1.0 - (-dt / 0.06).exp()) } else { target };
+        // Işık vuruşla aynı karede tepe yapar (eski ~60 ms yükseliş tepeyi ~95 ms geciktiriyordu).
+        self.glow = target;
         let focus = if cover.is_positive() { cover.center() } else { stage.center() };
         let base = if cover.is_positive() { cover.width() * 0.5 } else { stage.height() * 0.3 };
         // Spektrum yoksa (uzak cihaz, ilk kareler) kick yerine ölçülen bas kullanılır.

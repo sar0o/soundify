@@ -445,6 +445,9 @@ pub(crate) struct Delay {
     last: Heard,
 }
 
+/// Çizimden ekrana geçen süre (sn, 60 Hz'de ~1,5 kare).
+const DISPLAY_LAG: f32 = 0.025;
+
 /// Kuyrukta en çok bu kadar kare tutulur (0,5 sn gecikme × 240 Hz'den bol).
 const DELAY_MAX: usize = 160;
 
@@ -454,7 +457,9 @@ impl Delay {
         if self.q.len() >= DELAY_MAX {
             self.q.pop_front();
         }
-        self.q.push_back((now + lead.clamp(0.0, 0.6) as f64, m));
+        // Çizilen kare ekrana ~1,5 kare sonra çıkar (çift tampon + pencere birleştirici):
+        // o kadar erken çıkarılır, yoksa efektler bu kadar geç kalıyordu.
+        self.q.push_back((now + (lead - DISPLAY_LAG).clamp(0.0, 0.8) as f64, m));
     }
 
     /// Sırası gelen en yeni görüntü. Hiçbiri gelmediyse en son verilen (ilk `lead` saniyede
@@ -466,9 +471,10 @@ impl Delay {
         self.last
     }
 
+    /// Bekleyenleri at (parça değişti). Son görüntü kalır: sayaçlar sıfıra düşüp yeniden
+    /// yükselince sahte bir vuruş sayılıyordu.
     pub(crate) fn clear(&mut self) {
         self.q.clear();
-        self.last = Heard::default();
     }
 }
 
@@ -490,13 +496,15 @@ mod tests {
         for i in 0..6u32 {
             d.push(i as f64 * 0.02, 0.12, at(i));
         }
+        // Ekran gecikmesi (`DISPLAY_LAG`) kadar erken çıkar: 0,12 − 0,025 = 0,095.
         assert_eq!(d.take(0.05).beats, 0, "daha duyulmadı: ilk kare bile erken");
-        assert_eq!(d.take(0.125).beats, 0, "t=0'daki kare tam şimdi duyuldu");
-        assert_eq!(d.take(0.19).beats, 3, "t=0,06'ya kadarki kareler duyuldu");
+        assert_eq!(d.take(0.10).beats, 0, "t=0'daki kare tam şimdi ekranda");
+        assert_eq!(d.take(0.165).beats, 3, "t=0,06'ya kadarki kareler duyuldu");
         // Birkaç kare atlansa da sayaç o ana dek olan bütün vuruşları taşır.
         assert_eq!(d.take(0.30).beats, 5);
+        d.push(0.31, 0.12, at(9));
         d.clear();
-        assert_eq!(d.take(10.0).beats, 0, "parça değişti: hat boşaldı");
+        assert_eq!(d.take(10.0).beats, 5, "parça değişti: bekleyenler atıldı, son görüntü kaldı (sayaç sıfırlanıp sahte vuruş saymasın)");
     }
 
     #[test]

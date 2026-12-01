@@ -82,7 +82,10 @@ impl App {
     }
 
     pub(crate) fn chill_stats(&mut self, ui: &mut egui::Ui, card: Rect) {
-        self.chill_padded(ui, card, |app, ui| app.stats_page(ui));
+        let covers: Vec<Option<String>> = self.top_artists().into_iter().map(|a| a.image).collect();
+        let (today_ms, _) = self.today_summary(ui.ctx());
+        let meta = if today_ms > 0 { t!("tema.bugun", sure = crate::ui::data::fmt_long(today_ms)) } else { t!("tema.bugun_yok").to_string() };
+        self.chill_wrapped(ui, card, t!("istatistik.baslik"), &meta, &covers, |app, ui| app.stats_page(ui));
     }
 
     pub(crate) fn chill_settings(&mut self, ui: &mut egui::Ui, card: Rect) {

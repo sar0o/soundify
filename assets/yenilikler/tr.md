@@ -15,7 +15,7 @@
 - [sihir] Kapak başlığın arkasında: Bir listeye girince o listenin kapak fotoğrafı dev başlığın hemen sağında net duruyor; kenarları kapağın bulanığına, solu başlığın arkasındaki pembe pusa eriyor. Fotoğrafın yeri başlığın uzunluğuna göre ayarlanıyor. Albümde ve sanatçıda da aynı.
 - [sihir] Geçişler: Listeden listeye geçince eski kapak yenisine çapraz söner, başlık aşağıdan çıkar, tablo ardından solarak gelir. Tablo kaydırıldıkça afiş paralaksla ince bir şeride daralır, sütun başlıkları altına yapışır.
 - [ses] Renkler çalan şarkıdan: Pencerenin pastel bulutları, oynatıcıdaki ışıltı ve alt kartın rengi çalan kapağın renginden geliyor; şarkı değişince yavaşça dönüyor.
-- [duzelt] Afiş referanstaki gibi yalın: Yalnız ⋯ ve iğne kaldı. Karıştır, kapak değiştir ve listede ara ⋯ menüsünde; arama (⌘F) ve sıralama sütun başlıklarının sağında beliriyor. Oynatıcıda ses kaydırıcısı ses simgesinin üzerine gelince açılıyor.
+- [duzelt] Afiş referanstaki gibi yalın: Yalnız üç nokta ve iğne kaldı. Karıştır, kapak değiştir ve listede ara üç nokta menüsünde; arama (⌘F) ve sıralama sütun başlıklarının sağında beliriyor. Oynatıcıda ses kaydırıcısı ses simgesinin üzerine gelince açılıyor.
 
 ## 0.5.0
 - [sihir] Chill Vibes artık kendi uygulaması: Tema seçilince her sayfa kendine özgü çiziliyor. Çalma listesi referanstaki gibi kenardan kenara afişle (dev başlık, ışıltılı oynat düğmesi) ve buzlu tabloyla açılıyor; albüm ve sanatçıda kapak ya da portre afişin solunda duruyor.
@@ -47,7 +47,7 @@
 - [sihir] Yeni tema: Chill Vibes. Ayarlar → Görünüm'den seçiliyor. Şeftaliden lilaya giden degrade zeminin üstünde buzlu beyaz kartlar, mor-mavi vurgu ve siyah oynat düğmesi var.
 - [sihir] Üstte sekmeler: Chill Vibes'ta gezinme üst çubukta (Ana sayfa / Çalma listeleri / Albümler / Sanatçılar). Yanında geniş bir arama kutusu, yenilikler zili ve ayarlar menüsü duruyor.
 - [sihir] Kapaklı kenar çubuğu: Solda "Son çalınanlar" listesi büyük kapaklarla duruyor. Kapağın üstünde parça sayısı, çalan listede hoparlör işareti var; çift tıklayınca liste çalmaya başlıyor.
-- [sihir] Afişli liste başı: Liste ve albüm sayfası kapaktan geniş bir afişle açılıyor. Üstünde dev başlık, sağda ışıltılı degrade oynat düğmesi, altta "⋯" ve sabitleme iğnesi var.
+- [sihir] Afişli liste başı: Liste ve albüm sayfası kapaktan geniş bir afişle açılıyor. Üstünde dev başlık, sağda ışıltılı degrade oynat düğmesi, altta üç nokta ve sabitleme iğnesi var.
 - [istatistik] Sağda dinleme kartı: En çok dinlediğin sanatçılar ve bugün ne kadar dinlediğin görünüyor; tek tıkla istatistiklere gidiliyor.
 - [ses] Tam genişlik oynatıcı: Altta buzlu şerit; denetimlerin hemen yanında uzun bir ilerleme çubuğu var.
 

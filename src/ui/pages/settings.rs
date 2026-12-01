@@ -166,13 +166,20 @@ impl App {
         // ---- sol: başlık, arama, kategoriler ----
         let side = Rect::from_min_size(area.min, vec2(if wide { side_w } else { area.width() }, area.height()));
         let mut y = side.top() + ds::S2;
+        // Chill Vibes: büyük başlık, beyaz arama, kayan seçim kartlı kategoriler.
+        let chill = crate::ui::chill::active();
         // Telefonda başlık üst çubukta.
         if !ds::phone() {
-            kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, t!("ayarlar.baslik"), ds::h1(), ds::text(), side.width());
-            y += 52.0;
+            let font = if chill { crate::fonts::bold(34.0) } else { ds::h1() };
+            kit::text(ui, pos2(side.left(), y + 18.0), Align2::LEFT_CENTER, t!("ayarlar.baslik"), font, ds::text(), side.width());
+            y += if chill { 60.0 } else { 52.0 };
         }
-        let search = Rect::from_min_size(pos2(side.left(), y), vec2(if wide { side_w - ds::S4 } else { area.width().min(420.0) }, 38.0));
-        ui.painter().rect_filled(search, ds::r_s(), ds::item());
+        let search = Rect::from_min_size(pos2(side.left(), y), vec2(if wide { side_w - ds::S4 } else { area.width().min(420.0) }, if chill { 42.0 } else { 38.0 }));
+        if chill {
+            ui.painter().rect_filled(search, 12.0, egui::Color32::from_white_alpha(200));
+        } else {
+            ui.painter().rect_filled(search, ds::r_s(), ds::item());
+        }
         icons::paint_at(ui.painter(), pos2(search.left() + 18.0, search.center().y), 15.0, Icon::Search, ds::text2());
         let edit = egui::TextEdit::singleline(&mut self.settings_query).frame(egui::Frame::NONE).font(ds::body()).align(Align2::LEFT_CENTER).hint_text(egui::RichText::new(t!("ayarlar.ara")).color(ds::text3()));
         let r = kit::put(ui, "ayar-ara", Rect::from_min_max(pos2(search.left() + 34.0, search.top()), pos2(search.right() - 8.0, search.bottom())), edit);
@@ -185,8 +192,44 @@ impl App {
         }
         y = search.bottom() + ds::S3;
         let query = self.settings_query.trim().to_lowercase();
-        let cat_h = 40.0;
-        if wide {
+        let cat_h = if chill { 46.0 } else { 40.0 };
+        if wide && chill {
+            // Seçili kategorinin beyaz kartı satırlar arasında kayar.
+            let list: Vec<(&'static str, Icon)> = sections().collect();
+            let sel = list.iter().position(|(id, _)| query.is_empty() && self.settings_cat == *id);
+            let row_at = |i: usize| Rect::from_min_size(pos2(side.left() - ds::S2, y + i as f32 * (cat_h + 2.0)), vec2(side_w - ds::S2, cat_h));
+            if let Some(i) = sel {
+                let secs = if ds::reduced(ui.ctx()) { 0.0 } else { 0.22 };
+                let ty = ui.ctx().animate_value_with_time(egui::Id::NULL.with("chill-ayar-secili"), row_at(i).top(), secs);
+                let band = Rect::from_min_size(pos2(row_at(i).left(), ty), row_at(i).size());
+                kit::shadow(ui, band, 14.0, 14, [0, 4], egui::Color32::from_black_alpha(18));
+                ui.painter().rect_filled(band, 14.0, egui::Color32::WHITE);
+            }
+            let stops = crate::ui::chill::prefs::get().accent.stops(None);
+            for (i, (id, icon)) in list.into_iter().enumerate() {
+                let label = section_label(id);
+                let row = row_at(i);
+                let on = sel == Some(i);
+                let resp = kit::click(ui, row, ("ayar-kategori", id), label);
+                let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered() && !on, ds::FAST);
+                if hv > 0.0 {
+                    ui.painter().rect_filled(row, 14.0, egui::Color32::from_white_alpha((110.0 * hv) as u8));
+                }
+                let on_k = ds::anim(ui.ctx(), resp.id.with("on"), on, ds::MED);
+                let ib = Rect::from_center_size(pos2(row.left() + 26.0, row.center().y), vec2(30.0, 30.0));
+                ui.painter().rect_filled(ib, 9.0, crate::ui::chill::spec::PILL);
+                if on_k > 0.01 {
+                    kit::round_gradient(ui, ib.shrink(15.0 * (1.0 - on_k)), 9.0, stops[0], stops[2], true);
+                }
+                icons::paint_at(ui.painter(), ib.center(), 16.0, icon, ds::mix(egui::Color32::from_rgb(60, 58, 66), egui::Color32::WHITE, on_k));
+                let font = if on { crate::fonts::bold(16.0) } else { crate::fonts::regular(16.0) };
+                kit::text(ui, pos2(row.left() + 52.0 + 2.0 * hv, row.center().y), Align2::LEFT_CENTER, label, font, ds::text(), row.width() - 60.0);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.settings_cat = id;
+                    self.settings_query.clear();
+                }
+            }
+        } else if wide {
             for (id, icon) in sections() {
                 let label = section_label(id);
                 let row = Rect::from_min_size(pos2(side.left() - ds::S2, y), vec2(side_w - ds::S2, cat_h));
@@ -322,6 +365,9 @@ impl App {
             }
             if show("arayuz") {
                 self.settings_interface(ui, w);
+                if crate::ui::chill::active() {
+                    self.settings_chill(ui, w);
+                }
             }
             if show("performans") {
                 self.settings_performance(ui, w);
@@ -1525,6 +1571,96 @@ impl App {
         });
     }
 
+    /// Chill Vibes'ın kişiselleştirmesi (yalnız tema Chill iken).
+    fn settings_chill(&mut self, ui: &mut egui::Ui, w: f32) {
+        use crate::ui::chill::prefs::{self, Accent, Backdrop, Banner, Side};
+        group(ui, t!("chill.ayar_grup"));
+        let p = prefs::get();
+        let save = |app: &mut App, n: prefs::Prefs| {
+            prefs::set(n);
+            let db = app.engine.db.clone();
+            prefs::save(&n, |k, v| {
+                let _ = db.set(k, v);
+            });
+        };
+        row(self, ui, w, Pos::First, 76.0, t!("chill.ayar_vurgu"), t!("chill.ayar_vurgu_alt"), |app, ui, ctrl| {
+            // Degradeli yuvarlak gözler; seçilinin çevresinde halka.
+            let d = 30.0;
+            let mut x = ctrl.right() - d / 2.0 - 2.0;
+            for a in Accent::ALL.iter().rev() {
+                let c = egui::pos2(x, ctrl.center().y);
+                let r = Rect::from_center_size(c, egui::Vec2::splat(d));
+                let resp = kit::click(ui, r.expand(3.0), ("chill-vurgu", a.key()), a.label()).on_hover_text(a.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let hv = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+                let rr = r.expand(1.5 * hv);
+                let stops = a.stops(None);
+                if *a == Accent::Cover {
+                    // Kapaktan: dört renkli dilimli göz.
+                    ui.painter().circle_filled(c, rr.width() / 2.0, egui::Color32::from_rgb(236, 232, 240));
+                    for (i, col) in [egui::Color32::from_rgb(236, 120, 120), egui::Color32::from_rgb(240, 196, 96), egui::Color32::from_rgb(96, 186, 160), egui::Color32::from_rgb(112, 120, 230)].into_iter().enumerate() {
+                        let a0 = i as f32 * std::f32::consts::FRAC_PI_2;
+                        let pts: Vec<egui::Pos2> = std::iter::once(c).chain((0..=8).map(|k| {
+                            let t = a0 + std::f32::consts::FRAC_PI_2 * k as f32 / 8.0;
+                            c + egui::vec2(t.cos(), t.sin()) * (rr.width() / 2.0 - 3.0)
+                        })).collect();
+                        ui.painter().add(egui::Shape::convex_polygon(pts, col, egui::Stroke::NONE));
+                    }
+                } else {
+                    kit::round_gradient(ui, rr, rr.width() / 2.0, stops[0], stops[2], true);
+                }
+                if p.accent == *a {
+                    ui.painter().circle_stroke(c, d / 2.0 + 4.0, egui::Stroke::new(2.0, ds::text()));
+                }
+                if resp.clicked() {
+                    save(app, prefs::Prefs { accent: *a, ..p });
+                }
+                x -= d + 12.0;
+            }
+        });
+        row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_zemin"), t!("chill.ayar_zemin_alt"), |app, ui, ctrl| {
+            if let Some(v) = chips(ui, ctrl, "chill-zemin", &[(Backdrop::Cover, t!("chill.zemin_kapak")), (Backdrop::Fixed, t!("chill.zemin_sabit")), (Backdrop::Plain, t!("chill.zemin_duz"))], p.backdrop) {
+                save(app, prefs::Prefs { backdrop: v, ..p });
+            }
+        });
+        row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_afis"), t!("chill.ayar_afis_alt"), |app, ui, ctrl| {
+            if let Some(v) = chips(ui, ctrl, "chill-afis", &[(Banner::Photo, t!("chill.afis_foto")), (Banner::Blur, t!("chill.afis_bulanik")), (Banner::Color, t!("chill.afis_renk"))], p.banner) {
+                save(app, prefs::Prefs { banner: v, ..p });
+            }
+        });
+        row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_sag"), t!("chill.ayar_sag_alt"), |app, ui, ctrl| {
+            if let Some(v) = chips(ui, ctrl, "chill-sag", &[(Side::Artists, t!("chill.sag_sanatcilar")), (Side::UpNext, t!("chill.sag_siradaki"))], p.side) {
+                save(app, prefs::Prefs { side: v, ..p });
+            }
+        });
+        let corner = if p.radius <= 10.0 { 8 } else if p.radius <= 17.0 { 14 } else { 22 };
+        row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_kose"), t!("chill.ayar_kose_alt"), |app, ui, ctrl| {
+            if let Some(v) = chips(ui, ctrl, "chill-kose", &[(8, t!("chill.kose_keskin")), (14, t!("chill.kose_orta")), (22, t!("chill.kose_yumusak"))], corner) {
+                save(app, prefs::Prefs { radius: v as f32, ..p });
+            }
+        });
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_sik"), t!("chill.ayar_sik_alt"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, "chill-sik", p.compact) {
+                save(app, prefs::Prefs { compact: !p.compact, ..p });
+            }
+        });
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_canli"), t!("chill.ayar_canli_alt"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, "chill-canli", p.live) {
+                save(app, prefs::Prefs { live: !p.live, ..p });
+            }
+        });
+        row_switch(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_isilti"), t!("chill.ayar_isilti_alt"), |app, ui, ctrl| {
+            if button::toggle(ui, ctrl, "chill-isilti", p.glow) {
+                save(app, prefs::Prefs { glow: !p.glow, ..p });
+            }
+        });
+        row(self, ui, w, Pos::Last, 76.0, t!("chill.ayar_sifirla"), t!("chill.ayar_sifirla_alt"), |app, ui, ctrl| {
+            let (_, resp) = button::pill(ui, ctrl.right_center(), Align2::RIGHT_CENTER, "chill-sifirla", t!("chill.sifirla"), Some(Icon::Refresh));
+            if resp.clicked() {
+                save(app, prefs::Prefs::default());
+            }
+        });
+    }
+
     fn settings_privacy(&mut self, ui: &mut egui::Ui, w: f32) {
         group(ui, t!("ayarlar.gizlilik"));
         let private = self.engine.state.lock().unwrap().private_session;
@@ -1705,6 +1841,7 @@ impl App {
             _ => None,
         };
         self.hype_offset = kv("cosku_gecikme").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        crate::ui::chill::prefs::set(crate::ui::chill::prefs::load(kv));
         self.keymap = crate::ui::keymap::Keymap::from_kv(kv("kisayollar").as_deref());
         crate::ui::keymap::set_menu_keymap(&self.keymap);
         let pref = crate::ui::ThemePref::from_kv(kv("tema").as_deref());
@@ -1874,7 +2011,8 @@ fn group(ui: &mut egui::Ui, title: &str) {
 fn draw_group(ui: &mut egui::Ui, title: &str) {
     ui.add_space(ds::S5);
     let r = kit::space(ui, vec2(ui.available_width(), 30.0));
-    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, ds::h3(), ds::text(), r.width());
+    let font = if crate::ui::chill::active() { crate::fonts::bold(21.0) } else { ds::h3() };
+    kit::text(ui, r.left_center(), Align2::LEFT_CENTER, title, font, ds::text(), r.width());
     ui.add_space(ds::S2);
 }
 
@@ -1899,14 +2037,19 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
 
 /// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
 /// aygıtlar yok.
-const PORTABLE_KEYS: [&str; 41] = [
-    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme",
+const PORTABLE_KEYS: [&str; 49] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti",
 ];
 
 /// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk
 /// kaybolmasın diye menü beyazı.
 fn row_bg() -> egui::Color32 {
-    if ds::look().nav == crate::ui::theme::Nav::TopTabs { ds::popup() } else { ds::surface() }
+    if ds::look().nav == crate::ui::theme::Nav::TopTabs { egui::Color32::from_white_alpha(225) } else { ds::surface() }
+}
+
+/// Satır kartının köşesi (Chill'de kartlarla aynı yumuşaklıkta).
+fn row_r() -> u8 {
+    if crate::ui::chill::active() { (crate::ui::chill::prefs::card_r() * 0.8).round() as u8 } else { ds::r_m() as u8 }
 }
 
 /// Başlık ve açıklamanın altında satır genişliğinde içerik olan satır (tema kartları, renkler).
@@ -1937,7 +2080,7 @@ fn row_block(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, title: &str, de
     if matches!(pos, Pos::First | Pos::Middle) {
         ui.add_space(-ui.spacing().item_spacing.y);
     }
-    let k = ds::r_m() as u8;
+    let k = row_r();
     let cr = match pos {
         Pos::Only => CornerRadius::same(k),
         Pos::First => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },
@@ -2077,7 +2220,7 @@ fn row_impl(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title: &
     if matches!(pos, Pos::First | Pos::Middle) {
         ui.add_space(-ui.spacing().item_spacing.y);
     }
-    let k = ds::r_m() as u8;
+    let k = row_r();
     let cr = match pos {
         Pos::Only => CornerRadius::same(k),
         Pos::First => CornerRadius { nw: k, ne: k, sw: 0, se: 0 },

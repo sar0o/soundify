@@ -42,6 +42,12 @@ pub(crate) fn item(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
 
 /// Menü içi bölüm başlığı: küçük, harf aralıklı, satırların yazı çizgisinde.
 pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    if chill() {
+        let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
+        let (rect, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+        super::text(ui, pos2(rect.left() + 12.0, rect.center().y + 3.0), egui::Align2::LEFT_CENTER, text, crate::fonts::regular(13.5), ds::text3(), w - 24.0);
+        return;
+    }
     let w = if ui.is_sizing_pass() { 220.0 } else { ui.available_width().max(220.0) };
     let (rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     super::text_spaced_font(ui, pos2(rect.left() + 12.0, rect.center().y + 2.0), egui::Align2::LEFT_CENTER, &crate::ui::data::tr_upper(text), crate::fonts::bold(10.5), 1.2, ds::text3());
@@ -58,7 +64,47 @@ pub(crate) fn submenu<R>(ui: &mut egui::Ui, icon: Icon, text: &str, add: impl Fn
     egui::containers::menu::SubMenu::new().show(ui, &resp, add).map(|r| r.inner)
 }
 
+/// Chill Vibes'ın kendi menüsü (masaüstünde): beyaz, büyük köşeli, gölgeli kart; satırlarda
+/// gri simge karosu, üzerine gelince karo vurgu degradesiyle dolar.
+fn chill() -> bool {
+    crate::ui::chill::active()
+}
+
+fn chill_row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
+    let font = crate::fonts::regular(15.5);
+    let natural = galley(ui, text, font.clone(), ds::text(), f32::INFINITY).size().x + if chevron { 96.0 } else { 72.0 };
+    let w = if ui.is_sizing_pass() { natural.clamp(236.0, ds::MENU_MAX_W) } else { ui.available_width().max(236.0) };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 42.0), Sense::click());
+    label(&resp, egui::Role::Button, text);
+    let enabled = ui.is_enabled();
+    let on = enabled && (resp.hovered() || resp.has_focus() || resp.is_pointer_button_down_on());
+    let hv = ds::anim(ui.ctx(), resp.id.with("chill-h"), on, ds::FAST);
+    let pr = ds::anim(ui.ctx(), resp.id.with("chill-p"), resp.is_pointer_button_down_on(), 0.08);
+    if hv > 0.0 {
+        ui.painter().rect_filled(rect.shrink2(vec2(2.0 * (1.0 - hv), 0.0)), 12.0, egui::Color32::from_rgba_unmultiplied(236, 234, 240, (255.0 * hv) as u8));
+    }
+    let tile = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(30.0 * (1.0 - 0.06 * pr)));
+    ui.painter().rect_filled(tile, 9.0, crate::ui::chill::spec::PILL);
+    if hv > 0.01 {
+        let [a, _, b] = crate::ui::chill::prefs::get().accent.stops(None);
+        let k = tile.shrink(15.0 * (1.0 - hv));
+        super::round_gradient(ui, k, 9.0 * hv, a, b, true);
+    }
+    let ic = if enabled { ds::mix(egui::Color32::from_rgb(60, 58, 66), egui::Color32::WHITE, hv) } else { ds::text3() };
+    icons::paint_at(ui.painter(), tile.center(), 16.0 * (1.0 + 0.08 * hv), icon, ic);
+    let g = galley(ui, text, font, ds::text(), w - if chevron { 84.0 } else { 60.0 });
+    let tc = if enabled { ds::text() } else { ds::text3() };
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 50.0 + 3.0 * hv, rect.center().y - g.size().y / 2.0), g, tc);
+    if chevron {
+        icons::paint_at(ui.painter(), pos2(rect.right() - 18.0 + 2.0 * hv, rect.center().y), 14.0, Icon::ChevronRight, ds::text3());
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn row(ui: &mut egui::Ui, icon: Icon, text: &str, chevron: bool) -> Response {
+    if chill() {
+        return chill_row(ui, icon, text, chevron);
+    }
     // Telefonda alttan açılan sayfanın satırları: parmak boyunda, büyük yazı.
     let phone = ds::phone();
     let (h, font, glyph, tx) = if phone { (50.0, egui::FontId::proportional(16.5), 22.0, 50.0) } else { (34.0, ds::body(), 17.0, 38.0) };
@@ -100,6 +146,14 @@ pub(crate) fn popup_menu<R>(resp: &Response, align: egui::RectAlign, add: impl F
 /// Menü çerçevesi o anki paletten (büyük oynatıcıda açılan menü koyu, açık temada beyaz).
 /// Telefonda alttan açılan sayfa: büyük yuvarlak köşeler, geniş iç boşluk.
 fn menu_frame(ui: &egui::Ui) -> egui::Frame {
+    if chill() {
+        return egui::Frame::NONE
+            .fill(egui::Color32::from_rgba_unmultiplied(253, 252, 254, 250))
+            .corner_radius(18)
+            .inner_margin(egui::Margin::same(8))
+            .stroke(egui::Stroke::new(1.0, egui::Color32::from_black_alpha(10)))
+            .shadow(egui::Shadow { offset: [0, 14], blur: 40, spread: 0, color: egui::Color32::from_black_alpha(46) });
+    }
     let f = egui::Frame::menu(ui.style()).fill(ds::popup()).stroke(egui::Stroke::new(1.0, ds::border()));
     if ds::phone() { f.corner_radius(18).inner_margin(egui::Margin { left: 10, right: 10, top: 18, bottom: 10 }) } else { f }
 }
@@ -216,6 +270,11 @@ pub(crate) fn row_menu_active(ui: &egui::Ui, id: impl egui::AsIdSalt) -> bool {
 
 pub(crate) fn sep(ui: &mut egui::Ui) {
     let w = if ui.is_sizing_pass() { 0.0 } else { ui.available_width() };
+    if chill() {
+        let (r, _) = ui.allocate_exact_size(vec2(w, 13.0), Sense::hover());
+        ui.painter().line_segment([pos2(r.left() + 12.0, r.center().y), pos2(r.right() - 12.0, r.center().y)], egui::Stroke::new(1.0, egui::Color32::from_black_alpha(16)));
+        return;
+    }
     let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
     ui.painter().line_segment([pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)], egui::Stroke::new(1.0, ds::divider()));
 }

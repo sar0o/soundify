@@ -234,7 +234,7 @@ impl App {
         let _ = if s.manual { db.set(&k_rate, &format!("{:.3}", s.rate)) } else { db.delete(&k_rate) };
     }
 
-    pub(super) fn now_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now, lyrics: Option<Result<Option<Lyrics>, String>>, t_now: f64) {
+    pub(crate) fn now_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, t: &Track, now: &Now, lyrics: Option<Result<Option<Lyrics>, String>>, t_now: f64) {
         if self.lv.track != t.id {
             self.lv = LyricsView { track: t.id.clone(), ..LyricsView::new(self.lv.size) };
         }

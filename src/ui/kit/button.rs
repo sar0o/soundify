@@ -212,6 +212,22 @@ pub(crate) fn toggle(ui: &egui::Ui, area: Rect, id: &str, on: bool) -> bool {
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, id));
     let t = ds::anim(ui.ctx(), ui.make_persistent_id(("anahtar-anim", id)), on, ds::MED);
     let h = ds::anim(ui.ctx(), resp.id.with("h"), resp.hovered(), ds::FAST);
+    if crate::ui::chill::active() {
+        // Chill: kapalıyken açık gri, açılınca vurgu degradesi; tutamak gölgeli, kayarken uzar.
+        let off = with_alpha(Color32::BLACK, (30.0 + 16.0 * h) as u8);
+        ui.painter().rect_filled(r, 12.0, off);
+        if t > 0.01 {
+            let [a, _, b] = crate::ui::chill::prefs::get().accent.stops(None);
+            super::round_gradient(ui, r, 12.0, with_alpha(a, (255.0 * t) as u8), with_alpha(b, (255.0 * t) as u8), false);
+        }
+        let stretch = 4.0 * (1.0 - (2.0 * t - 1.0).abs());
+        let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, t);
+        let knob = Rect::from_center_size(pos2(x, r.center().y), vec2(18.0 + stretch, 18.0));
+        super::shadow(ui, knob, 9.0, 6, [0, 2], Color32::from_black_alpha(50));
+        ui.painter().rect_filled(knob, 9.0, Color32::WHITE);
+        focus_ring(ui, &resp, r, 12.0);
+        return resp.clicked();
+    }
     let bg = ds::mix(ds::mix(ds::track(), ds::text3(), h), ds::green(), t);
     ui.painter().rect_filled(r, 12.0, bg);
     let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, t);

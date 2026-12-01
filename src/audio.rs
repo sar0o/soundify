@@ -410,6 +410,7 @@ impl Output {
             frames: 0,
             started: None,
             lead: 0.0,
+            drift: Drift::default(),
             ring: vec![0.0; FFT_N],
             ring_pos: 0,
             fft_re: vec![0.0; FFT_N],
@@ -441,6 +442,10 @@ struct Tap {
     started: Option<Instant>,
     /// Yumuşatılmış gecikme (sn): tek tek dilimler işletim sisteminin zamanlamasıyla titrer.
     lead: f32,
+    /// Saat kayması düzeltmesi: ses kartının saati ile sistem saati arasındaki fark (onlarca
+    /// ppm) ham ölçümü saatte yüzlerce ms kaydırıyor, uyku/takılma onu kalıcı bozuyordu.
+    /// Her pencerenin en küçük ham değeri ilk pencereninkiyle karşılaştırılır; fark kaymadır.
+    drift: Drift,
     /// Spektrum için son `FFT_N` tek kanal örnek (halka).
     ring: Vec<f32>,
     ring_pos: usize,
@@ -455,6 +460,39 @@ struct Tap {
 /// ilk doldurmadan kalan, yani tampon derinliğidir.
 fn queued_secs(frames: u64, since_start: Duration) -> f64 {
     frames as f64 / MASTER_RATE as f64 - since_start.as_secs_f64()
+}
+
+/// Ham kuyruk ölçümünün kayması (bkz. `Tap::drift`). Çekme düzeninde (CoreAudio, WASAPI)
+/// ham değer bir tampon boyunca testere dişi çizer; dişin dibi gerçekte sabittir, yalnız saat
+/// farkıyla yavaşça kayar. İlk pencerenin dibi referans: sonrakilerin dibi ondan ne kadar
+/// uzaklaştıysa o kadar düzeltilir (mutlak tampon derinliği korunur).
+#[derive(Default)]
+struct Drift {
+    window_start: Option<Instant>,
+    window_min: f64,
+    reference: Option<f64>,
+    offset: f64,
+}
+
+/// Kayma penceresi.
+const DRIFT_WINDOW: Duration = Duration::from_secs(6);
+
+impl Drift {
+    fn correct(&mut self, raw: f64, now: Instant) -> f64 {
+        let start = *self.window_start.get_or_insert(now);
+        if self.window_min.is_nan() || raw < self.window_min || now == start {
+            self.window_min = raw;
+        }
+        if now.duration_since(start) >= DRIFT_WINDOW {
+            match self.reference {
+                None => self.reference = Some(self.window_min),
+                Some(r) => self.offset = self.window_min - r,
+            }
+            self.window_start = Some(now);
+            self.window_min = raw;
+        }
+        raw - self.offset
+    }
 }
 
 impl Tap {
@@ -472,7 +510,7 @@ impl Tap {
         let now = Instant::now();
         let started = *self.started.get_or_insert(now);
         self.frames += (TAP_CHUNK / 2) as u64;
-        let queued = queued_secs(self.frames, now.duration_since(started));
+        let queued = self.drift.correct(queued_secs(self.frames, now.duration_since(started)), now);
         // Tek dilimler işletim sisteminin zamanlamasıyla titrer; ~2 sn'lik yumuşatma ve
         // makul bir sınır (çok uzun bir sapma = aygıt uyudu/geri geldi, ölçüm bozuk).
         let want = (queued as f32).clamp(0.0, 0.5);
@@ -741,8 +779,149 @@ pub fn default_output() -> Option<String> {
     rodio::cpal::default_host().default_output_device().and_then(|d| d.name().ok())
 }
 
+/// Açık akışın aygıtı (adıyla; `None` varsayılan) ve son okunan çıkış gecikmesi.
+static OPEN_DEVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static LATENCY: std::sync::Mutex<(f32, Option<Instant>)> = std::sync::Mutex::new((0.0, None));
+
+/// Aygıtın kendi çıkış gecikmesi (sn): sesin aygıta verilmesinden duyulmasına kadar geçen süre
+/// (sürücü, güvenlik payı, G/Ç tamponu, Bluetooth kodlaması). Musluğun kuyruk ölçümü
+/// (`Meter::lead`) bunu göremez; coşku efektleri bu kadar erken kalıyordu (yerleşik
+/// hoparlörde ~10 ms, HDMI'da ~50 ms, Bluetooth kulaklıkta 150–250 ms). Arayüz her karede
+/// sorar; aygıttan en çok iki saniyede bir okunur (aygıt değişince kendiliğinden güncellenir).
+pub fn device_latency() -> f32 {
+    let mut l = LATENCY.lock().unwrap();
+    let now = Instant::now();
+    if l.1.is_none_or(|at| now.duration_since(at) > Duration::from_secs(2)) {
+        let dev = OPEN_DEVICE.lock().unwrap().clone();
+        l.0 = output_latency(dev.as_deref()).unwrap_or(0.0).clamp(0.0, 0.6);
+        l.1 = Some(now);
+    }
+    l.0
+}
+
+#[cfg(target_os = "macos")]
+fn output_latency(device: Option<&str>) -> Option<f32> {
+    coreaudio::latency(device)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn output_latency(_device: Option<&str>) -> Option<f32> {
+    None
+}
+
+/// CoreAudio özellik sorguları (çerçeve cpal ile zaten bağlı; ek bağımlılık yok).
+#[cfg(target_os = "macos")]
+mod coreaudio {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    const fn cc(s: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*s)
+    }
+
+    const SYSTEM: u32 = 1;
+    const GLOBAL: u32 = cc(b"glob");
+    const OUTPUT: u32 = cc(b"outp");
+    const DEFAULT_OUT: u32 = cc(b"dOut");
+    const DEVICES: u32 = cc(b"dev#");
+    const NAME: u32 = cc(b"lnam");
+    const LATENCY: u32 = cc(b"ltnc");
+    const SAFETY: u32 = cc(b"saft");
+    const BUFFER: u32 = cc(b"fsiz");
+    const STREAMS: u32 = cc(b"stm#");
+    const RATE: u32 = cc(b"nsrt");
+    const UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyDataSize(id: u32, addr: *const Address, qs: u32, q: *const c_void, size: *mut u32) -> i32;
+        fn AudioObjectGetPropertyData(id: u32, addr: *const Address, qs: u32, q: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringGetCString(s: *const c_void, buf: *mut u8, len: isize, enc: u32) -> u8;
+        fn CFRelease(s: *const c_void);
+    }
+
+    fn get<T: Copy + Default>(id: u32, selector: u32, scope: u32) -> Option<T> {
+        let addr = Address { selector, scope, element: 0 };
+        let mut v = T::default();
+        let mut size = std::mem::size_of::<T>() as u32;
+        // SAFETY: `v` T boyunda; CoreAudio en çok `size` bayt yazar.
+        let st = unsafe { AudioObjectGetPropertyData(id, &addr, 0, std::ptr::null(), &mut size, &mut v as *mut T as *mut c_void) };
+        (st == 0).then_some(v)
+    }
+
+    fn list(id: u32, selector: u32, scope: u32) -> Vec<u32> {
+        let addr = Address { selector, scope, element: 0 };
+        let mut size = 0u32;
+        // SAFETY: yalnız boyut sorulur.
+        if unsafe { AudioObjectGetPropertyDataSize(id, &addr, 0, std::ptr::null(), &mut size) } != 0 {
+            return Vec::new();
+        }
+        let mut v = vec![0u32; size as usize / 4];
+        // SAFETY: tampon `size` bayt.
+        let st = unsafe { AudioObjectGetPropertyData(id, &addr, 0, std::ptr::null(), &mut size, v.as_mut_ptr() as *mut c_void) };
+        if st != 0 {
+            return Vec::new();
+        }
+        v.truncate(size as usize / 4);
+        v
+    }
+
+    fn name(id: u32) -> Option<String> {
+        let s: usize = get::<usize>(id, NAME, GLOBAL)?;
+        if s == 0 {
+            return None;
+        }
+        let mut buf = [0u8; 256];
+        // SAFETY: `s` CoreAudio'nun verdiği (sahibi bizde) CFString; kopyalanıp bırakılır.
+        let ok = unsafe { CFStringGetCString(s as *const c_void, buf.as_mut_ptr(), buf.len() as isize, UTF8) };
+        unsafe { CFRelease(s as *const c_void) };
+        if ok == 0 {
+            return None;
+        }
+        let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+        Some(String::from_utf8_lossy(&buf[..end]).into_owned())
+    }
+
+    pub(super) fn latency(device: Option<&str>) -> Option<f32> {
+        let id = match device {
+            Some(n) => list(SYSTEM, DEVICES, GLOBAL).into_iter().find(|d| name(*d).as_deref() == Some(n)),
+            None => None,
+        }
+        .or_else(|| get::<u32>(SYSTEM, DEFAULT_OUT, GLOBAL))?;
+        let rate = get::<f64>(id, RATE, GLOBAL).filter(|r| *r > 1000.0)?;
+        let frames = get::<u32>(id, LATENCY, OUTPUT).unwrap_or(0) as f64
+            + get::<u32>(id, SAFETY, OUTPUT).unwrap_or(0) as f64
+            + get::<u32>(id, BUFFER, GLOBAL).unwrap_or(0) as f64
+            + list(id, STREAMS, OUTPUT).first().and_then(|s| get::<u32>(*s, LATENCY, GLOBAL)).unwrap_or(0) as f64;
+        Some((frames / rate) as f32)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn reads_a_sane_latency_when_an_output_exists() {
+            // CI'da çıkış aygıtı olmayabilir: yalnız okunduysa makul aralıkta olsun.
+            if let Some(l) = super::latency(None) {
+                assert!((0.0..1.0).contains(&l), "gecikme {l}");
+            }
+        }
+    }
+}
+
 /// Adı verilen aygıtta (yoksa varsayılanda) çıkış akışı aç.
 pub fn open_stream(device: Option<&str>) -> Result<rodio::OutputStream, String> {
+    *OPEN_DEVICE.lock().unwrap() = device.map(str::to_string);
+    LATENCY.lock().unwrap().1 = None;
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
     let host = rodio::cpal::default_host();
     let dev = device.and_then(|name| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(name)));

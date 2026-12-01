@@ -411,6 +411,7 @@ impl App {
         ctx.options_mut(|o| o.reduce_texture_memory = true);
         let db = engine.db.clone();
         let kv = |k: &str| db.get(k).ok().flatten();
+        chill::prefs::set(chill::prefs::load(kv));
         // Geliştirme: SOUNDIFY_ROUTE açılış sayfası ("artist:<anahtar>", "album:<anahtar>",
         // "search:<sorgu>", "list:<recent|top>" de olur).
         let route_env = std::env::var("SOUNDIFY_ROUTE").unwrap_or_default();
@@ -1483,7 +1484,8 @@ impl App {
             db: if want_spectrum { m.spectrum() } else { [-120.0; crate::audio::SPECTRUM] },
             chroma: if want_spectrum { m.chroma() } else { [0.0; 12] },
         };
-        self.beat_delay.push(now, m.lead() + self.hype_offset, got);
+        // Kuyruk + aygıtın kendi gecikmesi (sürücü, Bluetooth) + kullanıcının kaydırması.
+        self.beat_delay.push(now, m.lead() + crate::audio::device_latency() + self.hype_offset, got);
         self.heard = self.beat_delay.take(now);
     }
 }

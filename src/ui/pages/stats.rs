@@ -1061,14 +1061,17 @@ impl App {
         // ---- başlık ve süzgeçler ----
         ui.add_space(ds::S2);
         let r = kit::space(ui, vec2(w, 40.0));
-        kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("istatistik.baslik"), ds::h1(), ds::text(), w * 0.5);
+        // Chill'de başlık afişte (kaynak seçici burada kalır).
+        if !self.chill_titled {
+            kit::text(ui, r.left_center(), Align2::LEFT_CENTER, t!("istatistik.baslik"), ds::h1(), ds::text(), w * 0.5);
+        }
         let src_items: Vec<(u8, &str, Option<Icon>)> = source_labels().iter().enumerate().map(|(i, l)| (i as u8, *l, None)).collect();
         let src_w = seg_width(ui, &src_items);
         let src_inline = w - src_w - ds::S4 >= 200.0;
         if src_inline && let Some(i) = button::segmented(ui, pos2(r.right() - src_w, r.center().y), "ist-kaynak", &src_items, sel.src) {
             act = Some(Act::Sel(Sel { src: i, ..sel }));
         }
-        if let Some(f) = first {
+        if let Some(f) = first.filter(|_| !self.chill_titled) {
             let mut sub = t!("istatistik.ilk_dinleme", tarih = date_text(f, months()[f.month0() as usize], true));
             if let Some(n) = s.map(|s| s.imported).filter(|n| *n > 0) {
                 sub.push_str(" · ");

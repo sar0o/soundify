@@ -13,7 +13,7 @@
 - [sihir] The cover behind the title: Open a playlist and its cover photo sits sharp right next to the huge title; its edges melt into the blurred cover and its left into a pink haze behind the title. The photo moves with the title's length. Albums and artists work the same way.
 - [sihir] Transitions: Moving between playlists crossfades the old cover into the new one, the title rises in, then the table fades in. Scrolling the table collapses the banner into a slim strip with parallax, and the column headers stick below it.
 - [ses] Colors from the playing song: The window's pastel clouds, the player glow and the bottom card take their color from the playing cover and drift when the song changes.
-- [duzelt] A clean banner like the reference: only ⋯ and pin remain. Shuffle, change cover and search in playlist are in the ⋯ menu; search (⌘F) and sort appear to the right of the column headers. In the player, the volume slider opens when you hover the volume icon.
+- [duzelt] A clean banner like the reference: only the three dots and pin remain. Shuffle, change cover and search in playlist are in the three-dot menu; search (⌘F) and sort appear to the right of the column headers. In the player, the volume slider opens when you hover the volume icon.
 
 ## 0.5.0
 - [sihir] Chill Vibes is now its own app: When selected, every page is drawn in its own way. Playlists open like the reference, with an edge-to-edge banner (huge title, glowing play button) and a frosted table; albums and artists show the cover or portrait on the left of the banner.
@@ -45,7 +45,7 @@
 - [sihir] New theme: Chill Vibes. Pick it in Settings → Appearance. It has frosted white cards on a peach-to-lilac gradient, a purple-blue accent and a black play button.
 - [sihir] Tabs on top: In Chill Vibes, navigation sits in the top bar (Home / Playlists / Albums / Artists), next to a wide search box, a new-releases bell and the settings menu.
 - [sihir] Sidebar with covers: "Recent" shows your lists with big covers, the track count on each cover and a speaker on the playing one. Double-click a list to play it.
-- [sihir] Banner list header: Playlists and albums open with a wide banner from the cover, with a big title, a glowing gradient play button on the right, and "⋯" and a pin below.
+- [sihir] Banner list header: Playlists and albums open with a wide banner from the cover, with a big title, a glowing gradient play button on the right, and the three dots and a pin below.
 - [istatistik] Listening card on the right: Shows your top artists and how long you listened today; one click takes you to your stats.
 - [ses] Full-width player: A frosted strip at the bottom, with a long progress bar right next to the controls.
 

@@ -25,7 +25,7 @@ impl App {
         let salt = format!("{id:?}");
         let full_h = super::kit::banner_h(card);
         // Tablonun grisi bütün kartta (afiş üstüne çizilir).
-        ui.painter().rect_filled(card, super::spec::CARD_R, super::spec::GRAY);
+        ui.painter().rect_filled(card, super::prefs::card_r(), super::spec::GRAY);
         let mut off = 0.0f32;
         if v.tracks.is_empty() {
             let banner = Rect::from_min_size(card.min, vec2(card.width(), full_h));
