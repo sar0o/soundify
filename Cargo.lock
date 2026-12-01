@@ -5377,7 +5377,7 @@ dependencies = [
 
 [[package]]
 name = "soundify"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "aes",
  "anyhow",

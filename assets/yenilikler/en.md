@@ -1,5 +1,12 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.4
+- [sihir] Chill Vibes gets its own player bar: the volume slider is always open to the right of the volume icon, next to new lyrics and queue buttons. The cover gently breathes with the music and shows a small equalizer; the play button's glow swells with the sound and rings out on strong beats; the progress bar flows from the cover's colour into black with a glowing tip. When the song changes the title slides in, and long titles scroll on hover.
+- [sihir] Chill big player: a bright, pastel listening room with a big cover, a live lyrics card (or what's next), grey square action buttons and a gradient play button. On the lyrics, credits and comments tabs the room fades into the cover's dark colour.
+- [sihir] Chill menus and settings: three-dot menus are white cards with large corners, and their icon tiles fill with the accent colour on hover. In Settings the selected category's card slides between rows and switches use the accent gradient. Stats opens with a cover collage banner.
+- [sihir] Personalize Chill: Settings → Appearance → Chill Vibes (or the three-dot menu at the top). Six accent colours (one from the playing cover), window background, banner with cover photo/blur/colour, artists or up next in the right column, corner roundness, compact table, lively player and cover glow. "Back to the reference" resets everything.
+- [duzelt] Hype mode truly in time with the sound: the device's own output latency is now read from macOS — with Bluetooth headphones the effects ran 150–250 ms early. The cover and the light now peak on the same frame as the beat and the drum wave starts straight from the beat (on built-in speakers they lagged about 100 ms). Slow drift over long sessions and a false beat on song change are fixed too.
+
 ## 0.5.3
 - [duzelt] Hype mode now moves with the sound: the effects used to run ahead of it. Soundify now measures how much audio is still queued in the sound card and delays the visuals by exactly that much — buffer depth differs from device to device, which is why it sometimes looked right and sometimes did not. For delays the app cannot see (Bluetooth headphones), Settings → Appearance has "Hype delay".
 - [sihir] Track intros: for uploads whose first minute is left silent to dodge copyright, the track menu has "Skip the intro" → "Start from here". That track then always starts from that point. Everything you marked is listed under Settings → Playback → "Track intros".

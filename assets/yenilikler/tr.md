@@ -2,6 +2,13 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.4
+- [sihir] Chill Vibes'ın kendi oynatıcısı: Ses kaydırıcısı ses simgesinin sağında hep açık, yanında sözler ve kuyruk düğmeleri. Kapak müzikle hafifçe nefes alıyor ve üstünde küçük bir ekolayzer oynuyor; oynat düğmesinin ışığı sesin gücüyle büyüyor, güçlü vuruşta dışa halka atıyor; ilerleme kapağın renginden siyaha akıyor ve ucu parlıyor. Şarkı değişince ad kayarak geliyor, uzun ad üzerine gelince kayıyor.
+- [sihir] Chill büyük oynatıcısı: Açık, pastel bir dinleme odası. Büyük kapağın yanında canlı söz kartı (söz yoksa sıradaki), gri kare eylem düğmeleri ve degradeli oynat düğmesi var. Sözler, künye ve yorumlar sekmelerinde oda yumuşakça kapağın koyu rengine dönüyor.
+- [sihir] Chill menüleri ve ayarları: Üç nokta menüleri beyaz, büyük köşeli kartlar; satırlardaki simge karoları üzerine gelince vurgu rengiyle doluyor. Ayarlarda seçili kategorinin kartı satırlar arasında kayıyor, anahtarlar vurgu degradesinde. İstatistikler kapak kolajlı afişle açılıyor.
+- [sihir] Chill'i kişiselleştir: Ayarlar → Görünüm → Chill Vibes (ya da üstteki üç nokta menüsü). Altı vurgu rengi (biri çalan kapaktan), pencere zemini, afişte kapak fotoğrafı/bulanık/renk, sağ sütunda sanatçılar ya da sıradaki, köşelerin yuvarlaklığı, sıkı tablo, canlı oynatıcı ve kapak ışıltısı. "Referansa döndür" hepsini sıfırlıyor.
+- [duzelt] Coşku modu sesle gerçekten aynı anda: Aygıtın kendi çıkış gecikmesi artık macOS'tan okunuyor; Bluetooth kulaklıkta efektler 150–250 ms önde gidiyordu. Kapak ve ışık vuruşla aynı karede tepe yapıyor, davul dalgası doğrudan vuruştan açılıyor (yerleşik hoparlörde yaklaşık 100 ms geride kalıyorlardı). Uzun dinlemelerde ölçümün yavaşça kayması ve şarkı değişince sayılan sahte vuruş da giderildi.
+
 ## 0.5.3
 - [duzelt] Coşku modu sesle aynı anda: Efektler bugüne dek sesin önünde gidiyordu. Ses kartının kuyruğunda bekleyen ses artık ölçülüyor ve görüntü tam o kadar geciktiriliyor; tampon derinliği cihazdan cihaza değiştiği için "bazen tutuyor, bazen tutmuyor" oluyordu. Bluetooth kulaklık gibi uygulamanın göremediği gecikmeler için Ayarlar → Görünüm'de "Coşku gecikmesi" var.
 - [sihir] Parça girişleri: Telif yemesin diye ilk dakikası boş bırakılmış yüklemeler için, parça menüsünde "Girişi atla" → "Buradan başlat". O parça her çalışında oradan başlıyor. İşaretlediklerin Ayarlar → Çalma → "Parça girişleri"nde duruyor.
