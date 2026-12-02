@@ -2392,6 +2392,12 @@ fn search_best_result_stays_in_its_area() {
         for size in [vec2(1440.0, 900.0), vec2(1920.0, 1080.0)] {
             let mut h = app_with(size, seeded_db());
             h.state_mut().player_glass = false;
+            // Etkinlik paneli açıkken ana sütun dar kalır ve arama en iyi sonuç kartını hiç çizmez
+            // (geniş düzen 760 pt üstünde); kartın yerleşimi geniş düzende denetlenir.
+            if h.state().shell.activity.is_some() {
+                click(&mut h, "Etkinlik paneli");
+                h.run_steps(30);
+            }
             let ctx = h.ctx.clone();
             match look {
                 "sik" => h.state_mut().set_density_pref(&ctx, Some(crate::ui::theme::Density::Compact)),
@@ -2399,7 +2405,14 @@ fn search_best_result_stays_in_its_area() {
                 _ => {}
             }
             seed_search(&mut h, "drake");
-            h.run_steps(8);
+            // Sanatçı sonuçları birkaç kare sonra gelir; en iyi sonuç kartı onlarla çizilir.
+            for _ in 0..120 {
+                h.run_steps(2);
+                if visible_texts(&h).0.iter().any(|(s, _)| s == "Drake") {
+                    break;
+                }
+            }
+            h.run_steps(4);
             let tag = format!("{look} {}×{}", size.x, size.y);
             let (texts, player) = visible_texts(&h);
             assert!(texts.iter().any(|(s, _)| s == "Drake"), "{tag}: en iyi sonuç çizilmeli: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
@@ -2454,7 +2467,7 @@ fn open_intros(h: &mut Harness<'static, App>) {
 }
 
 /// Ayarlar → Parça girişleri (hata: adlar birbirine giriyordu): ad ile sanatçı üst üste binmez,
-/// uzun ad "…" ile kısalır ve sağdaki başlangıç anına ulaşmaz.
+/// uzun ad kısalır ve sağdaki başlangıç anına ulaşmaz.
 #[test]
 fn settings_intro_rows_keep_names_apart() {
     let mut problems = Vec::new();
@@ -2477,9 +2490,8 @@ fn settings_intro_rows_keep_names_apart() {
                 problems.push(format!("{tag}: giriş listesi görünmüyor: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
                 continue;
             };
-            if !texts.iter().any(|(s, _)| s.starts_with("Çok uzun bir parça") && s.ends_with('…')) {
-                problems.push(format!("{tag}: uzun ad kısalmalı"));
-            }
+            // Kısalma çizimde olur (galeri tam metni tutar): uzun adın başlangıç anına ulaşmadığı
+            // aşağıda konumdan denetlenir.
             if find(t!("ayarlar.giris_adsiz")).is_none() {
                 problems.push(format!("{tag}: adsız giriş yer tutucuyla yazılmalı"));
             }
@@ -2514,7 +2526,13 @@ fn long_list_db(n: usize) -> Arc<Db> {
 fn shown_rows(h: &Harness<'static, App>) -> Vec<String> {
     let main = h.state().shell.main;
     let (texts, _) = visible_texts(h);
-    texts.into_iter().filter(|(s, r)| s.starts_with("Parça ") && main.intersects(*r)).map(|t| t.0).collect()
+    // Yalnız parça satırları ("Parça 12"): listenin altındaki parça bulucunun "Parça ya da sanatçı
+    // ara" ipucu satır sayılmaz.
+    texts
+        .into_iter()
+        .filter(|(s, r)| s.strip_prefix("Parça ").is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit())) && main.intersects(*r))
+        .map(|t| t.0)
+        .collect()
 }
 
 fn wheel(h: &mut Harness<'static, App>, dy: f32, times: usize) {
