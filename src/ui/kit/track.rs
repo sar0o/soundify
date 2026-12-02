@@ -300,6 +300,10 @@ impl App {
             return self.phone_track_rows(ui, tl, tracks, rows, viewport);
         }
         let rh = tl.row_h();
+        // Satır adımı: satır + egui'nin her ayırmadan sonra eklediği öğe boşluğu. Görünen satırların
+        // hesabı ve atlanan satırların yerine konan boşluk bunu saymazsa çizilen her satır biraz
+        // daha aşağı kayar (kaydırırken satırlar zıplar, içerik boyu görünen satır sayısıyla değişir).
+        let pitch = row_pitch(ui, rh);
         let now = self.now();
         let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
         let w = ui.available_width();
@@ -309,14 +313,12 @@ impl App {
             Some(vp) => {
                 let origin = ui.min_rect().top();
                 let y0 = top - origin;
-                let a = ((vp.top() - y0) / rh).floor().max(0.0) as usize;
-                let b = (((vp.bottom() - y0) / rh).ceil().max(0.0) as usize + 1).min(rows.len());
-                (a.min(rows.len()), b)
+                visible_range(vp.top() - y0, vp.bottom() - y0, pitch, rows.len())
             }
             None => (0, rows.len()),
         };
         if first > 0 {
-            ui.add_space(first as f32 * rh);
+            ui.add_space(first as f32 * pitch);
         }
         let mut acts: Vec<Act> = Vec::new();
         let mut missing = Vec::new();
@@ -345,7 +347,7 @@ impl App {
             if up || down {
                 ui.data_mut(|d| d.insert_temp(sel_id, selected.unwrap()));
                 // Seçili satır görünür kalsın.
-                let y = top + selected.unwrap() as f32 * rh;
+                let y = top + selected.unwrap() as f32 * pitch;
                 ui.scroll_to_rect(Rect::from_min_size(pos2(ui.min_rect().left(), y), vec2(w, rh)), None);
             }
         }
@@ -546,7 +548,7 @@ impl App {
             ui.set_opacity(opacity);
         }
         if last < rows.len() {
-            ui.add_space((rows.len() - last) as f32 * rh);
+            ui.add_space((rows.len() - last) as f32 * pitch);
             // Aşağıdaki satırların kapakları diske önden insin (kaydırınca hazır).
             if tl.cover {
                 let px = 40.0 * ui.ctx().pixels_per_point();
@@ -558,8 +560,8 @@ impl App {
         if let Some(d) = self.row_drag.clone().filter(|d| d.salt == tl.salt) {
             let limit = if tl.local.is_some() || tl.spotify_list.is_some() || tl.custom.is_some() { rows.len() } else { tl.queue_manual };
             if let Some(p) = ui.ctx().pointer_interact_pos() {
-                let to = (((p.y - top) / rh).round().max(0.0) as usize).min(limit);
-                let y = top + to as f32 * rh;
+                let to = (((p.y - top) / pitch).round().max(0.0) as usize).min(limit);
+                let y = top + to as f32 * pitch;
                 ui.painter().line_segment([pos2(ui.min_rect().left() + 8.0, y), pos2(ui.min_rect().left() + w - 8.0, y)], Stroke::new(2.0, ds::green()));
                 if ui.input(|i| i.pointer.any_released()) {
                     let dest = if to > d.from { to - 1 } else { to };
@@ -607,6 +609,7 @@ impl App {
     /// (çalanınsa duraklatır), uzun basınca ya da "⋯" ile alttan açılan menü.
     fn phone_track_rows(&mut self, ui: &mut egui::Ui, tl: &TrackList, tracks: &[Track], rows: &[usize], viewport: Option<Rect>) {
         let row_h = ds::PHONE_ROW_H;
+        let pitch = row_pitch(ui, row_h);
         let now = self.now();
         let current = now.track.as_ref().map(|t| (t.source, t.id.clone()));
         let w = ui.available_width();
@@ -614,14 +617,12 @@ impl App {
         let (first, last) = match viewport {
             Some(vp) => {
                 let y0 = top - ui.min_rect().top();
-                let a = ((vp.top() - y0) / row_h).floor().max(0.0) as usize;
-                let b = (((vp.bottom() - y0) / row_h).ceil().max(0.0) as usize + 1).min(rows.len());
-                (a.min(rows.len()), b)
+                visible_range(vp.top() - y0, vp.bottom() - y0, pitch, rows.len())
             }
             None => (0, rows.len()),
         };
         if first > 0 {
-            ui.add_space(first as f32 * row_h);
+            ui.add_space(first as f32 * pitch);
         }
         let mut acts: Vec<Act> = Vec::new();
         let mut missing = Vec::new();
@@ -706,7 +707,7 @@ impl App {
             ui.set_opacity(opacity);
         }
         if last < rows.len() {
-            ui.add_space((rows.len() - last) as f32 * row_h);
+            ui.add_space((rows.len() - last) as f32 * pitch);
             if tl.cover {
                 let px = 48.0 * ui.ctx().pixels_per_point();
                 let urls: Vec<String> = rows[last..rows.len().min(last + 40)].iter().filter_map(|&i| tracks.get(i)?.artwork.as_deref().map(|u| crate::ui::data::art(u, px))).collect();
@@ -765,6 +766,23 @@ struct Cols {
     album_w: f32,
     added_x: Option<f32>,
     time_x: f32,
+}
+
+/// Satırların gerçek adımı (satır yüksekliği + düzenin öğe boşluğu).
+fn row_pitch(ui: &egui::Ui, row_h: f32) -> f32 {
+    row_h + ui.spacing().item_spacing.y
+}
+
+/// Sanal listede çizilecek satırlar `[first, last)`: görünen alanın (satırların başına göre)
+/// üst ve alt kenarı, satır adımı, satır sayısı. Görünen alan satırların tamamen altında ya da
+/// üstünde kalsa bile aralık geçerli olur (`first <= last <= n`).
+pub(crate) fn visible_range(top: f32, bottom: f32, pitch: f32, n: usize) -> (usize, usize) {
+    if n == 0 || pitch <= 0.0 {
+        return (0, n);
+    }
+    let first = ((top / pitch).floor().max(0.0) as usize).min(n);
+    let last = (((bottom / pitch).ceil().max(0.0) as usize) + 1).min(n).max(first);
+    (first, last)
 }
 
 impl Cols {
@@ -853,5 +871,31 @@ pub(crate) fn equalizer(ui: &egui::Ui, rect: Rect, animate: bool) {
     }
     if animate {
         crate::ui::ds::tick_hz(ui.ctx(), 30.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_range;
+
+    /// Sanal listenin aralığı: görünen alan satırlarla örtüşür, liste kısalınca (süzgeç) ya da
+    /// görünen alan satırların dışına düşünce aralık geçerli kalır.
+    #[test]
+    fn visible_range_covers_viewport_and_stays_valid() {
+        // 1000 satır, adım 60, görünen alan 600..1200: satır 10'dan 21'e (alt kenar + bir satır).
+        assert_eq!(visible_range(600.0, 1200.0, 60.0, 1000), (10, 21));
+        // Görünen alan satırların üstünde (afiş/başlık görünürken): ilk satırlar çizilir.
+        assert_eq!(visible_range(-300.0, 200.0, 60.0, 1000), (0, 5));
+        // Süzgeçle liste kısaldı ama kaydırma eski uzun listedeki yerde: aralık boş ama geçerli.
+        let (a, b) = visible_range(9_000.0, 9_600.0, 60.0, 8);
+        assert!(a <= b && b <= 8);
+        assert_eq!(visible_range(0.0, 600.0, 60.0, 0), (0, 0));
+        // Her görünen satır aralıkta: alanın her y'si için satırı çizilir.
+        for top in [0.0f32, 37.0, 599.0, 4321.0] {
+            let (a, b) = visible_range(top, top + 700.0, 64.0, 500);
+            let lo = (top / 64.0).floor() as usize;
+            let hi = (((top + 700.0) / 64.0).floor() as usize).min(499);
+            assert!(a <= lo && hi < b, "{top}: {a}..{b} ⊉ {lo}..={hi}");
+        }
     }
 }

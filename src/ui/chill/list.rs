@@ -49,7 +49,16 @@ impl App {
             crate::ui::ds::tick(ui.ctx());
         }
         let outer_clip = ui.clip_rect();
-        crate::ui::pages::dev_scroll(egui::ScrollArea::vertical()).id_salt(("chill-liste-satir", &salt)).auto_shrink(false).show_viewport(&mut rows_ui, |ui, viewport| {
+        // Süzgeç (listede ara) değişince satırlar tablonun başından başlar: aşağıdayken yazılan
+        // aramada eski kaydırma süzülmüş listenin boyunu aşıyordu. Afiş daralmışsa daralmış kalır
+        // (arama kutusu yerinden oynamaz), yalnız satırlar başa gelir.
+        let filter_key = ui.make_persistent_id(("chill-liste-suzgec", &salt));
+        let last: Option<(String, f32)> = ui.data(|d| d.get_temp(filter_key));
+        let mut area = crate::ui::pages::dev_scroll(egui::ScrollArea::vertical()).id_salt(("chill-liste-satir", &salt)).auto_shrink(false);
+        if let Some(y) = last.and_then(|(f, at)| filter_reset_offset(&f, &self.filter, at, collapsible)) {
+            area = area.vertical_scroll_offset(y);
+        }
+        area.show_viewport(&mut rows_ui, |ui, viewport| {
             crate::ui::pages::note_scroll(ui.ctx(), viewport.top());
             off = viewport.top().max(0.0);
             // Görünen kısım: daralan afişin ve sütun başlıklarının altı.
@@ -71,6 +80,7 @@ impl App {
                 ui.add_space(ds::S8);
             });
         });
+        ui.data_mut(|d| d.insert_temp(filter_key, (self.filter.clone(), off)));
         let c = if collapsible > 1.0 { (off / collapsible).clamp(0.0, 1.0) } else { 0.0 };
         let bh = (full_h - off).max(BANNER_MINI);
         // Sütun başlıkları: afişin hemen altında (daralınca onunla birlikte yukarı çıkar).
@@ -147,5 +157,25 @@ impl App {
                 r.surrender_focus();
             }
         }
+    }
+}
+
+/// Süzgeç değiştiyse ve tablo afişin altından daha aşağı kaydırılmışsa satırların başına dönülecek
+/// kaydırma (afişin daralabilen kısmı); yoksa `None` (kaydırmaya dokunulmaz).
+pub(crate) fn filter_reset_offset(last_filter: &str, filter: &str, last_off: f32, collapsible: f32) -> Option<f32> {
+    (last_filter.trim() != filter.trim() && last_off > collapsible).then_some(collapsible.max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_reset_offset;
+
+    #[test]
+    fn filter_change_scrolls_rows_back_to_table_top() {
+        assert_eq!(filter_reset_offset("", "dra", 4_000.0, 189.0), Some(189.0), "aşağıdayken aranınca satırlar başa");
+        assert_eq!(filter_reset_offset("dra", "drak", 900.0, 189.0), Some(189.0));
+        assert_eq!(filter_reset_offset("dra", "dra", 4_000.0, 189.0), None, "süzgeç aynıyken kaydırmaya dokunulmaz");
+        assert_eq!(filter_reset_offset("dra ", "dra", 4_000.0, 189.0), None, "boşluk süzgeci değiştirmez");
+        assert_eq!(filter_reset_offset("", "dra", 120.0, 189.0), None, "afiş daralırken (tablo başı görünürken) dokunulmaz");
     }
 }
