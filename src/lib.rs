@@ -24,6 +24,7 @@ pub mod ios_files;
 pub mod icons;
 pub mod local;
 pub mod lyralign;
+pub mod lyric_tap;
 pub mod lyrics;
 pub mod model;
 pub mod pathfinder;

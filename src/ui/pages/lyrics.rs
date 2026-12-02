@@ -52,12 +52,17 @@ pub(crate) struct LyricsView {
     pub(crate) tap: Option<Tap>,
 }
 
-/// Elle zamanlama: her satır söylenmeye başlarken dokunulur.
+/// Elle zamanlama (iki adım): önce her satır **başladığı an** dokunulur, sonra zamanlar şarkıyla
+/// birlikte dinlenip toptan kaydırılır ve kaydedilir. Hesap `crate::lyric_tap`'te.
 pub(crate) struct Tap {
-    /// Satır başına işaretlenen an (ms); işaretlenmeyenler `None`.
-    times: Vec<Option<u64>>,
+    /// Satır başına işaretlenen an (ms, tepki ve ses gecikmesi düşülmüş); işaretlenmeyenler `None`.
+    pub(crate) times: Vec<Option<u64>>,
     /// Sıradaki (işaretlenecek) satır.
-    next: usize,
+    pub(crate) next: usize,
+    /// Gözden geçirme: bütün satırların zamanı (kaydırılmamış); `None` iken dokunma adımı.
+    pub(crate) review: Option<Vec<u64>>,
+    /// Gözden geçirmede bütün zamanlara eklenen kayma (ms).
+    pub(crate) shift: i64,
 }
 
 impl LyricsView {
@@ -291,53 +296,80 @@ impl App {
     }
 
     /// Elle zamanlamayı başlat: şarkı baştan çalar, satırlar sırayla işaretlenir.
-    fn start_tap(&mut self, l: &Lyrics, now: &Now) {
+    pub(crate) fn start_tap(&mut self, l: &Lyrics, now: &Now) {
         let next = l.lines.iter().position(|(_, s)| !s.trim().is_empty()).unwrap_or(0);
-        self.lv.tap = Some(Tap { times: vec![None; l.lines.len()], next });
+        self.lv.tap = Some(Tap { times: vec![None; l.lines.len()], next, review: None, shift: 0 });
         self.engine.send(Cmd::Seek(0));
         if !now.playing {
             self.engine.send(Cmd::TogglePlay);
         }
     }
 
-    /// Elle zamanlama ekranı: önceki satır, büyük harfle sıradaki, ardından gelenler; altta
-    /// "Şimdi" (boşluk), geri al, bitir, vazgeç.
+    /// Çalma konumu ile sesin duyulması arasındaki gecikme (ms): ses kartının kuyruğu + aygıtın
+    /// kendi gecikmesi (Bluetooth'ta yüzlerce ms). Elle zamanlamada her dokunuştan düşülür.
+    pub(crate) fn output_delay_ms(&self) -> u64 {
+        let lead = self.audio.as_ref().map_or(0.0, |a| a.output.meter.lead());
+        ((lead + crate::audio::device_latency()).max(0.0) * 1000.0).round() as u64
+    }
+
+    /// Elle zamanlama ekranı. Dokunma adımı: üstte ne yapılacağı, "Şu an" (son işaretlenen) ve
+    /// yeşil çerçevede "Sıradaki" satır (başladığı an basılacak), altında gelecek iki satır;
+    /// altta büyük "Şimdi" (boşluk), geri al, bitir, vazgeç. Gözden geçirme adımı: bkz.
+    /// `lyrics_tap_review`.
     fn lyrics_tap(&mut self, ui: &mut egui::Ui, area: Rect, l: &Lyrics, now: &Now) {
+        if self.lv.tap.as_ref().is_some_and(|t| t.review.is_some()) {
+            return self.lyrics_tap_review(ui, area, l, now);
+        }
+        let delay = self.output_delay_ms();
         let Some(tap) = self.lv.tap.as_mut() else { return };
         let n = l.lines.len();
         let nonempty = |i: usize| l.lines.get(i).is_some_and(|(_, s)| !s.trim().is_empty());
         let total = (0..n).filter(|&i| nonempty(i)).count().max(1);
         let done = (0..tap.next.min(n)).filter(|&i| nonempty(i)).count();
+        let phone = ds::phone();
         let w = area.width().min(760.0);
         let cx = area.center().x;
-        let mut y = area.top() + ds::S4;
-        y += kit::text_wrapped_centered(ui, pos2(cx, y), if ds::phone() { t!("sozler.elle_ipucu_tel") } else { t!("sozler.elle_ipucu") }, ds::small(), ds::text2(), w - 24.0, 3) + ds::S2;
-        kit::text(ui, pos2(cx, y), Align2::CENTER_TOP, &format!("{done} / {total}"), ds::time(), ds::text2(), w);
-        y += 18.0 + ds::S6;
-        // Önceki işaretlenen satır (sönük), sıradaki (büyük), sonraki iki satır (sönük); her
-        // biri kendi yazı yüksekliği kadar yer kaplar (uzun satır alttakinin üstüne binmez).
-        let dim = crate::fonts::bold(if ds::phone() { 16.0 } else { 18.0 });
+        let mut y = area.top() + ds::S3;
+        y = tap_heading(ui, pos2(cx, y), w, t!("sozler.elle_adim1"), t!("sozler.elle_baslik"), if phone { t!("sozler.elle_ipucu_tel") } else { t!("sozler.elle_ipucu") });
+        // İlerleme: ince çubuk ve "3 / 24".
+        y = tap_progress(ui, pos2(cx, y), w.min(420.0), done, total) + ds::S5;
+        let dim = crate::fonts::bold(if phone { 16.0 } else { 18.0 });
         let prev = (0..tap.next.min(n)).rev().find(|&i| nonempty(i));
-        let ph = prev.map_or(22.0, |p| kit::text_wrapped_centered(ui, pos2(cx, y), &l.lines[p].1, dim.clone(), ds::text3(), w, 2));
-        y += ph + ds::S5;
+        // Şu an: son işaretlenen satır (şarkı orada); henüz yoksa giriş çalıyor.
+        y += tap_caption(ui, pos2(cx, y), t!("sozler.elle_su_an"), ds::text3());
+        let (cur, cur_c) = match prev {
+            Some(p) => (l.lines[p].1.as_str(), ds::text2()),
+            None => (t!("sozler.elle_giris"), ds::text3()),
+        };
+        y += kit::text_wrapped_centered(ui, pos2(cx, y), cur, dim.clone(), cur_c, w, 2) + ds::S5;
+        // Sıradaki: yeşil çerçeve; "Şimdi" bunun başladığı anı işaretler.
+        y += tap_caption(ui, pos2(cx, y), t!("sozler.elle_siradaki"), ds::green());
         let target = if tap.next < n { l.lines[tap.next].1.as_str() } else { "" };
-        let big = crate::fonts::bold(if ds::phone() { 26.0 } else { 34.0 });
-        y += kit::text_wrapped_centered(ui, pos2(cx, y), target, big, ds::text(), w, 3) + ds::S5;
+        let big = crate::fonts::bold(if phone { 26.0 } else { 34.0 });
+        let ts = kit::galley_wrapped(ui, target, big.clone(), ds::text(), w - 40.0, 3).size();
+        let frame = Rect::from_center_size(pos2(cx, y + 14.0 + ts.y / 2.0), vec2((ts.x + 48.0).clamp(220.0, w), ts.y + 28.0));
+        ui.painter().rect_filled(frame, ds::r_m(), kit::with_alpha(ds::green(), 22));
+        ui.painter().rect_stroke(frame, ds::r_m(), egui::Stroke::new(2.0, ds::green()), egui::StrokeKind::Inside);
+        kit::text_wrapped_centered(ui, pos2(cx, frame.top() + 14.0), target, big, ds::text(), w - 40.0, 3);
+        y = frame.bottom() + ds::S4;
         for i in ((tap.next + 1)..n).filter(|&i| nonempty(i)).take(2) {
             y += kit::text_wrapped_centered(ui, pos2(cx, y), &l.lines[i].1, dim.clone(), ds::text3(), w, 2) + ds::S3;
         }
-        // Düğmeler: ortada büyük "Şimdi", yanlarda geri al / bitir / vazgeç.
-        let by = (area.bottom() - 120.0).max(y + ds::S4);
-        let main = Rect::from_center_size(pos2(cx, by), vec2(if ds::phone() { 220.0 } else { 260.0 }, 56.0));
+        // Düğmeler: ortada büyük "Şimdi", altında geri al / bitir, en altta vazgeç.
+        let by = (area.bottom() - 175.0).max(y + ds::S5 + 28.0);
+        let main = Rect::from_center_size(pos2(cx, by), vec2(if phone { 220.0 } else { 260.0 }, 56.0));
         let space = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
-        let mark = button::solid(ui, main, "soz-elle-simdi", t!("sozler.elle_simdi"), ds::green(), Color32::BLACK, tap.next < n).clicked() || (space && tap.next < n);
+        let mark = button::solid(ui, main, "soz-elle-simdi", t!("sozler.elle_simdi"), ds::green(), ds::on_accent(), tap.next < n).clicked() || (space && tap.next < n);
         let row = by + 56.0;
         let (_, undo) = button::pill(ui, pos2(cx - ds::S3, row), Align2::RIGHT_CENTER, "soz-elle-geri", t!("sozler.elle_geri"), Some(Icon::Back));
         let (_, finish) = button::pill(ui, pos2(cx + ds::S3, row), Align2::LEFT_CENTER, "soz-elle-bitir", t!("sozler.elle_bitir"), Some(Icon::Check));
         let (_, cancel) = button::pill(ui, pos2(cx, row + 46.0), Align2::CENTER_CENTER, "soz-elle-vazgec", t!("sozler.elle_vazgec"), None);
+        // Neyin düşüldüğü (kullanıcı neden "erken" göründüğünü bilsin).
+        let note = t!("sozler.elle_telafi", tepki = crate::lyric_tap::fmt_secs(crate::lyric_tap::REACTION_MS as i64).trim_start_matches('+'), ses = crate::lyric_tap::fmt_secs(delay.min(crate::lyric_tap::OUTPUT_MAX_MS) as i64).trim_start_matches('+'));
+        kit::text_wrapped_centered(ui, pos2(cx, row + 72.0), &note, ds::small(), ds::text3(), w, 2);
         if mark {
             ds::haptic(1);
-            tap.times[tap.next] = Some(now.pos.saturating_sub(REACTION_MS));
+            tap.times[tap.next] = Some(crate::lyric_tap::tap_at(now.pos, delay));
             tap.next += 1;
             while tap.next < n && !nonempty(tap.next) {
                 tap.next += 1;
@@ -356,12 +388,117 @@ impl App {
         }
         let complete = tap.next >= n;
         if complete || finish.clicked() {
-            let times = finish_tap(&tap.times, now.dur);
-            self.lv.tap = None;
-            match times {
-                Some(times) => self.engine.send(Cmd::TimeLyrics { id: self.lv.track.clone(), times, approx: false }),
-                None => self.engine.notify(crate::engine::ToastKind::Info, t!("sozler.elle_az")),
+            match crate::lyric_tap::finish(&tap.times, now.dur) {
+                Some(times) => {
+                    // Gözden geçirmeye: ilk satırdan biraz önceden yeniden çal.
+                    let from = times.iter().zip(&l.lines).find(|(_, (_, s))| !s.trim().is_empty()).map_or(0, |(t, _)| *t);
+                    tap.review = Some(times);
+                    tap.shift = 0;
+                    self.engine.send(Cmd::Seek(from.saturating_sub(3_000)));
+                    if !now.playing {
+                        self.engine.send(Cmd::TogglePlay);
+                    }
+                }
+                None => {
+                    self.engine.notify(crate::engine::ToastKind::Info, t!("sozler.elle_az"));
+                    if complete {
+                        self.lv.tap = None;
+                    }
+                }
             }
+        }
+    }
+
+    /// Gözden geçirme: zamanlar şarkıyla birlikte canlı (çalan satır büyük, sonraki sönük);
+    /// "Daha erken / Daha geç" bütün satırları 0,05 sn adımla (±1 sn) kaydırır (← → de olur);
+    /// "Kaydet" yazar, "Son dokunuşu geri al" dokunma adımına döner.
+    fn lyrics_tap_review(&mut self, ui: &mut egui::Ui, area: Rect, l: &Lyrics, now: &Now) {
+        use crate::lyric_tap::{SHIFT_MAX_MS, SHIFT_STEP_MS, clamp_shift, fmt_secs, line_at, shifted};
+        let Some(tap) = self.lv.tap.as_mut() else { return };
+        let Some(base) = tap.review.clone() else { return };
+        let phone = ds::phone();
+        let nonempty = |i: usize| l.lines.get(i).is_some_and(|(_, s)| !s.trim().is_empty());
+        let w = area.width().min(760.0);
+        let cx = area.center().x;
+        let mut y = area.top() + ds::S3;
+        y = tap_heading(ui, pos2(cx, y), w, t!("sozler.elle_adim2"), t!("sozler.elle_kontrol_baslik"), t!("sozler.elle_kontrol_ipucu")) + ds::S3;
+        // Önizleme: kaydırılmış zamanlarla şu an söylenen satır ve sonraki.
+        let times = shifted(&base, tap.shift);
+        let cur = line_at(&times, now.pos, nonempty);
+        let next = (cur.map_or(0, |c| c + 1)..l.lines.len()).find(|&i| nonempty(i));
+        let big = crate::fonts::bold(if phone { 26.0 } else { 34.0 });
+        let dim = crate::fonts::bold(if phone { 16.0 } else { 18.0 });
+        let box_h = if phone { 120.0 } else { 140.0 };
+        let stage = Rect::from_min_size(pos2(cx - w / 2.0, y), vec2(w, box_h));
+        ui.painter().rect_filled(stage, ds::r_m(), kit::with_alpha(ds::text(), 10));
+        let (line, color) = match cur {
+            Some(c) => (l.lines[c].1.as_str(), ds::text()),
+            None => (t!("sozler.elle_giris"), ds::text3()),
+        };
+        let lh = kit::text_wrapped_centered(ui, pos2(cx, stage.top() + 18.0), line, big, color, w - 40.0, 2);
+        if let Some(nx) = next {
+            kit::text_wrapped_centered(ui, pos2(cx, stage.top() + 26.0 + lh), &l.lines[nx].1, dim, ds::text3(), w - 40.0, 1);
+        }
+        y = stage.bottom() + ds::S5;
+        // Kayma: [Daha erken] +0,15 sn [Daha geç]; sıfırdan farklıysa "Sıfırla".
+        let (left, right) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)));
+        kit::text(ui, pos2(cx, y), Align2::CENTER_TOP, t!("sozler.elle_kayma"), ds::small(), ds::text3(), w);
+        let vy = y + 40.0;
+        kit::text(ui, pos2(cx, vy), Align2::CENTER_CENTER, &format!("{} sn", fmt_secs(tap.shift)), crate::fonts::bold(22.0), ds::text(), 160.0);
+        let (_, earlier) = button::pill(ui, pos2(cx - 80.0, vy), Align2::RIGHT_CENTER, "soz-elle-erken", t!("sozler.elle_daha_erken"), Some(Icon::Minus));
+        let (_, later) = button::pill(ui, pos2(cx + 80.0, vy), Align2::LEFT_CENTER, "soz-elle-gec", t!("sozler.elle_daha_gec"), Some(Icon::Plus));
+        if earlier.clicked() || left {
+            tap.shift = clamp_shift(tap.shift - SHIFT_STEP_MS);
+        }
+        if later.clicked() || right {
+            tap.shift = clamp_shift(tap.shift + SHIFT_STEP_MS);
+        }
+        y = vy + 30.0;
+        if tap.shift != 0 {
+            let (_, reset) = button::pill(ui, pos2(cx, y + 16.0), Align2::CENTER_CENTER, "soz-elle-sifirla", t!("sozler.elle_sifirla"), None);
+            if reset.clicked() {
+                tap.shift = 0;
+            }
+        }
+        let at_limit = tap.shift.abs() >= SHIFT_MAX_MS;
+        if at_limit {
+            kit::text(ui, pos2(cx, y + 44.0), Align2::CENTER_TOP, t!("sozler.elle_sinir"), ds::small(), ds::text3(), w);
+        }
+        // Eylemler: büyük "Kaydet", altında son dokunuşu geri al / baştan dinle, en altta vazgeç.
+        let by = (area.bottom() - 150.0).max(y + 72.0);
+        let main = Rect::from_center_size(pos2(cx, by), vec2(if phone { 220.0 } else { 260.0 }, 56.0));
+        let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let save = button::solid(ui, main, "soz-elle-kaydet", t!("sozler.elle_kaydet"), ds::green(), ds::on_accent(), true).clicked() || enter;
+        let row = by + 56.0;
+        let (_, undo) = button::pill(ui, pos2(cx - ds::S3, row), Align2::RIGHT_CENTER, "soz-elle-son-geri", t!("sozler.elle_son_geri"), Some(Icon::Back));
+        let (_, replay) = button::pill(ui, pos2(cx + ds::S3, row), Align2::LEFT_CENTER, "soz-elle-bastan", t!("sozler.elle_bastan"), Some(Icon::Play));
+        let (_, cancel) = button::pill(ui, pos2(cx, row + 46.0), Align2::CENTER_CENTER, "soz-elle-vazgec2", t!("sozler.elle_vazgec"), None);
+        if replay.clicked() {
+            let from = times.iter().enumerate().find(|&(i, _)| nonempty(i)).map_or(0, |(_, t)| *t);
+            self.engine.send(Cmd::Seek(from.saturating_sub(3_000)));
+            if !now.playing {
+                self.engine.send(Cmd::TogglePlay);
+            }
+        }
+        if undo.clicked() {
+            // Dokunma adımına: son işaret silinir, şarkı o satırın biraz öncesinden çalar.
+            if let Some(p) = tap.times.iter().rposition(Option::is_some) {
+                let at = tap.times[p].take().unwrap_or(0);
+                tap.next = p;
+                tap.review = None;
+                self.engine.send(Cmd::Seek(at.saturating_sub(2_500)));
+            }
+            return;
+        }
+        if cancel.clicked() {
+            self.lv.tap = None;
+            return;
+        }
+        if save {
+            self.lv.tap = None;
+            // Eski kaydırma/hız bu parçanın yeni zamanlarına binmesin (motor kayıtlarını da siler).
+            self.lsync = LyricSync::default();
+            self.engine.send(Cmd::TimeLyrics { id: self.lv.track.clone(), times, approx: false });
         }
     }
 
@@ -1096,6 +1233,32 @@ fn step_row(ui: &mut egui::Ui, id: &str, label: &str, value: &str, names: (&str,
     out
 }
 
+/// Elle zamanlama başlığı: küçük adım etiketi, kalın başlık, ne yapılacağını anlatan metin.
+/// Dönen: altındaki ilk boş y.
+fn tap_heading(ui: &egui::Ui, top: Pos2, w: f32, step: &str, title: &str, hint: &str) -> f32 {
+    let mut y = top.y;
+    kit::text(ui, pos2(top.x, y), Align2::CENTER_TOP, &crate::i18n::upper(step), ds::tiny(), ds::green(), w);
+    y += 18.0;
+    y += kit::text_wrapped_centered(ui, pos2(top.x, y), title, crate::fonts::bold(if ds::phone() { 20.0 } else { 22.0 }), ds::text(), w, 2) + ds::S1;
+    y + kit::text_wrapped_centered(ui, pos2(top.x, y), hint, ds::body(), ds::text2(), w - 24.0, 4) + ds::S4
+}
+
+/// İnce ilerleme çubuğu ve "3 / 24"; dönen: altı.
+fn tap_progress(ui: &egui::Ui, top: Pos2, w: f32, done: usize, total: usize) -> f32 {
+    let bar = Rect::from_center_size(pos2(top.x, top.y + 3.0), vec2(w, 4.0));
+    ui.painter().rect_filled(bar, 2.0, kit::with_alpha(ds::text(), 28));
+    let k = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * k, bar.height())), 2.0, ds::green());
+    kit::text(ui, pos2(top.x, bar.bottom() + 6.0), Align2::CENTER_TOP, &format!("{done} / {total}"), ds::time(), ds::text2(), w);
+    bar.bottom() + 24.0
+}
+
+/// Satırın üstündeki küçük büyük harfli etiket ("ŞU AN", "SIRADAKİ"); dönen: kapladığı yükseklik.
+fn tap_caption(ui: &egui::Ui, top: Pos2, text: &str, color: Color32) -> f32 {
+    kit::text(ui, top, Align2::CENTER_TOP, &crate::i18n::upper(text), ds::tiny(), color, 400.0);
+    20.0
+}
+
 /// Kritik sönümlü yay adımı; hâlâ hareket ediyorsa true.
 fn spring(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32, instant: bool) -> bool {
     let d = *x - target;
@@ -1277,47 +1440,9 @@ fn breathing_dots(p: &egui::Painter, left: Pos2, r: f32, alpha: f32, prog: f32, 
 }
 
 
-/// Elle işaretlenen anlardan bütün satırların zamanı: boş satırlar sonrakine, işaretlenmeyen son
-/// satırlar ortalama aralıkla (parça sonunu geçmeden) yayılır. İkiden az işaret varsa `None`.
-fn finish_tap(marks: &[Option<u64>], dur: u64) -> Option<Vec<u64>> {
-    let known: Vec<(usize, u64)> = marks.iter().enumerate().filter_map(|(i, m)| m.map(|m| (i, m))).collect();
-    if known.len() < 2 {
-        return None;
-    }
-    let (first, last) = (known[0], known[known.len() - 1]);
-    // İşaretli satırlar arasındaki ortalama süre (boş satırlar süre sayılmaz).
-    let gap = (last.1.saturating_sub(first.1) / (known.len() - 1) as u64).max(1_000);
-    let end = if dur > 0 { dur } else { u64::MAX };
-    let mut out = vec![0u64; marks.len()];
-    let mut prev = 0u64;
-    for i in 0..marks.len() {
-        let t = match marks[i] {
-            Some(m) => m,
-            None if i > last.0 => (last.1 + gap * (i - last.0) as u64).min(end.saturating_sub(500)),
-            // Boş ya da atlanan satır: sonraki işaretli satırın anı (yoksa öncekininki).
-            None => marks[i..].iter().flatten().next().copied().unwrap_or(prev),
-        };
-        let t = t.max(prev);
-        out[i] = t;
-        prev = t;
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tapped_marks_become_line_times() {
-        // Satırlar: boş giriş, üç işaretli, boş ara, işaretlenmemiş son iki satır.
-        let marks = [None, Some(5_000), Some(9_000), None, Some(13_000), None, None];
-        let t = finish_tap(&marks, 30_000).unwrap();
-        assert_eq!(&t[..5], &[5_000, 5_000, 9_000, 13_000, 13_000]);
-        // Son iki satır ortalama aralıkla (4 sn).
-        assert_eq!(&t[5..], &[17_000, 21_000]);
-        assert!(finish_tap(&[Some(1_000), None, None], 30_000).is_none(), "tek işaret yetmez");
-    }
 
     fn lyr(lines: &[(u64, &str)]) -> Lyrics {
         Lyrics { synced: true, lines: lines.iter().map(|(a, s)| (*a, s.to_string())).collect(), ..Default::default() }
