@@ -1324,24 +1324,31 @@ impl App {
         });
         // Parça girişleri: telif yemesin diye başı boş bırakılmış yüklemelerde şarkı hep
         // işaretlenen yerden başlar. İşaret parça menüsünden konur, burada görülür ve silinir.
-        const IH: f32 = 44.0;
         let intros = self.engine.db.intro_skips();
         let rows = intros.len().max(1) as f32;
-        row_block(self, ui, w, Pos::Last, t!("ayarlar.giris_atlama"), t!("ayarlar.giris_atlama_aciklama"), rows * IH, |app, ui, area| {
+        row_block(self, ui, w, Pos::Last, t!("ayarlar.giris_atlama"), t!("ayarlar.giris_atlama_aciklama"), rows * INTRO_ROW_H, |app, ui, area| {
             if intros.is_empty() {
-                kit::text(ui, pos2(area.left(), area.top() + IH / 2.0), Align2::LEFT_CENTER, t!("ayarlar.giris_atlama_bos"), ds::body(), ds::text3(), area.width());
+                kit::text(ui, pos2(area.left(), area.top() + INTRO_ROW_H / 2.0), Align2::LEFT_CENTER, t!("ayarlar.giris_atlama_bos"), ds::body(), ds::text3(), area.width());
                 return;
             }
             for (i, (key, ms, title, artist)) in intros.iter().enumerate() {
-                let r = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * IH), vec2(area.width(), IH));
+                let r = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * INTRO_ROW_H), vec2(area.width(), INTRO_ROW_H));
                 if i > 0 {
                     ui.painter().line_segment([r.left_top(), r.right_top()], egui::Stroke::new(1.0, ds::divider()));
                 }
                 let time = crate::model::fmt_duration(*ms);
-                let tw = kit::galley(ui, &time, ds::body(), ds::text2(), 90.0).size().x;
                 let del = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), egui::Vec2::splat(30.0));
-                kit::text(ui, pos2(r.left(), r.center().y - 9.0), Align2::LEFT_TOP, title, ds::body(), ds::text(), r.width() - tw - 72.0);
-                kit::text(ui, pos2(r.left(), r.center().y + 9.0), Align2::LEFT_CENTER, artist, ds::small(), ds::text3(), r.width() - tw - 72.0);
+                // Ad ve sanatçı iki ayrı satır: ad orta çizginin üstüne, sanatçı altına yaslı
+                // (eskiden ikisi üst üste biniyordu). Sağda başlangıç anı ve sil; metin onlara
+                // binmeden "…" ile kısalır.
+                let l = intro_row_layout(r, kit::galley(ui, &time, ds::body(), ds::text2(), 90.0).size().x);
+                let name = if title.trim().is_empty() { t!("ayarlar.giris_adsiz") } else { title.as_str() };
+                if artist.trim().is_empty() {
+                    kit::text(ui, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, name, ds::body(), ds::text(), l.text_w);
+                } else {
+                    kit::text(ui, pos2(r.left(), l.title_bottom), Align2::LEFT_BOTTOM, name, ds::body(), ds::text(), l.text_w);
+                    kit::text(ui, pos2(r.left(), l.artist_top), Align2::LEFT_TOP, artist, ds::small(), ds::text3(), l.text_w);
+                }
                 kit::text(ui, pos2(del.left() - 12.0, r.center().y), Align2::RIGHT_CENTER, &time, ds::body(), ds::text2(), 90.0);
                 if button::IconButton::new(Icon::Trash, t!("ortak.sil")).glyph(16.0).show(ui, del).clicked() {
                     let _ = app.engine.db.delete(key);
@@ -2137,6 +2144,23 @@ fn row_r() -> u8 {
 
 /// Başlık ve açıklamanın altında satır genişliğinde içerik olan satır (tema kartları, renkler).
 #[allow(clippy::too_many_arguments)]
+/// "Parça girişleri" listesinde bir satırın yüksekliği (ad + sanatçı iki satır).
+const INTRO_ROW_H: f32 = 52.0;
+
+/// Giriş satırının yerleşimi: adın alt kenarı, sanatçının üst kenarı (orta çizginin iki yanı)
+/// ve sağdaki an ile sil düğmesine binmeyen metin genişliği.
+struct IntroRow {
+    title_bottom: f32,
+    artist_top: f32,
+    text_w: f32,
+}
+
+fn intro_row_layout(r: Rect, time_w: f32) -> IntroRow {
+    let cy = r.center().y;
+    // Sağdan: sil düğmesi (30, kenardan 1), 12 boşluk, an, adla arasında 28 boşluk.
+    IntroRow { title_bottom: cy + 1.0, artist_top: cy + 3.0, text_w: (r.width() - 31.0 - 12.0 - time_w - 28.0).max(40.0) }
+}
+
 fn row_block(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, title: &str, desc: &str, content_h: f32, draw: impl FnOnce(&mut App, &mut egui::Ui, Rect)) {
     let (searching, show, head) = FILTER.with(|f| {
         let mut f = f.borrow_mut();
