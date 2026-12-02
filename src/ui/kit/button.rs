@@ -168,6 +168,11 @@ pub(crate) fn chip(ui: &egui::Ui, pos: egui::Pos2, id: impl egui::AsIdSalt, text
 }
 
 /// Kenarlıklı hap düğme ("Takip et", "Temizle"). `align`'a göre `anchor`'a yerleşir.
+/// `pill`'in çizeceği genişlik (yan yana sığıyor mu diye önceden bakmak için).
+pub(crate) fn pill_w(ui: &egui::Ui, text: &str, icon: Option<Icon>) -> f32 {
+    galley(ui, text, ds::title_bold(), ds::text(), 260.0).size().x + 32.0 + if icon.is_some() { 22.0 } else { 0.0 }
+}
+
 pub(crate) fn pill(ui: &egui::Ui, anchor: egui::Pos2, align: Align2, id: impl egui::AsIdSalt, text: &str, icon: Option<Icon>) -> (Rect, Response) {
     let g = galley(ui, text, ds::title_bold(), ds::text(), 260.0);
     let iw = if icon.is_some() { 22.0 } else { 0.0 };

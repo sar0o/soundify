@@ -445,15 +445,20 @@ impl App {
         kit::text(ui, pos2(cx, y), Align2::CENTER_TOP, t!("sozler.elle_kayma"), ds::small(), ds::text3(), w);
         let vy = y + 40.0;
         kit::text(ui, pos2(cx, vy), Align2::CENTER_CENTER, &format!("{} sn", fmt_secs(tap.shift)), crate::fonts::bold(22.0), ds::text(), 160.0);
-        let (_, earlier) = button::pill(ui, pos2(cx - 80.0, vy), Align2::RIGHT_CENTER, "soz-elle-erken", t!("sozler.elle_daha_erken"), Some(Icon::Minus));
-        let (_, later) = button::pill(ui, pos2(cx + 80.0, vy), Align2::LEFT_CENTER, "soz-elle-gec", t!("sozler.elle_daha_gec"), Some(Icon::Plus));
+        // Değerin iki yanına sığmıyorsa (telefon) düğmeler değerin altında yan yana.
+        let (te, tg) = (t!("sozler.elle_daha_erken"), t!("sozler.elle_daha_gec"));
+        let side = button::pill_w(ui, &te, Some(Icon::Minus)).max(button::pill_w(ui, &tg, Some(Icon::Plus)));
+        let beside = 2.0 * (80.0 + side) <= w;
+        let (by_, gap) = if beside { (vy, 80.0) } else { (vy + 44.0, ds::S2) };
+        let (_, earlier) = button::pill(ui, pos2(cx - gap, by_), Align2::RIGHT_CENTER, "soz-elle-erken", &te, Some(Icon::Minus));
+        let (_, later) = button::pill(ui, pos2(cx + gap, by_), Align2::LEFT_CENTER, "soz-elle-gec", &tg, Some(Icon::Plus));
         if earlier.clicked() || left {
             tap.shift = clamp_shift(tap.shift - SHIFT_STEP_MS);
         }
         if later.clicked() || right {
             tap.shift = clamp_shift(tap.shift + SHIFT_STEP_MS);
         }
-        y = vy + 30.0;
+        y = by_ + 30.0;
         if tap.shift != 0 {
             let (_, reset) = button::pill(ui, pos2(cx, y + 16.0), Align2::CENTER_CENTER, "soz-elle-sifirla", t!("sozler.elle_sifirla"), None);
             if reset.clicked() {
@@ -465,14 +470,24 @@ impl App {
             kit::text(ui, pos2(cx, y + 44.0), Align2::CENTER_TOP, t!("sozler.elle_sinir"), ds::small(), ds::text3(), w);
         }
         // Eylemler: büyük "Kaydet", altında son dokunuşu geri al / baştan dinle, en altta vazgeç.
-        let by = (area.bottom() - 150.0).max(y + 72.0);
+        let by = (area.bottom() - if phone { 196.0 } else { 150.0 }).max(y + 72.0);
         let main = Rect::from_center_size(pos2(cx, by), vec2(if phone { 220.0 } else { 260.0 }, 56.0));
         let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let save = button::solid(ui, main, "soz-elle-kaydet", t!("sozler.elle_kaydet"), ds::green(), ds::on_accent(), true).clicked() || enter;
         let row = by + 56.0;
-        let (_, undo) = button::pill(ui, pos2(cx - ds::S3, row), Align2::RIGHT_CENTER, "soz-elle-son-geri", t!("sozler.elle_son_geri"), Some(Icon::Back));
-        let (_, replay) = button::pill(ui, pos2(cx + ds::S3, row), Align2::LEFT_CENTER, "soz-elle-bastan", t!("sozler.elle_bastan"), Some(Icon::Play));
-        let (_, cancel) = button::pill(ui, pos2(cx, row + 46.0), Align2::CENTER_CENTER, "soz-elle-vazgec2", t!("sozler.elle_vazgec"), None);
+        let (tu, tr) = (t!("sozler.elle_son_geri"), t!("sozler.elle_bastan"));
+        // Yan yana sığmıyorsa (telefon) alt alta, ortalı.
+        let pair = button::pill_w(ui, &tu, Some(Icon::Back)) + button::pill_w(ui, &tr, Some(Icon::Play)) + 2.0 * ds::S3;
+        let (undo, replay, last) = if pair <= w {
+            let (_, u) = button::pill(ui, pos2(cx - ds::S3, row), Align2::RIGHT_CENTER, "soz-elle-son-geri", &tu, Some(Icon::Back));
+            let (_, r) = button::pill(ui, pos2(cx + ds::S3, row), Align2::LEFT_CENTER, "soz-elle-bastan", &tr, Some(Icon::Play));
+            (u, r, row)
+        } else {
+            let (_, r) = button::pill(ui, pos2(cx, row), Align2::CENTER_CENTER, "soz-elle-bastan", &tr, Some(Icon::Play));
+            let (_, u) = button::pill(ui, pos2(cx, row + 44.0), Align2::CENTER_CENTER, "soz-elle-son-geri", &tu, Some(Icon::Back));
+            (u, r, row + 44.0)
+        };
+        let (_, cancel) = button::pill(ui, pos2(cx, last + 46.0), Align2::CENTER_CENTER, "soz-elle-vazgec2", t!("sozler.elle_vazgec"), None);
         if replay.clicked() {
             let from = times.iter().enumerate().find(|&(i, _)| nonempty(i)).map_or(0, |(_, t)| *t);
             self.engine.send(Cmd::Seek(from.saturating_sub(3_000)));
