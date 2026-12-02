@@ -1277,12 +1277,41 @@ pub(super) mod shots {
                 let _ = k;
             }
             save(&mut h, &format!("sozler-elle-{name}"));
+            // Bitir kaydetmez: gözden geçirme adımına geçer (dinleyerek ince ayar).
             click(&mut h, "Bitir");
+            h.run_steps(10);
+            assert!(h.state().lv.tap.as_ref().is_some_and(|t| t.review.is_some()), "Bitir gözden geçirmeye geçmeli");
+            save(&mut h, &format!("sozler-elle-kontrol-{name}"));
+            // Son dokunuşu geri al: dokunma adımına döner, son işaret (4. satır) silinir.
+            click(&mut h, "Son dokunuşu geri al");
+            h.run_steps(4);
+            {
+                let tap = h.state().lv.tap.as_ref().expect("zamanlama sürmeli");
+                assert!(tap.review.is_none() && tap.next == 3 && tap.times[3].is_none(), "geri alınca son satır yeniden beklenir");
+            }
+            h.state().engine.state.lock().unwrap().set_position(12_500);
+            h.run_steps(2);
+            click(&mut h, "Şimdi");
+            click(&mut h, "Bitir");
+            h.run_steps(4);
+            // İki adım "Daha geç": +0,10 sn.
+            click(&mut h, "Daha geç");
+            click(&mut h, "Daha geç");
+            assert_eq!(h.state().lv.tap.as_ref().map(|t| t.shift), Some(100));
+            h.run_steps(4);
+            save(&mut h, &format!("sozler-elle-kayma-{name}"));
+            let delay = h.state().output_delay_ms();
+            click(&mut h, "Kaydet");
             until(&mut h, "zamanlı sözler", |a| a.engine.state.lock().unwrap().lyrics.as_ref().is_some_and(|(_, r)| matches!(r, Ok(Some(l)) if l.synced)));
+            assert!(h.state().lv.tap.is_none(), "kaydedince zamanlama kapanır");
             let st = h.state().engine.state.lock().unwrap();
             let Some((_, Ok(Some(l)))) = st.lyrics.as_ref() else { panic!() };
             assert_eq!(l.lines.len(), n);
-            assert!(l.lines[0].0 >= 3_000 && l.lines[0].0 <= 4_000, "ilk satır işaretlenen an (tepki payı düşülmüş): {:?}", l.lines[0]);
+            // İlk satır: basılan an − (ses gecikmesi + tepki) + kayma. Çalma konumu karede duvar
+            // saatiyle ilerlediği için üstte biraz pay var.
+            let want = crate::lyric_tap::tap_at(4_000, delay) + 100;
+            assert!(l.lines[0].0 >= want && l.lines[0].0 <= want + 700, "ilk satır {} (beklenen ≈{want}, gecikme {delay} ms)", l.lines[0].0);
+            assert!(l.lines[0].0 < 4_000, "tepki payı düşülmeli: {:?}", l.lines[0]);
             assert!(l.lines.windows(2).all(|w| w[0].0 <= w[1].0), "zamanlar artan");
             drop(st);
             assert!(h.state().engine.db.get("soz_zaman:1").ok().flatten().is_some() || h.state().engine.db.get(&format!("soz_zaman:{}", track(1).id)).ok().flatten().is_some(), "zamanlama kaydedilmeli");
@@ -2244,5 +2273,306 @@ pub(super) mod shots {
             save(&mut h, name);
         }
     }
+
+    /// Arama "drake": en iyi sonuç kartı (tür hapı), yanında parçalar, altta sanatçılar;
+    /// varsayılan, sıkı yoğunluk ve Chill.
+    #[test]
+    #[ignore]
+    fn search_best_result() {
+        for (look, size) in [("varsayilan", vec2(1440.0, 900.0)), ("sik", vec2(1440.0, 900.0)), ("chill", vec2(1920.0, 1080.0))] {
+            let mut h = smooth_app(size, 1.0);
+            let ctx = h.ctx.clone();
+            match look {
+                "sik" => h.state_mut().set_density_pref(&ctx, Some(crate::ui::theme::Density::Compact)),
+                "chill" => h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into())),
+                _ => {}
+            }
+            seed_search(&mut h, "drake");
+            h.run_steps(40);
+            save(&mut h, &format!("arama-drake-{look}"));
+        }
+    }
+
+    /// Ayarlar → Parça girişleri: uzun adlı, sanatçısız ve adsız girişler; varsayılan ve Chill.
+    #[test]
+    #[ignore]
+    fn settings_intros() {
+        for look in ["varsayilan", "chill"] {
+            let mut h = smooth_app_with(vec2(1440.0, 900.0), 1.0, intro_db());
+            let ctx = h.ctx.clone();
+            if look == "chill" {
+                h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+            }
+            h.state_mut().player_glass = false;
+            open_intros(&mut h);
+            save(&mut h, &format!("ayar-girisler-{look}"));
+        }
+    }
+
+    /// Elle zamanlama: dokunma adımı (şu an / sıradaki / gelecek satırlar) ve gözden geçirme
+    /// (kayma ve önizleme); masaüstü ve telefon.
+    #[test]
+    #[ignore]
+    fn lyric_tap_steps() {
+        for (size, ppp, name) in [(vec2(1440.0, 900.0), 1.0, "genis"), (vec2(390.0, 844.0), 2.0, "telefon")] {
+            let mut h = smooth_app(size, ppp);
+            let mut l = demo_lyrics(false);
+            l.synced = false;
+            for (at, _) in &mut l.lines {
+                *at = 0;
+            }
+            playing(&mut h, track(1), 0, Some(l.clone()));
+            h.state_mut().now_tab = 1;
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(30);
+            let now = h.state().now();
+            h.state_mut().start_tap(&l, &now);
+            h.run_steps(30);
+            save(&mut h, &format!("elle-1-giris-{name}"));
+            for pos in [13_000u64, 17_200] {
+                h.state().engine.state.lock().unwrap().set_position(pos);
+                h.run_steps(2);
+                click(&mut h, "Şimdi");
+            }
+            h.state().engine.state.lock().unwrap().set_position(18_000);
+            h.run_steps(20);
+            save(&mut h, &format!("elle-2-dokunma-{name}"));
+            click(&mut h, "Bitir");
+            click(&mut h, "Daha geç");
+            click(&mut h, "Daha geç");
+            click(&mut h, "Daha geç");
+            h.state().engine.state.lock().unwrap().set_position(17_500);
+            h.run_steps(20);
+            save(&mut h, &format!("elle-3-kontrol-{name}"));
+        }
+    }
 }
 
+/// Arama sonuçlarını motora koy (çevrimdışı motor aramaz): "Drake" adlı sanatçı en iyi sonuç,
+/// uzun adlı altı parça, birkaç sanatçı ve albüm.
+fn seed_search(h: &mut Harness<'static, App>, q: &str) {
+    use crate::model::{AlbumCard, ArtistRef, SearchResults};
+    let tracks: Vec<Track> = (1..=6)
+        .map(|i| Track { title: format!("Drake şarkısı {i} (feat. Çok Uzun Adlı Bir Konuk Sanatçı)"), artist: format!("Drake, Konuk {i}"), album: format!("Albüm {i}"), ..track(i) })
+        .collect();
+    let artists = vec![
+        ArtistRef { key: "sc-user:777".into(), name: "Drake".into(), image: None },
+        ArtistRef { key: "spotify:artist:dr1".into(), name: "Drake Bell".into(), image: None },
+        ArtistRef { key: "spotify:artist:dr2".into(), name: "Drake White".into(), image: None },
+    ];
+    let albums = (1..=3i32).map(|i| AlbumCard { source: Source::Spotify, id: format!("spotify:album:d{i}"), name: format!("Drake Albümü {i}"), year: Some(2015 + i), kind: "Albüm", ..Default::default() }).collect();
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        st.search = SearchResults { query: q.into(), artists, albums, playlists: Vec::new(), partial: None };
+        st.search_loading = false;
+        st.lists.insert(ListId::Search, engine::ListState { tracks: Arc::new(tracks), loading: false, error: None });
+    }
+    let app = h.state_mut();
+    app.search = q.into();
+    // Arama zaten yapılmış sayılsın (motora yeni arama gitmesin, sonuçlar silinmesin).
+    app.last_search = q.into();
+    app.search_tab = crate::ui::pages::search::Tab::All;
+    app.go(Route::Search);
+}
+
+/// Çubuğun arkasında kalmayan, çizilmiş yazılar (çakışma denetimi için).
+fn visible_texts(h: &Harness<'static, App>) -> (Vec<(String, egui::Rect)>, egui::Rect) {
+    let player = h.state().shell.player;
+    let covered = player.expand2(vec2(0.0, 2.0)).with_min_y(player.top() - 36.0);
+    (drawn_texts(h.output()).into_iter().filter(|(_, r)| !r.intersects(covered)).collect(), player)
+}
+
+/// Arama "drake" (hata: dikdörtgen kapsüldeki yazı bozuk): yazılar üst üste binmez; en iyi
+/// sonuç kartının tür hapı ve sağdaki parça satırları alttaki "Sanatçılar" başlığının üstünde
+/// biter. (`overlaps` "Sanatçı" ile "Sanatçılar"ı aynı yazı sayar; o yüzden ayrıca bakılır.)
+#[test]
+fn search_best_result_stays_in_its_area() {
+    let mut problems = Vec::new();
+    for look in ["varsayilan", "sik", "chill"] {
+        for size in [vec2(1440.0, 900.0), vec2(1920.0, 1080.0)] {
+            let mut h = app_with(size, seeded_db());
+            h.state_mut().player_glass = false;
+            let ctx = h.ctx.clone();
+            match look {
+                "sik" => h.state_mut().set_density_pref(&ctx, Some(crate::ui::theme::Density::Compact)),
+                "chill" => h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into())),
+                _ => {}
+            }
+            seed_search(&mut h, "drake");
+            h.run_steps(8);
+            let tag = format!("{look} {}×{}", size.x, size.y);
+            let (texts, player) = visible_texts(&h);
+            assert!(texts.iter().any(|(s, _)| s == "Drake"), "{tag}: en iyi sonuç çizilmeli: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+            for o in overlaps(&texts, player) {
+                problems.push(format!("{tag}: {o}"));
+            }
+            let Some(head) = texts.iter().find(|(s, _)| s == "Sanatçılar").map(|t| t.1) else {
+                problems.push(format!("{tag}: “Sanatçılar” başlığı görünmüyor"));
+                continue;
+            };
+            for (s, r) in &texts {
+                let mine = s == "Sanatçı" || s.starts_with("Drake şarkısı");
+                if mine && r.top() < head.top() && r.bottom() > head.top() - 2.0 {
+                    problems.push(format!("{tag}: “{s}” ({:.0}–{:.0}) “Sanatçılar” başlığına ({:.0}) taşıyor", r.top(), r.bottom(), head.top()));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "arama sonucu taşıyor:\n{}", problems.join("\n"));
+}
+
+/// Dört parça girişi: biri çok uzun adlı, biri sanatçısız, biri adsız.
+fn intro_db() -> Arc<Db> {
+    let db = Db::in_memory().unwrap();
+    let long = "Çok uzun bir parça adı ki satıra hiç sığmaz, kesilmesi gerekir ve yine de devam eder (Extended Club Mix, 2024 Remaster)";
+    let cases: [(&str, &str, u64); 4] = [
+        (long, "Sanatçı Bir, Konuk Sanatçı İki, Orkestra ve Korosu ile Birlikte Çok Uzun Bir Ad", 65_000),
+        ("Kısa Ad", "Kısa Sanatçı", 12_000),
+        ("Sanatçısı olmayan çok uzun bir yükleme adı — official audio (HQ) [free download]", "", 154_000),
+        ("", "Adı boş gelen yükleme", 3_000),
+    ];
+    for (i, (title, artist, ms)) in cases.iter().enumerate() {
+        let t = Track { title: title.to_string(), artist: artist.to_string(), ..track(50 + i) };
+        db.upsert_tracks(std::slice::from_ref(&t)).unwrap();
+        db.set_intro_skip(&t, *ms).unwrap();
+    }
+    Arc::new(db)
+}
+
+/// Ayarlar → Çalma; sayfanın sonundaki "Parça girişleri"ne kadar kaydır.
+fn open_intros(h: &mut Harness<'static, App>) {
+    h.state_mut().settings_anchor = Some("calma");
+    h.state_mut().go(Route::Settings);
+    h.run_steps(20);
+    let main = h.state().shell.main;
+    h.hover_at(egui::pos2(main.center().x + 120.0, main.center().y));
+    for _ in 0..40 {
+        h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -200.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(40);
+}
+
+/// Ayarlar → Parça girişleri (hata: adlar birbirine giriyordu): ad ile sanatçı üst üste binmez,
+/// uzun ad "…" ile kısalır ve sağdaki başlangıç anına ulaşmaz.
+#[test]
+fn settings_intro_rows_keep_names_apart() {
+    let mut problems = Vec::new();
+    for look in ["varsayilan", "chill"] {
+        for size in [vec2(1440.0, 900.0), vec2(1100.0, 760.0)] {
+            let mut h = app_with(size, intro_db());
+            h.state_mut().player_glass = false;
+            let ctx = h.ctx.clone();
+            if look == "chill" {
+                h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+            }
+            open_intros(&mut h);
+            let tag = format!("{look} {}×{}", size.x, size.y);
+            let (texts, player) = visible_texts(&h);
+            for o in overlaps(&texts, player) {
+                problems.push(format!("{tag}: {o}"));
+            }
+            let find = |p: &str| texts.iter().find(|(s, _)| s.starts_with(p)).map(|t| t.1);
+            let Some(long) = find("Çok uzun bir parça") else {
+                problems.push(format!("{tag}: giriş listesi görünmüyor: {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
+                continue;
+            };
+            if !texts.iter().any(|(s, _)| s.starts_with("Çok uzun bir parça") && s.ends_with('…')) {
+                problems.push(format!("{tag}: uzun ad kısalmalı"));
+            }
+            if find(t!("ayarlar.giris_adsiz")).is_none() {
+                problems.push(format!("{tag}: adsız giriş yer tutucuyla yazılmalı"));
+            }
+            match find("1:05") {
+                Some(time) if (time.center().y - long.center().y).abs() < 26.0 && long.right() >= time.left() - 4.0 => {
+                    problems.push(format!("{tag}: ad ({:.0}) başlangıç anına ({:.0}) dayanıyor", long.right(), time.left()));
+                }
+                None => problems.push(format!("{tag}: başlangıç anı (1:05) görünmüyor")),
+                _ => {}
+            }
+            if let Some(artist) = find("Sanatçı Bir, Konuk")
+                && artist.top() < long.bottom()
+            {
+                problems.push(format!("{tag}: sanatçı ({:.0}) adın ({:.0}) altında başlamalı", artist.top(), long.bottom()));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "parça girişleri:\n{}", problems.join("\n"));
+}
+
+/// Uzun yerel playlist ("Parça 1" … "Parça n").
+fn long_list_db(n: usize) -> Arc<Db> {
+    let db = Db::in_memory().unwrap();
+    let tracks: Vec<Track> = (1..=n).map(track).collect();
+    db.upsert_tracks(&tracks).unwrap();
+    let id = db.create_playlist("Uzun liste", "").unwrap();
+    db.add_to_playlist(id, &tracks).unwrap();
+    Arc::new(db)
+}
+
+/// Ana alanda (çubuğun üstünde) çizilmiş parça adları.
+fn shown_rows(h: &Harness<'static, App>) -> Vec<String> {
+    let main = h.state().shell.main;
+    let (texts, _) = visible_texts(h);
+    texts.into_iter().filter(|(s, r)| s.starts_with("Parça ") && main.intersects(*r)).map(|t| t.0).collect()
+}
+
+fn wheel(h: &mut Harness<'static, App>, dy: f32, times: usize) {
+    let main = h.state().shell.main;
+    h.hover_at(egui::pos2(main.center().x, main.top() + main.height() * 0.7));
+    for _ in 0..times {
+        h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    h.run_steps(40);
+}
+
+/// Playlist'te "Listede ara" ile süzüp aşağı kaydırınca satırlar kaybolmamalı (hata: liste boş
+/// görünüyordu). Aşağıdayken süzme, süzdükten sonra aşağı/yukarı kaydırma; uzun ve kısa sonuç;
+/// varsayılan ve Chill (kendi daralan afişli liste sayfası).
+#[test]
+fn filtered_playlist_keeps_rows_while_scrolling() {
+    let mut problems = Vec::new();
+    for look in ["varsayilan", "chill"] {
+        // (süzgeç, eşleşen satır sayısı)
+        for (q, n) in [("Parça 1", 62usize), ("Parça 14", 11)] {
+            let mut h = app_with(vec2(1440.0, 900.0), long_list_db(150));
+            h.state_mut().player_glass = false;
+            let ctx = h.ctx.clone();
+            if look == "chill" {
+                h.state_mut().set_theme_pref(&ctx, crate::ui::ThemePref::Named("chill".into()));
+            }
+            until(&mut h, "playlist yüklensin", |a| local_playlists(a).len() == 1);
+            let id = ListId::Local(local_playlists(h.state())[0].0);
+            h.state_mut().go(Route::List(id.clone()));
+            until(&mut h, "parçalar", |a| a.tracks_of(&id).0.len() == 150);
+            h.run_steps(20);
+            let tag = format!("{look} “{q}”");
+            if shown_rows(&h).is_empty() {
+                problems.push(format!("{tag}: başta satır yok"));
+            }
+            // Aşağıdayken süz.
+            wheel(&mut h, -300.0, 12);
+            h.state_mut().filter = q.into();
+            h.run_steps(30);
+            let all = h.state().tracks_of(&id).0;
+            assert_eq!(h.state_mut().visible_rows_in(&all, None).len(), n, "{tag}: süzgeç");
+            let mut check = |h: &Harness<'static, App>, when: &str| {
+                let rows = shown_rows(h);
+                if rows.is_empty() {
+                    problems.push(format!("{tag}: {when} satır görünmüyor"));
+                } else if let Some(bad) = rows.iter().find(|s| !s.starts_with(q)) {
+                    problems.push(format!("{tag}: {when} süzgece uymayan satır: {bad}"));
+                }
+            };
+            check(&h, "süzünce");
+            wheel(&mut h, -300.0, 12);
+            check(&h, "süzüp aşağı kaydırınca");
+            wheel(&mut h, -900.0, 10);
+            check(&h, "en alta kaydırınca");
+            wheel(&mut h, 300.0, 6);
+            check(&h, "geri yukarı kaydırınca");
+        }
+    }
+    assert!(problems.is_empty(), "süzülmüş liste:\n{}", problems.join("\n"));
+}
