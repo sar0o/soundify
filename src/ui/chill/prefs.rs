@@ -16,8 +16,20 @@ pub(crate) enum Accent {
     Mint,
     Ocean,
     Lavender,
+    /// Soundify logosunun dalgaları: mor → camgöbeği → turkuaz.
+    Soundify,
     /// Çalan kapağın renklerinden.
     Cover,
+}
+
+/// Büyük oynat düğmelerinin dolgusu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum PlayStyle {
+    /// Siyah daire, beyaz simge (referans).
+    #[default]
+    Ink,
+    /// Vurgu degradesi.
+    Accent,
 }
 
 /// Pencere zemini.
@@ -69,11 +81,13 @@ pub(crate) struct Prefs {
     pub live: bool,
     /// Oynatıcı çubuğunda kapağın rengiyle ışıltı.
     pub glow: bool,
+    /// Oynat düğmelerinin dolgusu.
+    pub play: PlayStyle,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { accent: Accent::default(), backdrop: Backdrop::default(), banner: Banner::default(), side: Side::default(), radius: 22.0, compact: false, live: true, glow: true }
+        Self { accent: Accent::default(), backdrop: Backdrop::default(), banner: Banner::default(), side: Side::default(), radius: 22.0, compact: false, live: true, glow: true, play: PlayStyle::default() }
     }
 }
 
@@ -90,10 +104,10 @@ pub(crate) fn set(p: Prefs) {
 }
 
 /// kv anahtarları (ayar dışa aktarımı da bunları taşır).
-pub(crate) const KEYS: [&str; 8] = ["chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti"];
+pub(crate) const KEYS: [&str; 9] = ["chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti", "chill_oynat"];
 
 impl Accent {
-    pub(crate) const ALL: [Accent; 6] = [Accent::Sunset, Accent::Peach, Accent::Mint, Accent::Ocean, Accent::Lavender, Accent::Cover];
+    pub(crate) const ALL: [Accent; 7] = [Accent::Sunset, Accent::Peach, Accent::Mint, Accent::Ocean, Accent::Lavender, Accent::Soundify, Accent::Cover];
 
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -102,6 +116,7 @@ impl Accent {
             Accent::Mint => "nane",
             Accent::Ocean => "okyanus",
             Accent::Lavender => "lavanta",
+            Accent::Soundify => "soundify",
             Accent::Cover => "kapak",
         }
     }
@@ -113,6 +128,7 @@ impl Accent {
             Accent::Mint => t!("chill.vurgu_nane"),
             Accent::Ocean => t!("chill.vurgu_okyanus"),
             Accent::Lavender => t!("chill.vurgu_lavanta"),
+            Accent::Soundify => t!("chill.vurgu_soundify"),
             Accent::Cover => t!("chill.vurgu_kapak"),
         }
     }
@@ -126,6 +142,7 @@ impl Accent {
             Accent::Mint => [rgb(120, 214, 170), rgb(56, 170, 168), rgb(48, 118, 196)],
             Accent::Ocean => [rgb(96, 196, 236), rgb(64, 120, 226), rgb(76, 72, 200)],
             Accent::Lavender => [rgb(206, 156, 236), rgb(150, 104, 226), rgb(110, 76, 200)],
+            Accent::Soundify => [rgb(123, 108, 255), rgb(31, 198, 255), rgb(25, 224, 180)],
             Accent::Cover => match cover {
                 Some(c) => {
                     let mut h = eframe::egui::ecolor::Hsva::from(c);
@@ -166,6 +183,7 @@ macro_rules! keyed {
 keyed!(Backdrop, Cover => "kapak", Fixed => "sabit", Plain => "duz");
 keyed!(Banner, Photo => "foto", Blur => "bulanik", Color => "renk");
 keyed!(Side, Artists => "sanatcilar", UpNext => "siradaki");
+keyed!(PlayStyle, Ink => "siyah", Accent => "vurgu");
 
 impl Accent {
     fn from_key(k: &str) -> Option<Self> {
@@ -186,6 +204,7 @@ pub(crate) fn load(kv: impl Fn(&str) -> Option<String>) -> Prefs {
         compact: on("chill_sik", d.compact),
         live: on("chill_canli", d.live),
         glow: on("chill_isilti", d.glow),
+        play: kv("chill_oynat").and_then(|v| PlayStyle::from_key(&v)).unwrap_or(d.play),
     }
 }
 
@@ -200,6 +219,7 @@ pub(crate) fn save(p: &Prefs, set: impl Fn(&str, &str)) {
     set("chill_sik", b(p.compact));
     set("chill_canli", b(p.live));
     set("chill_isilti", b(p.glow));
+    set("chill_oynat", p.play.key());
 }
 
 /// Kart köşesi.
@@ -218,7 +238,7 @@ mod tests {
 
     #[test]
     fn round_trips_through_kv() {
-        let p = Prefs { accent: Accent::Mint, backdrop: Backdrop::Plain, banner: Banner::Blur, side: Side::UpNext, radius: 10.0, compact: true, live: false, glow: false };
+        let p = Prefs { accent: Accent::Mint, backdrop: Backdrop::Plain, banner: Banner::Blur, side: Side::UpNext, radius: 10.0, compact: true, live: false, glow: false, play: PlayStyle::Accent };
         let store = std::cell::RefCell::new(std::collections::HashMap::<String, String>::new());
         save(&p, |k, v| {
             store.borrow_mut().insert(k.into(), v.into());

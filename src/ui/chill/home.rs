@@ -24,21 +24,24 @@ impl App {
     }
 
     fn chill_greeting(&mut self, ui: &mut egui::Ui, r: Rect) {
-        let radius = ds::r_xl();
+        let radius = super::prefs::card_r();
         let full = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + radius + 2.0));
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("chill-selam").max_rect(r));
         child.set_clip_rect(r.intersect(ui.clip_rect()));
         let now = self.now();
         let art = now.art.clone().or_else(|| now.track.as_ref().and_then(|t| t.artwork.clone()));
         let tint = art.as_deref().and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or_else(|| ds::mix(ds::green(), ds::accent2(), 0.5));
-        kit::round_gradient(&child, full, radius, ds::mix(tint, Color32::from_rgb(244, 160, 190), 0.55), ds::mix(ds::accent2(), Color32::WHITE, 0.1), false);
+        kit::round_gradient(&child, full, radius, ds::mix(tint, super::kit::haze_hue(), 0.55), ds::mix(ds::accent2(), Color32::WHITE, 0.1), false);
         if art.is_some() {
             // Çalan kapağın bulanığı bütün afişte; soldan pembe pus yazının arkasını açar, sağa
             // doğru kapak görünür (dikiş yok).
             self.backdrop(&child, art.as_deref(), full, radius, None);
-            let haze = ds::mix(tint, Color32::from_rgb(244, 160, 190), 0.55);
+            let haze = ds::mix(tint, super::kit::haze_hue(), 0.55);
             kit::round_gradient(&child, full, radius, kit::with_alpha(haze, 245), kit::with_alpha(haze, 40), false);
         }
+        // Beyaz yazının arkası: soldan sağa sönen hafif bir gölge (açık kapaklarda okunurluk).
+        let scrim = Rect::from_min_max(full.min, pos2(full.left() + full.width() * 0.62, full.bottom()));
+        kit::round_gradient(&child, scrim, egui::CornerRadius { nw: radius as u8, sw: radius as u8, ne: 0, se: 0 }, Color32::from_black_alpha(46), Color32::TRANSPARENT, false);
         let pad = 32.0;
         let title = self.greeting_text();
         let g = kit::galley(&child, &title, crate::fonts::bold(46.0), Color32::WHITE, r.width() * 0.55);

@@ -176,7 +176,11 @@ impl App {
 /// Logonun dokusu: temaya göre açık ya da koyu işaret, bir kez çözülür; 96 px'lik görsel küçük
 /// boyda keskin kalsın diye mipmap'li.
 fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
-    let light = ds::is_light();
+    mark_texture_for(ctx, ds::is_light())
+}
+
+/// `light`: açık zemin için koyu işaret; değilse koyu zemin için açık işaret (uygulama simgesi).
+pub(crate) fn mark_texture_for(ctx: &egui::Context, light: bool) -> egui::TextureHandle {
     let id = egui::Id::NULL.with(("baslik-logo", light));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t;

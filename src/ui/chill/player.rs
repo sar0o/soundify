@@ -35,7 +35,7 @@ fn pill_button(ui: &egui::Ui, r: Rect, icon: Icon, name: &str, on: bool, enabled
     let on_k = ds::anim(ui.ctx(), resp.id.with("on"), on, ds::MED);
     // Açılınca kısa "pop".
     let pop = if on && on_k < 1.0 { 1.0 + 0.22 * (on_k * std::f32::consts::PI).sin() } else { 1.0 };
-    let col = if !enabled { ds::text3() } else { ds::mix(Color32::from_rgb(40, 39, 46), accent, on_k) };
+    let col = if !enabled { ds::text3() } else { ds::mix(super::spec::ICON, accent, on_k) };
     icons::paint_at(ui.painter(), r.center() - vec2(0.0, 1.5 * on_k), 21.0 * pop * (1.0 - 0.06 * pr), icon, col);
     if on_k > 0.01 {
         ui.painter().circle_filled(pos2(r.center().x, r.bottom() - 3.0), 2.2 * on_k, accent);
@@ -346,7 +346,7 @@ impl App {
         }
         let r = 27.0 * (1.0 + 0.04 * hv - 0.05 * pr + 0.02 * lv);
         kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 3.0), Vec2::splat(r * 2.0)), r, 14, [0, 4], Color32::from_black_alpha(60));
-        ui.painter().circle_filled(c, r, Color32::from_rgb(10, 10, 12));
+        ui.painter().circle_filled(c, r, ds::mix(super::spec::INK, Color32::from_rgb(44, 44, 52), 0.5 * hv));
         let tp = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, 0.26);
         kit::morph::play_pause(ui.painter(), c + vec2(if tp < 0.5 { 1.5 } else { 0.0 }, 0.0), 19.0, tp, Color32::WHITE);
         if now.buffering {
@@ -389,7 +389,7 @@ impl App {
                 h.v = 0.62;
                 Color32::from(h)
             });
-            let end = Color32::from_rgb(12, 12, 16);
+            let end = super::spec::INK;
             let fill = Rect::from_min_max(track.min, pos2(fx, track.bottom()));
             match start {
                 Some(s) if super::prefs::get().glow => gradient_bar(ui.painter(), fill, s, end),
@@ -471,7 +471,7 @@ impl App {
         // Ses değişince dolgu yumuşakça yetişir (tekerlek, kısayol, başka cihaz).
         let shown = ui.ctx().animate_value_with_time(sresp.id.with("dolgu"), level, if sresp.dragged() || ds::reduced(ui.ctx()) { 0.0 } else { 0.12 });
         let kx = track.left() + track.width() * shown;
-        let fill = if now.muted { ds::text3() } else { ds::mix(Color32::from_rgb(12, 12, 16), accent, hv * 0.8) };
+        let fill = if now.muted { ds::text3() } else { ds::mix(super::spec::INK, accent, hv * 0.8) };
         if kx > track.left() + 0.5 {
             ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(kx.max(track.left() + th), track.bottom())), th / 2.0, fill);
         }

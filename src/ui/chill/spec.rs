@@ -1,6 +1,6 @@
 //! Referansın ölçüleri (design/refs/2-chill-vibes.webp; pencere 1900×1068, pencere koordinatı).
-//! Chill'in yerleşimi buradan gelir; `chill_layout_matches_spec` testi ekran görüntüsünü bu
-//! sayılara karşı ölçer. Pencere farklı boydaysa kenar sütunları sabit kalır, kart esner.
+//! Chill'in yerleşimi ve nötr renkleri buradan gelir. Pencere farklı boydaysa kenar sütunları
+//! sabit kalır, kart esner.
 
 use eframe::egui::Color32;
 
@@ -53,5 +53,10 @@ pub(crate) const GRAY: Color32 = Color32::from_rgb(229, 229, 230);
 pub(crate) const ROW_ON: Color32 = Color32::from_rgb(218, 218, 219);
 /// Seçili sekme hapı ve kare düğmeler.
 pub(crate) const PILL: Color32 = Color32::from_rgb(228, 227, 229);
+/// Oynat düğmelerinin siyahı ve üstündeki simge (referans: siyah daire, beyaz üçgen).
+pub(crate) const INK: Color32 = Color32::from_rgb(12, 12, 16);
+pub(crate) const ON_INK: Color32 = Color32::from_rgb(255, 255, 255);
+/// Koyu simge grisi (seçili olmayan kare düğmeler, oda sekmeleri).
+pub(crate) const ICON: Color32 = Color32::from_rgb(40, 39, 46);
 /// Arama kutusu.
 pub(crate) const SEARCH: Color32 = Color32::from_rgb(229, 229, 230);

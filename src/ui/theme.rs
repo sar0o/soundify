@@ -110,7 +110,8 @@ pub(crate) const GUNDUZ: &str = "gunduz";
 pub(crate) const CHILL: &str = "chill";
 
 /// Chill Vibes (design/refs/2-chill-vibes.webp): şeftali → pembe → lila degrade zemin, üstünde
-/// buzlu beyaz kartlar; mor-mavi vurgu, siyah oynat düğmesi. Kenar çubuğu zeminin üstünde saydam.
+/// buzlu beyaz kartlar; siyah oynat düğmesi. Vurgu (`green`/`accent2`) Chill kişiselleştirmesinden gelir
+/// (bkz. `ui::theme_parts`, varsayılan mercan → mor → mavi). Kenar çubuğu zeminin üstünde saydam.
 const CHILL_PALETTE: Palette = Palette {
     theme: Tone::Light,
     bg: Color32::from_rgb(244, 230, 234),

@@ -132,6 +132,16 @@ pub(crate) fn play_fab_in(ui: &egui::Ui, center: egui::Pos2, d: f32, id: impl eg
     let r = d / 2.0 * scale;
     shadow(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, 14, [0, 6], ds::shadow((110.0 * e) as u8));
     let fill = ds::mix(ds::green(), ds::mix(ds::green(), Color32::WHITE, 0.2), hover).gamma_multiply(e);
+    // Chill Vibes: siyah daire, beyaz simge (Ayarlar → Chill Vibes → Oynat düğmeleri: Siyah).
+    let ink = crate::ui::chill::active() && crate::ui::chill::prefs::get().play == crate::ui::chill::prefs::PlayStyle::Ink;
+    if ink {
+        use crate::ui::chill::spec::{INK, ON_INK};
+        ui.painter().circle_filled(center, r, ds::mix(INK, Color32::from_rgb(44, 44, 52), 0.5 * hover).gamma_multiply(e));
+        let t = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
+        super::morph::play_pause(ui.painter(), center, d * 0.36 * scale, t, ON_INK.gamma_multiply(e));
+        focus_ring(ui, &resp, rect, d / 2.0);
+        return resp.on_hover_text(name);
+    }
     match ds::look().accent2 {
         // Temanın vurgu degradesi (Chill Vibes: mor → mavi).
         Some(_) => super::round_gradient_on(ui.painter(), Rect::from_center_size(center, Vec2::splat(r * 2.0)), r, fill, ds::accent2().gamma_multiply(e), false),

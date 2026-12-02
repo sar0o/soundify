@@ -147,12 +147,15 @@ impl App {
         let cy = crate::ui::chrome::topbar_row_y(bar);
         let lights = crate::ui::chrome::lights().x;
         let mut x = bar.left() + lights.max(ds::S4) + ds::S4;
-        // Logo: vurgu degradeli köşeleri yuvarlak kare, içinde nota.
+        // Logo: uygulama simgesinin kendisi (koyu kare, renkli dalgalı Soundify işareti).
         let logo = Rect::from_center_size(pos2(x + D / 2.0, cy), Vec2::splat(D));
         let lr = kit::click(ui, logo, "chill-logo", t!("tema.sekme_ana"));
-        let stops = super::prefs::get().accent.stops(None);
-        kit::round_gradient(ui, logo, TOP_BTN_R, stops[0], stops[2], true);
-        icons::paint_at(ui.painter(), logo.center(), 24.0, Icon::Note, Color32::WHITE);
+        let lh = ds::anim(ui.ctx(), lr.id.with("h"), lr.hovered(), ds::FAST);
+        kit::shadow(ui, logo.translate(vec2(0.0, 2.0)), TOP_BTN_R, 10, [0, 3], Color32::from_black_alpha(36));
+        ui.painter().rect_filled(logo, TOP_BTN_R, ds::mix(Color32::from_rgb(17, 18, 24), Color32::from_rgb(40, 42, 52), 0.6 * lh));
+        let tex = crate::ui::chrome::mark_texture_for(ui.ctx(), false);
+        let m = Rect::from_center_size(logo.center(), Vec2::splat(D * 0.62));
+        ui.painter().image(tex.id(), m, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         if lr.clicked() {
             self.go(Route::Home);
         }
@@ -202,7 +205,7 @@ impl App {
             let k = ds::anim(ui.ctx(), egui::Id::NULL.with("chill-zil-nokta"), true, 0.5);
             let pop = 1.0 + 0.6 * (k * std::f32::consts::PI).sin();
             ui.painter().circle_filled(bell.center() + vec2(8.0, -9.0), 5.5 * pop, Color32::WHITE);
-            ui.painter().circle_filled(bell.center() + vec2(8.0, -9.0), 4.0 * pop, Color32::from_rgb(236, 72, 96));
+            ui.painter().circle_filled(bell.center() + vec2(8.0, -9.0), 4.0 * pop, ds::danger());
         }
         let dots = Rect::from_center_size(pos2(bell.left() - 12.0 - D / 2.0, cy), Vec2::splat(D));
         let dresp = square_button(ui, dots, Icon::Dots, t!("ust.ayarlar_istatistik"), "chill-menu");

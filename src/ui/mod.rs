@@ -1146,7 +1146,8 @@ impl App {
     /// "sistemle aynı" seçiliyken işletim sistemi teması değişince, vurgu kapaktan geliyorsa
     /// parça değişince de güncellenir).
     fn follow_theme(&mut self, ctx: &egui::Context) {
-        let cover = if self.accent_pref == theme::AccentPref::Cover { self.now().art.as_deref().and_then(images::cover_color) } else { None };
+        let chill_cover = self.accent_pref == theme::AccentPref::Theme && chill::prefs::get().accent == chill::prefs::Accent::Cover;
+        let cover = if self.accent_pref == theme::AccentPref::Cover || chill_cover { self.now().art.as_deref().and_then(images::cover_color) } else { None };
         let t = self.theme_pref.resolve(ctx, &self.themes);
         let (p, l) = theme_parts(t, self.accent_pref, self.density_pref, cover);
         let changed_theme = t.id != self.theme_shown;
@@ -1396,6 +1397,12 @@ pub(crate) fn theme_parts(t: &theme::Theme, accent: theme::AccentPref, density: 
         p.green = theme::accent_from(c, t.light());
         // Temanın degradesi vurguyla uyuşmaz: seçilen vurgunun bir ton kaydırılmışı.
         l.accent2 = l.accent2.map(|_| ds::spin_hue(p.green, 0.08, 1.0));
+    } else if t.id == theme::CHILL {
+        // Chill Vibes'ın kendi vurgusu (Ayarlar → Chill Vibes → Vurgu) bütün arayüzde geçerli:
+        // kart düğmeleri, selam afişi, kısayol kutuları da aynı degradeden.
+        let stops = chill::prefs::get().accent.stops(cover);
+        p.green = stops[1];
+        l.accent2 = Some(stops[2]);
     }
     if let Some(d) = density {
         l.density = d;

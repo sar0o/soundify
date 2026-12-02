@@ -44,7 +44,7 @@ fn room_button(ui: &egui::Ui, r: Rect, icon: Icon, name: &str, id: &str, dark: f
     if on_k > 0.01 {
         kit::round_gradient(ui, rr.shrink(rr.width() / 2.0 * (1.0 - on_k)), 12.0, accent[0], accent[2], true);
     }
-    let ic = ds::mix(ds::mix(Color32::from_rgb(40, 39, 46), Color32::WHITE, dark), Color32::WHITE, on_k);
+    let ic = ds::mix(ds::mix(super::spec::ICON, Color32::WHITE, dark), Color32::WHITE, on_k);
     icons::paint_at(ui.painter(), rr.center(), 20.0, icon, ic);
     kit::focus_ring(ui, &resp, r, 12.0);
     resp
@@ -435,7 +435,7 @@ impl App {
                 ui.painter().rect_filled(r, 12.0, Color32::from_rgba_unmultiplied(255, 255, 255, (170.0 * hv) as u8));
             }
             let on_k = ds::anim(ui.ctx(), resp.id.with("on"), on, ds::MED);
-            icons::paint_at(ui.painter(), r.center() - vec2(0.0, 2.0 * on_k), 22.0, icon, ds::mix(Color32::from_rgb(40, 39, 46), accent[1], on_k));
+            icons::paint_at(ui.painter(), r.center() - vec2(0.0, 2.0 * on_k), 22.0, icon, ds::mix(super::spec::ICON, accent[1], on_k));
             if on_k > 0.01 {
                 ui.painter().circle_filled(pos2(r.center().x, r.bottom() - 4.0), 2.4 * on_k, accent[1]);
             }

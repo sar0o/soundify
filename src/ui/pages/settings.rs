@@ -1646,7 +1646,7 @@ impl App {
 
     /// Chill Vibes'ın kişiselleştirmesi (yalnız tema Chill iken).
     fn settings_chill(&mut self, ui: &mut egui::Ui, w: f32) {
-        use crate::ui::chill::prefs::{self, Accent, Backdrop, Banner, Side};
+        use crate::ui::chill::prefs::{self, Accent, Backdrop, Banner, PlayStyle, Side};
         group(ui, t!("chill.ayar_grup"));
         let p = prefs::get();
         let save = |app: &mut App, n: prefs::Prefs| {
@@ -1688,6 +1688,11 @@ impl App {
                     save(app, prefs::Prefs { accent: *a, ..p });
                 }
                 x -= d + 12.0;
+            }
+        });
+        row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_oynat"), t!("chill.ayar_oynat_alt"), |app, ui, ctrl| {
+            if let Some(v) = chips(ui, ctrl, "chill-oynat", &[(PlayStyle::Ink, t!("chill.oynat_siyah")), (PlayStyle::Accent, t!("chill.oynat_vurgu"))], p.play) {
+                save(app, prefs::Prefs { play: v, ..p });
             }
         });
         row(self, ui, w, Pos::Middle, 76.0, t!("chill.ayar_zemin"), t!("chill.ayar_zemin_alt"), |app, ui, ctrl| {
@@ -2127,8 +2132,8 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
 
 /// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
 /// aygıtlar yok.
-const PORTABLE_KEYS: [&str; 52] = [
-    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "acilista_cal", "acilis_sayfasi", "uyutma", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti",
+const PORTABLE_KEYS: [&str; 53] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "acilista_cal", "acilis_sayfasi", "uyutma", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti", "chill_oynat",
 ];
 
 /// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk

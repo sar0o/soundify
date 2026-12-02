@@ -20,7 +20,7 @@ pub(crate) fn banner_h(card: Rect) -> f32 {
     super::spec::BANNER_H.min(card.height() * 0.42).max(180.0)
 }
 
-/// Çapraz degradeli daire (oynat düğmesi: mercan → mor → mavi).
+/// Çapraz degradeli daire (vurgu dolgulu oynat düğmesi: seçili vurgunun üç durağı).
 fn diag_disc(p: &egui::Painter, c: egui::Pos2, r: f32, stops: [Color32; 3], alpha: f32) {
     const N: u32 = 56;
     let dir = vec2(1.0, 1.0).normalized();
@@ -42,8 +42,9 @@ fn diag_disc(p: &egui::Painter, c: egui::Pos2, r: f32, stops: [Color32; 3], alph
     p.add(egui::Shape::mesh(m));
 }
 
-/// Işıltı halkalı büyük oynat düğmesi (referans: mercan → mor → mavi, çevresinde iki yumuşak
-/// hale; çalarken haleler nefes alır). `tint`: halelerin kapaktan gelen rengi.
+/// Işıltı halkalı büyük oynat düğmesi. Varsayılan siyah daire, beyaz simge (referans); arkasında
+/// kapağın renginden yumuşak bir hale, çalarken nefes alır (yalnız "Canlı oynatıcı" açıkken).
+/// "Oynat düğmeleri: Vurgu" seçilirse daire vurgu degradesiyle dolar. `tint`: kapağın rengi.
 pub(crate) fn glow_play(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl egui::AsIdSalt + Copy, playing: bool, enter: f32) -> egui::Response {
     glow_play_tinted(ui, c, d, id, playing, enter, Color32::from_rgb(196, 150, 190))
 }
@@ -63,23 +64,48 @@ pub(crate) fn glow_play_tinted(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl eg
     let press = ds::anim(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.1);
     let k = d / super::spec::PLAY_D;
     let e = enter.clamp(0.0, 1.0);
-    // Dış hale (açık, sıcak) ve iç hale (mor): referansta ~80 ve ~56 yarıçap.
-    let stops = super::prefs::get().accent.stops(Some(tint));
-    let outer = ds::mix(tint, ds::mix(stops[0], Color32::WHITE, 0.55), 0.45);
-    let inner = ds::mix(tint, stops[1], 0.55);
-    super::cover_fx::blob(ui.painter(), c, Vec2::splat((d / 2.0 + 46.0 * k) * (1.0 + 0.06 * pulse + 0.04 * hover)), kit::with_alpha(outer, (120.0 * e) as u8));
-    ui.painter().circle_filled(c, (d / 2.0 + 19.0 * k) * (1.0 + 0.05 * pulse), kit::with_alpha(inner, ((58.0 + 20.0 * hover) * e) as u8));
+    let prefs = super::prefs::get();
+    let stops = prefs.accent.stops(Some(tint));
+    let ink = prefs.play == super::prefs::PlayStyle::Ink;
+    // Dış hale (açık) ve iç hale: referansta ~80 ve ~56 yarıçap. Siyah düğmede kapağın renginden,
+    // daha soluk; nabız yalnız canlı oynatıcıda.
+    let pulse = if ink && !prefs.live { 0.0 } else { pulse };
+    let (outer, inner, a_out, a_in) = if ink {
+        (ds::mix(tint, Color32::WHITE, 0.6), ds::mix(tint, Color32::WHITE, 0.25), 96.0, 34.0)
+    } else {
+        (ds::mix(tint, ds::mix(stops[0], Color32::WHITE, 0.55), 0.45), ds::mix(tint, stops[1], 0.55), 120.0, 58.0)
+    };
+    super::cover_fx::blob(ui.painter(), c, Vec2::splat((d / 2.0 + 46.0 * k) * (1.0 + 0.06 * pulse + 0.04 * hover)), kit::with_alpha(outer, (a_out * e) as u8));
+    ui.painter().circle_filled(c, (d / 2.0 + 19.0 * k) * (1.0 + 0.05 * pulse), kit::with_alpha(inner, ((a_in + 20.0 * hover) * e) as u8));
     let r = d / 2.0 * (1.0 + 0.04 * hover - 0.05 * press);
-    kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 4.0 * k), Vec2::splat(r * 2.0)), r, 18, [0, 6], Color32::from_rgba_unmultiplied(70, 40, 140, (70.0 * e) as u8));
-    diag_disc(ui.painter(), c, r, stops, e);
+    let shade = if ink { Color32::from_black_alpha((64.0 * e) as u8) } else { kit::with_alpha(ds::mix(stops[1], Color32::BLACK, 0.55), (70.0 * e) as u8) };
+    kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 4.0 * k), Vec2::splat(r * 2.0)), r, 18, [0, 6], shade);
+    if ink {
+        // Üzerine gelince hafifçe açılan siyah; üst kenarda ince bir ışık.
+        ui.painter().circle_filled(c, r, ds::mix(super::spec::INK, Color32::from_rgb(44, 44, 52), 0.5 * hover).gamma_multiply(e));
+        ui.painter().circle_stroke(c, r - 0.5, egui::Stroke::new(1.0, Color32::from_white_alpha((18.0 * e) as u8)));
+    } else {
+        diag_disc(ui.painter(), c, r, stops, e);
+    }
     let tp = ds::anim(ui.ctx(), resp.id.with("ikon"), playing, 0.26);
-    kit::morph::play_pause(ui.painter(), c + vec2(if tp < 0.5 { 2.0 * k } else { 0.0 }, 0.0), d * 0.3 * (1.0 + 0.04 * hover), tp, Color32::WHITE.gamma_multiply(e));
+    kit::morph::play_pause(ui.painter(), c + vec2(if tp < 0.5 { 2.0 * k } else { 0.0 }, 0.0), d * 0.3 * (1.0 + 0.04 * hover), tp, super::spec::ON_INK.gamma_multiply(e));
     resp.on_hover_text(name)
+}
+
+/// Afişte başlığın arkasındaki pusun tonu: seçili vurgunun ilk durağı, referansın pembesine
+/// yakın tutulur (Günbatımı'nda referansın kendisi).
+pub(crate) fn haze_hue() -> Color32 {
+    ds::mix(super::prefs::get().accent.stops(None)[0], Color32::from_rgb(206, 128, 160), 0.45)
+}
+
+/// Pusun altındaki koyu renk havuzu.
+fn pool_hue() -> Color32 {
+    ds::mix(super::prefs::get().accent.stops(None)[1], Color32::from_rgb(20, 12, 24), 0.62)
 }
 
 /// Beyaz simge düğmesi (afişin alt satırı).
 fn banner_icon(ui: &egui::Ui, c: egui::Pos2, icon: Icon, name: &str, id: impl egui::AsIdSalt, on: bool, alpha: f32) -> egui::Response {
-    let col = if on { ds::mix(Color32::from_rgb(200, 170, 255), Color32::WHITE, 0.3) } else { Color32::WHITE };
+    let col = if on { ds::mix(super::prefs::get().accent.stops(None)[0], Color32::WHITE, 0.45) } else { Color32::WHITE };
     IconButton::new(icon, name).tip(name).fg(col.gamma_multiply(alpha)).glyph(22.0).id(id).show(ui, Rect::from_center_size(c, Vec2::splat(36.0)))
 }
 
@@ -131,7 +157,7 @@ impl App {
         });
         let found = h.color.or_else(|| photo.and_then(crate::ui::images::cover_color)).or_else(|| cover_url(&h.cover).and_then(crate::ui::images::cover_color));
         let tint = super::cover_fx::anim_color(&ctx, egui::Id::NULL.with(("chill-afis-renk", h.salt)), found.map(ds::ambient).unwrap_or(Color32::from_rgb(190, 130, 160)), 0.5);
-        let haze = ds::mix(pastel(tint, 0.55, 0.78), Color32::from_rgb(206, 128, 160), 0.42);
+        let haze = ds::mix(pastel(tint, 0.55, 0.78), haze_hue(), 0.42);
         // ---- zemin: renk, kapağın bulanığı ----
         kit::round_gradient(&child, full, radius, ds::mix(haze, Color32::WHITE, 0.08), ds::mix(tint, Color32::from_rgb(200, 190, 210), 0.5), false);
         let (cur, prev, k) = crossfade(&ctx, egui::Id::NULL.with("chill-afis-gecis"), photo.or(h.banner), 0.45);
@@ -199,7 +225,7 @@ impl App {
         painter.add(egui::Shape::mesh(grid(full, radius, 16, 4, &col, None)));
         // Başlığa uyan renk havuzu: yazının boyunca uzanan, kapağın renginde koyu bir leke
         // (beyaz yazı hangi fotoğrafta olsa okunur).
-        let pool = ds::mix(haze, Color32::from_rgb(90, 40, 70), 0.35);
+        let pool = ds::mix(haze, pool_hue(), 0.35);
         blob(&painter, title_rect.center() + vec2(0.0, 6.0), vec2(title_rect.width() * 0.62 + 50.0, title_rect.height() * 0.9 + 16.0), kit::with_alpha(pool, (60.0 * (1.0 - c)) as u8));
         // Alt kenarda hafif koyuluk (simgeler okunsun) ve üstte ince ışık.
         let shade = |q: egui::Pos2| {
@@ -544,7 +570,7 @@ impl App {
         let first = covers.iter().flatten().next().map(String::as_str);
         let found = first.and_then(crate::ui::images::cover_color).map(ds::ambient).unwrap_or(Color32::from_rgb(196, 140, 176));
         let tint = super::cover_fx::anim_color(&ctx, egui::Id::NULL.with("chill-bas-renk"), found, 0.5);
-        let haze = ds::mix(pastel(tint, 0.55, 0.78), Color32::from_rgb(206, 128, 160), 0.42);
+        let haze = ds::mix(pastel(tint, 0.55, 0.78), haze_hue(), 0.42);
         kit::round_gradient(&child, full, radius, ds::mix(haze, Color32::WHITE, 0.08), ds::mix(tint, Color32::from_rgb(200, 190, 210), 0.5), false);
         let (cur, prev, k) = crossfade(&ctx, egui::Id::NULL.with("chill-bas-gecis"), first, 0.45);
         let blurred = super::prefs::get().banner != super::prefs::Banner::Color;
@@ -579,7 +605,7 @@ impl App {
         let tx = r.left() + 32.0;
         let g = kit::galley(&child, title, crate::fonts::bold(52.0), Color32::WHITE, r.width() * 0.6);
         let ty = r.center().y - g.size().y / 2.0 - 12.0 + (1.0 - enter) * 8.0;
-        blob(&painter, pos2(tx + g.size().x * 0.5, ty + g.size().y * 0.55), vec2(g.size().x * 0.62 + 40.0, g.size().y + 10.0), kit::with_alpha(ds::mix(haze, Color32::from_rgb(90, 40, 70), 0.35), 50));
+        blob(&painter, pos2(tx + g.size().x * 0.5, ty + g.size().y * 0.55), vec2(g.size().x * 0.62 + 40.0, g.size().y + 10.0), kit::with_alpha(ds::mix(haze, pool_hue(), 0.35), 50));
         child.painter().galley_with_override_text_color(pos2(tx - 2.0, ty + 2.0), g.clone(), Color32::from_black_alpha((50.0 * enter) as u8));
         child.painter().galley_with_override_text_color(pos2(tx - 2.0, ty), g.clone(), Color32::WHITE.gamma_multiply(enter));
         kit::text(&child, pos2(tx, ty + g.size().y + 8.0), Align2::LEFT_TOP, meta, crate::fonts::regular(16.0), Color32::from_white_alpha((235.0 * ease_out((since - 0.08) / 0.34).max(if reduced { 1.0 } else { 0.0 })) as u8), r.width() * 0.6);
