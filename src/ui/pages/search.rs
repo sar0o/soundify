@@ -126,16 +126,21 @@ impl App {
                     let top_artist = artists.iter().find(|a| a.name.to_lowercase() == query.to_lowercase()).cloned();
                     if wide {
                         let left_w = (w * 0.4).min(420.0);
-                        let h = 4.0 * ds::row_h() + 44.0;
+                        let few: Vec<usize> = shown_tracks.iter().take(4).cloned().collect();
+                        let narrow = TrackList { album: false, ..TrackList::new("arama-parcalar", tl.play.clone()) };
+                        // Yükseklik içerikten: sağda başlık + gerçek satır adımıyla parçalar (Chill'de
+                        // satırlar daha yüksek), solda kartın kendi içeriği. Sabit 4 × satır
+                        // varsayılınca sağ sütun alttaki "Sanatçılar" bölümünün üstüne biniyordu.
+                        let gap = ui.spacing().item_spacing.y;
+                        let h = best_area_h(few.len(), narrow.row_h() + gap, 36.0 + gap);
                         let area = kit::space(ui, vec2(w, h));
                         let card = Rect::from_min_size(area.min, vec2(left_w, h));
                         self.best_result(ui, card, top_artist.as_ref(), shown_tracks.first().map(|&i| &tracks[i]), &tracks, &shown_tracks);
                         let right = Rect::from_min_max(pos2(card.right() + ds::S6, area.top()), area.max);
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
+                        child.set_clip_rect(right.intersect(ui.clip_rect()));
                         let r = kit::space(&mut child, vec2(right.width(), 36.0));
                         kit::text(&child, r.left_center(), Align2::LEFT_CENTER, t!("arama.parcalar"), ds::h2(), ds::text(), right.width());
-                        let few: Vec<usize> = shown_tracks.iter().take(4).cloned().collect();
-                        let narrow = TrackList { album: false, ..TrackList::new("arama-parcalar", tl.play.clone()) };
                         self.track_rows(&mut child, &narrow, &tracks, &few, None);
                     } else {
                         kit::section(ui, "parcalar", t!("arama.parcalar"), None);
@@ -240,12 +245,17 @@ impl App {
             }
             _ => return,
         };
-        kit::text(ui, pos2(img.left(), img.bottom() + 28.0), Align2::LEFT_CENTER, &name, crate::fonts::bold(28.0), ds::text(), body.width() - 40.0);
-        let chip = Rect::from_min_size(pos2(img.left(), img.bottom() + 52.0), vec2(kit::galley(ui, kind, ds::small(), ds::text(), 100.0).size().x + 24.0, 26.0));
-        ui.painter().rect_filled(chip, 13.0, ds::sidebar());
-        kit::text(ui, chip.center(), Align2::CENTER_CENTER, kind, ds::small(), ds::text(), 100.0);
+        let inner_w = body.width() - 2.0 * ds::S5;
+        kit::text(ui, pos2(img.left(), img.bottom() + 28.0), Align2::LEFT_CENTER, &name, crate::fonts::bold(28.0), ds::text(), inner_w);
+        // Tür hapı ("Sanatçı"/"Parça"): zemin her temada görünür (Chill'de kenar çubuğu rengi
+        // saydam; yazı zeminsiz kalıyordu), yazı hapın içinde ortalı ve kısalır.
+        let kg = kit::galley(ui, kind, ds::small(), ds::text(), 120.0);
+        let chip = Rect::from_min_size(pos2(img.left(), img.bottom() + 52.0), vec2(kg.size().x + 24.0, 26.0));
+        let chip_bg = if ds::sidebar().a() < 128 { kit::with_alpha(ds::text(), 20) } else { ds::sidebar() };
+        ui.painter().rect_filled(chip, 13.0, chip_bg);
+        ui.painter().galley_with_override_text_color(Align2::CENTER_CENTER.anchor_size(chip.center(), kg.size()).min, kg, ds::text());
         ui.painter().circle_filled(pos2(chip.right() + 12.0, chip.center().y), 4.0, ds::source(src));
-        kit::text(ui, pos2(chip.right() + 22.0, chip.center().y), Align2::LEFT_CENTER, src.label(), ds::small(), ds::text2(), 120.0);
+        kit::text(ui, pos2(chip.right() + 22.0, chip.center().y), Align2::LEFT_CENTER, src.label(), ds::small(), ds::text2(), (body.right() - 80.0 - chip.right() - 22.0).max(40.0));
         let mut play = false;
         if hover > 0.01 {
             play = button::play_fab(ui, body.right_bottom() - vec2(44.0, 44.0), 52.0, "en-iyi-oynat", false, t!("sayfalar.cal")).clicked();
@@ -323,4 +333,31 @@ impl App {
         }
     }
 
+}
+
+/// "En iyi sonuç" kartının içeriği (başlık 44, boşluk, kapak 96, ad, tür hapı, alt boşluk).
+const BEST_CARD_H: f32 = 44.0 + ds::S5 + 96.0 + 52.0 + 26.0 + ds::S5;
+
+/// "Tümü" sekmesinin üst bandı: en iyi sonuç kartı ile sağdaki parça listesinin yüksekliği
+/// (hangisi uzunsa). `rows`: sağdaki parça sayısı, `pitch`: satır adımı, `head`: başlık.
+fn best_area_h(rows: usize, pitch: f32, head: f32) -> f32 {
+    (head + rows as f32 * pitch).max(BEST_CARD_H)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sağ sütun (başlık + 4 parça) Chill'in yüksek satırlarında da bandın içinde kalır; kart
+    /// içeriği de sığar (sıkı yoğunlukta tür hapı kartın altına taşıyordu).
+    #[test]
+    fn best_area_fits_rows_and_card() {
+        for row_h in [46.0, 52.0, 56.0, 65.0] {
+            let pitch = row_h + 4.0;
+            let h = best_area_h(4, pitch, 40.0);
+            assert!(h >= 40.0 + 4.0 * pitch, "{row_h}: parçalar taşar");
+            assert!(h >= BEST_CARD_H, "{row_h}: kart içeriği taşar");
+        }
+        assert_eq!(best_area_h(0, 60.0, 40.0), BEST_CARD_H);
+    }
 }
