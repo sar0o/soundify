@@ -1425,11 +1425,16 @@ pub(crate) enum ThemePref {
 }
 
 impl ThemePref {
-    pub(crate) const ALL: [ThemePref; 3] = [ThemePref::Dark, ThemePref::Light, ThemePref::System];
+    /// İlk açılış ekranındaki seçenekler (varsayılan Lime başta).
+    pub(crate) fn choices() -> [ThemePref; 4] {
+        [ThemePref::Named(theme::LIME.into()), ThemePref::Dark, ThemePref::Light, ThemePref::System]
+    }
 
+    /// Tercih kaydedilmemişse: Lime.
     fn from_kv(v: Option<&str>) -> Self {
         match v {
-            None | Some("koyu") | Some(theme::GECE) => Self::Dark,
+            None => Self::Named(theme::LIME.into()),
+            Some("koyu") | Some(theme::GECE) => Self::Dark,
             Some("acik") | Some(theme::GUNDUZ) => Self::Light,
             Some("sistem") => Self::System,
             Some(id) => Self::Named(id.to_string()),
@@ -1447,6 +1452,7 @@ impl ThemePref {
 
     pub(crate) fn label(&self) -> &'static str {
         match self {
+            Self::Named(id) if id == theme::LIME => t!("tema.lime"),
             Self::Dark => t!("uygulama.tema_koyu"),
             Self::Light => t!("uygulama.tema_acik"),
             Self::System | Self::Named(_) => t!("uygulama.tema_sistem"),

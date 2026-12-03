@@ -10,7 +10,7 @@
 //! `ui::chill` ekranlarıyla çizilir. Orada da yalnız çizim ayrıdır; veri, komut ve eylemler
 //! ortak fonksiyonlarda (bkz. `ui/chill/mod.rs`).
 //!
-//! Yerleşik temalar: Gece (koyu), Gündüz (açık), Chill Vibes. Kullanıcı temaları
+//! Yerleşik temalar: Lime (varsayılan; sitenin koyu yeşil paleti), Gece (koyu), Gündüz (açık), Chill Vibes. Kullanıcı temaları
 //! `<ayar klasörü>/temalar/*.json` (bkz. `parse` ve `EXAMPLE`); dosya değişince yeniden yüklenir.
 
 use eframe::egui::Color32;
@@ -108,6 +108,36 @@ impl Theme {
 pub(crate) const GECE: &str = "gece";
 pub(crate) const GUNDUZ: &str = "gunduz";
 pub(crate) const CHILL: &str = "chill";
+pub(crate) const LIME: &str = "lime";
+
+/// Lime (varsayılan): sitenin paleti. Hafif yeşile çalan koyu griler (#0b0c0a zemin), misket limonu
+/// vurgu (#8dc63f), odakta açık limon (#c8f27a). Gece'nin aynı ölçüleri; yalnız renk tonu farklı.
+const LIME_PALETTE: Palette = Palette {
+    theme: Tone::Dark,
+    bg: Color32::from_rgb(11, 12, 10),
+    sidebar: Color32::from_rgb(18, 20, 16),
+    surface: Color32::from_rgb(22, 24, 20),
+    panel: Color32::from_rgb(20, 22, 18),
+    item: Color32::from_rgb(28, 30, 26),
+    hover: Color32::from_rgb(37, 40, 34),
+    active: Color32::from_rgb(31, 34, 29),
+    well: Color32::from_rgb(38, 41, 35),
+    circle: Color32::from_rgb(26, 28, 24),
+    popup: Color32::from_rgb(30, 32, 28),
+    text: Color32::from_rgb(233, 234, 231),
+    text2: Color32::from_rgb(163, 166, 158),
+    text3: Color32::from_rgb(112, 115, 108),
+    label: Color32::from_rgb(142, 145, 139),
+    icon: Color32::from_rgb(202, 205, 196),
+    border: Color32::from_rgb(40, 43, 37),
+    divider: Color32::from_rgb(34, 36, 31),
+    track: Color32::from_rgb(52, 56, 48),
+    green: Color32::from_rgb(141, 198, 63),
+    danger: Color32::from_rgb(241, 94, 108),
+    warn: Color32::from_rgb(240, 180, 60),
+    focus: Color32::from_rgb(200, 242, 122),
+    soundcloud: Color32::from_rgb(255, 122, 26),
+};
 
 /// Chill Vibes (design/refs/2-chill-vibes.webp): şeftali → pembe → lila degrade zemin, üstünde
 /// buzlu beyaz kartlar; siyah oynat düğmesi. Vurgu (`green`/`accent2`) Chill kişiselleştirmesinden gelir
@@ -153,6 +183,7 @@ const CHILL_LOOK: Look = Look {
 /// Yerleşik temalar.
 pub(crate) fn builtins() -> Vec<Theme> {
     vec![
+        Theme { id: LIME.into(), name: t!("tema.lime").into(), palette: LIME_PALETTE, look: Look::default(), builtin: true },
         Theme { id: GECE.into(), name: t!("tema.gece").into(), palette: ds::DARK, look: Look::default(), builtin: true },
         Theme { id: GUNDUZ.into(), name: t!("tema.gunduz").into(), palette: ds::LIGHT, look: Look::default(), builtin: true },
         Theme { id: CHILL.into(), name: t!("tema.chill").into(), palette: CHILL_PALETTE, look: CHILL_LOOK, builtin: true },
@@ -280,6 +311,7 @@ pub(crate) fn parse(text: &str, id: &str, fallback_name: &str) -> Result<Theme, 
         None | Some("gece") => builtin(GECE),
         Some("gunduz") => builtin(GUNDUZ),
         Some("chill") => builtin(CHILL),
+        Some("lime") => builtin(LIME),
         Some(b) => return Err(format!("bilinmeyen taban \"{b}\"")),
     };
     let mut t = Theme { id: id.to_string(), name: o.get("ad").and_then(|n| n.as_str()).unwrap_or(fallback_name).to_string(), builtin: false, ..base };
@@ -349,7 +381,9 @@ pub(crate) fn parse(text: &str, id: &str, fallback_name: &str) -> Result<Theme, 
 
 /// Yerleşik tema (yoksa Gece).
 pub(crate) fn builtin(id: &str) -> Theme {
-    builtins().into_iter().find(|t| t.id == id).unwrap_or_else(|| builtins().remove(0))
+    let all = builtins();
+    let i = all.iter().position(|t| t.id == id).or_else(|| all.iter().position(|t| t.id == GECE)).unwrap_or(0);
+    all.into_iter().nth(i).expect("yerleşik tema")
 }
 
 /// "Örnek tema oluştur": o anki temanın bütün renkleriyle düzenlenebilir bir dosya.
@@ -364,7 +398,7 @@ pub(crate) fn example(from: &Theme) -> String {
     }
     let mut o = serde_json::Map::new();
     o.insert("ad".into(), format!("{} (kopya)", from.name).into());
-    o.insert("taban".into(), (if from.light() { GUNDUZ } else { GECE }).into());
+    o.insert("taban".into(), (if from.light() { GUNDUZ } else if from.id == LIME { LIME } else { GECE }).into());
     o.insert("acik".into(), from.light().into());
     o.insert("renkler".into(), serde_json::Value::Object(colors));
     if let Some(a2) = from.look.accent2 {

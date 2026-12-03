@@ -202,10 +202,10 @@ impl App {
         // Görünüm: tema ilk adımda seçilir (sonra Ayarlar → Görünüm).
         y += ds::S2;
         let pref = self.theme_pref.clone();
-        let widths: Vec<f32> = crate::ui::ThemePref::ALL.iter().map(|p| kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0).collect();
+        let widths: Vec<f32> = crate::ui::ThemePref::choices().iter().map(|p| kit::galley(ui, p.label(), ds::body(), ds::text(), 120.0).size().x + 28.0).collect();
         let total = widths.iter().sum::<f32>() + ds::S2 * (widths.len() as f32 - 1.0);
         let mut x = r.center().x - total / 2.0;
-        for (p, w) in crate::ui::ThemePref::ALL.iter().zip(widths) {
+        for (p, w) in crate::ui::ThemePref::choices().iter().zip(widths) {
             if button::chip(ui, pos2(x, y), ("kurulum-tema", p.label()), p.label(), pref == *p).1 {
                 let ctx = ui.ctx().clone();
                 self.set_theme_pref(&ctx, p.clone());
