@@ -87,7 +87,7 @@ whisper-rs = { version = "0.16", optional = true }
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "glow", "default_fonts", "clipboard", "links", "wayland", "x11"] }
 # Dosya seçme penceresi (playlist kapağı): macOS'ta NSOpenPanel, Windows'ta sistem penceresi.
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 # Kurulumda panodaki SoundCloud token'ını tanımak için (egui'nin de kullandığı).
 arboard = { version = "3", default-features = false }
 
