@@ -1,4 +1,4 @@
-# Her push'ta macOS ve Windows için derler, birim testleri koşar, çalıştırılabilir dosyaları
+# Her push'ta macOS, Windows ve Linux için derler, birim testleri koşar, çalıştırılabilir dosyaları
 # yükler (Actions → çalıştırma → "Artifacts"). Windows'ta ayrıca uygulama yazılım OpenGL'iyle
 # (Mesa llvmpipe) açılıp sayfaların ekran görüntüleri alınır: gerçek Windows'ta görünüm denetimi.
 # `v*` etiketinde, depoda RELEASES_TOKEN sırrı varsa sürüm herkese açık
@@ -21,6 +21,10 @@ jobs:
           - os: windows-latest
             artifact: soundify-windows
             out: dist/
+          # Linux: eski glibc'li sürümde derlenir, yeni dağıtımlarda da çalışsın (2.35+).
+          - os: ubuntu-22.04
+            artifact: soundify-linux
+            out: dist-linux/
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +35,14 @@ jobs:
       - name: Birim testler
         if: runner.os == 'macOS'
         run: cargo test --release --lib
+      - name: Linux derleme bağımlılıkları
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libssl-dev libdbus-1-dev
+      - name: Derle ve paketle (Linux, AppImage + .deb)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --bin Soundify
+          ./scripts/package-linux.sh
       - name: NSIS kur (Windows; imajda artık hazır gelmiyor)
         if: runner.os == 'Windows'
         run: choco install nsis -y --no-progress
@@ -85,6 +97,46 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.out }}
+
+  # Linux'ta gerçek çalıştırma: 22.04'te derlenen paketler daha yeni bir dağıtımda (24.04) Xvfb +
+  # Mesa yazılım OpenGL'i ile açılır. AppImage kurulumsuz, .deb apt ile kurulur (bağımlılıkları
+  # çözülüyor mu); sayfaların ekran görüntüleri ve günlükleri yüklenir.
+  linux-screens:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: soundify-linux
+          path: app
+      - name: Xvfb ve Mesa
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
+      - name: .deb kur
+        run: sudo apt-get install -y ./app/soundify-linux-amd64.deb && command -v soundify
+      - name: Ekran görüntüleri
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SOUNDIFY_KURULUM: yok
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x app/Soundify-linux-x86_64.AppImage
+          mkdir -p shots
+          run() { # ad, program, rota, tema
+            export SOUNDIFY_CONFIG_DIR="$RUNNER_TEMP/cfg-$1" SOUNDIFY_ROUTE=$3 SOUNDIFY_TEMA=$4 SOUNDIFY_SIZE=1400x900
+            export SOUNDIFY_SHOT="$PWD/shots/$1.png" SOUNDIFY_SHOT_WAIT=10 SOUNDIFY_KAPAN=14
+            timeout 60 xvfb-run -a -s "-screen 0 1600x1000x24" "$2" || echo "$1: çıkış $?"
+            cp "$SOUNDIFY_CONFIG_DIR/soundify.log" "shots/$1.log" 2>/dev/null || true
+          }
+          for r in home library settings now stats; do run "appimage-koyu-$r" app/Soundify-linux-x86_64.AppImage $r koyu; done
+          run appimage-acik-home app/Soundify-linux-x86_64.AppImage home acik
+          run deb-home soundify home koyu
+          ls -la shots
+          test -s shots/appimage-koyu-home.png && test -s shots/deb-home.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-screens
+          path: shots/
 
   # Windows'ta gerçek çalıştırma: Mesa yazılım OpenGL'i ile açılır, birkaç sayfanın (koyu/açık
   # tema, iki ölçek) ekran görüntüsü ve bellek kullanımı alınır. Hesap yok (çevrimiçi ama girişsiz).
@@ -168,5 +220,6 @@ jobs:
           cp art/soundify-sesten-macos/soundify-sesten-macos out/ 2>/dev/null || true
           cp art/soundify-sesten-windows/soundify-sesten-windows.exe out/ 2>/dev/null || true
           cp art/soundify-windows/Soundify-Kurulum-*.exe out/
+          cp art/soundify-linux/Soundify-linux-x86_64.AppImage art/soundify-linux/soundify-linux-amd64.deb out/
           (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --repo sar0o/soundify-releases --title "Soundify $VERSION" --notes "Soundify $VERSION"

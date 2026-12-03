@@ -135,6 +135,10 @@ fn main() -> eframe::Result {
     } else {
         viewport = viewport.with_decorations(false);
     }
+    // Linux: masaüstü ortamı pencereyi `soundify.desktop` ile eşleştirir (simge, görev çubuğu).
+    if cfg!(target_os = "linux") {
+        viewport = viewport.with_app_id("soundify");
+    }
     // Geliştirme: ekran görüntüsü alınırken pencere arkada kalıp çizilmeden beklemesin.
     if std::env::var_os("SOUNDIFY_SHOT").is_some() {
         viewport = viewport.with_always_on_top();

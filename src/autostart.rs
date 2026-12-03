@@ -30,8 +30,10 @@ pub fn set(on: bool, hidden: bool) -> anyhow::Result<()> {
 
 /// Uygulamanın kendi yolu. macOS'ta paket içindeki program (`…/Soundify.app/Contents/MacOS/
 /// Soundify`): doğrudan çalıştırılınca da paketin kimliğiyle açılır.
+/// Linux'ta AppImage olarak çalışırken program her açılışta geçici bir bağlama noktasından
+/// (`/tmp/.mount_…`) çalışır; kalıcı yol AppImage dosyasının kendisidir (`APPIMAGE`).
 fn exe() -> Option<std::path::PathBuf> {
-    std::env::current_exe().ok()
+    crate::update::appimage_path().or_else(|| std::env::current_exe().ok())
 }
 
 // ───────────────────────────── macOS: launchd ─────────────────────────────

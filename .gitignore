@@ -6,3 +6,5 @@
 /ios/build
 /ios/Soundify.xcodeproj
 /Soundify-macos.zip
+/dist-linux
+/build-linux

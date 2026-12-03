@@ -13,6 +13,8 @@
 //!      sonraki açılışta uygulama bunu söyler (`take_outcome`).
 //!    - macOS: zip açılır, küçük bir betik uygulama kapanınca eski `.app`'in yerine yenisini
 //!      koyar ve açar.
+//!    - Linux: AppImage'ın yerine yenisi taşınıp açılır; .deb kurulumu sistemin paket
+//!      kurucusunda açılır (yönetici iznini kullanıcı verir).
 
 use std::path::{Path, PathBuf};
 
@@ -109,8 +111,37 @@ fn asset_matches(name: &str) -> bool {
         n.ends_with(".exe") && (n.contains("kurulum") || n.contains("setup") || (sesten && n.contains("windows")))
     } else if cfg!(target_os = "macos") {
         n.ends_with(".zip") && (n.contains("macos") || (sesten && n.contains("mac")))
+    } else if cfg!(target_os = "linux") {
+        // AppImage kendi dosyasının yerine yenisini yazar; .deb kurulumu paket yöneticisine bırakılır.
+        let ext = if appimage_path().is_some() { ".appimage" } else { ".deb" };
+        n.ends_with(ext) && n.contains("linux")
     } else {
         false
+    }
+}
+
+/// AppImage olarak çalışıyorsa AppImage dosyasının kalıcı yolu (çalışan program geçici bir
+/// bağlama noktasında durur; AppImage çalıştırıcısı asıl dosyayı `APPIMAGE` ile bildirir).
+pub fn appimage_path() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let p = PathBuf::from(std::env::var_os("APPIMAGE")?);
+    p.is_absolute().then_some(p)
+}
+
+/// İndirilen dosyanın yerel adı: sunucudan gelen ad kullanılmaz (mutlak yol ya da "../"
+/// olamasın), yalnız bilinen uzantı korunur.
+fn local_name(asset: &str) -> &'static str {
+    let n = asset.to_lowercase();
+    if n.ends_with(".exe") {
+        "guncelleme.exe"
+    } else if n.ends_with(".appimage") {
+        "guncelleme.AppImage"
+    } else if n.ends_with(".deb") {
+        "guncelleme.deb"
+    } else {
+        "guncelleme.zip"
     }
 }
 
@@ -143,8 +174,7 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
 pub async fn download(http: &reqwest::Client, rel: &Release, progress: impl Fn(f32)) -> Result<PathBuf> {
     let dir = update_dir();
     std::fs::create_dir_all(&dir)?;
-    // Dosya adı sunucudan gelmez (mutlak yol ya da "../" olamasın): yalnız uzantı korunur.
-    let path = dir.join(if rel.asset.0.to_lowercase().ends_with(".exe") { "guncelleme.exe" } else { "guncelleme.zip" });
+    let path = dir.join(local_name(&rel.asset.0));
     // Önce imzalı özet listesi: imza tutmazsa büyük dosya hiç indirilmez.
     let (Some(sums), Some(sig)) = (&rel.sums, &rel.sig) else { bail!(t!("guncelleme.ozet_dosyasi_yok")) };
     let text = http.get(sums).send().await?.error_for_status()?.text().await?;
@@ -233,8 +263,9 @@ pub fn take_outcome() -> Option<Outcome> {
     let out = outcome(want.trim(), &current_version(), &log);
     if matches!(out, Outcome::Installed(_)) {
         // Kurulum dosyası artık gereksiz (onlarca MB).
-        let _ = std::fs::remove_file(dir.join("guncelleme.exe"));
-        let _ = std::fs::remove_file(dir.join("guncelleme.zip"));
+        for f in ["guncelleme.exe", "guncelleme.zip", "guncelleme.AppImage", "guncelleme.deb"] {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
     }
     Some(out)
 }
@@ -306,6 +337,34 @@ pub fn install(file: &Path, version: &str) -> Result<()> {
         let _ = std::fs::write(update_dir().join("bekleyen"), version);
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = exe;
+        match appimage_path() {
+            // AppImage: uygulama kapanınca yeni dosya eskisinin yerine taşınır ve açılır. Klasöre
+            // yazılamıyorsa (ör. /opt) önceden söylenir: uygulama kapanıp eski hâliyle kalmasın.
+            Some(target) => {
+                let dir = target.parent().context(t!("guncelleme.otomatik_kurulum_yok"))?;
+                let probe = dir.join(".soundify-yazma-denemesi");
+                std::fs::write(&probe, b"").with_context(|| t!("guncelleme.otomatik_kurulum_yok"))?;
+                let _ = std::fs::remove_file(&probe);
+                let pid = std::process::id();
+                let script = format!(
+                    "while kill -0 {pid} 2>/dev/null; do sleep 0.3; done; chmod +x {new} && mv -f {new} {app} && exec {app}",
+                    app = shell_quote(&target),
+                    new = shell_quote(file),
+                );
+                std::process::Command::new("/bin/sh").args(["-c", &script]).spawn()?;
+            }
+            // .deb: sistemin paket kurucusu açılır (GNOME Yazılım, App Center, GDebi…); kurulum
+            // yönetici izni ister, onu kullanıcı verir.
+            None => {
+                std::process::Command::new("xdg-open").arg(file).spawn().with_context(|| t!("guncelleme.otomatik_kurulum_yok"))?;
+            }
+        }
+        let _ = std::fs::write(update_dir().join("bekleyen"), version);
+        return Ok(());
+    }
     #[allow(unreachable_code)]
     {
         let _ = (exe, file, version);
@@ -313,7 +372,7 @@ pub fn install(file: &Path, version: &str) -> Result<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn shell_quote(p: &Path) -> String {
     format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
 }
@@ -324,14 +383,26 @@ mod tests {
 
     #[test]
     fn each_build_picks_its_own_asset() {
-        let names = ["Soundify-Kurulum-0.3.3.exe", "Soundify-macos.zip", "Soundify-SestenSoz-Windows-0.3.3.exe", "Soundify-SestenSoz-Mac.zip", "soundify-sesten-windows.exe", "soundify-sesten-macos", "SHA256SUMS.txt"];
+        let names = [
+            "Soundify-Kurulum-0.3.3.exe",
+            "Soundify-macos.zip",
+            "Soundify-SestenSoz-Windows-0.3.3.exe",
+            "Soundify-SestenSoz-Mac.zip",
+            "soundify-sesten-windows.exe",
+            "soundify-sesten-macos",
+            "Soundify-linux-x86_64.AppImage",
+            "soundify-linux-amd64.deb",
+            "SHA256SUMS.txt",
+        ];
         let picked: Vec<&str> = names.iter().copied().filter(|n| asset_matches(n)).collect();
-        let want: &[&str] = match (cfg!(windows), cfg!(target_os = "macos"), cfg!(feature = "sesten")) {
-            (true, _, false) => &["Soundify-Kurulum-0.3.3.exe"],
-            (true, _, true) => &["Soundify-SestenSoz-Windows-0.3.3.exe"],
-            (_, true, false) => &["Soundify-macos.zip"],
-            (_, true, true) => &["Soundify-SestenSoz-Mac.zip"],
-            _ => &[],
+        let linux_pick = if appimage_path().is_some() { "Soundify-linux-x86_64.AppImage" } else { "soundify-linux-amd64.deb" };
+        let want: Vec<&str> = match (cfg!(windows), cfg!(target_os = "macos"), cfg!(target_os = "linux"), cfg!(feature = "sesten")) {
+            (true, _, _, false) => vec!["Soundify-Kurulum-0.3.3.exe"],
+            (true, _, _, true) => vec!["Soundify-SestenSoz-Windows-0.3.3.exe"],
+            (_, true, _, false) => vec!["Soundify-macos.zip"],
+            (_, true, _, true) => vec!["Soundify-SestenSoz-Mac.zip"],
+            (_, _, true, false) => vec![linux_pick],
+            _ => vec![],
         };
         assert_eq!(picked, want);
     }
