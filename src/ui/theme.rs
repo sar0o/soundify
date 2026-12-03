@@ -110,8 +110,8 @@ pub(crate) const GUNDUZ: &str = "gunduz";
 pub(crate) const CHILL: &str = "chill";
 pub(crate) const LIME: &str = "lime";
 
-/// Lime (varsayılan): sitenin görünümü. Yeşile çalan koyu zemin, üstten süzülen hafif limon ışığı,
-/// daha yuvarlak kartlar, kapaktan geniş liste afişi ve misket limonu → açık limon oynat düğmesi.
+/// Lime (varsayılan): sitenin görünümü. Yeşile çalan koyu zemin, üstten süzülen limon ışığı, limon
+/// tonlu simgeler ve seçili menü, daha yuvarlak kartlar, misket limonu → açık limon oynat düğmesi.
 /// Gece'den yalnız renkle değil biçimle de ayrılır (Gece: düz siyah, Spotify yeşili, sade başlık).
 const LIME_PALETTE: Palette = Palette {
     theme: Tone::Dark,
@@ -147,7 +147,7 @@ const LIME_LOOK: Look = Look {
     density: Density::Comfortable,
     nav: Nav::Sidebar,
     sidebar: SidebarStyle::Full,
-    list_header: ListHeader::Hero,
+    list_header: ListHeader::Plain,
     accent2: Some(Color32::from_rgb(200, 242, 122)),
 };
 
