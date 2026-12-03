@@ -555,7 +555,7 @@ impl App {
             player_glass: kv("oynatici_zemin").as_deref() != Some("duz"),
             mem: mem::MemProfile::from_kv(kv("bellek_profili").as_deref()),
             hype_on: kv("cosku").as_deref() == Some("1"),
-            hype: hype::Hype::default(),
+            hype: hype::Hype::with_gain(kv("cosku_yogunluk").and_then(|v| v.parse().ok()).unwrap_or(1.0)),
             sense: sense::Sense::default(),
             sense_track: String::new(),
             beat_delay: sense::Delay::default(),
@@ -941,7 +941,7 @@ impl App {
 
     /// Mat cam şu an etkin mi: ayar açık, GPU efekti çalışıyor.
     pub(crate) fn glass_on(&self) -> bool {
-        self.player_glass && self.mem.effects() && !self.gfx.glass_failed()
+        self.player_glass && !self.gfx.glass_failed()
     }
 
     pub(crate) fn set_mem_profile(&mut self, ctx: &egui::Context, p: mem::MemProfile) {
@@ -974,7 +974,7 @@ impl App {
         self.mem_checked = t;
         // Kanıt: beş dakikada bir ayak izi günlüğe (Windows'ta Görev Yöneticisi'nin "Bellek" sütunuyla
         // aynı ölçü; oyun sırasında log'dan bakılır).
-        if t - self.mem_logged > 300.0 {
+        if t - self.mem_logged > frame::report_every() {
             self.mem_logged = t;
             if let Some(fp) = crate::memory_footprint() {
                 // Dökümün nereye gittiğini ayırmak için: GPU dokuları (Windows'ta ekran sürücüsü
@@ -1246,7 +1246,11 @@ impl App {
         if ready {
             self.demo_play = false;
             // Ekran görüntüsü denemelerinde ses çıkmasın: sessizde çal.
-            self.engine.send(Cmd::SetMute(true));
+            if std::env::var_os("SOUNDIFY_DEMO_SESSIZ").is_none() {
+                self.engine.send(Cmd::SetMute(true));
+            } else {
+                self.engine.send(Cmd::SetMute(false));
+            }
             self.engine.send(Cmd::PlayFrom(list, 0));
         }
     }
@@ -1276,6 +1280,8 @@ impl App {
         {
             self.set_theme_pref(ctx, ThemePref::Light);
         }
+        self.demo_script(ctx);
+        demo_record(ctx);
         let wait = std::env::var("SOUNDIFY_SHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
         if let Some((path, at)) = &self.shot {
             if at.elapsed().as_secs() >= wait {
@@ -1295,9 +1301,169 @@ impl App {
 }
 
 impl App {
+    /// Klasör seçiciyle yerel müzik klasörü ekle (Yerel dosyalar sayfasından).
+    pub(crate) fn pick_local_folder(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(dir) = crate::dialogs::pick_folder(t!("yerel.klasor_ekle")) {
+            self.add_local_dirs(vec![dir]);
+        }
+    }
+
+    /// Klasörleri yerel müzik klasörlerine ekle (zaten olanlar ya da bir eklenmiş klasörün
+    /// içindekiler atlanır), taramayı başlat ve Yerel dosyalar'a git.
+    pub(crate) fn add_local_dirs(&mut self, dirs: Vec<std::path::PathBuf>) {
+        let mut list: Vec<String> = self.engine.db.get("yerel_klasorler").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let mut added = 0;
+        for d in dirs {
+            let inside = list.iter().any(|have| d.starts_with(have));
+            let s = d.to_string_lossy().into_owned();
+            if !inside && !list.contains(&s) {
+                list.push(s);
+                added += 1;
+            }
+        }
+        let _ = self.engine.db.set("yerel_klasorler", &serde_json::to_string(&list).unwrap_or_default());
+        self.engine.send(Cmd::ScanLocal);
+        if added > 0 {
+            self.engine.notify(ToastKind::Success, t!("yerel.eklendi", n = added));
+        }
+        self.go(Route::List(ListId::LocalFiles));
+    }
+
+    /// Pencereye bırakılan müzik: klasörler doğrudan, müzik dosyaları bulundukları klasörle
+    /// eklenir. Sürüklerken pencerede "bırak" katmanı görünür.
+    fn dropped_music(&mut self, ctx: &egui::Context) {
+        if ds::TOUCH {
+            return;
+        }
+        let (hovering, dropped) = ctx.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        let k = ctx.animate_bool_with_time(egui::Id::NULL.with("muzik-birak"), hovering, 0.15);
+        if k > 0.0 {
+            let screen = ctx.content_rect();
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("muzik-birak-katman")));
+            p.rect_filled(screen, 0.0, egui::Color32::from_black_alpha((150.0 * k) as u8));
+            let card = egui::Rect::from_center_size(screen.center(), egui::vec2(380.0, 150.0));
+            p.rect_filled(card, 20.0, ds::popup().gamma_multiply(k));
+            p.rect_stroke(card.shrink(6.0), 14.0, egui::Stroke::new(1.5, ds::green().gamma_multiply(0.8 * k)), egui::StrokeKind::Inside);
+            crate::icons::paint_at(&p, card.center() - egui::vec2(0.0, 26.0), 30.0, crate::icons::Icon::Folder, ds::green().gamma_multiply(k));
+            p.text(card.center() + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, t!("yerel.birak"), ds::title_bold(), ds::text().gamma_multiply(k));
+            p.text(card.center() + egui::vec2(0.0, 40.0), egui::Align2::CENTER_CENTER, t!("yerel.birak_alt"), ds::small(), ds::text2().gamma_multiply(k));
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        for p in dropped {
+            let d = if p.is_dir() {
+                Some(p)
+            } else if crate::local::is_audio(&p) {
+                p.parent().map(|d| d.to_path_buf())
+            } else {
+                None
+            };
+            if let Some(d) = d
+                && !dirs.contains(&d)
+            {
+                dirs.push(d);
+            }
+        }
+        if dirs.is_empty() {
+            self.engine.notify(ToastKind::Info, t!("yerel.muzik_degil"));
+        } else {
+            self.add_local_dirs(dirs);
+        }
+    }
+}
+
+impl App {
+    /// Geliştirme: `SOUNDIFY_SENARYO="4:now;9:lyrics;12:tema=lime;…"` — tanıtım kaydında
+    /// uygulamayı saniyesi gelince gerçek eylemlerle gezer (sayfa, sekme, tema, zemin, mini).
+    fn demo_script(&mut self, ctx: &egui::Context) {
+        static STEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let Ok(script) = std::env::var("SOUNDIFY_SENARYO") else { return };
+        let steps: Vec<(f64, &str)> = script.split(';').filter_map(|s| s.split_once(':')).filter_map(|(t, op)| Some((t.trim().parse().ok()?, op.trim()))).collect();
+        let now = ctx.input(|i| i.time);
+        let i = STEP.load(std::sync::atomic::Ordering::Relaxed);
+        let Some(&(at, op)) = steps.get(i) else { return };
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        if now < at {
+            return;
+        }
+        STEP.store(i + 1, std::sync::atomic::Ordering::Relaxed);
+        use actions::Action as A;
+        let (key, val) = op.split_once('=').unwrap_or((op, ""));
+        match key {
+            "now" => self.act(ctx, A::NowPlaying),
+            "lyrics" => self.act(ctx, A::Lyrics),
+            "home" => self.act(ctx, A::Home),
+            "library" => self.act(ctx, A::Library),
+            "settings" => self.act(ctx, A::Settings),
+            "queue" => self.act(ctx, A::Queue),
+            "stats" => self.act(ctx, A::Stats),
+            "mini" => self.act(ctx, A::MiniPlayer),
+            "next" => self.act(ctx, A::Next),
+            "prev" => self.act(ctx, A::Prev),
+            "play" => self.act(ctx, A::PlayPause),
+            "back" => self.act(ctx, A::Back),
+            "sekme" => self.now_tab = val.parse().unwrap_or(0),
+            "tema" => self.set_theme_pref(ctx, ThemePref::from_kv(Some(val))),
+            "zemin" => {
+                let _ = self.engine.db.set("simdi_zemin", val);
+            }
+            "kv" => {
+                if let Some((k, v)) = val.split_once(',') {
+                    let _ = self.engine.db.set(k, v);
+                }
+            }
+            "boyut" => {
+                if let Some((w, h)) = val.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                }
+            }
+            _ => log::warn!("senaryo: bilinmeyen adım {op}"),
+        }
+    }
+}
+
+/// Geliştirme: `SOUNDIFY_KAYIT=<dizin>` her karenin görüntüsünü saniye damgalı JPEG olarak
+/// yazar (`SOUNDIFY_KAYIT_FPS`, varsayılan 30; `SOUNDIFY_KAYIT_BASLA` sn'den sonra). Kare
+/// adı zamandan gelir: kaydedici yavaşlasa da video gerçek hızda kalır (boşluklar kodlarken
+/// önceki kareyle dolar).
+fn demo_record(ctx: &egui::Context) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let Some(dir) = std::env::var_os("SOUNDIFY_KAYIT").map(std::path::PathBuf::from) else { return };
+    let fps: f64 = std::env::var("SOUNDIFY_KAYIT_FPS").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let start: f64 = std::env::var("SOUNDIFY_KAYIT_BASLA").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
+    let t = ctx.input(|i| i.time);
+    ctx.request_repaint();
+    if t < start {
+        return;
+    }
+    let idx = ((t - start) * fps).floor() as u64;
+    if LAST.swap(idx, std::sync::atomic::Ordering::Relaxed) == idx {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(format!("f{idx:05}.jpg"));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+        let (w, h) = (img.width() as u32, img.height() as u32);
+        let raw: Vec<u8> = img.pixels.iter().flat_map(|c| { let [r, g, b, _] = c.to_array(); [r, g, b] }).collect();
+        std::thread::spawn(move || {
+            if let Ok(file) = std::fs::File::create(&path) {
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 92);
+                let _ = enc.encode(&raw, w, h, image::ExtendedColorType::Rgb8);
+            }
+        });
+    })));
+}
+
+impl App {
     /// Pencereyle ilgili her kare işleri: menü eylemleri ve işaretleri, trafik ışıklarının yeri,
     /// kapatma isteği (ayara göre arka planda çalmaya devam).
     fn window_hooks(&mut self, #[allow(unused_variables)] ctx: &egui::Context, #[allow(unused_variables)] frame: &eframe::Frame) {
+        self.dropped_music(ctx);
         #[cfg(target_os = "macos")]
         {
             let actions = self.menubar.as_ref().map(|m| m.actions()).unwrap_or_default();

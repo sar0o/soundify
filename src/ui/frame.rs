@@ -166,14 +166,14 @@ impl Meter {
         1000.0 / (gaps.iter().sum::<f32>() / gaps.len() as f32)
     }
 
-    /// Beş dakikada bir günlük satırı; zamanı gelmediyse `None`. `t`: egui zamanı (sn).
+    /// Beş dakikada bir (geliştirme: `SOUNDIFY_RAPOR_SN`) günlük satırı; zamanı gelmediyse `None`. `t`: egui zamanı (sn).
     pub(crate) fn report(&mut self, t: f64) -> Option<String> {
         if self.window_start.is_nan() {
             self.window_start = t;
             return None;
         }
         let span = t - self.window_start;
-        if span < REPORT_EVERY {
+        if span < report_every() {
             return None;
         }
         let line = self.summary(span as f32);
@@ -297,4 +297,10 @@ mod tests {
         assert_eq!(pct(&[1.0, 2.0, 3.0], 1.0), 3.0);
         assert_eq!(pct(&[1.0, 2.0, 3.0], 0.0), 1.0);
     }
+}
+
+/// Günlük satırlarının aralığı (sn): beş dakika; ölçüm denemelerinde `SOUNDIFY_RAPOR_SN`.
+pub(crate) fn report_every() -> f64 {
+    static EVERY: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| std::env::var("SOUNDIFY_RAPOR_SN").ok().and_then(|v| v.parse().ok()).unwrap_or(REPORT_EVERY))
 }

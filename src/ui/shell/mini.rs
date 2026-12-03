@@ -24,7 +24,7 @@ use crate::{
     ui::{
         App, ds,
         kit::{self, button, button::IconButton, slider},
-        pages::lyrics::{current_line, line_progress},
+        pages::lyrics::{current_line, line_sweep},
     },
 };
 
@@ -43,6 +43,11 @@ pub(crate) struct Mini {
 }
 
 const SIZE: Vec2 = Vec2::new(400.0, 136.0);
+
+/// Pencerenin en büyük boyu. Hextech sabit oranlı bir istemci penceresi gibi davranır: içerik
+/// zaten ölçüsüyle sınırlı, pencere de ona göre (dikey düzen dahil) sınırlı kalır.
+pub(crate) const MAX_HEX: Vec2 = Vec2::new(700.0, 680.0);
+pub(crate) const MAX_CLASSIC: Vec2 = Vec2::new(1200.0, 1200.0);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tier {
@@ -71,6 +76,7 @@ impl App {
                     let _ = self.engine.db.set("mini_boyut", &format!("{},{}", r.width().round(), r.height().round()));
                 }
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(360.0, 560.0)));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(m.prev));
                 if m.was_max {
@@ -94,7 +100,9 @@ impl App {
                     ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                 }
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(300.0, 120.0)));
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                let max = if hex { MAX_HEX } else { MAX_CLASSIC };
+                ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(max));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.min(max)));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
             }
         }
@@ -121,10 +129,10 @@ impl App {
         if drag.drag_started() {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        // Söz satırı (orta ve büyük boyutta).
-        let lyric = if tier != Tier::Small { self.mini_lyric(&now) } else { None };
+        // Söz satırı (küçükte sanatçı satırının yerinde, orta ve büyükte kendi satırında).
+        let lyric = self.mini_lyric(&now);
         if hex {
-            self.mini_hextech(ui, r, &now, tier, lyric, t_now);
+            self.mini_hextech(ui, r, &now, tier, if tier != Tier::Small { lyric } else { None }, t_now);
             return;
         }
 
@@ -148,6 +156,15 @@ impl App {
             ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(150));
             ds::tick(ui.ctx());
         }
+        // Coşku: kenarlarda kapağın renginde, çok soluk ve yavaş dolaşan ışık; bas ve vuruşla
+        // hafifçe kabarır (dikkat çekmez, pencere müzikle nefes alır).
+        if self.hype_on && now.playing && !ds::reduced(ui.ctx()) {
+            let tint = now.art.as_deref().and_then(crate::ui::images::cover_color).unwrap_or(ds::green());
+            let target = (self.heard.bass * 0.7 + self.heard.level * 0.3).clamp(0.0, 1.0);
+            let energy = ui.ctx().animate_value_with_time(egui::Id::NULL.with("mini-cosku"), target, 0.25);
+            edge_glow(ui.painter(), r, ds::mix(tint, Color32::WHITE, 0.15), energy, t_now as f32);
+            ds::tick(ui.ctx());
+        }
         kit::shadow(ui, cover, ds::r_m(), 18, [0, 6], Color32::from_black_alpha(140));
         self.image(ui, now.art.as_deref(), cover, ds::r_m(), ds::well());
         let cr = kit::click(ui, cover, "mini-kapak", t!("mini.buyuk_don"));
@@ -168,7 +185,19 @@ impl App {
                     kit::text(ui, anchor + vec2(0.0, 24.0), align, &t.artist, ds::small(), Color32::from_white_alpha(200), text_w);
                 } else {
                     kit::marquee(ui, egui::Id::NULL.with("mini-baslik"), anchor, align, title, ds::title_bold(), ds::text(), text_w, Some(self.fx.changed_at.max(0.0)));
-                    kit::text(ui, anchor + vec2(0.0, 22.0), align, &t.artist, ds::small(), Color32::from_white_alpha(200), text_w);
+                    // Küçükte söz söylenirken sanatçı satırının yerinde çalan satır (yumuşak geçişle);
+                    // satır arasında ve sözsüz kısımda sanatçı geri gelir.
+                    let sing = ui.ctx().animate_bool_with_time(egui::Id::NULL.with("mini-soz-kucuk"), tier == Tier::Small && lyric.is_some(), 0.3);
+                    if sing < 1.0 {
+                        let c = Color32::from_white_alpha((200.0 * (1.0 - sing)) as u8);
+                        kit::text(ui, anchor + vec2(0.0, 22.0 + 6.0 * sing), align, &t.artist, ds::small(), c, text_w);
+                    }
+                    if tier == Tier::Small && let Some((idx, line, prog)) = &lyric {
+                        let row = Rect::from_min_size(anchor + vec2(0.0, 16.0 + 6.0 * (1.0 - sing)), vec2(text_w, 20.0));
+                        let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row));
+                        sub.set_opacity(sing);
+                        self.live_lyric(&sub, row, *idx, line, *prog, t_now, crate::fonts::bold(13.5), Color32::WHITE);
+                    }
                 }
             }
             None => {
@@ -184,7 +213,7 @@ impl App {
         self.mini_controls(ui, r, play_at, gap, &now, has, tier);
 
         // ---- söz satırı ----
-        if let Some((idx, line, prog)) = lyric {
+        if tier != Tier::Small && let Some((idx, line, prog)) = lyric {
             let ly = if large {
                 Rect::from_min_max(pos2(r.left() + pad, play_at.y + 34.0), pos2(r.right() - pad, play_at.y + 62.0))
             } else {
@@ -247,6 +276,10 @@ impl App {
         {
             m.hex = true;
             let _ = self.engine.db.set("mini_tema", "hextech");
+            ui.ctx().send_viewport_cmd(ViewportCommand::MaxInnerSize(MAX_HEX));
+            if r.width() > MAX_HEX.x || r.height() > MAX_HEX.y {
+                ui.ctx().send_viewport_cmd(ViewportCommand::InnerSize(r.size().min(MAX_HEX)));
+            }
         }
     }
 
@@ -314,6 +347,43 @@ impl App {
         }
         let l = res.as_ref().ok()?.as_ref().filter(|l| l.synced)?;
         let i = current_line(l, pos).filter(|i| !l.lines[*i].1.trim().is_empty())?;
-        Some((i, l.lines[i].1.clone(), line_progress(l, i, pos)))
+        Some((i, l.lines[i].1.clone(), line_sweep(l, i, pos)))
     }
+}
+
+/// Coşkunun mini oynatıcıdaki hâli: pencere kenarlarından içe sönen, kapağın renginde çok soluk
+/// ışık. Kenar boyunca yavaşça dolaşan iki dalgayla parlaklığı değişir (ışık sızıntısı gibi
+/// doğal; düz bir çerçeve gibi görünmez); `energy` (bas ağırlıklı, yumuşatılmış) ile kabarır.
+fn edge_glow(p: &egui::Painter, r: Rect, tint: Color32, energy: f32, t: f32) {
+    const N: usize = 18;
+    let depth = 16.0 + 18.0 * energy;
+    let base = 0.10 + 0.22 * energy;
+    let wave = |s: f32| {
+        let a = (0.55 + 0.45 * (t * 0.45 + s * 6.1).sin()) * (0.6 + 0.4 * (t * 0.27 - s * 9.3 + 1.7).sin());
+        (base * a).clamp(0.0, 0.4)
+    };
+    // Çevre boyunca dört kenar: her biri N parça; dış köşe renkli, iç saydam.
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    let inward = [vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0), vec2(1.0, 0.0)];
+    let mut m = egui::Mesh::default();
+    for side in 0..4 {
+        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let n = inward[side];
+        for i in 0..=N {
+            let f = i as f32 / N as f32;
+            let at = a + (b - a) * f;
+            let s = (side as f32 + f) / 4.0;
+            // Köşelerde iki kenar üst üste binmesin diye uçlarda incelir.
+            let ends = (f * (1.0 - f) * 4.0).sqrt().clamp(0.0, 1.0);
+            let col = Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), (wave(s) * 255.0) as u8);
+            m.colored_vertex(at, col);
+            m.colored_vertex(at + n * depth * (0.4 + 0.6 * ends), Color32::TRANSPARENT);
+            if i > 0 {
+                let k = (m.vertices.len() - 4) as u32;
+                m.add_triangle(k, k + 2, k + 1);
+                m.add_triangle(k + 2, k + 3, k + 1);
+            }
+        }
+    }
+    p.add(m);
 }

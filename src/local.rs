@@ -47,6 +47,11 @@ impl Quality {
     }
 }
 
+/// Çalınabilen bir müzik dosyası mı (uzantıdan).
+pub fn is_audio(p: &Path) -> bool {
+    p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXTS.contains(&x.to_lowercase().as_str()))
+}
+
 /// Klasörlerdeki bütün müzik dosyaları (en derin 8 alt klasör; gizli klasörler atlanır).
 pub fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {

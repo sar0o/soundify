@@ -1434,6 +1434,22 @@ pub(crate) fn line_progress(l: &Lyrics, i: usize, pos: u64) -> f32 {
     ((pos.saturating_sub(l.lines[i].0)) as f32 / 250.0).clamp(0.0, 1.0)
 }
 
+/// Önizleme ve mini oynatıcıdaki satır süpürmesi: kelime zamanları varsa kelimeden kelimeye;
+/// yoksa satırın süresine yayılan tahmin (konuşma hızıyla sınırlı: uzun arada süpürme erken
+/// biter, satır boyunca beklemez). Süpürme hiçbir zaman kelime zamansız sözde "atlamaz".
+pub(crate) fn line_sweep(l: &Lyrics, i: usize, pos: u64) -> f32 {
+    let chars = l.lines[i].1.trim().chars().count().max(1) as f32;
+    if let Some((sung, _, _)) = sung_chars(l, i, pos) {
+        return (sung / chars).clamp(0.0, 1.0);
+    }
+    let start = l.lines[i].0;
+    let gap = l.lines.get(i + 1).map_or(4000, |n| n.0.saturating_sub(start)) as f32;
+    let dur = (gap * 0.88).min(chars * 85.0 + 350.0).max(300.0);
+    let f = (pos.saturating_sub(start) as f32 / dur).clamp(0.0, 1.0);
+    // Hafif yumuşak başlangıç: ilk hece hemen yanmaz.
+    f * f * (3.0 - 2.0 * f) * 0.35 + f * 0.65
+}
+
 /// Enstrümantal aranın ilerlemesi (noktalar sırayla dolar).
 fn gap_progress(l: &Lyrics, i: usize, pos: u64) -> f32 {
     let start = l.lines[i].0;

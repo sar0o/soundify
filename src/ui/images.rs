@@ -212,7 +212,7 @@ pub fn soft_uri(url: &str) -> String {
 
 /// Çöz ve en uzun kenarı `max_px`'i belirgin biçimde aşıyorsa küçült. Baskın rengi de
 /// çıkarır (sayfa başlıklarının degradesi için).
-fn decode_scaled(bytes: &[u8], max_px: u32, blur: Option<f32>) -> Result<(ColorImage, [u8; 3]), String> {
+fn decode_scaled(bytes: &[u8], max_px: u32, blur: Option<f32>) -> Result<(ColorImage, [u8; 3], [[u8; 3]; 3]), String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let img = if img.width().max(img.height()) > max_px + max_px / 8 { img.resize(max_px, max_px, image::imageops::FilterType::Triangle) } else { img };
     let img = match blur {
@@ -220,8 +220,9 @@ fn decode_scaled(bytes: &[u8], max_px: u32, blur: Option<f32>) -> Result<(ColorI
         None => img,
     };
     let color = dominant(&img);
+    let pal = palette(&img, color);
     let rgba = img.to_rgba8();
-    Ok((ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), color))
+    Ok((ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), color, pal))
 }
 
 /// Baskın renk: küçük örnekte doygun piksellere ağırlık veren ortalama; çok açık ya da çok
@@ -243,6 +244,46 @@ fn dominant(img: &image::DynamicImage) -> [u8; 3] {
     let lum = 0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2];
     let k = if lum > 0.55 { 0.55 / lum } else if lum < 0.12 && lum > 0.0 { 0.12 / lum } else { 1.0 };
     avg.map(|c| ((c * k).clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// Kapağın üç ayrı rengi (akışkan zemin için): küçük örnek 12 ton dilimine ayrılır, doygunluk ×
+/// parlaklıkla ağırlıklanır; en ağır üç dilimin ortalaması. Tek renkli kapakta baskın rengin
+/// açık/koyu tonlarıyla tamamlanır.
+fn palette(img: &image::DynamicImage, dom: [u8; 3]) -> [[u8; 3]; 3] {
+    let small = img.thumbnail(24, 24).to_rgb8();
+    let mut bins = [([0.0f32; 3], 0.0f32); 12];
+    for p in small.pixels() {
+        let [r, g, b] = p.0.map(|c| c as f32 / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        if max < 0.08 || d < 0.06 {
+            continue;
+        }
+        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        let i = ((h / 6.0 * 12.0) as usize).min(11);
+        let w = (d / max) * max;
+        for (s, c) in bins[i].0.iter_mut().zip([r, g, b]) {
+            *s += c * w;
+        }
+        bins[i].1 += w;
+    }
+    let mut order: Vec<usize> = (0..12).filter(|&i| bins[i].1 > 0.4).collect();
+    order.sort_by(|a, b| bins[*b].1.total_cmp(&bins[*a].1));
+    let shade = |k: f32| dom.map(|c| (c as f32 * k).clamp(0.0, 255.0) as u8);
+    let mut out = [dom, shade(1.45), shade(0.55)];
+    for (slot, i) in order.iter().take(3).enumerate() {
+        let (sum, w) = bins[*i];
+        out[slot] = sum.map(|s| ((s / w).clamp(0.0, 1.0) * 255.0) as u8);
+    }
+    out
+}
+
+/// Kapakların üç rengi (`palette`; anahtar `color_key`).
+static PALETTES: std::sync::LazyLock<Mutex<HashMap<String, [[u8; 3]; 3]>>> = std::sync::LazyLock::new(Default::default);
+
+/// Görsel daha önce çözüldüyse üç rengi.
+pub fn cover_palette(url: &str) -> Option<[egui::Color32; 3]> {
+    PALETTES.lock().unwrap().get(&color_key(url)).map(|p| p.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)))
 }
 
 /// Görsellerin baskın renkleri (görselin adresiyle; boyut kodundan bağımsız).
@@ -344,12 +385,18 @@ impl ImageLoader for ScaledImageLoader {
                 let blur = blur_of(&uri);
                 self.rt.spawn_blocking(move || {
                     let out = match decode_scaled(&data, max_px, blur) {
-                        Ok((img, color)) => {
+                        Ok((img, color, pal)) => {
                             let mut colors = COLORS.lock().unwrap();
                             if colors.len() > 4000 {
                                 colors.clear();
                             }
                             colors.insert(color_key(&uri), color);
+                            drop(colors);
+                            let mut pals = PALETTES.lock().unwrap();
+                            if pals.len() > 4000 {
+                                pals.clear();
+                            }
+                            pals.insert(color_key(&uri), pal);
                             Decoded::Ready(Arc::new(img))
                         }
                         Err(e) => Decoded::Failed(e),

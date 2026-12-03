@@ -20,7 +20,7 @@ use crate::{
         data::{Now, context_route},
         ds,
         kit::{self, button},
-        pages::lyrics::{current_line, line_progress},
+        pages::lyrics::{current_line, line_sweep},
     },
 };
 
@@ -307,7 +307,7 @@ impl App {
         let preview = match lyrics {
             Some(Ok(Some(l))) if l.synced => {
                 let lp = self.lyric_pos(&t.id, now.pos);
-                current_line(l, lp).filter(|i| !l.lines[*i].1.trim().is_empty()).map(|i| (i, l.lines[i].1.clone(), line_progress(l, i, lp), l.lines.get(i + 1).map(|n| n.1.clone())))
+                current_line(l, lp).filter(|i| !l.lines[*i].1.trim().is_empty()).map(|i| (i, l.lines[i].1.clone(), line_sweep(l, i, lp), l.lines.get(i + 1).map(|n| n.1.clone())))
             }
             _ => None,
         };

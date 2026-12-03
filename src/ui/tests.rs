@@ -1340,6 +1340,23 @@ pub(super) mod shots {
         }
     }
 
+    /// Büyük oynatıcıdaki "Sıradaki" kartının söz satırı: uzun satır kesilmeden okunur
+    /// (sığmazsa küçülür, yine sığmazsa söylenen yeri izleyerek kayar), dolma efekti sürer.
+    #[test]
+    #[ignore]
+    fn now_lyric_preview() {
+        for (name, pos, words) in [("kisa", 27_500u64, true), ("uzun-bas", 31_200, true), ("uzun-son", 33_900, true), ("uzun-satir", 32_500, false)] {
+            let mut h = smooth_app(vec2(1440.0, 900.0), 1.0);
+            let mut t = track(1);
+            t.artwork = Some(cover_art());
+            playing(&mut h, t, pos, Some(demo_lyrics(words)));
+            h.state_mut().now_tab = 0;
+            h.state_mut().go(Route::NowPlaying);
+            h.run_steps(60);
+            save(&mut h, &format!("simdi-soz-{name}"));
+        }
+    }
+
     /// Coşku modu: patlama anından birkaç kare sonra (halka, kıvılcım, büyüyen kapak).
     #[test]
     #[ignore]

@@ -91,7 +91,7 @@ impl App {
         let dark = ds::mix(ds::bg(), Color32::BLACK, 0.3);
         let f = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0];
         let pal = [f(dark), f(ds::mix(tint, dark, 0.55)), f(ds::mix(tint, Color32::from_rgb(40, 60, 160), 0.5)), f(ds::mix(tint, Color32::WHITE, 0.2))];
-        let fluid = !ds::reduced(ui.ctx()) && self.gfx.fluid(ui, screen, 0.0, t as f32 * 1.6, pal);
+        let fluid = !ds::reduced(ui.ctx()) && self.gfx.fluid(ui, screen, 0.0, t as f32 * 1.6, pal, 0.0, !self.mem.effects());
         if fluid {
             crate::ui::ds::tick(ui.ctx());
         } else {

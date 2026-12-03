@@ -1588,6 +1588,16 @@ impl App {
         // kaydırması. Bluetooth kulaklıkta, televizyonda ya da bazı ses kartı sürücülerinde
         // ses, uygulamanın göremediği kadar daha geç duyuluyor.
         if hype {
+            let gain = if self.hype.gain > 0.0 { self.hype.gain } else { 1.0 };
+            row(self, ui, w, Pos::Middle, 76.0, t!("ayarlar_ek.cosku_yogunluk"), t!("ayarlar_ek.cosku_yogunluk_aciklama"), |app, ui, ctrl| {
+                let (a, b, c) = (t!("ayarlar_ek.cosku_sakin"), t!("ayarlar_ek.cosku_normal"), t!("ayarlar_ek.cosku_yogun"));
+                let opts = [(0.6f32, a.as_ref()), (1.0, b.as_ref()), (1.4, c.as_ref())];
+                let cur = opts.iter().map(|(v, _)| *v).min_by(|x, y| (x - gain).abs().total_cmp(&(y - gain).abs())).unwrap_or(1.0);
+                if let Some(v) = chips(ui, ctrl, "cosku-yogunluk", &opts, cur) {
+                    app.hype.gain = v;
+                    let _ = app.engine.db.set("cosku_yogunluk", &v.to_string());
+                }
+            });
             let off = self.hype_offset;
             let auto = self.audio.as_ref().map_or(0.0, |a| a.output.meter.lead());
             let desc = t!("ayarlar_ek.cosku_gecikme_aciklama", olculen = (auto * 1000.0).round() as i64);
@@ -1621,6 +1631,7 @@ impl App {
                     let _ = app.engine.db.set("mini_tema", if *on { "hextech" } else { "klasik" });
                     if let Some(m) = app.mini.as_mut() {
                         m.hex = *on;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(if *on { crate::ui::shell::mini::MAX_HEX } else { crate::ui::shell::mini::MAX_CLASSIC }));
                     }
                 }
                 x -= ds::S2;
@@ -1919,6 +1930,7 @@ impl App {
             _ => None,
         };
         self.hype_offset = kv("cosku_gecikme").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        self.hype.gain = kv("cosku_yogunluk").and_then(|v| v.parse().ok()).unwrap_or(1.0);
         self.awake_pref = kv("uyutma").as_deref() == Some("1");
         crate::ui::chill::prefs::set(crate::ui::chill::prefs::load(kv));
         self.keymap = crate::ui::keymap::Keymap::from_kv(kv("kisayollar").as_deref());
@@ -2132,8 +2144,8 @@ fn row_switch(app: &mut App, ui: &mut egui::Ui, w: f32, pos: Pos, h: f32, title:
 
 /// Dışa aktarılan ayar anahtarları: hesap, geçmiş, önbellek, bu bilgisayara özgü yollar ve
 /// aygıtlar yok.
-const PORTABLE_KEYS: [&str; 53] = [
-    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "acilista_cal", "acilis_sayfasi", "uyutma", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti", "chill_oynat",
+const PORTABLE_KEYS: [&str; 54] = [
+    "spotify_connect", "connect_yayin", "atlama_adimi", "ses_adimi", "ses_isleme", "dokum_bosta", "dil", "tema", "vurgu", "yogunluk", "oynatici_zemin", "ses_stili", "arayuz_olcegi", "hareketi_azalt", "canli_zemin", "cosku", "sanatci_surpriz", "mini_tema", "etkinlik_paneli", "kenar_ray", "kapatinca", "bellek_profili", "gizli_oneriler", "gizli_sanatcilar", "onbellek_siniri", "guncelleme_denetle", "kenar_genislik", "mini_boyut", "simdi_zemin", "kapak_stili", "kalan_sure", "soz_boyutu", "kutuphane_sira", "sabitli", "ana_raflar", "kisayollar", "kare_hizi", "oyun_kipi", "oyun_listesi", "kare_gostergesi", "cosku_gecikme", "cosku_yogunluk", "acilista_cal", "acilis_sayfasi", "uyutma", "chill_vurgu", "chill_zemin", "chill_afis", "chill_sag", "chill_kose", "chill_sik", "chill_canli", "chill_isilti", "chill_oynat",
 ];
 
 /// Ayar satırının zemini: içerik kartının üstünde duran temada (Chill Vibes) kartla aynı renk

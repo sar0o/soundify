@@ -64,6 +64,8 @@ pub(crate) struct Pulse {
     pub warmth: f32,
     /// Söylenen kelime değişti: kelime zamanlı sözlerde her kelimede kısa vuruş.
     pub word_pulse: f32,
+    /// Şarkının sonu: son ~12 saniyede 0'dan 1'e çıkar (oynatıcı doldurur, algı değil).
+    pub outro: f32,
 }
 
 /// Spektrum ve vuruş zamanlarından sinyal türeten durum. Her kare `feed` + `beat` (vuruş
@@ -406,6 +408,7 @@ impl Sense {
             drive: self.drive,
             warmth: self.warmth,
             word_pulse: self.word_pulse,
+            outro: 0.0,
         }
     }
 }

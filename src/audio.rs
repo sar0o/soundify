@@ -682,8 +682,15 @@ impl Iterator for Tap {
         }
         let s = self.buf[self.pos];
         self.pos += 1;
-        Some(s)
+        Some(if demo_silent() { 0.0 } else { s })
     }
+}
+
+/// Geliştirme (`SOUNDIFY_DEMO_SESSIZ`): ölçer sesi duyar, hoparlöre sessizlik gider. Tanıtım
+/// kaydında coşku modu gerçek şarkıya tepki verir ama makinede ses çalmaz.
+fn demo_silent() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SOUNDIFY_DEMO_SESSIZ").is_some())
 }
 
 impl rodio::Source for Tap {

@@ -41,7 +41,9 @@ pub(crate) type Palette4 = [[f32; 3]; 4];
 impl Gfx {
     /// Akışkan zemini `rect`'e (köşe yarıçaplı) çiz. Efekt kullanılamıyorsa false (çağıran
     /// kendi yedeğini boyar).
-    pub(crate) fn fluid(&self, ui: &egui::Ui, rect: Rect, radius: f32, t: f32, pal: Palette4) -> bool {
+    /// `energy`: müziğin yumuşatılmış gücü (0..1). `light`: Hafif profil, çeyrek çözünürlükte çizilir
+    /// (desen yumuşak, fark edilmez; çizim tamponu dörtte bir).
+    pub(crate) fn fluid(&self, ui: &egui::Ui, rect: Rect, radius: f32, t: f32, pal: Palette4, energy: f32, light: bool) -> bool {
         if matches!(*self.fluid.lock().unwrap(), Slot::Failed) {
             return false;
         }
@@ -59,7 +61,7 @@ impl Gfx {
                 };
             }
             if let Slot::Ready(f) = &mut *s {
-                unsafe { f.paint(gl, &info, radius * info.pixels_per_point, t, &pal) };
+                unsafe { f.paint(gl, &info, radius * info.pixels_per_point, t, &pal, energy, if light { 4 } else { 2 }) };
             }
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
@@ -161,6 +163,7 @@ struct Fluid {
     u_radius: Option<glow::UniformLocation>,
     u_time: Option<glow::UniformLocation>,
     u_mask: Option<glow::UniformLocation>,
+    u_energy: Option<glow::UniformLocation>,
     u_cols: [Option<glow::UniformLocation>; 4],
     /// Yarım çözünürlükte çizim hedefi ve onu yuvarlak köşeli maskeyle büyüten program: zemin
     /// yumuşak bir desen, tam çözünürlükte piksel başına 30 gürültü okuması (Retina'da milyonlarca
@@ -192,7 +195,9 @@ void main() {
 "#;
 
 /// Inigo Quilez'in alan bükme tekniği: fbm'i kendi çıktısıyla iki kez bükmek mermer/yağ
-/// boyası görünümü verir; renkler bükme vektörlerinden karıştırılır.
+/// boyası görünümü verir. Renkler kapağın üç renginden bir rampa; yüzeyin eğiminden (dFdx/dFdy)
+/// çıkan normalle saten bir parıltı. `u_energy` (müziğin gücü, yumuşatılmış) bükmeyi ve parıltıyı
+/// biraz artırır: zemin şarkıyla nefes alır ama oynamaz.
 const FLUID: &str = r#"
 in vec2 v_uv;
 out vec4 frag;
@@ -204,6 +209,7 @@ uniform vec3 u_c1;
 uniform vec3 u_c2;
 uniform vec3 u_c3;
 uniform float u_mask;
+uniform float u_energy;
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -221,7 +227,7 @@ float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
     mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 5; i++) {
         v += a * noise(p);
         p = m * p;
         a *= 0.5;
@@ -229,19 +235,27 @@ float fbm(vec2 p) {
     return v;
 }
 void main() {
-    vec2 p = (v_uv - 0.5) * vec2(u_res.x / u_res.y, 1.0) * 3.0;
-    float t = u_time * 0.035;
-    vec2 q = vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, 1.3) - t));
-    vec2 r = vec2(fbm(p + 4.0 * q + vec2(1.7, 9.2) + 0.15 * t),
-                  fbm(p + 4.0 * q + vec2(8.3, 2.8) - 0.126 * t));
-    float f = fbm(p + 4.0 * r);
-    vec3 col = mix(u_c1, u_c2, clamp(f * f * 4.0, 0.0, 1.0));
-    col = mix(col, u_base, clamp(length(q), 0.0, 1.0));
-    col = mix(col, u_c3, clamp(abs(r.x) * 0.55, 0.0, 1.0));
-    col *= (f * f * f + 0.6 * f * f + 0.5 * f) * 1.9;
-    col = max(col, u_base);
+    vec2 p = (v_uv - 0.5) * vec2(u_res.x / u_res.y, 1.0) * 2.2;
+    float t = u_time * 0.045;
+    vec2 q = vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, 1.3) - 0.8 * t));
+    vec2 r = vec2(fbm(p + 3.6 * q + vec2(1.7, 9.2) + 0.15 * t),
+                  fbm(p + 3.6 * q + vec2(8.3, 2.8) - 0.126 * t));
+    float f = fbm(p + (3.4 + 0.9 * u_energy) * r);
+    vec3 col = mix(u_base, u_c1, smoothstep(0.18, 0.62, f));
+    col = mix(col, u_c2, smoothstep(0.45, 1.05, length(q)) * 0.8);
+    col = mix(col, u_c3, smoothstep(0.55, 0.95, r.y) * 0.55);
+    // Saten ışık: yüzeyin eğimi normal olur, sol üstten gelen ışık kıvrımlarda parlar. Eğim
+    // bükülmemiş alandan (q) alınır: bükülmüş alanın ince oktavları düşük çözünürlükte kum
+    // gibi beneklenir; q geniş, ipek gibi kıvrımlar verir.
+    float h = length(q);
+    vec2 g = vec2(dFdx(h), dFdy(h)) * u_res.y * 0.55;
+    vec3 n = normalize(vec3(-g, 1.0));
+    float spec = pow(max(dot(n, normalize(vec3(-0.45, 0.55, 0.75))), 0.0), 9.0);
+    col += spec * smoothstep(0.25, 0.75, f) * (0.10 + 0.16 * u_energy) * mix(vec3(1.0), u_c1, 0.4);
+    col *= (f * f * f + 0.6 * f * f + 0.5 * f) * 1.75 + 0.12;
+    col = max(col, u_base * 0.9);
     vec2 c = v_uv - 0.5;
-    col *= 1.0 - dot(c, c) * 0.85;
+    col *= 1.0 - dot(c, c) * 0.9;
     col += (hash(gl_FragCoord.xy) - 0.5) / 128.0 * u_mask;
     float a = mix(1.0, 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_res, u_res, u_radius)), u_mask);
     frag = vec4(col * a, a);
@@ -261,6 +275,7 @@ impl Fluid {
                 u_radius: u("u_radius"),
                 u_time: u("u_time"),
                 u_mask: u("u_mask"),
+                u_energy: u("u_energy"),
                 u_cols: [u("u_base"), u("u_c1"), u("u_c2"), u("u_c3")],
                 target: Target::new(gl, true)?,
                 u_blit_tex: gl.get_uniform_location(blit, "u_tex"),
@@ -271,10 +286,10 @@ impl Fluid {
         }
     }
 
-    unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, radius: f32, t: f32, pal: &Palette4) {
+    unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, radius: f32, t: f32, pal: &Palette4, energy: f32, div: i32) {
         let vp = info.viewport_in_pixels();
         let (w, h) = (vp.width_px.max(1), vp.height_px.max(1));
-        let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
+        let (hw, hh) = ((w / div).max(1), (h / div).max(1));
         unsafe {
             let prev = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
             let scissor = gl.is_enabled(glow::SCISSOR_TEST);
@@ -289,6 +304,7 @@ impl Fluid {
             gl.uniform_1_f32(self.u_radius.as_ref(), 0.0);
             gl.uniform_1_f32(self.u_time.as_ref(), t);
             gl.uniform_1_f32(self.u_mask.as_ref(), 0.0);
+            gl.uniform_1_f32(self.u_energy.as_ref(), energy);
             for (u, c) in self.u_cols.iter().zip(pal) {
                 gl.uniform_3_f32(u.as_ref(), c[0], c[1], c[2]);
             }

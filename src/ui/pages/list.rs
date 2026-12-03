@@ -92,6 +92,7 @@ impl ListView {
             pill: match id {
                 ListId::Show(_) if self.following_show => Some((t!("sayfalar.takip_ediliyor"), Icon::UserCheck, t!("sayfalar.takibi_birak"))),
                 ListId::Show(_) => Some((t!("sayfalar.takip_et"), Icon::UserPlus, t!("liste.podcast_ekle"))),
+                ListId::LocalFiles if !crate::ui::ds::TOUCH => Some((t!("yerel.klasor_ekle"), Icon::Folder, t!("yerel.surukle_ipucu"))),
                 _ => None,
             },
             photo: self.photo(),
@@ -290,6 +291,9 @@ impl App {
         {
             self.engine.send(crate::engine::Cmd::FollowShow(uri.clone(), !v.following_show));
         }
+        if out.pill && matches!(id, ListId::LocalFiles) {
+            self.pick_local_folder();
+        }
         if let Some(r) = &out.route {
             self.go(r.clone());
         }
@@ -362,8 +366,7 @@ impl App {
             } else if matches!(id, ListId::LocalFiles) {
                 // Klasör yok: kayıpsız dinleme için ayarlara (klasör ekle).
                 if states::empty(ui, "yerel-bos", Icon::Folder, t!("yerel.bos"), t!("yerel.bos_ipucu"), Some(t!("yerel.klasor_ekle"))) {
-                    self.settings_cat = "kalite";
-                    self.go(crate::ui::Route::Settings);
+                    self.pick_local_folder();
                 }
             } else if states::empty(ui, "liste-bos", icon, t, hint, action) {
                 self.search_focus = true;

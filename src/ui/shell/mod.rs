@@ -8,7 +8,7 @@
 //! biçimli mini oynatıcı (`mobile.rs`).
 
 mod activity;
-mod mini;
+pub(crate) mod mini;
 mod mini_hex;
 mod mobile;
 pub(crate) use mini::Mini;

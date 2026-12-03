@@ -93,8 +93,9 @@ impl App {
                 (Route::Albums, Icon::Disc, t!("kenar.albumler")),
                 (Route::Artists, Icon::User, t!("kenar.sanatcilar")),
             ];
-            // Yerel klasör eklendiyse "Yerel dosyalar" (kayıpsız) da kütüphanede.
-            if self.has_local_files() {
+            // "Yerel dosyalar" (kayıpsız) masaüstünde hep kütüphanede: klasör eklemek ve dosya
+            // bırakmak buradan (telefonda yalnız klasör eklendiyse).
+            if self.has_local_files() || !ds::TOUCH {
                 library.push((Route::List(ListId::LocalFiles), Icon::Folder, t!("yerel.baslik")));
             }
             for (route, icon, label) in library {
@@ -198,7 +199,7 @@ impl App {
                 (Route::Artists, Icon::User, t!("kenar.sanatcilar")),
             ]
             .into_iter()
-            .chain(self.has_local_files().then(|| (Route::List(ListId::LocalFiles), Icon::Folder, t!("yerel.baslik"))))
+            .chain((self.has_local_files() || !ds::TOUCH).then(|| (Route::List(ListId::LocalFiles), Icon::Folder, t!("yerel.baslik"))))
             {
                 let r = Rect::from_center_size(pos2(cx, y + 22.0), Vec2::splat(44.0));
                 let sel = cur == route;

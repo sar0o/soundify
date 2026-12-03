@@ -16,6 +16,11 @@ cosku_uzakta = "Coşku modu bu cihazda çalan sese tepki verir; şu an başka ci
 zemin_renk_agi = "Renk ağı"
 
 [ayarlar_ek]
+cosku_yogunluk = "Coşku yoğunluğu"
+cosku_yogunluk_aciklama = "Işıkların ne kadar belirgin olacağı"
+cosku_sakin = "Sakin"
+cosku_normal = "Normal"
+cosku_yogun = "Yoğun"
 cosku_gecikme = "Coşku gecikmesi"
 cosku_gecikme_aciklama = "Efektler sese göre erken ya da geç geliyorsa kaydır. Ölçülen çıkış gecikmesi: {olculen} ms (Bluetooth kulaklıkta uygulamanın göremediği kadarı da var)."
 cosku = "Coşku modu"
@@ -27,6 +32,11 @@ klasik = "Klasik"
 hextech = "Hextech"
 
 [yerel]
+surukle_ipucu = "Ya da müzik dosyalarını pencereye sürükle"
+eklendi = "{n} klasör eklendi, taranıyor"
+birak = "Yerel dosyalara ekle"
+birak_alt = "Klasör ya da müzik dosyası bırak (FLAC, WAV, MP3…)"
+muzik_degil = "Bırakılanlar arasında müzik dosyası yok"
 baslik = "Yerel dosyalar"
 tur = "Yerel klasör"
 alt = "Bilgisayarındaki müzik. FLAC, ALAC, WAV ve AIFF kayıpsız çalar."
