@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Sürüm yayınla: `v<sürüm>` etiketinin CI çalıştırmasından macOS ve Windows dosyalarını indirir,
+# Sürüm yayınla: `v<sürüm>` etiketinin CI çalıştırmasından macOS, Windows ve Linux dosyalarını indirir,
 # SHA256SUMS.txt üretir ve herkese açık sar0o/soundify-releases deposunda Release açar.
 # Uygulamalar bu Release'i görüp kendini günceller (src/update.rs). Yerel `gh` oturumu kullanılır.
 #
@@ -59,6 +59,13 @@ else
   gh run download "$RUN" --repo "$REPO_SRC" --name soundify-sesten-macos --dir "$OUT/eklenti" \
     && cp "$OUT/eklenti/soundify-sesten-macos" "$OUT/pub/" || echo "uyarı: sesten söz eklentisi bu çalıştırmada yok" >&2
   cp "$OUT"/win/Soundify-Kurulum-*.exe "$OUT/pub/"
+  gh run download "$RUN" --repo "$REPO_SRC" --name soundify-linux --dir "$OUT/linux"
+  cp "$OUT/linux/Soundify-linux-x86_64.AppImage" "$OUT/linux/soundify-linux-amd64.deb" "$OUT/pub/"
+  # Sesten sözlü sürümler (yalnız etiket çalıştırmasında üretilir) ve Windows eklentisi.
+  for a in soundify-sestensoz-macos soundify-sestensoz-windows soundify-sesten-windows; do
+    gh run download "$RUN" --repo "$REPO_SRC" --name "$a" --dir "$OUT/$a" \
+      && cp "$OUT/$a"/* "$OUT/pub/" || echo "uyarı: $a bu çalıştırmada yok" >&2
+  done
 fi
 (cd "$OUT/pub" && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 # Özet listesini imzala (Ed25519): uygulama imzası tutmayan güncellemeyi kurmaz.

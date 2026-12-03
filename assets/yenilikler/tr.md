@@ -2,6 +2,19 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.6
+- [guncelle] Linux sürümü: Soundify artık Linux'ta da çalışıyor. AppImage kurulumsuz açılır ve kendini günceller; Debian, Ubuntu ve Mint için .deb paketi de var.
+- [gorunum] Lime teması: Sitenin yeşil paleti uygulamada. Yeşile çalan yüzeyler, lime simgeler ve seçili menü, degradeli oynat düğmesi; Gece temasından artık açıkça ayrı.
+- [sihir] Akışkan zemin geri döndü: Kapağın üç renginden ipeksi bir akış, müzikle hafifçe nefes alıyor. Hafif profilde de çalışıyor.
+- [ses] Coşku modunda enstrüman efektleri: Melodi hüzmesi, basla gelen zemin ışığı, vokal halesi, hi-hat parıltıları ve şarkı sonunda kapanış ışığı. Yoğunluk ayarı: Sakin, Normal, Yoğun.
+- [soz] Sözleri elle zamanlama yenilendi: Tepki süresi ve ses gecikmesi kendiliğinden düşülüyor; bitirince şarkı baştan çalar, bütün satırları birlikte erkene ya da geçe kaydırabilir, son dokunuşu geri alabilirsin.
+- [soz] Söz kartı satır kesmiyor: Büyük oynatıcıdaki söz sığmazsa küçülür ya da iki satıra sarılır; dolma efekti kelime zamanlarıyla.
+- [hiz] Listede ara ve çal: Playlist ya da albümde arama varken oynat ve karıştır yalnız bulunan parçaları çalar, Enter da çalar. Arama aksan duyarsız: "isik" Işık'ı, "beyonce" Beyoncé'yi bulur.
+- [sihir] Yerel müzik: Müzik klasörünü ya da dosyayı pencereye bırak, kütüphaneye eklensin. Kütüphanede Klasör ekle düğmesi var.
+- [gorunum] Chill Vibes: Oynat düğmeleri siyah; istersen Ayarlar → Chill Vibes'tan vurgu rengine çevir. Yeni Soundify vurgusu, sol üstte gerçek Soundify işareti, tek renkte vurgu.
+- [sihir] Hextech mini oynatıcı yeniden çizildi; Klasik mini kenarlarda kapağın renginde coşku ışığı ve küçük boyda söz satırı gösteriyor.
+- [duzelt] Düzeltmeler: Listede arayıp kaydırınca satırlar kaybolmuyor; arama sonucundaki kart ve tür hapı taşmıyor; parça girişleri listesinde adlar birbirine girmiyor; elle zamanlama telefonda taşmıyor.
+
 ## 0.5.5
 - [baslangic] Bilgisayar açılınca Soundify: Ayarlar → Başlangıç. Oturum açıldığında uygulama kendiliğinden gelir; "Sessizce başla" ile pencereyi açmadan, arka planda hazır bekler (Windows'ta bildirim alanından, macOS'ta Dock'tan açılır).
 - [devam] Kaldığın yerden devam: Açılışta son parça durduğu saniyeden kendiliğinden çalmaya başlar. Hesap bağlanana kadar bekler, bağlanmazsa sessizce vazgeçer.

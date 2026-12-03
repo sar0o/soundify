@@ -1,5 +1,18 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.6
+- [guncelle] Linux: Soundify now runs on Linux. The AppImage opens without installing and updates itself; there is also a .deb package for Debian, Ubuntu and Mint.
+- [gorunum] Lime theme: the site's green palette in the app. Green-tinted surfaces, lime icons and selected menu, a gradient play button; clearly different from Night now.
+- [sihir] The fluid backdrop is back: a silky flow from the cover's three colours that gently breathes with the music. It also runs on the Light profile.
+- [ses] Instrument effects in Hype mode: a melody beam, a bass floor glow, a vocal halo, hi-hat sparkles and a closing light at the end of the song. Intensity setting: Calm, Normal, Intense.
+- [soz] Timing lyrics by hand, rebuilt: your reaction time and the audio delay are subtracted for you; when you finish, the song plays again, you can shift every line earlier or later together, and undo the last tap.
+- [soz] The lyrics card no longer cuts lines: in the big player a line that doesn't fit shrinks or wraps onto two lines, and the fill follows word timings.
+- [hiz] Search a list and play: with a search in a playlist or album, play and shuffle play only the matching tracks, and Enter plays them too. Search ignores accents: "beyonce" finds Beyoncé.
+- [sihir] Local music: drop a music folder or file onto the window to add it to your library. The library has an Add folder button.
+- [gorunum] Chill Vibes: play buttons are black; switch them to the accent colour in Settings → Chill Vibes. New Soundify accent, the real Soundify mark at the top left, one accent everywhere.
+- [sihir] The Hextech mini player is redrawn; the Classic mini shows a hype glow in the cover's colour along its edges and a lyrics line at small sizes.
+- [duzelt] Fixes: rows no longer vanish when you search a list and scroll; the top result card and type pill don't overflow; names in the track credits list don't overlap; hand timing fits on phones.
+
 ## 0.5.5
 - [baslangic] Soundify when the computer starts: Settings → Startup. The app comes up on its own when you log in; with "Start quietly" it waits in the background with no window (open it from the notification area on Windows, the Dock on macOS).
 - [devam] Pick up where you left off: On startup the last track resumes from the second it stopped. It waits for the account to connect, and quietly gives up if it never does.

@@ -61,11 +61,42 @@ jobs:
           OUT_W=$(cygpath -w "$PWD/dist/Soundify-Kurulum-$VERSION.exe")
           "$MAKENSIS" -V2 -DVERSION="$VERSION" -DEXE="$EXE_W" -DOUT="$OUT_W" installer/soundify.nsi
           ls -la dist
+      - name: Sesten sözlü sürüm (Windows)
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          cargo build --release --features sesten --bin Soundify
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p sesten-dist
+          cp target/release/Soundify.exe sesten-dist/
+          MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -x "$MAKENSIS" ] || MAKENSIS="$(command -v makensis)"
+          EXE_W=$(cygpath -w "$PWD/sesten-dist/Soundify.exe")
+          OUT_W=$(cygpath -w "$PWD/sesten-dist/Soundify-SestenSoz-Windows-$VERSION.exe")
+          "$MAKENSIS" -V2 -DVERSION="$VERSION" -DEXE="$EXE_W" -DOUT="$OUT_W" installer/soundify.nsi
+          rm sesten-dist/Soundify.exe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: soundify-sestensoz-windows
+          path: sesten-dist/
       - name: Soundify.app paketle (macOS)
         if: runner.os == 'macOS'
         run: |
           ./scripts/bundle-macos.sh
           ditto -c -k --keepParent target/release/Soundify.app Soundify-macos.zip
+      # Sesten sözlü sürüm (`sesten` özelliği; yalnız sürüm etiketinde): o sürümü kullananlar da
+      # güncellemeyi bulsun (bkz. src/update.rs, asset_matches).
+      - name: Sesten sözlü sürüm (macOS)
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          SESTEN=1 ./scripts/bundle-macos.sh
+          ditto -c -k --keepParent target/release/Soundify.app Soundify-SestenSoz-Mac.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: soundify-sestensoz-macos
+          path: Soundify-SestenSoz-Mac.zip
       # Sesten söz eklentisi: whisper.cpp'li yardımcı program, uygulamaya gömülmez; isteyen indirir.
       - name: Sesten söz eklentisi (macOS)
         if: runner.os == 'macOS'
