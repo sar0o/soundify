@@ -110,33 +110,45 @@ pub(crate) const GUNDUZ: &str = "gunduz";
 pub(crate) const CHILL: &str = "chill";
 pub(crate) const LIME: &str = "lime";
 
-/// Lime (varsayılan): sitenin paleti. Hafif yeşile çalan koyu griler (#0b0c0a zemin), misket limonu
-/// vurgu (#8dc63f), odakta açık limon (#c8f27a). Gece'nin aynı ölçüleri; yalnız renk tonu farklı.
+/// Lime (varsayılan): sitenin görünümü. Yeşile çalan koyu zemin, üstten süzülen hafif limon ışığı,
+/// daha yuvarlak kartlar, kapaktan geniş liste afişi ve misket limonu → açık limon oynat düğmesi.
+/// Gece'den yalnız renkle değil biçimle de ayrılır (Gece: düz siyah, Spotify yeşili, sade başlık).
 const LIME_PALETTE: Palette = Palette {
     theme: Tone::Dark,
-    bg: Color32::from_rgb(11, 12, 10),
-    sidebar: Color32::from_rgb(18, 20, 16),
-    surface: Color32::from_rgb(22, 24, 20),
-    panel: Color32::from_rgb(20, 22, 18),
-    item: Color32::from_rgb(28, 30, 26),
-    hover: Color32::from_rgb(37, 40, 34),
-    active: Color32::from_rgb(31, 34, 29),
-    well: Color32::from_rgb(38, 41, 35),
-    circle: Color32::from_rgb(26, 28, 24),
-    popup: Color32::from_rgb(30, 32, 28),
-    text: Color32::from_rgb(233, 234, 231),
-    text2: Color32::from_rgb(163, 166, 158),
-    text3: Color32::from_rgb(112, 115, 108),
-    label: Color32::from_rgb(142, 145, 139),
-    icon: Color32::from_rgb(202, 205, 196),
-    border: Color32::from_rgb(40, 43, 37),
-    divider: Color32::from_rgb(34, 36, 31),
-    track: Color32::from_rgb(52, 56, 48),
+    bg: Color32::from_rgb(9, 11, 6),
+    sidebar: Color32::from_rgb(14, 18, 9),
+    surface: Color32::from_rgb(21, 27, 14),
+    panel: Color32::from_rgb(17, 22, 11),
+    item: Color32::from_rgb(28, 36, 18),
+    hover: Color32::from_rgb(40, 53, 24),
+    active: Color32::from_rgb(38, 54, 18),
+    well: Color32::from_rgb(40, 50, 27),
+    circle: Color32::from_rgb(29, 39, 17),
+    popup: Color32::from_rgb(25, 32, 17),
+    text: Color32::from_rgb(238, 243, 228),
+    text2: Color32::from_rgb(170, 180, 152),
+    text3: Color32::from_rgb(118, 128, 100),
+    label: Color32::from_rgb(150, 162, 128),
+    icon: Color32::from_rgb(196, 226, 150),
+    border: Color32::from_rgb(46, 58, 32),
+    divider: Color32::from_rgb(34, 43, 24),
+    track: Color32::from_rgb(58, 72, 40),
     green: Color32::from_rgb(141, 198, 63),
     danger: Color32::from_rgb(241, 94, 108),
     warn: Color32::from_rgb(240, 180, 60),
     focus: Color32::from_rgb(200, 242, 122),
     soundcloud: Color32::from_rgb(255, 122, 26),
+};
+
+const LIME_LOOK: Look = Look {
+    backdrop: Backdrop::Gradient { stops: [Color32::from_rgb(30, 42, 12), Color32::from_rgb(12, 16, 8), Color32::from_rgb(8, 10, 6)], angle: 90.0 },
+    material: Material::Glass,
+    radius: 1.3,
+    density: Density::Comfortable,
+    nav: Nav::Sidebar,
+    sidebar: SidebarStyle::Full,
+    list_header: ListHeader::Hero,
+    accent2: Some(Color32::from_rgb(200, 242, 122)),
 };
 
 /// Chill Vibes (design/refs/2-chill-vibes.webp): şeftali → pembe → lila degrade zemin, üstünde
@@ -183,7 +195,7 @@ const CHILL_LOOK: Look = Look {
 /// Yerleşik temalar.
 pub(crate) fn builtins() -> Vec<Theme> {
     vec![
-        Theme { id: LIME.into(), name: t!("tema.lime").into(), palette: LIME_PALETTE, look: Look::default(), builtin: true },
+        Theme { id: LIME.into(), name: t!("tema.lime").into(), palette: LIME_PALETTE, look: LIME_LOOK, builtin: true },
         Theme { id: GECE.into(), name: t!("tema.gece").into(), palette: ds::DARK, look: Look::default(), builtin: true },
         Theme { id: GUNDUZ.into(), name: t!("tema.gunduz").into(), palette: ds::LIGHT, look: Look::default(), builtin: true },
         Theme { id: CHILL.into(), name: t!("tema.chill").into(), palette: CHILL_PALETTE, look: CHILL_LOOK, builtin: true },
