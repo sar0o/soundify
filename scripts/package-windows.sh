@@ -24,10 +24,26 @@ fi
 # shellcheck disable=SC2086
 cargo build --release --target "$TARGET" --bin Soundify $FEATURES
 
+# Kod imzası. Windows'taki SmartScreen uyarısını yalnızca geçerli bir kod imzalama sertifikası
+# kaldırır; uygulamanın içinden kapatmanın yolu yok. Haziran 2023'ten beri özel anahtar donanım
+# token'ında ya da bulut HSM'inde durmak zorunda, yani her CA'nın kendi aracı var (SSL.com
+# CodeSignTool, DigiCert KeyLocker, token'la signtool...). Bu yüzden imzalayan komutu dışarıdan
+# veriyoruz: IMZA_KOMUT, tek argüman olarak verilen PE dosyasını yerinde imzalamalı.
+#   IMZA_KOMUT=~/bin/soundify-imzala scripts/package-windows.sh
+# IMZA_KOMUT yoksa paket imzasız çıkar (bugünkü durum).
+imzala() {
+  [ -n "${IMZA_KOMUT:-}" ] || return 0
+  echo "imzalanıyor: $1"
+  "$IMZA_KOMUT" "$1"
+}
+
 mkdir -p dist
 cp "target/$TARGET/release/Soundify.exe" dist/Soundify.exe
 # Sembol tablosu dağıtılan kopyadan atılır (~73 → ~49 MB); target'taki tam hâli kalır.
 x86_64-w64-mingw32-strip dist/Soundify.exe
+# Önce uygulama imzalanır, sonra kurulum: NSIS imzalı exe'yi içine gömer.
+imzala dist/Soundify.exe
 # makensis Türkçe metinleri (UTF-8 BOM'lu betik) ancak UTF-8 yerel ayarıyla okur.
 LC_ALL=en_US.UTF-8 makensis -V2 -DVERSION="$VERSION" -DEXE="../dist/Soundify.exe" -DOUT="../$SETUP" installer/soundify.nsi
+imzala "$SETUP"
 ls -la dist
