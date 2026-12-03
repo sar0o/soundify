@@ -409,6 +409,29 @@ impl App {
         self.engine.send(Cmd::PlayFrom(id.clone(), 0));
     }
 
+    /// Ekrandaki parçalar (süzgeç, sıralama ya da özel sıra uygulanmış). Satırlar listenin kendi
+    /// sırasıyla aynıysa `None`: o zaman listenin tamamı kendi bağlamıyla çalar.
+    pub(crate) fn shown_tracks(tracks: &[Track], rows: &[usize]) -> Option<Vec<Track>> {
+        let same = rows.len() == tracks.len() && rows.iter().enumerate().all(|(k, &i)| k == i);
+        (!same).then(|| rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect())
+    }
+
+    /// Başlıktaki oynat / karıştır: listede arama ya da sıralama varsa ekrandaki parçalar çalar
+    /// (satıra tıklamakla aynı), yoksa liste baştan. Çalarken oynat düğmesi duraklatır.
+    pub(crate) fn play_shown(&mut self, ctx: crate::model::PlayContext, tracks: &[Track], rows: &[usize], playing: bool, shuffle: bool) -> bool {
+        let Some(shown) = Self::shown_tracks(tracks, rows) else { return false };
+        if playing && !shuffle {
+            self.engine.send(Cmd::TogglePlay);
+        } else if !shown.is_empty() {
+            if shuffle {
+                self.engine.send(Cmd::SetShuffle(true));
+            }
+            let start = if shuffle { rand::random_range(0..shown.len()) } else { 0 };
+            self.engine.send(Cmd::PlayTracks { tracks: shown, start, ctx });
+        }
+        true
+    }
+
     /// Karıştırma açık değilse aç, sonra listeyi çal (karıştırma ilk parçayı da karıştırır).
     pub(crate) fn play_list_shuffled(&mut self, id: &ListId) {
         let (tracks, _, _) = self.tracks_of(id);

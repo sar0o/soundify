@@ -51,7 +51,9 @@ pub(crate) fn glow_play(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl egui::AsI
 
 pub(crate) fn glow_play_tinted(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl egui::AsIdSalt + Copy, playing: bool, enter: f32, tint: Color32) -> egui::Response {
     let t = ui.input(|i| i.time) as f32;
-    let pulse = if playing && !ds::reduced(ui.ctx()) {
+    let ink = super::prefs::get().play == super::prefs::PlayStyle::Ink;
+    // Nabız yalnız vurgu düğmesinde: siyah düğme çalarken boşuna kare istemesin.
+    let pulse = if playing && !ink && !ds::reduced(ui.ctx()) {
         crate::ui::ds::tick_hz(ui.ctx(), 30.0);
         (t * 1.8).sin() * 0.5 + 0.5
     } else {
@@ -66,20 +68,16 @@ pub(crate) fn glow_play_tinted(ui: &egui::Ui, c: egui::Pos2, d: f32, id: impl eg
     let e = enter.clamp(0.0, 1.0);
     let prefs = super::prefs::get();
     let stops = prefs.accent.stops(Some(tint));
-    let ink = prefs.play == super::prefs::PlayStyle::Ink;
-    // Dış hale (açık) ve iç hale: referansta ~80 ve ~56 yarıçap. Siyah düğmede kapağın renginden,
-    // daha soluk; nabız yalnız canlı oynatıcıda.
-    let pulse = if ink && !prefs.live { 0.0 } else { pulse };
-    let (outer, inner, a_out, a_in) = if ink {
-        (ds::mix(tint, Color32::WHITE, 0.6), ds::mix(tint, Color32::WHITE, 0.25), 96.0, 34.0)
-    } else {
-        (ds::mix(tint, ds::mix(stops[0], Color32::WHITE, 0.55), 0.45), ds::mix(tint, stops[1], 0.55), 120.0, 58.0)
-    };
-    super::cover_fx::blob(ui.painter(), c, Vec2::splat((d / 2.0 + 46.0 * k) * (1.0 + 0.06 * pulse + 0.04 * hover)), kit::with_alpha(outer, (a_out * e) as u8));
-    ui.painter().circle_filled(c, (d / 2.0 + 19.0 * k) * (1.0 + 0.05 * pulse), kit::with_alpha(inner, ((a_in + 20.0 * hover) * e) as u8));
+    // Vurgu düğmesinde dış ve iç hale (referansta ~80 ve ~56 yarıçap), çalarken nabız. Siyah düğme
+    // sade: hale ve nabız yok, yalnız yumuşak bir gölge.
+    if !ink {
+        let (outer, inner) = (ds::mix(tint, ds::mix(stops[0], Color32::WHITE, 0.55), 0.45), ds::mix(tint, stops[1], 0.55));
+        super::cover_fx::blob(ui.painter(), c, Vec2::splat((d / 2.0 + 46.0 * k) * (1.0 + 0.06 * pulse + 0.04 * hover)), kit::with_alpha(outer, (120.0 * e) as u8));
+        ui.painter().circle_filled(c, (d / 2.0 + 19.0 * k) * (1.0 + 0.05 * pulse), kit::with_alpha(inner, ((58.0 + 20.0 * hover) * e) as u8));
+    }
     let r = d / 2.0 * (1.0 + 0.04 * hover - 0.05 * press);
-    let shade = if ink { Color32::from_black_alpha((64.0 * e) as u8) } else { kit::with_alpha(ds::mix(stops[1], Color32::BLACK, 0.55), (70.0 * e) as u8) };
-    kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 4.0 * k), Vec2::splat(r * 2.0)), r, 18, [0, 6], shade);
+    let shade = if ink { Color32::from_black_alpha(((40.0 + 24.0 * hover) * e) as u8) } else { kit::with_alpha(ds::mix(stops[1], Color32::BLACK, 0.55), (70.0 * e) as u8) };
+    kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, (4.0 + 2.0 * hover) * k), Vec2::splat(r * 2.0)), r, 18, [0, 6], shade);
     if ink {
         // Üzerine gelince hafifçe açılan siyah; üst kenarda ince bir ışık.
         ui.painter().circle_filled(c, r, ds::mix(super::spec::INK, Color32::from_rgb(44, 44, 52), 0.5 * hover).gamma_multiply(e));
@@ -377,6 +375,9 @@ impl App {
         if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.filter.clear();
             r.surrender_focus();
+        }
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.filter.trim().is_empty() {
+            self.filter_play = true;
         }
     }
 }

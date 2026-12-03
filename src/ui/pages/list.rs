@@ -293,14 +293,18 @@ impl App {
         if let Some(r) = &out.route {
             self.go(r.clone());
         }
-        if out.play {
-            self.play_list(&v.shown);
+        if std::mem::take(&mut self.filter_play) {
+            let ctx = crate::model::PlayContext::new(crate::model::Context::List(v.shown.clone()), self.engine.state.lock().unwrap().list_name(&v.shown));
+            self.play_shown(ctx, &v.tracks, &v.rows, false, false);
+        }
+        if out.play || out.shuffle {
+            let ctx = crate::model::PlayContext::new(crate::model::Context::List(v.shown.clone()), self.engine.state.lock().unwrap().list_name(&v.shown));
+            if !self.play_shown(ctx, &v.tracks, &v.rows, v.playing, out.shuffle) {
+                if out.shuffle { self.play_list_shuffled(&v.shown) } else { self.play_list(&v.shown) }
+            }
         }
         if out.pin {
             self.toggle_pin(id);
-        }
-        if out.shuffle {
-            self.play_list_shuffled(&v.shown);
         }
     }
 
@@ -725,12 +729,12 @@ impl App {
 
     /// Süzgeç ve sıralamaya göre gösterilecek satırlar (`tracks` içine indeksler).
     pub(crate) fn visible_rows(&self, tracks: &[Track]) -> Vec<usize> {
-        let f = self.filter.trim().to_lowercase();
+        let f = search_fold(self.filter.trim());
         let mut rows: Vec<usize> = (0..tracks.len())
             .filter(|&i| {
                 f.is_empty() || {
                     let t = &tracks[i];
-                    t.title.to_lowercase().contains(&f) || t.artist.to_lowercase().contains(&f) || t.album.to_lowercase().contains(&f)
+                    search_fold(&t.title).contains(&f) || search_fold(&t.artist).contains(&f) || search_fold(&t.album).contains(&f)
                 }
             })
             .collect();
@@ -739,6 +743,31 @@ impl App {
         }
         rows
     }
+}
+
+/// Arama için sadeleştirilmiş metin: küçük harf, aksansız, Türkçe harfler Latin karşılığıyla
+/// ("Işık" → "isik", "Beyoncé" → "beyonce"); yazarken ikisi de bulunsun.
+pub(crate) fn search_fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(|c| {
+            Some(match c {
+                'ı' | 'í' | 'ì' | 'î' | 'ï' => 'i',
+                '\u{307}' => return None, // "İ".to_lowercase() → i + birleşik nokta
+                'ş' | 'ś' | 'š' => 's',
+                'ç' | 'ć' | 'č' => 'c',
+                'ğ' => 'g',
+                'ö' | 'ó' | 'ò' | 'ô' | 'õ' | 'ø' => 'o',
+                'ü' | 'ú' | 'ù' | 'û' => 'u',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+                'ñ' => 'n',
+                'ý' | 'ÿ' => 'y',
+                'ž' | 'ź' | 'ż' => 'z',
+                c => c,
+            })
+        })
+        .collect()
 }
 
 /// `visible_rows_in` önbelleğinin anahtarı. Parça listesi paylaşımlı ve değişmez (`Arc<Vec<_>>`):

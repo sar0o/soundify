@@ -136,6 +136,28 @@ fn visible_rows_are_cached_between_frames() {
     assert!(filtered.len() < first.len() && filtered.iter().all(|&i| tracks[i].title.starts_with("Parça 99")));
 }
 
+/// Listede arama yapınca başlıktaki oynat, ekrandaki sonuçları çalar; süzgeç yokken liste
+/// kendi bağlamıyla baştan çalar (`None`).
+#[test]
+fn header_play_uses_search_results() {
+    let mut h = app();
+    let tracks: Vec<Track> = (1..=20).map(track).collect();
+    let app = h.state_mut();
+    let all = app.visible_rows_in(&tracks, None);
+    assert!(App::shown_tracks(&tracks, &all).is_none(), "süzgeçsiz: listenin tamamı");
+    app.filter = "Parça 1".into();
+    let rows = app.visible_rows_in(&tracks, None);
+    let shown = App::shown_tracks(&tracks, &rows).expect("süzgeçli: ekrandakiler");
+    let titles: Vec<&str> = shown.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles.first(), Some(&"Parça 1"));
+    assert!(titles.iter().all(|t| t.starts_with("Parça 1")) && titles.len() == 11, "{titles:?}");
+    // Aksan ve Türkçe harf duyarsız: "isik" → "Işık", "beyonce" → "Beyoncé".
+    assert!(crate::ui::pages::list::search_fold("Işık Beyoncé İstanbul").contains(&crate::ui::pages::list::search_fold("isik beyonce istanbul")));
+    app.filter = "yok böyle".into();
+    let none = app.visible_rows_in(&tracks, None);
+    assert_eq!(App::shown_tracks(&tracks, &none).map(|v| v.len()), Some(0), "eşleşme yoksa hiçbir şey çalmaz");
+}
+
 /// Ayarlar dosyası: dışa aktarılan vurgu, kısayol ve raf sırası başka bir kurulumda geri gelir;
 /// vurgu hemen uygulanır.
 #[test]

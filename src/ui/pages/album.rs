@@ -153,10 +153,15 @@ impl App {
         {
             self.engine.send(Cmd::StartRadio(t.clone()));
         }
-        if out.play {
+        if std::mem::take(&mut self.filter_play) {
+            self.play_shown(v.ctx.clone(), &v.tracks, &v.rows, false, false);
+        }
+        // Albümde arama ya da sıralama varsa ekrandaki parçalar çalar.
+        let shown = (out.play || out.shuffle) && self.play_shown(v.ctx.clone(), &v.tracks, &v.rows, v.playing, out.shuffle);
+        if out.play && !shown {
             if v.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(v.tracks.clone(), 0, v.ctx.clone()) }
         }
-        if out.shuffle && !v.tracks.is_empty() {
+        if out.shuffle && !shown && !v.tracks.is_empty() {
             self.engine.send(Cmd::SetShuffle(true));
             let start = rand::random_range(0..v.tracks.len());
             self.play_tracks(v.tracks.clone(), start, v.ctx.clone());

@@ -348,6 +348,8 @@ pub struct App {
     autoscroll: autoscroll::AutoScroll,
     /// ⌘F: sayfadaki liste içi arama kutusu odaklansın (kutu çizilince alır).
     pub(crate) find_focus: bool,
+    /// Liste içi aramada Enter: sonuçlar çalsın (sayfa bu karede uygular).
+    pub(crate) filter_play: bool,
     /// Pencere son karede öndeydi (öne gelişte beğeniler yoklanır).
     was_focused: bool,
     /// Playlist sayfasındaki "parça bul" araması: metin, son yazma anı, gönderilen sorgu.
@@ -629,6 +631,7 @@ impl App {
             tap_guard: Default::default(),
             autoscroll: Default::default(),
             find_focus: false,
+            filter_play: false,
             was_focused: true,
             lv: {
                 if let Some(v) = kv("atlama_adimi").and_then(|v| v.parse::<u64>().ok()) {
@@ -746,6 +749,7 @@ impl App {
 
     fn reset_page_state(&mut self) {
         self.filter.clear();
+        self.filter_play = false;
         self.sort = None;
         self.sort_loaded = None;
         self.row_drag = None;

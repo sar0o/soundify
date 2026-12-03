@@ -731,6 +731,9 @@ impl App {
         if std::mem::take(&mut self.find_focus) {
             r.request_focus();
         }
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.filter.trim().is_empty() {
+            self.filter_play = true;
+        }
         if r.has_focus() {
             ui.painter().rect_stroke(rect, ds::r_s(), egui::Stroke::new(1.0, ds::text3()), egui::StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

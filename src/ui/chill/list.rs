@@ -156,6 +156,9 @@ impl App {
                 self.filter.clear();
                 r.surrender_focus();
             }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.filter.trim().is_empty() {
+                self.filter_play = true;
+            }
         }
     }
 }
