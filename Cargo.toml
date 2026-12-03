@@ -2,6 +2,7 @@
 name = "soundify"
 version = "0.5.5"
 edition = "2024"
+license = "GPL-3.0-or-later"
 default-run = "Soundify"
 
 # Çalıştırılabilir dosya "Soundify": macOS paketlenmeden çalışırken (cargo run) menü çubuğu,

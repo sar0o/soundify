@@ -145,3 +145,28 @@ cargo test --lib
 - **Kişisel kullanım içindir.** İki servis de resmi olmayan istemcileri yasaklıyor. Ses indirilip saklanmaz.
 
 </details>
+
+<details>
+<summary><b>Lisans ve kod imzalama ilkesi</b></summary>
+
+Soundify **GPL-3.0-or-later** ile açık kaynak ([LICENSE](LICENSE)): kaynağı alabilir, değiştirebilir,
+dağıtabilirsin; dağıttığın sürümün kaynağını da aynı lisansla açman gerekir.
+
+Üçüncü taraf kodlar kendi lisanslarıyla gelir: `vendor/librespot-core` ve `vendor/sysinfo` MIT,
+`vendor/winit` Apache-2.0, `vendor/whisper-rs-sys` Unlicense. Yazı tipleri `assets/fonts` altında
+lisans dosyalarıyla birlikte (Inter, Marcellus, Noto Emoji → OFL; Phosphor → MIT). Uygulamanın
+içinde Ayarlar → Hakkında → "Lisanslar ve teşekkürler" hepsini listeler.
+
+**Kod imzalama ilkesi.** Kurulum dosyaları yalnız herkese açık
+[sar0o/soundify-releases](https://github.com/sar0o/soundify-releases/releases) deposundaki
+Release'lerden dağıtılır ve bu depodaki kaynaktan üretilir. Her sürümde bir `SHA256SUMS.txt` ile
+onun Ed25519 imzası (`SHA256SUMS.txt.sig`) bulunur; uygulama kendini güncellerken indirdiği dosyayı
+önce özete, sonra imzaya karşı denetler, tutmazsa kurmaz (`src/update.rs`). İmzalama anahtarı yalnız
+sürümü çıkaran geliştiricidedir, depoda bulunmaz. Her sürüm elle onaylanarak çıkar.
+
+Windows kurulum dosyası şu an bir kod imzalama sertifikasıyla imzalı **değildir**; bu yüzden
+SmartScreen ilk çalıştırmada bir kez uyarır. Sertifika edinildiğinde `scripts/package-windows.sh`
+içindeki `IMZA_KOMUT` kancası hem uygulamayı hem kurulumu imzalar ve bu bölüm imzalayanın adıyla
+güncellenir.
+
+</details>
