@@ -572,6 +572,12 @@ impl App {
             _ => Color32::from_rgb(44, 64, 140),
         };
         let target = cover.unwrap_or(hour_col);
+        // Kendi degrade zemini olan koyu temada (Lime) ışık temanın rengine çekilir: kapağın rengi
+        // her temada aynı olduğundan sayfanın en büyük rengi Lime'ı Gece'den ayırmıyordu.
+        let target = match ds::look().backdrop {
+            crate::ui::theme::Backdrop::Gradient { .. } if !ds::is_light() => ds::mix(target, ds::accent2(), 0.7),
+            _ => target,
+        };
         // Renk geçişi: kanal kanal yumuşatılır.
         let id = egui::Id::NULL.with("ana-renk");
         let ch = |k: &str, v: u8| ui.ctx().animate_value_with_time(id.with(k), v as f32, 0.8) as u8;
