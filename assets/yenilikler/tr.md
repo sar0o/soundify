@@ -3,16 +3,16 @@
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
 ## 0.5.5
-- [sihir] Bilgisayar açılınca Soundify: Ayarlar → Başlangıç. Oturum açıldığında uygulama kendiliğinden gelir; "Sessizce başla" ile pencereyi açmadan, arka planda hazır bekler (Windows'ta bildirim alanından, macOS'ta Dock'tan açılır).
-- [sihir] Kaldığın yerden devam: Açılışta son parça durduğu saniyeden kendiliğinden çalmaya başlar. Hesap bağlanana kadar bekler, bağlanmazsa sessizce vazgeçer.
-- [sihir] Açılış sayfası: Soundify'ın hangi sayfayla açılacağını seç — ana sayfa, kütüphane, beğenilenler, son çalınanlar, göz at ya da çalınıyor.
-- [hiz] Çalarken bilgisayar uyumasın: Müzik sürerken sistem uykuya geçmiyor; ekran yine kararıyor, müzik durunca kilit bırakılıyor.
+- [baslangic] Bilgisayar açılınca Soundify: Ayarlar → Başlangıç. Oturum açıldığında uygulama kendiliğinden gelir; "Sessizce başla" ile pencereyi açmadan, arka planda hazır bekler (Windows'ta bildirim alanından, macOS'ta Dock'tan açılır).
+- [devam] Kaldığın yerden devam: Açılışta son parça durduğu saniyeden kendiliğinden çalmaya başlar. Hesap bağlanana kadar bekler, bağlanmazsa sessizce vazgeçer.
+- [sayfa] Açılış sayfası: Soundify'ın hangi sayfayla açılacağını seç — ana sayfa, kütüphane, beğenilenler, son çalınanlar, göz at ya da çalınıyor.
+- [uyku] Çalarken bilgisayar uyumasın: Müzik sürerken sistem uykuya geçmiyor; ekran yine kararıyor, müzik durunca kilit bırakılıyor.
 
 ## 0.5.4
-- [sihir] Chill Vibes'ın kendi oynatıcısı: Ses kaydırıcısı ses simgesinin sağında hep açık, yanında sözler ve kuyruk düğmeleri. Kapak müzikle hafifçe nefes alıyor ve üstünde küçük bir ekolayzer oynuyor; oynat düğmesinin ışığı sesin gücüyle büyüyor, güçlü vuruşta dışa halka atıyor; ilerleme kapağın renginden siyaha akıyor ve ucu parlıyor. Şarkı değişince ad kayarak geliyor, uzun ad üzerine gelince kayıyor.
+- [gorunum] Chill Vibes'ın kendi oynatıcısı: Ses kaydırıcısı ses simgesinin sağında hep açık, yanında sözler ve kuyruk düğmeleri. Kapak müzikle hafifçe nefes alıyor ve üstünde küçük bir ekolayzer oynuyor; oynat düğmesinin ışığı sesin gücüyle büyüyor, güçlü vuruşta dışa halka atıyor; ilerleme kapağın renginden siyaha akıyor ve ucu parlıyor. Şarkı değişince ad kayarak geliyor, uzun ad üzerine gelince kayıyor.
 - [sihir] Chill büyük oynatıcısı: Açık, pastel bir dinleme odası. Büyük kapağın yanında canlı söz kartı (söz yoksa sıradaki), gri kare eylem düğmeleri ve degradeli oynat düğmesi var. Sözler, künye ve yorumlar sekmelerinde oda yumuşakça kapağın koyu rengine dönüyor.
-- [sihir] Chill menüleri ve ayarları: Üç nokta menüleri beyaz, büyük köşeli kartlar; satırlardaki simge karoları üzerine gelince vurgu rengiyle doluyor. Ayarlarda seçili kategorinin kartı satırlar arasında kayıyor, anahtarlar vurgu degradesinde. İstatistikler kapak kolajlı afişle açılıyor.
-- [sihir] Chill'i kişiselleştir: Ayarlar → Görünüm → Chill Vibes (ya da üstteki üç nokta menüsü). Altı vurgu rengi (biri çalan kapaktan), pencere zemini, afişte kapak fotoğrafı/bulanık/renk, sağ sütunda sanatçılar ya da sıradaki, köşelerin yuvarlaklığı, sıkı tablo, canlı oynatıcı ve kapak ışıltısı. "Referansa döndür" hepsini sıfırlıyor.
+- [ayar] Chill menüleri ve ayarları: Üç nokta menüleri beyaz, büyük köşeli kartlar; satırlardaki simge karoları üzerine gelince vurgu rengiyle doluyor. Ayarlarda seçili kategorinin kartı satırlar arasında kayıyor, anahtarlar vurgu degradesinde. İstatistikler kapak kolajlı afişle açılıyor.
+- [gorunum] Chill'i kişiselleştir: Ayarlar → Görünüm → Chill Vibes (ya da üstteki üç nokta menüsü). Altı vurgu rengi (biri çalan kapaktan), pencere zemini, afişte kapak fotoğrafı/bulanık/renk, sağ sütunda sanatçılar ya da sıradaki, köşelerin yuvarlaklığı, sıkı tablo, canlı oynatıcı ve kapak ışıltısı. "Referansa döndür" hepsini sıfırlıyor.
 - [duzelt] Coşku modu sesle gerçekten aynı anda: Aygıtın kendi çıkış gecikmesi artık macOS'tan okunuyor; Bluetooth kulaklıkta efektler 150–250 ms önde gidiyordu. Kapak ve ışık vuruşla aynı karede tepe yapıyor, davul dalgası doğrudan vuruştan açılıyor (yerleşik hoparlörde yaklaşık 100 ms geride kalıyorlardı). Uzun dinlemelerde ölçümün yavaşça kayması ve şarkı değişince sayılan sahte vuruş da giderildi.
 
 ## 0.5.3
@@ -21,7 +21,7 @@
 - [duzelt] Yenilikler kartı fare tekerleğiyle kayıyor: Kart egui'nin alan defterine yazılmadığından tekerlek ona hiç ulaşmıyordu; kaydırma çubuğu da yalnız tam üstüne gelince bir anda beliriyordu, artık yumuşakça açılıp kapanıyor. Aynı sorun diyaloglarda da vardı.
 - [duzelt] Aynı playlist iki kez görünmüyor: Spotify'ın kök listesi bir playlist'i iki klasörde sayabiliyor, SoundCloud kütüphanesi aynı listeyi hem senin hem beğendiğin olarak verebiliyor. İkinci kopya servisten silinemediği için listede kalıyordu.
 - [duzelt] Ayarlarda hizalanmayan satırlar: Vurgu rengindeki özel renk seçicisi ve Performans'taki "Oyunlarım" kutusu akış imlecini geri çekip sonraki satırı üstüne bindiriyordu. Özel renk artık hazır renklerle aynı yuvarlak göz. "Lisanslar ve teşekkürler" açılınca kartın devamı olarak çiziliyor, araya düşen köşesiz bir kutu olarak değil.
-- [sihir] Yeni zemin — Kum tepeleri: Büyük oynatıcıda akşam göğü, ufka inen güneş ve üst üste binen kum sırtları; renkler kapaktan geliyor. Kutup ışıkları, yıldızlar ve dalgalar kaldırıldı (eski seçimin kendiliğinden kum tepelerine geçiyor); iki fotoğraf da uygulamadan çıktığı için indirme küçüldü.
+- [gorunum] Yeni zemin — Kum tepeleri: Büyük oynatıcıda akşam göğü, ufka inen güneş ve üst üste binen kum sırtları; renkler kapaktan geliyor. Kutup ışıkları, yıldızlar ve dalgalar kaldırıldı (eski seçimin kendiliğinden kum tepelerine geçiyor); iki fotoğraf da uygulamadan çıktığı için indirme küçüldü.
 
 ## 0.5.2
 - [sihir] Chill Vibes referansa birebir: Pencere düzeni referansla aynı ölçülerde. Üstte beyaz çubuk, kare düğmeler ve kayan sekme hapı var; solda kapaklı "Son çalınanlar", ortada gri kart, sağda "Sık dinlediğin sanatçılar" ve pembe "Bugün" kartı, altta gri oynatıcı duruyor. Sütun yerleri de referanstaki gibi.

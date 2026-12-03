@@ -1,16 +1,16 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
 ## 0.5.5
-- [sihir] Soundify when the computer starts: Settings → Startup. The app comes up on its own when you log in; with "Start quietly" it waits in the background with no window (open it from the notification area on Windows, the Dock on macOS).
-- [sihir] Pick up where you left off: On startup the last track resumes from the second it stopped. It waits for the account to connect, and quietly gives up if it never does.
-- [sihir] Start page: Choose the page Soundify opens on — home, library, liked songs, recently played, browse or now playing.
-- [hiz] Keep the computer awake while playing: The system will not sleep while music is on; the display still dims, and the lock is released as soon as playback stops.
+- [baslangic] Soundify when the computer starts: Settings → Startup. The app comes up on its own when you log in; with "Start quietly" it waits in the background with no window (open it from the notification area on Windows, the Dock on macOS).
+- [devam] Pick up where you left off: On startup the last track resumes from the second it stopped. It waits for the account to connect, and quietly gives up if it never does.
+- [sayfa] Start page: Choose the page Soundify opens on — home, library, liked songs, recently played, browse or now playing.
+- [uyku] Keep the computer awake while playing: The system will not sleep while music is on; the display still dims, and the lock is released as soon as playback stops.
 
 ## 0.5.4
-- [sihir] Chill Vibes gets its own player bar: the volume slider is always open to the right of the volume icon, next to new lyrics and queue buttons. The cover gently breathes with the music and shows a small equalizer; the play button's glow swells with the sound and rings out on strong beats; the progress bar flows from the cover's colour into black with a glowing tip. When the song changes the title slides in, and long titles scroll on hover.
+- [gorunum] Chill Vibes gets its own player bar: the volume slider is always open to the right of the volume icon, next to new lyrics and queue buttons. The cover gently breathes with the music and shows a small equalizer; the play button's glow swells with the sound and rings out on strong beats; the progress bar flows from the cover's colour into black with a glowing tip. When the song changes the title slides in, and long titles scroll on hover.
 - [sihir] Chill big player: a bright, pastel listening room with a big cover, a live lyrics card (or what's next), grey square action buttons and a gradient play button. On the lyrics, credits and comments tabs the room fades into the cover's dark colour.
-- [sihir] Chill menus and settings: three-dot menus are white cards with large corners, and their icon tiles fill with the accent colour on hover. In Settings the selected category's card slides between rows and switches use the accent gradient. Stats opens with a cover collage banner.
-- [sihir] Personalize Chill: Settings → Appearance → Chill Vibes (or the three-dot menu at the top). Six accent colours (one from the playing cover), window background, banner with cover photo/blur/colour, artists or up next in the right column, corner roundness, compact table, lively player and cover glow. "Back to the reference" resets everything.
+- [ayar] Chill menus and settings: three-dot menus are white cards with large corners, and their icon tiles fill with the accent colour on hover. In Settings the selected category's card slides between rows and switches use the accent gradient. Stats opens with a cover collage banner.
+- [gorunum] Personalize Chill: Settings → Appearance → Chill Vibes (or the three-dot menu at the top). Six accent colours (one from the playing cover), window background, banner with cover photo/blur/colour, artists or up next in the right column, corner roundness, compact table, lively player and cover glow. "Back to the reference" resets everything.
 - [duzelt] Hype mode truly in time with the sound: the device's own output latency is now read from macOS — with Bluetooth headphones the effects ran 150–250 ms early. The cover and the light now peak on the same frame as the beat and the drum wave starts straight from the beat (on built-in speakers they lagged about 100 ms). Slow drift over long sessions and a false beat on song change are fixed too.
 
 ## 0.5.3
@@ -19,7 +19,7 @@
 - [duzelt] The What's new card scrolls with the mouse wheel: the card was not registered in egui's area book, so the wheel never reached it, and the scrollbar only appeared when the pointer was exactly on it. It now fades in and out. Dialogs had the same problem.
 - [duzelt] A playlist is no longer listed twice: Spotify's root list can count one playlist in two folders, and the SoundCloud library can return the same list as both yours and liked. The second copy could not be deleted from the service, so it stayed in the list.
 - [duzelt] Misaligned rows in Settings: the custom colour picker under Accent colour and the "My games" box under Performance pulled the layout cursor back and let the next row overlap them. The custom colour is now the same round swatch as the presets. "Licences and thanks" is drawn as a continuation of the card instead of a square box dropped between rows.
-- [sihir] A new backdrop — Dunes: an evening sky, a sun on the horizon and overlapping sand ridges in the big player, coloured from the cover art. Aurora, Stars and Waves are gone (an old choice switches to Dunes by itself); dropping the two photos also made the download smaller.
+- [gorunum] A new backdrop — Dunes: an evening sky, a sun on the horizon and overlapping sand ridges in the big player, coloured from the cover art. Aurora, Stars and Waves are gone (an old choice switches to Dunes by itself); dropping the two photos also made the download smaller.
 
 ## 0.5.2
 - [sihir] Chill Vibes matches the reference: The window layout uses the reference's measurements. There is a white top bar with square buttons and a sliding tab pill, cover-art "Recent" on the left, a gray card in the middle, "Top artists" and a pink "Today" card on the right, and a gray player at the bottom. Column positions match too.
