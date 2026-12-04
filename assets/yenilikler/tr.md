@@ -2,6 +2,10 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.8
+- [duzelt] Kadran kapakları görünüyor: Ana sayfadaki dar kadran plakaları koyu kapaklarda simsiyah kalıyordu; artık istasyonun ilk kapakları plakanın altında duruyor.
+- [gorunum] Chill selam bandı kapağın renginde: Ana sayfanın üstündeki bant çalan kapağın kendi rengini alıyor; koyu kapaklarda çıkan bulanık mor ton gitti.
+
 ## 0.5.7
 - [gorunum] Lime ana sayfada da yeşil: Ana sayfanın üstündeki ışık Lime temasında çalan kapağın rengi yerine temanın yeşiline döner; Lime artık ilk bakışta Gece'den ayrılıyor.
 

@@ -36,8 +36,10 @@ impl App {
             // Çalan kapağın bulanığı bütün afişte; soldan pembe pus yazının arkasını açar, sağa
             // doğru kapak görünür (dikiş yok).
             self.backdrop(&child, art.as_deref(), full, radius, None);
-            let haze = ds::mix(tint, super::kit::haze_hue(), 0.55);
-            kit::round_gradient(&child, full, radius, kit::with_alpha(haze, 245), kit::with_alpha(haze, 40), false);
+            // Pus kapağın kendi renginde, pembeye az çekilir: koyu kapakta %55 pembe karışım
+            // gri-mor, çamurlu bir bant veriyordu.
+            let haze = ds::mix(tint, super::kit::haze_hue(), 0.3);
+            kit::round_gradient(&child, full, radius, kit::with_alpha(haze, 225), kit::with_alpha(haze, 20), false);
         }
         // Beyaz yazının arkası: soldan sağa sönen hafif bir gölge (açık kapaklarda okunurluk).
         let scrim = Rect::from_min_max(full.min, pos2(full.left() + full.width() * 0.62, full.bottom()));

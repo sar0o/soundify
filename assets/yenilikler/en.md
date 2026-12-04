@@ -1,5 +1,9 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.8
+- [duzelt] Dial covers show up: the narrow dial plates on the home page stayed pitch black with dark covers; the station's first covers now sit at the bottom of each plate.
+- [gorunum] Chill greeting in the cover's colour: the banner at the top of the home page takes the playing cover's own colour instead of a muddy purple on dark covers.
+
 ## 0.5.7
 - [gorunum] Lime is green on the home page too: the glow at the top of the home page follows the theme's green instead of the playing cover in Lime, so it no longer looks like Night at first glance.
 

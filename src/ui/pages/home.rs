@@ -508,7 +508,31 @@ impl App {
             ui.painter().rect_filled(r, ds::r_xl(), ds::surface());
             let art = s.tracks.first().and_then(|t| t.artwork.clone());
             if self.backdrop(ui, art.as_deref(), r, ds::r_xl(), None) {
-                ui.painter().rect_filled(r, ds::r_xl(), Color32::from_black_alpha((168.0 - 34.0 * hv - 18.0 * open) as u8));
+                ui.painter().rect_filled(r, ds::r_xl(), Color32::from_black_alpha((146.0 - 30.0 * hv - 6.0 * open) as u8));
+            }
+            // Dar plakada istasyonun ilk kapakları altta üst üste: bulanık zemin koyu kapakta
+            // simsiyah kalıyordu, plakanın neyle dolu olduğu görünmüyordu.
+            if open < 0.5 && !phone {
+                let side = ((r.width() - 2.0 * ds::S3) * 0.62).clamp(28.0, 56.0);
+                let mut seen: Vec<&str> = Vec::new();
+                for t in &s.tracks {
+                    if let Some(a) = t.artwork.as_deref().filter(|a| !a.is_empty() && !seen.contains(a)) {
+                        seen.push(a);
+                        if seen.len() == 3 {
+                            break;
+                        }
+                    }
+                }
+                let step = side * 0.42;
+                for (k, a) in seen.iter().enumerate().rev() {
+                    let at = pos2(r.left() + ds::S3 + step * k as f32, r.bottom() - ds::S3 - side);
+                    let c = Rect::from_min_size(at, vec2(side, side));
+                    if c.right() > r.right() - ds::S2 {
+                        continue;
+                    }
+                    ui.painter().rect_filled(c.expand(1.5), 9.5, Color32::from_black_alpha(120));
+                    self.image(ui, Some(a), c, 8.0, ds::surface());
+                }
             }
             let edge = if i == sel { Color32::from_white_alpha(34) } else { Color32::from_white_alpha(12) };
             ui.painter().rect_stroke(r, ds::r_xl(), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);

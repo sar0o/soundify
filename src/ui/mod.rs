@@ -1239,9 +1239,17 @@ impl App {
         } else {
             ListId::LikedAll
         };
-        let ready = {
+        // SOUNDIFY_DEMO_PARCA=<ad>: listeden bu adlı parça (tanıtım kaydı hep aynı şarkıyla başlasın;
+        // liste ağdan tazelenince sırası değişebiliyor). Bulunana kadar beklenir.
+        let want = std::env::var("SOUNDIFY_DEMO_PARCA").ok();
+        let (ready, at) = {
             let st = self.engine.state.lock().unwrap();
-            st.lists.get(&list).is_some_and(|l| !l.tracks.is_empty()) && (!spotify || st.connect.ready)
+            let l = st.lists.get(&list);
+            let at = match &want {
+                Some(w) => l.and_then(|l| l.tracks.iter().position(|t| t.title.eq_ignore_ascii_case(w))),
+                None => Some(0),
+            };
+            (l.is_some_and(|l| !l.tracks.is_empty()) && (!spotify || st.connect.ready) && at.is_some(), at.unwrap_or(0))
         };
         if ready {
             self.demo_play = false;
@@ -1251,7 +1259,7 @@ impl App {
             } else {
                 self.engine.send(Cmd::SetMute(false));
             }
-            self.engine.send(Cmd::PlayFrom(list, 0));
+            self.engine.send(Cmd::PlayFrom(list, at));
         }
     }
 
@@ -1408,6 +1416,7 @@ impl App {
             "play" => self.act(ctx, A::PlayPause),
             "back" => self.act(ctx, A::Back),
             "sekme" => self.now_tab = val.parse().unwrap_or(0),
+            "ara" => self.engine.send(Cmd::Seek((val.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64)),
             "tema" => self.set_theme_pref(ctx, ThemePref::from_kv(Some(val))),
             "zemin" => {
                 let _ = self.engine.db.set("simdi_zemin", val);

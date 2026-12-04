@@ -1146,6 +1146,10 @@ impl App {
         const HOLD: f64 = 1.6;
         const LINGER: u64 = 5000;
         const FADE: f64 = 0.22;
+        // Geliştirme: tanıtım kaydında başkalarının adları ve yorumları görünmesin.
+        if std::env::var_os("SOUNDIFY_DEMO_YORUMSUZ").is_some() {
+            return;
+        }
         let comments = self.engine.state.lock().unwrap().comments.clone();
         let Some(t) = now.track.as_ref() else { return };
         let list = match comments {
