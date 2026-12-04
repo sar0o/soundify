@@ -175,23 +175,36 @@ impl App {
     /// ayrı bir sistem çubuğu gibi değil uygulamanın parçası gibi durur (Windows 11'deki Mica
     /// pencereleri gibi). Ad, uygulamanın bölüm etiketleriyle aynı dilde: Inter SemiBold, büyük
     /// harf, geniş aralık.
-    pub(crate) fn title_band(&self, ui: &mut egui::Ui, band: Rect) {
+    pub(crate) fn title_band(&self, ui: &mut egui::Ui, band: Rect, column: Option<Rect>) {
         if frame() != Frame::Own || band.height() <= 0.0 {
             return;
         }
         self.drag_strip(ui, band, "baslik-seridi");
         let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
         let k = ds::anim(ui.ctx(), egui::Id::NULL.with("baslik-odak"), focused, 0.25);
-        // Uygulamanın kendi logosu (simgedeki işaret), Windows'taki başlık simgesi boyunda.
-        let side = 16.0;
-        let logo = Rect::from_center_size(pos2(band.left() + 14.0 + side / 2.0, band.center().y), Vec2::splat(side));
-        ui.painter().image(mark_texture(ui.ctx()).id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(0.55 + 0.45 * k));
         let col = ds::mix(ds::text3(), ds::text2(), k);
         let name = egui::text::LayoutJob::single_section("SOUNDIFY".into(), egui::TextFormat { extra_letter_spacing: 2.4, ..egui::TextFormat::simple(crate::fonts::bold(10.5), col) });
         let g = ui.fonts_mut(|f| f.layout_job(name));
-        let ppp = ui.ctx().pixels_per_point();
-        let y = ((band.center().y - g.size().y / 2.0) * ppp).round() / ppp;
-        ui.painter().galley_with_override_text_color(pos2(logo.right() + 10.0, y), g, col);
+        let side = 16.0;
+        // Ad kenar çubuğunun sütununa sığmıyorsa (daraltılmış kenar çubuğu) yazı söner, logo
+        // sütunun tam ortasına kayar: yazı iki zeminin (kenar çubuğu ve sayfa) sınırına binmesin.
+        let full_w = 14.0 + side + 10.0 + g.size().x + 14.0;
+        let fits = column.is_none_or(|c| c.right() - band.left() >= full_w);
+        let t = ds::anim(ui.ctx(), egui::Id::NULL.with("baslik-ad"), fits, 0.18);
+        let left_x = band.left() + 14.0 + side / 2.0;
+        let mid_x = column.map_or(left_x, |c| c.center().x);
+        let cx = egui::lerp(mid_x..=left_x, t);
+        let logo = Rect::from_center_size(pos2(cx, band.center().y), Vec2::splat(side));
+        ui.painter().image(mark_texture(ui.ctx()).id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(0.55 + 0.45 * k));
+        if t > 0.01 {
+            let ppp = ui.ctx().pixels_per_point();
+            let y = ((band.center().y - g.size().y / 2.0) * ppp).round() / ppp;
+            let p = match column {
+                Some(c) => ui.painter().with_clip_rect(Rect::from_min_max(band.min, pos2(c.right(), band.bottom()))),
+                None => ui.painter().clone(),
+            };
+            p.galley_with_override_text_color(pos2(logo.right() + 10.0, y), g, col.gamma_multiply(t));
+        }
         self.window_buttons(ui, band.right_top(), ds::text2());
     }
 }
@@ -298,8 +311,9 @@ mod tests {
     fn windows_frame() {
         let Some(dir) = std::env::var_os("SOUNDIFY_TEST_SHOTS").map(std::path::PathBuf::from) else { return };
         force(Some(Frame::Own));
-        for (size, ppp, name) in [(vec2(1280.0, 800.0), 1.25, "windows-1280"), (vec2(900.0, 640.0), 1.0, "windows-900")] {
+        for (size, ppp, name, rail) in [(vec2(1280.0, 800.0), 1.25, "windows-1280", false), (vec2(900.0, 640.0), 1.0, "windows-900", false), (vec2(1280.0, 800.0), 1.25, "windows-dar", true)] {
             let mut h = smooth_app(size, ppp);
+            h.state_mut().rail = rail;
             h.state().engine.state.lock().unwrap().update.available = Some(crate::update::Release {
                 version: "9.9.9".into(),
                 notes: String::new(),

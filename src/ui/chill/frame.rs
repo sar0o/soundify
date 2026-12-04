@@ -110,7 +110,7 @@ impl App {
         }
         let _s = crate::ui::frame::span(crate::ui::frame::Part::Overlay);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
-        self.title_band(ui, band);
+        self.title_band(ui, band, None);
         self.dialog(ui);
     }
 

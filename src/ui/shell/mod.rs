@@ -328,7 +328,7 @@ impl App {
         }
         let _s = super::frame::span(super::frame::Part::Overlay);
         self.toasts(ui, Rect::from_min_max(shell.main.min, shell.player.right_top()));
-        self.title_band(ui, band);
+        self.title_band(ui, band, Some(shell.side));
         self.dialog(ui);
     }
 
