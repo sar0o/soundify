@@ -1,5 +1,9 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.11
+- [hiz] At most ~35 MB while you game: on Windows, with a game like League of Legends open, Soundify's memory could still climb to ~100 MB. The app only released memory while drawing a frame, and during a game it hardly draws any, so the growth in between went unnoticed. Now a separate watcher runs independently of the window: when Soundify is in the background or under a game and goes above ~35 MB, memory is released within a few seconds. The target while in front is also below 40 MB now.
+- [gorunum] Title with a collapsed sidebar: when the sidebar was collapsed, "SOUNDIFY" spilled over the edge between the sidebar and the page and sat across two colours. Now the logo slides to the centre of the narrow sidebar and the text fades out softly when it doesn't fit.
+
 ## 0.5.10
 - [hiz] Memory stays low while you game: on Windows, Soundify sitting under a full-screen game (like League of Legends) redrew the whole page once a second, so the memory it had released climbed back to ~100 MB during the game. Now nothing is drawn while it's hidden, memory is released as soon as the game opens and again often while it runs, and more often when a game is open on another screen.
 - [hiz] Less memory: lower memory targets on macOS and Linux; when the window is in the background, covers you can't see are dropped and free memory goes back to the system. On Linux memory is now measured the way the system monitor shows it.

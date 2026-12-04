@@ -55,8 +55,8 @@ impl MemProfile {
     pub(crate) fn budget_mb(self) -> u64 {
         let os = if cfg!(windows) { 0 } else if cfg!(target_os = "linux") { 1 } else { 2 };
         match (os, self) {
-            (0, Self::Light) => 40,
-            (0, Self::Balanced) => 55,
+            (0, Self::Light) => 32,
+            (0, Self::Balanced) => 38,
             (0, Self::Full) => 150,
             (1, Self::Light) => 40,
             (1, Self::Balanced) => 60,

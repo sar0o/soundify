@@ -2,6 +2,10 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.11
+- [hiz] Oyun açıkken en çok ~35 MB: Windows'ta League of Legends gibi bir oyun açıkken Soundify'ın belleği yine ~100 MB'a çıkabiliyordu; arayüzün boşaltması yalnız kare çizilirken çalışıyor, oyun sürerken kare neredeyse hiç çizilmediği için aradaki büyüme fark edilmiyordu. Artık ayrı bir bekçi pencereden bağımsız çalışıyor: Soundify arkadayken ya da oyunun altındayken bellek ~35 MB'ı geçerse birkaç saniye içinde boşaltılıyor. Öndeyken de hedef 40 MB'ın altına çekildi.
+- [gorunum] Daraltılmış kenar çubuğunda başlık: Kenar çubuğu daraltılınca "SOUNDIFY" yazısı kenar çubuğuyla sayfanın sınırına taşıp iki renk arasında kalıyordu. Artık logo dar kenar çubuğunun tam ortasına kayıyor, yazı sığmayınca yumuşakça sönüyor.
+
 ## 0.5.10
 - [hiz] Oyun açıkken bellek yine düşük: Windows'ta tam ekran oyunun (League of Legends gibi) altında kalan Soundify saniyede bir bütün sayfayı yeniden çiziyor, boşaltılan bellek oyun sürerken ~100 MB'a geri dönüyordu. Artık görünmezken arayüz hiç çizilmiyor, bellek oyun açılır açılmaz boşaltılıyor ve oyun sürdükçe sık sık yeniden boşaltılıyor; başka ekranda oyun açıkken de daha sık.
 - [hiz] Daha az bellek: Bellek hedefleri macOS ve Linux'ta düşürüldü; pencere arkada kalınca görünmeyen kapaklar bırakılıyor ve boş bellek sisteme geri veriliyor. Linux'ta bellek artık sistem izleyicisindeki gibi ölçülüyor.

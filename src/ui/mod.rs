@@ -683,6 +683,8 @@ impl App {
         }
         ds::set_game_mode(ds::GameMode::from_kv(kv("oyun_kipi").as_deref()));
         ds::set_game_list(&kv("oyun_listesi").unwrap_or_default());
+        #[cfg(windows)]
+        win::spawn_memory_guard();
         if let Some(z) = std::env::var("SOUNDIFY_OLCEK").ok().or_else(|| kv("arayuz_olcegi")).and_then(|v| v.parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.8, 1.5));
         }

@@ -154,3 +154,44 @@ pub(crate) fn set_ui_priority(background: bool) {
         SetThreadPriority(GetCurrentThread(), if background { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL });
     }
 }
+
+/// Bellek bekçisi: karelerden bağımsız ayrı bir iş parçacığı. Pencere arkadayken ya da tam ekran
+/// oyunun altındayken özel çalışma kümesi (Görev Yöneticisi'nin "Bellek"i) `LIMIT`'i aşarsa
+/// boşaltır: oyunun altında 2 sn'de, arkadayken 6 sn'de bir en çok. Arayüzün bellek bekçisi
+/// yalnız kare çizilirken çalışıyor; oyun sürerken kare seyrek, aradaki büyüme Görev
+/// Yöneticisi'nde ~100 MB olarak görünüyordu. Boşaltılan sayfalar silinmez, gerekince
+/// (ses çözme, pencere geri gelince) sistemin bekleme listesinden anında geri gelir.
+pub(crate) fn spawn_memory_guard() {
+    const LIMIT: u64 = 34 << 20;
+    let _ = std::thread::Builder::new().name("bellek-bekcisi".into()).spawn(|| {
+        use std::time::{Duration, Instant};
+        let mut last = Instant::now();
+        let mut over_logged = Instant::now() - Duration::from_secs(600);
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            let level = super::ds::background();
+            if level == 0 {
+                continue;
+            }
+            let every = Duration::from_secs(if level >= 2 { 2 } else { 6 });
+            if last.elapsed() < every {
+                continue;
+            }
+            let Some(ws) = crate::memory_footprint() else { continue };
+            if ws <= LIMIT {
+                continue;
+            }
+            last = Instant::now();
+            crate::trim_working_set();
+            // Boşaltmaya rağmen sınırın üstünde kalan bellek kilitli (sürücü) demektir: kanıt için
+            // günlüğe (en çok 5 dk'da bir).
+            if let Some(after) = crate::memory_footprint()
+                && after > LIMIT + (6 << 20)
+                && over_logged.elapsed() > Duration::from_secs(300)
+            {
+                over_logged = Instant::now();
+                log::warn!("bellek boşaltıldı ama yüksek: {} → {} MB (pencere durumu {level}) {}", ws >> 20, after >> 20, crate::memory_detail());
+            }
+        }
+    });
+}
