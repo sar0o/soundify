@@ -302,7 +302,8 @@ impl App {
         }
         // Sayfa zemini için yer (ana sayfanın renk yıkaması üst çubuğun da arkasına uzansın diye
         // üst çubuktan önce ayrılır; sayfa çizilirken doldurulur, doldurulmazsa boş kalır).
-        let wash_area = Rect::from_min_max(shell.topbar.min, pos2(shell.topbar.right().max(shell.content.right()), shell.content.bottom()));
+        // Windows/Linux: başlık şeridinin arkasına da (şeridin zemini yok, bkz. `title_band`).
+        let wash_area = Rect::from_min_max(pos2(shell.topbar.left(), shell.topbar.top() - band.height()), pos2(shell.topbar.right().max(shell.content.right()), shell.content.bottom()));
         self.wash_slot = Some((ui.layer_id(), ui.painter().add(egui::Shape::Noop), wash_area));
         {
             let _s = super::frame::span(super::frame::Part::Topbar);

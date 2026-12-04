@@ -31,8 +31,11 @@ pub(crate) struct PlayerFx {
     shown: Option<(Track, Option<String>)>,
     pub prev: Option<(Track, Option<String>)>,
     pub changed_at: f64,
-    /// Kartın sol yanının o anki rengi (hedef renge yumuşakça yaklaşır).
-    tint: Color32,
+    /// Kartın sol yanının o anki rengi (Oklab, hedef renge yumuşakça yaklaşır) ve hızı.
+    tint: [f32; 3],
+    tint_vel: [f32; 3],
+    /// Son bilinen kapak rengi: yeni kapak çözülene dek bu tutulur (araya griye dönüş girmesin).
+    tint_target: Color32,
     /// Önceki / sonraki düğmesine basılan an (düğme o yöne kısa bir dürtme yapar).
     nudge: [f64; 2],
     /// Oynat düğmesine basılan an (yayılan halka).
@@ -43,11 +46,41 @@ pub(crate) struct PlayerFx {
 
 impl PlayerFx {
     pub fn new(remaining: bool) -> Self {
-        Self { shown: None, prev: None, changed_at: f64::NEG_INFINITY, tint: NEUTRAL, nudge: [f64::NEG_INFINITY; 2], pulse: f64::NEG_INFINITY, remaining }
+        Self { shown: None, prev: None, changed_at: f64::NEG_INFINITY, tint: oklab(NEUTRAL), tint_vel: [0.0; 3], tint_target: NEUTRAL, nudge: [f64::NEG_INFINITY; 2], pulse: f64::NEG_INFINITY, remaining }
     }
 }
 
 const NEUTRAL: Color32 = Color32::from_rgb(64, 64, 72);
+
+fn to_lin(c: u8) -> f32 {
+    let c = c as f32 / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn from_lin(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0).round() as u8
+}
+
+/// sRGB → Oklab (Björn Ottosson).
+fn oklab(c: Color32) -> [f32; 3] {
+    let (r, g, b) = (to_lin(c.r()), to_lin(c.g()), to_lin(c.b()));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s]
+}
+
+fn from_oklab([l, a, b]: [f32; 3]) -> Color32 {
+    let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let r = 4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_;
+    let g = -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_;
+    let bb = -0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_;
+    Color32::from_rgb(from_lin(r), from_lin(g), from_lin(bb))
+}
 /// Süre yazılarının yeri ("12:34" ve kalan "-1:02:03" sığar).
 const TIME_W: f32 = 44.0;
 
@@ -128,19 +161,48 @@ impl App {
         self.fx.shown = now.track.clone().map(|t| (t, now.art.clone()));
     }
 
-    /// Kapağın rengine yumuşakça geç (renk kapak çözülünce bilinir).
+    /// Kapağın rengine yumuşakça geç (renk kapak çözülünce bilinir). Geçiş Oklab'da (algıya
+    /// göre eşit adımlı: maviden turuncuya giderken araya bulanık gri ya da mor girmez) ve
+    /// kritik sönümlü yayla (~0,9 sn, taşmadan; başı ve sonu yumuşak). Önceden sRGB'de 8 bitlik
+    /// adımlarla ilerliyordu: yavaşlarken renk basamak basamak atlıyor, sonda hedefe sıçrıyordu;
+    /// yeni kapak çözülene dek de griye dönüp sonra yeni renge gidiyordu.
     pub(super) fn player_tint(&mut self, ui: &egui::Ui, art: Option<&str>) -> Color32 {
-        let target = art.and_then(images::cover_color).map(ds::ambient).unwrap_or(NEUTRAL);
-        let cur = self.fx.tint;
-        if cur != target {
-            let dt = ui.input(|i| i.unstable_dt).min(1.0 / 30.0);
-            let k = if ds::reduced(ui.ctx()) { 1.0 } else { 1.0 - (-5.0 * dt).exp() };
-            let next = ds::mix(cur, target, k);
-            // Yakınsayınca tam hedefe otur (sonsuza dek yeniden çizmesin).
-            self.fx.tint = if next == cur { target } else { next };
-            crate::ui::ds::tick(ui.ctx());
+        match art {
+            None => self.fx.tint_target = NEUTRAL,
+            Some(a) => {
+                if let Some(c) = images::cover_color(a) {
+                    self.fx.tint_target = ds::ambient(c);
+                }
+            }
         }
-        self.fx.tint
+        let target = oklab(self.fx.tint_target);
+        if ds::reduced(ui.ctx()) {
+            self.fx.tint = target;
+            self.fx.tint_vel = [0.0; 3];
+        } else {
+            let dt = ui.input(|i| i.stable_dt).min(1.0 / 20.0);
+            let omega = 6.5;
+            let e = (-omega * dt).exp();
+            let mut moving = false;
+            for i in 0..3 {
+                let d = self.fx.tint[i] - target[i];
+                let c = self.fx.tint_vel[i] + omega * d;
+                let x = target[i] + (d + c * dt) * e;
+                let v = (c - omega * (d + c * dt)) * e;
+                if (x - target[i]).abs() < 1e-4 && v.abs() < 1e-3 {
+                    self.fx.tint[i] = target[i];
+                    self.fx.tint_vel[i] = 0.0;
+                } else {
+                    self.fx.tint[i] = x;
+                    self.fx.tint_vel[i] = v;
+                    moving = true;
+                }
+            }
+            if moving {
+                crate::ui::ds::tick(ui.ctx());
+            }
+        }
+        from_oklab(self.fx.tint)
     }
 
     // ------------------------------------------------------------------ sol: parça
@@ -833,6 +895,19 @@ mod tests {
             if w >= 1100.0 {
                 assert!((c.center().x - card.center().x).abs() < 0.5, "{w}: orta grup ortada");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    #[test]
+    fn oklab_round_trips() {
+        for c in [NEUTRAL, Color32::from_rgb(200, 30, 90), Color32::from_rgb(10, 180, 240), Color32::WHITE, Color32::BLACK] {
+            let back = from_oklab(oklab(c));
+            assert!((back.r() as i32 - c.r() as i32).abs() <= 1 && (back.g() as i32 - c.g() as i32).abs() <= 1 && (back.b() as i32 - c.b() as i32).abs() <= 1, "{c:?} → {back:?}");
         }
     }
 }

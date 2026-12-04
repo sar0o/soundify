@@ -1,5 +1,14 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.10
+- [hiz] Memory stays low while you game: on Windows, Soundify sitting under a full-screen game (like League of Legends) redrew the whole page once a second, so the memory it had released climbed back to ~100 MB during the game. Now nothing is drawn while it's hidden, memory is released as soon as the game opens and again often while it runs, and more often when a game is open on another screen.
+- [hiz] Less memory: lower memory targets on macOS and Linux; when the window is in the background, covers you can't see are dropped and free memory goes back to the system. On Linux memory is now measured the way the system monitor shows it.
+- [soz] Lyrics with depth: on the lyrics page the current line is full size and sharp; other lines are a little smaller and fall out of focus the further away they are. When the line changes, the new one grows into focus and the word being sung lifts and glows. Scroll by hand and every line is sharp.
+- [soz] New lyric card in the big player: when the line changes, the old one slides up, shrinks and fades out of focus; the new one comes in row by row from below with a gentle spring, sharpening as it lands. The sung word glows. The lyric line in Chill and the mini players works the same way.
+- [sihir] The fluid background keeps flowing when paused: it no longer freezes when the song stops, it just flows slower and speeds up smoothly when you play. The blocky "pixel" squares in its sheen are gone and the pattern stays smooth when scaled up.
+- [gorunum] Windows title bar: no longer a separate black strip; the page colour and the sidebar reach all the way to the top. "SOUNDIFY" uses the same type as the app's section labels and dims softly when the window is in the background.
+- [gorunum] Smoother cover colour in the player bar: when the song changes, the glow on the left flows to the new cover's colour in one continuous move, with no detour through grey and no stepped colour jumps.
+
 ## 0.5.9
 - [duzelt] Queueing the same song twice no longer stalls playback: adding a Spotify song twice with "Play next" left the second copy stuck "loading" on the Connect player, with no sound and no way to skip. The same track back to back now plays on the local player.
 - [duzelt] Stalled playback recovers on its own: if the app looks like it is playing but no audio flows (the output dropped, a player got stuck), it notices within seconds, reopens the audio output and reloads the track where it was. No restart needed.

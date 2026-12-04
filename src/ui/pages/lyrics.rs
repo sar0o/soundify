@@ -881,6 +881,27 @@ impl App {
                 Some(g) => {
                     let origin = pos2(x, y0);
                     let sung = if cur == Some(i) && l.synced { sung_chars(l, i, pos) } else { None };
+                    // Apple Music gibi: çalan satır tam boyda ve net; ötekiler biraz küçük ve
+                    // uzaklaştıkça odak dışı. Elle kaydırırken, üzerine gelinen satırda ve
+                    // zamansız sözde herkes net (okunsun).
+                    let calm = reduced || !l.synced || !following;
+                    let rest = |d: usize| match d {
+                        0 => 0.0,
+                        1 => 0.9,
+                        2 => 1.5,
+                        _ => 2.1,
+                    };
+                    let (scale, blur) = if calm {
+                        (1.0, 0.0)
+                    } else {
+                        let far = if cur.is_some() { dist } else { 2 };
+                        match (cur, self.lv.prev) {
+                            (Some(c), _) if i == c => (egui::lerp(0.965..=1.0, tk), egui::lerp(rest(1)..=0.0, tk)),
+                            (_, Some(p)) if i == p && cur != Some(p) => (egui::lerp(1.0..=0.965, tk), egui::lerp(0.0..=rest(far), tk)),
+                            _ => (0.965, rest(far)),
+                        }
+                    };
+                    let blur = blur * (1.0 - hov);
                     match sung {
                         // Kelime kelime: söylenen kısım yumuşak kenarla dolar, kelime yükselir, parlar.
                         Some((chars, word_k, dur)) => {
@@ -892,16 +913,22 @@ impl App {
                                 lit: a,
                                 dim: 0.42,
                                 lift: if reduced { 0.0 } else { px * 0.06 },
-                                glow: if reduced { 0.0 } else { (0.75 * held + 0.8 * punch).min(1.0) },
+                                glow: if reduced { 0.0 } else { (0.35 + 0.6 * held + 0.8 * punch).min(1.0) },
+                                scale,
+                                blur,
+                                ..Fill::flat(a)
                             };
-                            paint_line(&painter, g, origin, atlas, &fill, &edge);
+                            paint_line(&painter, g, origin, atlas, &fill, &|p: Pos2| edge(p.y));
                             crate::ui::ds::tick(ui.ctx());
                         }
                         // Bütün satır birden (satır zamanlı, ya da çalmayan satır).
                         None => {
                             let lit = egui::lerp(a..=1.0, flash);
-                            let fill = Fill { chars: f32::INFINITY, soft: 0.0, lit, dim: lit, lift: 0.0, glow: if cur == Some(i) && l.synced && !reduced { 0.25 * punch } else { 0.0 } };
-                            paint_line(&painter, g, origin, atlas, &fill, &edge);
+                            let fill = Fill { glow: if cur == Some(i) && l.synced && !reduced { 0.25 * punch } else { 0.0 }, scale, blur: blur * (1.0 - flash), ..Fill::flat(lit) };
+                            paint_line(&painter, g, origin, atlas, &fill, &|p: Pos2| edge(p.y));
+                            if tk < 1.0 && !calm {
+                                crate::ui::ds::tick(ui.ctx());
+                            }
                         }
                     }
                     if flash > 0.0 {
@@ -1292,23 +1319,48 @@ fn spring(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32, instant: b
 
 /// Satırın çizim ayarları: `chars` o ana dek söylenen karakter (kesirli; ∞ = hepsi), `soft`
 /// kesimin yumuşak kenarı (px), `lit`/`dim` parlaklıklar, `lift` söylenen kelimenin yükselişi,
-/// `glow` o an söylenen kelimenin parıltısı (0..1).
-struct Fill {
-    chars: f32,
-    soft: f32,
-    lit: f32,
-    dim: f32,
-    lift: f32,
-    glow: f32,
+/// `glow` o an söylenen kelimenin parıltısı (0..1). `color` yazının rengi (parlaklık onun
+/// opaklığıdır), `scale` satırın sol üstten büyüklüğü, `blur` odak dışı bulanıklık (pt),
+/// `enter` satırın girişi (0 → 1): sıralar arka arkaya, aşağıdan yaylanarak ve bulanıktan
+/// netleşerek gelir.
+#[derive(Clone, Copy)]
+pub(crate) struct Fill {
+    pub chars: f32,
+    pub soft: f32,
+    pub lit: f32,
+    pub dim: f32,
+    pub lift: f32,
+    pub glow: f32,
+    pub color: Color32,
+    pub scale: f32,
+    pub blur: f32,
+    pub enter: f32,
+}
+
+impl Fill {
+    /// Bütün satır aynı parlaklıkta (söylenmiyor).
+    pub(crate) fn flat(lit: f32) -> Self {
+        Self { chars: f32::INFINITY, soft: 0.0, lit, dim: lit, lift: 0.0, glow: 0.0, color: Color32::WHITE, scale: 1.0, blur: 0.0, enter: 1.0 }
+    }
+}
+
+/// Hafif taşmalı yay eğrisi (0 → 1): girişte satır yerine "oturur".
+fn ease_back(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0) - 1.0;
+    let s = 1.25;
+    1.0 + k * k * ((s + 1.0) * k + s)
 }
 
 /// Satırı tek ağ olarak çiz. Her glif yazı atlasındaki karesiyle eklenir; renk köşe başına
-/// (yumuşak kesim, alanın kenarında sönme), yükseliş kelime başına.
-fn paint_line(p: &egui::Painter, g: &egui::Galley, origin: Pos2, atlas: [usize; 2], f: &Fill, edge: &dyn Fn(f32) -> f32) {
+/// (yumuşak kesim, alanın kenarında sönme), yükseliş kelime başına. Bulanıklık glifin çevresine
+/// halka hâlinde konan soluk kopyalarla (gerçek bulanıklık her karede ekran kartında ayrı bir
+/// geçiş isterdi; birkaç pikselde göz farkı ayırmıyor).
+pub(crate) fn paint_line(p: &egui::Painter, g: &egui::Galley, origin: Pos2, atlas: [usize; 2], f: &Fill, edge: &dyn Fn(Pos2) -> f32) {
     let ppp = p.pixels_per_point();
     let origin = pos2((origin.x * ppp).round() / ppp, (origin.y * ppp).round() / ppp);
     let uv = vec2(1.0 / atlas[0].max(1) as f32, 1.0 / atlas[1].max(1) as f32);
     let sweep = f.chars.is_finite();
+    let sc = f.scale;
     // Kelimeler (genel glif sırasıyla [baş, son)) ve kesimin x'i (söylenen karakterin glif konumu).
     let mut words: Vec<(usize, usize)> = Vec::new();
     let mut cut: Option<(usize, f32)> = None;
@@ -1330,31 +1382,44 @@ fn paint_line(p: &egui::Painter, g: &egui::Galley, origin: Pos2, atlas: [usize; 
             let local = (f.chars - gi as f32).clamp(0.0, n as f32);
             let k = local.floor() as usize;
             let gx = |k: usize| row.row.glyphs.get(k).map_or(row.row.size.x, |gl| gl.pos.x);
-            cut = Some((ri, origin.x + row.pos.x + egui::lerp(gx(k)..=gx(k + 1), local.fract())));
+            cut = Some((ri, row.pos.x + egui::lerp(gx(k)..=gx(k + 1), local.fract())));
         }
         gi += n;
     }
     if let Some(s0) = start {
         words.push((s0, gi));
     }
-    let shade = |ri: usize, x: f32, y: f32| -> Color32 {
+    // Kesim galeri koordinatında (ölçekten bağımsız): `lx` glifin galerideki x'i.
+    let shade = |ri: usize, lx: f32| -> f32 {
         let lit = match cut {
             None => 1.0,
             Some((cr, _)) if ri < cr => 1.0,
             Some((cr, _)) if ri > cr => 0.0,
-            Some((_, cx)) if f.soft <= 0.0 => (x <= cx) as u8 as f32,
-            Some((_, cx)) => ((cx - x) / f.soft + 0.5).clamp(0.0, 1.0),
+            Some((_, cx)) if f.soft <= 0.0 => (lx <= cx) as u8 as f32,
+            Some((_, cx)) => ((cx - lx) / f.soft + 0.5).clamp(0.0, 1.0),
         };
-        Color32::from_white_alpha((255.0 * egui::lerp(f.dim..=f.lit, lit) * edge(y)).round() as u8)
+        egui::lerp(f.dim..=f.lit, lit)
     };
+    let tint = |a: f32| f.color.gamma_multiply(a.clamp(0.0, 1.0));
+    let rows = g.rows.len().max(1) as f32;
     let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
     let mut halo = egui::Mesh::with_texture(egui::TextureId::default());
     let quad_idx = |m: &mut egui::Mesh, i0: u32| m.indices.extend_from_slice(&[i0, i0 + 1, i0 + 2, i0 + 2, i0 + 1, i0 + 3]);
     let mut gi = 0usize;
     let mut wi = 0usize;
     for (ri, row) in g.rows.iter().enumerate() {
+        // Giriş: her sıra bir öncekinden biraz sonra başlar.
+        let (dy, ea, eb) = if f.enter >= 1.0 {
+            (0.0, 1.0, 0.0)
+        } else {
+            let lag = 0.18 * ri as f32 / (rows - 1.0).max(1.0);
+            let k = ((f.enter - lag) / (1.0 - lag).max(0.01)).clamp(0.0, 1.0);
+            let e = 1.0 - (1.0 - k).powi(3);
+            ((1.0 - ease_back(k)) * 20.0, e, (1.0 - e) * 4.0)
+        };
+        let blur = f.blur + eb;
         let verts = &row.row.visuals.mesh.vertices;
-        let base = origin + row.pos.to_vec2();
+        let base = origin + (row.pos.to_vec2() * sc) + vec2(0.0, dy);
         for (k, gl) in row.row.glyphs.iter().enumerate() {
             let idx = gi + k;
             while wi < words.len() && words[wi].1 <= idx {
@@ -1371,22 +1436,37 @@ fn paint_line(p: &egui::Painter, g: &egui::Galley, origin: Pos2, atlas: [usize; 
             let (ws, we) = words.get(wi).copied().unwrap_or((idx, idx + 1));
             let word_k = if sweep { ((f.chars - ws as f32) / (we - ws).max(1) as f32).clamp(0.0, 1.0) } else { 0.0 };
             let lift = f.lift * cubic_out(word_k);
+            let lx = row.pos.x + (quad[0].pos.x + quad[3].pos.x) / 2.0;
+            let a = shade(ri, lx) * ea;
+            // Odak dışı: çekirdek söner, ışığı çevresine dağılır.
+            let core = if blur > 0.2 { 1.0 - 0.55 * (blur / 3.0).min(1.0) } else { 1.0 };
             let i0 = mesh.vertices.len() as u32;
             for v in quad {
-                let pos = base + v.pos.to_vec2() - vec2(0.0, lift);
-                mesh.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: shade(ri, pos.x, pos.y) });
+                let pos = base + v.pos.to_vec2() * sc - vec2(0.0, lift);
+                mesh.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: tint(a * core * edge(pos)) });
             }
             quad_idx(&mut mesh, i0);
+            if blur > 0.2 {
+                for t in 0..6 {
+                    let ang = t as f32 * std::f32::consts::TAU / 6.0 + 0.3;
+                    let off = vec2(ang.cos(), ang.sin()) * blur;
+                    let h0 = halo.vertices.len() as u32;
+                    for v in quad {
+                        let pos = base + v.pos.to_vec2() * sc - vec2(0.0, lift) + off;
+                        halo.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: tint(a * 0.16 * edge(pos)) });
+                    }
+                    quad_idx(&mut halo, h0);
+                }
+            }
             // Parıltı: glifin merkezinden büyütülmüş iki soluk kopya (bulanık ışık gibi durur).
             let glowing = if sweep { word_k > 0.0 && word_k < 1.0 } else { true };
             if f.glow > 0.01 && glowing {
                 let c = (quad[0].pos + quad[3].pos.to_vec2()) / 2.0;
                 for (scale, alpha) in [(1.14f32, 0.17f32), (1.34, 0.07)] {
-                    let a = 255.0 * alpha * f.glow * f.lit;
                     let h0 = halo.vertices.len() as u32;
                     for v in quad {
-                        let pos = base + (c + (v.pos - c) * scale).to_vec2() - vec2(0.0, lift);
-                        halo.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: Color32::from_white_alpha((a * edge(pos.y)).round() as u8) });
+                        let pos = base + (c + (v.pos - c) * scale).to_vec2() * sc - vec2(0.0, lift);
+                        halo.vertices.push(Vertex { pos, uv: pos2(v.uv.x * uv.x, v.uv.y * uv.y), color: tint(alpha * f.glow * f.lit * ea * edge(pos)) });
                     }
                     quad_idx(&mut halo, h0);
                 }

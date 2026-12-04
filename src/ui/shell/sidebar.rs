@@ -33,7 +33,9 @@ pub(crate) struct Row {
 
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, side: Rect, rail: bool) {
-        ui.painter().rect_filled(side, 0.0, ds::sidebar());
+        // Windows/Linux: kenar çubuğunun zemini başlık şeridinin arkasına da uzanır (şerit saydam).
+        let band = crate::ui::chrome::band();
+        ui.painter().with_clip_rect(ui.ctx().viewport_rect()).rect_filled(Rect::from_min_max(pos2(side.left(), side.top() - band), side.max), 0.0, ds::sidebar());
         if rail {
             return self.sidebar_rail(ui, side);
         }

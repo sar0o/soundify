@@ -2,6 +2,15 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.10
+- [hiz] Oyun açıkken bellek yine düşük: Windows'ta tam ekran oyunun (League of Legends gibi) altında kalan Soundify saniyede bir bütün sayfayı yeniden çiziyor, boşaltılan bellek oyun sürerken ~100 MB'a geri dönüyordu. Artık görünmezken arayüz hiç çizilmiyor, bellek oyun açılır açılmaz boşaltılıyor ve oyun sürdükçe sık sık yeniden boşaltılıyor; başka ekranda oyun açıkken de daha sık.
+- [hiz] Daha az bellek: Bellek hedefleri macOS ve Linux'ta düşürüldü; pencere arkada kalınca görünmeyen kapaklar bırakılıyor ve boş bellek sisteme geri veriliyor. Linux'ta bellek artık sistem izleyicisindeki gibi ölçülüyor.
+- [soz] Derinliği olan sözler: Söz sayfasında çalan satır tam boy ve net; diğer satırlar biraz küçük ve uzaklaştıkça odak dışına düşüyor. Satır değişince yenisi büyüyerek netleşiyor, söylenen kelime hafifçe yükselip parlıyor. Elle kaydırınca bütün satırlar net.
+- [soz] Büyük oynatıcıdaki söz kartı yenilendi: Satır değişince eskisi yukarı kayıp küçülerek odak dışında söner; yenisi sıra sıra aşağıdan yaylanarak ve bulanıktan netleşerek gelir. Söylenen kelime parlar. Chill'deki ve mini oynatıcılardaki söz satırı da aynı.
+- [sihir] Akışkan zemin duraklatınca da akıyor: Şarkı durunca zemin donmuyor, daha ağır akmaya devam ediyor; çalınca yumuşakça hızlanıyor. Parıltıdaki "piksel piksel" kareler gitti, desen büyütülürken de pürüzsüz.
+- [gorunum] Windows başlık çubuğu: Ayrı siyah bir şerit değil artık; sayfanın rengi ve kenar çubuğu en üste kadar uzanıyor. "SOUNDIFY" yazısı uygulamanın bölüm başlıklarıyla aynı yazıda; pencere arkadayken yumuşakça sönüyor.
+- [gorunum] Oynatıcı çubuğunda kapak rengi daha yumuşak: Şarkı değişince soldaki ışık yeni kapağın rengine tek, kesintisiz bir geçişle akıyor; araya griye dönüş ya da basamaklı renk atlaması girmiyor.
+
 ## 0.5.9
 - [duzelt] Aynı şarkıyı art arda sıraya eklemek çalmayı kilitlemiyor: Bir Spotify şarkısını iki kez "sıradaki olarak çal"a ekleyince ikinci kopya Connect oynatıcısında "yükleniyor"da kalıyor, ses gelmiyor ve şarkı değişmiyordu. Artık aynı parça art arda gelince yerel oynatıcıda çalıyor.
 - [duzelt] Takılan çalma kendini toparlıyor: Uygulama çalıyor görünürken ses akmazsa (ses çıkışı düştü, oynatıcı takıldı) birkaç saniyede fark ediliyor; ses çıkışı yeniden açılıyor, parça kaldığı yerden yeniden yükleniyor. Yeniden başlatmak gerekmiyor.

@@ -260,6 +260,8 @@ pub struct App {
     ws_trimmed: f64,
     /// Pencere görünür ama arkada (Windows): o zamandan beri.
     unfocused_since: Option<f64>,
+    /// Pencerenin görünmez olduğu an (küçültüldü, gizlendi, tam ekran oyunun altında).
+    hidden_since: Option<f64>,
     /// Chill ekranı sayfa başlığını kendi afişinde çizdi (ortak sayfanın `page_title`'ı çizmez).
     pub(crate) chill_titled: bool,
     /// Son fare/klavye/kaydırma hareketi (öndeyken boşaltma yalnız kullanıcı dururken).
@@ -576,6 +578,7 @@ impl App {
             frame_hud: std::env::var_os("SOUNDIFY_KARE").is_some() || db.get("kare_gostergesi").ok().flatten().as_deref() == Some("1"),
             ws_trimmed: f64::NEG_INFINITY,
             unfocused_since: None,
+            hidden_since: None,
             last_input: 0.0,
             chill_titled: false,
             window_hidden: false,
@@ -999,14 +1002,19 @@ impl App {
         // altındaki pencere önceden "görünür" sayılıp kapakları tutuyordu.
         let hidden = ctx.input(|i| i.viewport().minimized.unwrap_or(false) || i.viewport().occluded.unwrap_or(false)) || ds::background() >= 2 || self.window_hidden;
         if hidden {
+            // Yeni gizlendi: beklemeden boşalt (oyun açılırken RAM'i hemen ona bırak).
+            let fresh = self.hidden_since.is_none();
+            let since = *self.hidden_since.get_or_insert(t);
             if !self.images.is_empty() {
                 self.images.clear();
                 ctx.forget_all_images();
                 self.trim_memory(ctx);
             }
-            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: 30 sn'de bir.
-            // Ekranda bir şey yok, sonraki karelerin sayfa hatası kimseye görünmez.
-            if t - self.ws_trimmed > 30.0 {
+            // Gizli kaldıkça (ses çözme, ağ) biriken sayfalar da RAM'den çekilir: ilk dakika 10 sn'de
+            // bir, sonra 20 sn'de bir. Ekranda bir şey yok (Windows'ta arayüz de çizilmiyor, bkz.
+            // `ui`), sonraki karelerin sayfa hatası kimseye görünmez.
+            let every = if t - since < 60.0 { 10.0 } else { 20.0 };
+            if fresh || t - self.ws_trimmed > every {
                 self.ws_trimmed = t;
                 mem::release();
                 crate::compact_heap();
@@ -1014,12 +1022,25 @@ impl App {
             }
             return;
         }
+        self.hidden_since = None;
+        // macOS/Linux, pencere arkada: 30 sn sonra görünmeyen görseller bırakılır, boş sayfalar
+        // sisteme döner (çalışma kümesi boşaltma yalnız Windows'ta var).
+        if !cfg!(windows) && ds::background() == 1 {
+            let since = *self.unfocused_since.get_or_insert(t);
+            if t - since > 30.0 && t - self.ws_trimmed > 60.0 {
+                self.ws_trimmed = t;
+                self.evict_hidden(ctx);
+                mem::release();
+            }
+        }
         // Windows: pencere görünür ama başka bir uygulama önde (pencereli oyun, tarayıcı): 20 sn
         // sonra görünmeyen görseller bırakılır ve çalışma kümesi 30 sn'de bir boşaltılır. Arkadaki
         // pencere saniyede birkaç kare çizer; yalnız o karelerin dokunduğu sayfalar geri gelir.
         if cfg!(windows) && ds::background() == 1 {
             let since = *self.unfocused_since.get_or_insert(t);
-            if t - since > 20.0 && t - self.ws_trimmed > 30.0 {
+            // Başka ekranda oyun açıkken daha sık: oyun RAM'i ister, Soundify'ın yalnız birkaç karesi var.
+            let (wait, every) = if ds::game_elsewhere() { (5.0, 12.0) } else { (20.0, 30.0) };
+            if t - since > wait && t - self.ws_trimmed > every {
                 self.ws_trimmed = t;
                 self.evict_hidden(ctx);
                 mem::release();
@@ -1028,7 +1049,9 @@ impl App {
             }
             return;
         }
-        self.unfocused_since = None;
+        if ds::background() == 0 {
+            self.unfocused_since = None;
+        }
         let Some(fp) = crate::memory_footprint() else { return };
         if std::mem::take(&mut self.mem_trimmed) {
             self.mem_floor = fp;
@@ -1778,6 +1801,20 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Windows: tam ekran oyunun altında pencere görünmüyor ama winit bunu bildirmediği için
+        // `ui` saniyede bir çağrılıyordu: her karede bütün sayfa (kapaklar, yazılar, sürücünün
+        // tamponları) yeniden belleğe giriyor, boşaltılan çalışma kümesi oyun sürerken ~100 MB'a
+        // dönüyordu. Görünmezken yalnız zemin boyanır; durum her karede yeniden sorulur, oyundan
+        // çıkınca ilk kare tam çizilir.
+        #[cfg(windows)]
+        {
+            ds::note_window(&ctx);
+            if ds::background() >= 2 {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, ds::bg());
+                ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+                return;
+            }
+        }
         self.frames.begin();
         let setup_span = frame::span(frame::Part::Setup);
         // `ui` yalnız pencere görünürken çalışır.

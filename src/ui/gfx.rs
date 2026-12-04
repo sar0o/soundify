@@ -187,8 +187,33 @@ float hash(vec2 p) {
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
 }
+// Kübik B-spline büyütme (doğrusal süzgeçle 4 okuma): yarım/çeyrek çözünürlükten büyütülen
+// desende doğrusal büyütmenin baklava izleri kalmıyor, geçişler ipek gibi.
+vec3 bicubic(vec2 uv) {
+    vec2 size = vec2(textureSize(u_tex, 0));
+    vec2 px = uv * size - 0.5;
+    vec2 f = fract(px);
+    px -= f;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    vec2 s0 = w0 + w1;
+    vec2 s1 = w2 + w3;
+    vec2 c0 = (px - 0.5 + w1 / s0) / size;
+    vec2 c1 = (px + 1.5 + w3 / s1) / size;
+    vec3 a = texture(u_tex, c0).rgb;
+    vec3 b = texture(u_tex, vec2(c1.x, c0.y)).rgb;
+    vec3 c = texture(u_tex, vec2(c0.x, c1.y)).rgb;
+    vec3 d = texture(u_tex, c1).rgb;
+    float sx = s0.x / (s0.x + s1.x);
+    float sy = s0.y / (s0.y + s1.y);
+    return mix(mix(d, c, sx), mix(b, a, sx), sy);
+}
 void main() {
-    vec3 col = texture(u_tex, v_uv).rgb + (hash(gl_FragCoord.xy) - 0.5) / 128.0;
+    vec3 col = bicubic(v_uv) + (hash(gl_FragCoord.xy) - 0.5) / 128.0;
     float a = 1.0 - smoothstep(-1.0, 0.5, rounded_box(v_uv * u_res, u_res, u_radius));
     frag = vec4(col * a, a);
 }
@@ -234,10 +259,13 @@ float fbm(vec2 p) {
     }
     return v;
 }
+vec2 warp(vec2 p, float t) {
+    return vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, 1.3) - 0.8 * t));
+}
 void main() {
     vec2 p = (v_uv - 0.5) * vec2(u_res.x / u_res.y, 1.0) * 2.2;
     float t = u_time * 0.045;
-    vec2 q = vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, 1.3) - 0.8 * t));
+    vec2 q = warp(p, t);
     vec2 r = vec2(fbm(p + 3.6 * q + vec2(1.7, 9.2) + 0.15 * t),
                   fbm(p + 3.6 * q + vec2(8.3, 2.8) - 0.126 * t));
     float f = fbm(p + (3.4 + 0.9 * u_energy) * r);
@@ -246,9 +274,12 @@ void main() {
     col = mix(col, u_c3, smoothstep(0.55, 0.95, r.y) * 0.55);
     // Saten ışık: yüzeyin eğimi normal olur, sol üstten gelen ışık kıvrımlarda parlar. Eğim
     // bükülmemiş alandan (q) alınır: bükülmüş alanın ince oktavları düşük çözünürlükte kum
-    // gibi beneklenir; q geniş, ipek gibi kıvrımlar verir.
+    // gibi beneklenir; q geniş, ipek gibi kıvrımlar verir. Eğim komşu noktalardan hesaplanır:
+    // dFdx/dFdy 2×2 piksellik bloklarda sabit kalıyor, yarım çözünürlükten büyütülünce parıltı
+    // 4×4'lük kareler hâlinde (Hafif'te 8×8) "piksel piksel" görünüyordu.
     float h = length(q);
-    vec2 g = vec2(dFdx(h), dFdy(h)) * u_res.y * 0.55;
+    float e = 2.2 / u_res.y;
+    vec2 g = vec2(length(warp(p + vec2(e, 0.0), t)) - h, length(warp(p + vec2(0.0, e), t)) - h) * u_res.y * 0.55;
     vec3 n = normalize(vec3(-g, 1.0));
     float spec = pow(max(dot(n, normalize(vec3(-0.45, 0.55, 0.75))), 0.0), 9.0);
     col += spec * smoothstep(0.25, 0.75, f) * (0.10 + 0.16 * u_energy) * mix(vec3(1.0), u_c1, 0.4);

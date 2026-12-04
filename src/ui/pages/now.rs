@@ -14,9 +14,9 @@
 //!
 //! Esc geri döner. Zemin yalnız bu sayfa açıkken ve çalarken yavaşça dolaşır.
 
-use eframe::egui::{self, Align2, Color32, Rect, Sense, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Vec2, pos2, vec2};
 
-use super::lyrics::{current_line, line_sweep};
+use super::lyrics::{self, current_line, line_sweep};
 
 use crate::{
     engine::Cmd,
@@ -84,7 +84,19 @@ impl App {
                 let soft = |c: Color32| ds::mix(ds::ambient(c), c, 0.45);
                 let base = ds::mix(Color32::from_rgb(7, 7, 9), tint, 0.16);
                 let f = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0];
-                let t = if live { t_now as f32 } else { 0.0 };
+                // Zemin duraklatılmışken de akar (daha ağır): kendi saatiyle ilerler, hız çalınca
+                // 1'e, durunca 0,35'e yumuşakça geçer; desen hiç sıçramaz.
+                let flow = !ds::reduced(ui.ctx()) && self.engine.db.get("canli_zemin").ok().flatten().as_deref() != Some("0");
+                let speed = ui.ctx().animate_value_with_time(egui::Id::NULL.with("akiskan-hiz"), if now.playing { 1.0 } else { 0.35 }, 1.2);
+                let id = egui::Id::NULL.with("akiskan-saat");
+                let (clock, last) = ui.ctx().data(|d| d.get_temp::<(f64, f64)>(id)).unwrap_or((t_now, t_now));
+                let clock = if flow { clock + (t_now - last).clamp(0.0, 0.1) * speed as f64 } else { clock };
+                ui.ctx().data_mut(|d| d.insert_temp(id, (clock, t_now)));
+                // Kayan nokta hassasiyeti: saat çok büyüyünce gölgelendiricide desen kumlanmasın.
+                let t = (clock % 20_000.0) as f32;
+                if flow && !now.playing {
+                    ds::tick_hz(ui.ctx(), 30.0);
+                }
                 // Müziğin gücü yarım saniyede yumuşatılır (zemin nefes alır, titremez).
                 let level = if live && self.audio.is_some() { self.heard.level.clamp(0.0, 1.0) } else { 0.0 };
                 let energy = ui.ctx().animate_value_with_time(egui::Id::NULL.with("akiskan-guc"), level, 0.5);
@@ -784,76 +796,72 @@ impl App {
         (self.heard.bass * 0.65 + self.heard.level * 0.35).clamp(0.0, 1.0)
     }
 
-    /// Söz önizlemesindeki canlı satır: satır değişince eskisi yukarı kayıp söner, yenisi aşağıdan
-    /// yaylanarak gelir; söylenen kısım soldan sağa yumuşak kenarlı aydınlanır.
+    /// Söz önizlemesindeki canlı satır (tek sıra). Satır değişince eskisi yukarı kayarken küçülüp
+    /// odak dışına düşer ve söner; yenisi aşağıdan hafif yaylanarak, bulanıktan netleşerek gelir.
+    /// Söylenen kısım soldan sağa yumuşak kenarla dolar, çalan kelime hafifçe yükselip parlar
+    /// (tam söz sayfasıyla aynı çizim: `lyrics::paint_line`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn live_lyric(&mut self, ui: &egui::Ui, r: Rect, idx: usize, line: &str, prog: f32, t_now: f64, font: egui::FontId, lit: Color32) {
         let key = egui::Id::NULL.with("canli-soz");
-        let (mut cur, mut prev, mut at): (usize, String, f64) = ui.data(|d| d.get_temp(key)).unwrap_or((idx, String::new(), f64::NEG_INFINITY));
-        let mut shown_prev: String = ui.data(|d| d.get_temp(key.with("metin"))).unwrap_or_default();
-        if cur != idx {
-            prev = shown_prev.clone();
-            cur = idx;
-            at = t_now;
-        }
-        shown_prev = line.to_string();
-        ui.data_mut(|d| {
-            d.insert_temp(key, (cur, prev.clone(), at));
-            d.insert_temp(key.with("metin"), shown_prev);
-        });
-        let k = if ds::reduced(ui.ctx()) { 1.0 } else { ((t_now - at) / 0.42).clamp(0.0, 1.0) as f32 };
-        let e = 1.0 - (1.0 - k).powi(3);
-        let painter = ui.painter().with_clip_rect(r.expand2(vec2(0.0, 2.0)).intersect(ui.clip_rect()));
+        let (k, prev, fresh) = lyric_turn(ui, key, idx, line, t_now);
+        let painter = ui.painter().with_clip_rect(r.expand2(vec2(2.0, 14.0)).intersect(ui.clip_rect()));
+        let atlas = ui.ctx().fonts(|f| f.font_image_size());
         let y = r.center().y;
-        if k < 1.0 && !prev.is_empty() {
-            let g = kit::galley(ui, &prev, font.clone(), lit, r.width());
-            painter.galley_with_override_text_color(pos2(r.left(), y - g.size().y / 2.0 - 16.0 * e), g, lit.gamma_multiply(0.9 * (1.0 - e)));
-        }
-        // Satır sığmıyorsa önce yazı biraz küçülür; yine sığmıyorsa satır kesilmez, söylenen yeri
-        // izleyerek kayar (kenarlarda yumuşak solma): cümlenin tamamı söylendikçe okunur.
-        let unbounded = |f: &egui::FontId| {
-            let mut job = egui::text::LayoutJob::single_section(line.to_owned(), egui::TextFormat::simple(f.clone(), lit));
+        let unbounded = |text: &str, f: &egui::FontId| {
+            let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(f.clone(), Color32::WHITE));
             job.wrap.max_width = f32::INFINITY;
             ui.fonts_mut(|fo| fo.layout_job(job))
         };
-        let mut g = unbounded(&font);
-        if g.size().x > r.width() {
-            let size = (font.size * r.width() / g.size().x).max(font.size * 0.82).max(13.0);
-            g = unbounded(&egui::FontId::new(size, font.family.clone()));
+        // Satır sığmıyorsa önce yazı biraz küçülür; yine sığmıyorsa satır kesilmez, söylenen yeri
+        // izleyerek kayar (kenarlarda yumuşak solma): cümlenin tamamı söylendikçe okunur.
+        let fit = |text: &str| {
+            let g = unbounded(text, &font);
+            if g.size().x > r.width() {
+                let size = (font.size * r.width() / g.size().x).max(font.size * 0.82).max(13.0);
+                unbounded(text, &egui::FontId::new(size, font.family.clone()))
+            } else {
+                g
+            }
+        };
+        let vfade = |p: Pos2| ((r.bottom() + 6.0 - p.y) / 12.0).clamp(0.0, 1.0) * ((p.y - (r.top() - 6.0)) / 12.0).clamp(0.0, 1.0);
+        if k < 1.0 && !prev.is_empty() {
+            let g = fit(&prev);
+            let e = lyric_out(k);
+            let fill = lyrics::Fill { color: lit, scale: 1.0 - 0.05 * e, blur: 3.5 * e, ..lyrics::Fill::flat(0.9 * (1.0 - e)) };
+            lyrics::paint_line(&painter, &g, pos2(r.left(), y - g.size().y / 2.0 - 18.0 * e), atlas, &fill, &|p| vfade(p) * ((r.right() - p.x) / 22.0).clamp(0.0, 1.0));
         }
-        let top = y - g.size().y / 2.0 + 16.0 * (1.0 - e);
+        let g = fit(line);
+        let total: usize = g.rows.iter().map(|row| row.row.glyphs.len()).sum::<usize>().max(1);
         let overflow = (g.size().x - r.width()).max(0.0);
         let sung_x = g.size().x * prog.clamp(0.0, 1.0);
         let shift_id = key.with("kayma");
         let target = if overflow > 0.0 { (sung_x - r.width() * 0.45).clamp(0.0, overflow) } else { 0.0 };
         // Yeni satır baştan başlar (eski satırın kaymasından süzülmez).
-        if k < 1.0 && t_now - at < 0.02 {
+        if fresh {
             ui.ctx().animate_value_with_time(shift_id, 0.0, 0.0);
         }
         let shift = ui.ctx().animate_value_with_time(shift_id, target, 0.35);
-        let x0 = r.left() - shift;
-        let cut = x0 + sung_x;
-        let soft = 18.0;
         let fade = if overflow > 0.0 { 22.0 } else { 0.0 };
         let (fl, fr) = (if shift > 0.5 { fade } else { 0.0 }, if shift < overflow - 0.5 { fade } else { 0.0 });
-        // Görünen aralığı dilimlere böl: kenar solmaları ve süpürmenin yumuşak kenarı ayrı
-        // dilimler, gerisi tek parça. Her dilimin parlaklığı orta noktasından.
-        let mut stops = vec![r.left(), r.right()];
-        for i in 1..6 {
-            let f = i as f32 / 6.0;
-            stops.extend([r.left() + fl * f, r.right() - fr * f, cut - soft + soft * f]);
-        }
-        stops.extend([r.left() + fl, r.right() - fr, cut - soft, cut]);
-        stops.retain(|x| *x >= r.left() && *x <= r.right());
-        stops.sort_by(|a, b| a.total_cmp(b));
-        stops.dedup_by(|a, b| (*a - *b).abs() < 0.25);
-        for w in stops.windows(2) {
-            let m = (w[0] + w[1]) / 2.0;
-            let edge = (if fl > 0.0 { ((m - r.left()) / fl).min(1.0) } else { 1.0 }) * (if fr > 0.0 { ((r.right() - m) / fr).min(1.0) } else { 1.0 });
-            let sweep = if m <= cut - soft { 1.0 } else if m >= cut { 0.43 } else { 0.43 + 0.57 * (cut - m) / soft };
-            let clip = Rect::from_min_max(pos2(w[0], r.top() - 4.0), pos2(w[1] + 0.5, r.bottom() + 4.0));
-            painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley_with_override_text_color(pos2(x0, top), g.clone(), lit.gamma_multiply(sweep * edge.max(0.0) * e));
-        }
+        let hfade = |p: Pos2| {
+            let l = if fl > 0.0 { ((p.x - r.left()) / fl).clamp(0.0, 1.0) } else { 1.0 };
+            let rr = if fr > 0.0 { ((r.right() - p.x) / fr).clamp(0.0, 1.0) } else { 1.0 };
+            l * rr * vfade(p)
+        };
+        let reduced = ds::reduced(ui.ctx());
+        let fill = lyrics::Fill {
+            chars: prog.clamp(0.0, 1.0) * total as f32,
+            soft: if reduced { 0.0 } else { font.size * 0.9 },
+            lit: 1.0,
+            dim: 0.43,
+            lift: if reduced { 0.0 } else { font.size * 0.07 },
+            glow: if reduced { 0.0 } else { 0.4 },
+            color: lit,
+            scale: 1.0,
+            blur: 0.0,
+            enter: k,
+        };
+        lyrics::paint_line(&painter, &g, pos2(r.left() - shift, y - g.size().y / 2.0), atlas, &fill, &hfade);
         // Süpürme çalarken ilerler; duraklatılmışken (geçiş bittiyse) yeniden çizmeye gerek yok.
         if k < 1.0 || self.engine.state.lock().unwrap().playing {
             crate::ui::ds::tick(ui.ctx());
@@ -861,28 +869,17 @@ impl App {
     }
 
     /// Söz önizlemesi, iki sıralık hâli: uzun satır kartın genişliğine sarılır (en fazla iki
-    /// sıra; sığmazsa yazı küçülür). Söylenen kısım sıra sıra soldan sağa aydınlanır; satır
-    /// değişince eskisi yukarı kayıp söner, yenisi aşağıdan gelir.
+    /// sıra; sığmazsa yazı küçülür). Söylenen kısım sıra sıra soldan sağa dolar, çalan kelime
+    /// yükselip parlar. Satır değişince eskisi yukarı kayıp küçülerek odak dışında söner; yenisi
+    /// sıra sıra (alttaki biraz geriden) aşağıdan yaylanarak ve bulanıktan netleşerek gelir.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn live_lyric_block(&mut self, ui: &egui::Ui, r: Rect, idx: usize, line: &str, prog: f32, t_now: f64, font: egui::FontId, lit: Color32) {
         let key = egui::Id::NULL.with("canli-soz-blok");
-        let (mut cur, mut prev, mut at): (usize, String, f64) = ui.data(|d| d.get_temp(key)).unwrap_or((idx, String::new(), f64::NEG_INFINITY));
-        let shown: String = ui.data(|d| d.get_temp(key.with("metin"))).unwrap_or_default();
-        if cur != idx {
-            prev = shown;
-            cur = idx;
-            at = t_now;
-        }
-        ui.data_mut(|d| {
-            d.insert_temp(key, (cur, prev.clone(), at));
-            d.insert_temp(key.with("metin"), line.to_string());
-        });
-        let k = if ds::reduced(ui.ctx()) { 1.0 } else { ((t_now - at) / 0.42).clamp(0.0, 1.0) as f32 };
-        let e = 1.0 - (1.0 - k).powi(3);
+        let (k, prev, _) = lyric_turn(ui, key, idx, line, t_now);
         let layout = |text: &str| {
             let mut size = font.size;
             loop {
-                let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(egui::FontId::new(size, font.family.clone()), lit));
+                let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(egui::FontId::new(size, font.family.clone()), Color32::WHITE));
                 job.wrap.max_width = r.width();
                 job.wrap.max_rows = if size <= 12.5 { 2 } else { usize::MAX };
                 let g = ui.fonts_mut(|fo| fo.layout_job(job));
@@ -892,45 +889,32 @@ impl App {
                 size -= 0.5;
             }
         };
-        let painter = ui.painter().with_clip_rect(r.expand2(vec2(2.0, 4.0)).intersect(ui.clip_rect()));
+        let painter = ui.painter().with_clip_rect(r.expand2(vec2(4.0, 16.0)).intersect(ui.clip_rect()));
+        let atlas = ui.ctx().fonts(|f| f.font_image_size());
+        let vfade = |p: Pos2| ((r.bottom() + 8.0 - p.y) / 14.0).clamp(0.0, 1.0) * ((p.y - (r.top() - 8.0)) / 14.0).clamp(0.0, 1.0);
         if k < 1.0 && !prev.is_empty() {
             let g = layout(&prev);
-            let top = r.center().y - g.size().y / 2.0 - 18.0 * e;
-            painter.galley_with_override_text_color(pos2(r.left(), top), g, lit.gamma_multiply(0.9 * (1.0 - e)));
+            let e = lyric_out(k);
+            let fill = lyrics::Fill { color: lit, scale: 1.0 - 0.05 * e, blur: 4.0 * e, ..lyrics::Fill::flat(0.9 * (1.0 - e)) };
+            lyrics::paint_line(&painter, &g, pos2(r.left(), r.center().y - g.size().y / 2.0 - 20.0 * e), atlas, &fill, &vfade);
         }
         let g = layout(line);
-        let origin = pos2(r.left(), r.center().y - g.size().y / 2.0 + 18.0 * (1.0 - e));
-        let total: usize = g.rows.iter().map(|row| row.glyphs.len()).sum::<usize>().max(1);
-        let mut sung = prog.clamp(0.0, 1.0) * total as f32;
-        let soft = 18.0;
-        for row in g.rows.iter() {
-            let n = row.glyphs.len();
-            let rr = row.rect().translate(origin.to_vec2());
-            // Bu sıranın söylenen ucu (x): önceki sıralar tamamsa sıra başından ilerler.
-            let cut = if sung >= n as f32 {
-                rr.right() + soft
-            } else if sung <= 0.0 {
-                rr.left()
-            } else {
-                let i = sung.floor() as usize;
-                let gl = &row.glyphs[i.min(n - 1)];
-                rr.left() + gl.pos.x + gl.advance_width * sung.fract()
-            };
-            sung -= n as f32;
-            let mut stops = vec![rr.left(), rr.right()];
-            for i in 0..=6 {
-                stops.push(cut - soft + soft * i as f32 / 6.0);
-            }
-            stops.retain(|x| *x >= rr.left() && *x <= rr.right());
-            stops.sort_by(|a, b| a.total_cmp(b));
-            stops.dedup_by(|a, b| (*a - *b).abs() < 0.25);
-            for w in stops.windows(2) {
-                let m = (w[0] + w[1]) / 2.0;
-                let sweep = if m <= cut - soft { 1.0 } else if m >= cut { 0.43 } else { 0.43 + 0.57 * (cut - m) / soft };
-                let clip = Rect::from_min_max(pos2(w[0], rr.top() - 1.0), pos2(w[1] + 0.5, rr.bottom() + 1.0));
-                painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley_with_override_text_color(origin, g.clone(), lit.gamma_multiply(sweep * e));
-            }
-        }
+        let total: usize = g.rows.iter().map(|row| row.row.glyphs.len()).sum::<usize>().max(1);
+        let reduced = ds::reduced(ui.ctx());
+        let size = g.rows.first().and_then(|row| row.row.glyphs.first()).map_or(font.size, |gl| gl.font_height);
+        let fill = lyrics::Fill {
+            chars: prog.clamp(0.0, 1.0) * total as f32,
+            soft: if reduced { 0.0 } else { size * 0.9 },
+            lit: 1.0,
+            dim: 0.43,
+            lift: if reduced { 0.0 } else { size * 0.07 },
+            glow: if reduced { 0.0 } else { 0.4 },
+            color: lit,
+            scale: 1.0,
+            blur: 0.0,
+            enter: k,
+        };
+        lyrics::paint_line(&painter, &g, pos2(r.left(), r.center().y - g.size().y / 2.0), atlas, &fill, &vfade);
         if k < 1.0 || self.engine.state.lock().unwrap().playing {
             crate::ui::ds::tick(ui.ctx());
         }
@@ -1408,4 +1392,29 @@ impl App {
         egui::Image::new(texture).uv(uv).tint(Color32::WHITE.gamma_multiply(alpha)).corner_radius(egui::CornerRadius::same(ds::r_xl() as u8)).paint_at(ui, stage);
         true
     }
+}
+
+/// Söz satırı değişimini izle: (geçişin ilerlemesi 0..1, giden satırın metni, satır bu karede mi
+/// değişti). Geçiş 0,62 sn; hareket azaltılmışsa hemen.
+fn lyric_turn(ui: &egui::Ui, key: egui::Id, idx: usize, line: &str, t_now: f64) -> (f32, String, bool) {
+    let (mut cur, mut prev, mut at): (usize, String, f64) = ui.data(|d| d.get_temp(key)).unwrap_or((idx, String::new(), f64::NEG_INFINITY));
+    let shown: String = ui.data(|d| d.get_temp(key.with("metin"))).unwrap_or_default();
+    let fresh = cur != idx;
+    if fresh {
+        prev = shown;
+        cur = idx;
+        at = t_now;
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(key, (cur, prev.clone(), at));
+        d.insert_temp(key.with("metin"), line.to_string());
+    });
+    let k = if ds::reduced(ui.ctx()) { 1.0 } else { ((t_now - at) / 0.62).clamp(0.0, 1.0) as f32 };
+    (k, prev, fresh)
+}
+
+/// Giden satırın eğrisi: geçişin ilk %70'inde biter (yenisi gelirken alan boşalmış olur).
+fn lyric_out(k: f32) -> f32 {
+    let k = (k / 0.7).clamp(0.0, 1.0);
+    1.0 - (1.0 - k).powi(3)
 }

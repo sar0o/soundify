@@ -168,24 +168,30 @@ impl App {
 }
 
 impl App {
-    /// Windows/Linux başlık şeridi: solda logo + "Soundify", sağda pencere düğmeleri; şeritten
+    /// Windows/Linux başlık şeridi: solda logo + "SOUNDIFY", sağda pencere düğmeleri; şeritten
     /// pencere sürüklenir, çift tıkla büyür. macOS ve telefonda çizilmez (yükseklik 0).
+    ///
+    /// Şeridin kendi zemini yok: pencere zemini ve sayfanın renk yıkaması arkasına uzanır, başlık
+    /// ayrı bir sistem çubuğu gibi değil uygulamanın parçası gibi durur (Windows 11'deki Mica
+    /// pencereleri gibi). Ad, uygulamanın bölüm etiketleriyle aynı dilde: Inter SemiBold, büyük
+    /// harf, geniş aralık.
     pub(crate) fn title_band(&self, ui: &mut egui::Ui, band: Rect) {
         if frame() != Frame::Own || band.height() <= 0.0 {
             return;
         }
-        ui.painter().rect_filled(band, 0.0, ds::bg());
         self.drag_strip(ui, band, "baslik-seridi");
-        // Uygulamanın kendi logosu (simgedeki işaret), Windows'taki başlık simgesi boyunda.
         let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
-        let side = 18.0;
-        let logo = Rect::from_center_size(pos2(band.left() + 12.0 + side / 2.0, band.center().y), Vec2::splat(side));
-        let tint = if focused { Color32::WHITE } else { Color32::from_white_alpha(150) };
-        ui.painter().image(mark_texture(ui.ctx()).id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-        let name = egui::RichText::new("Soundify").font(crate::fonts::bold(13.0)).extra_letter_spacing(0.2);
-        let g = egui::WidgetText::from(name).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
-        let col = if focused { ds::text() } else { ds::text2() };
-        ui.painter().galley_with_override_text_color(pos2(logo.right() + 9.0, band.center().y - g.size().y / 2.0), g, col);
+        let k = ds::anim(ui.ctx(), egui::Id::NULL.with("baslik-odak"), focused, 0.25);
+        // Uygulamanın kendi logosu (simgedeki işaret), Windows'taki başlık simgesi boyunda.
+        let side = 16.0;
+        let logo = Rect::from_center_size(pos2(band.left() + 14.0 + side / 2.0, band.center().y), Vec2::splat(side));
+        ui.painter().image(mark_texture(ui.ctx()).id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(0.55 + 0.45 * k));
+        let col = ds::mix(ds::text3(), ds::text2(), k);
+        let name = egui::text::LayoutJob::single_section("SOUNDIFY".into(), egui::TextFormat { extra_letter_spacing: 2.4, ..egui::TextFormat::simple(crate::fonts::bold(10.5), col) });
+        let g = ui.fonts_mut(|f| f.layout_job(name));
+        let ppp = ui.ctx().pixels_per_point();
+        let y = ((band.center().y - g.size().y / 2.0) * ppp).round() / ppp;
+        ui.painter().galley_with_override_text_color(pos2(logo.right() + 10.0, y), g, col);
         self.window_buttons(ui, band.right_top(), ds::text2());
     }
 }

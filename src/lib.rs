@@ -94,9 +94,11 @@ pub fn memory_footprint() -> Option<u64> {
     }
     #[cfg(target_os = "linux")]
     {
-        let s = std::fs::read_to_string("/proc/self/statm").ok()?;
-        let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
-        Some(pages * 4096)
+        // Sistem izleyicisinin "Bellek"i gibi: sürecin kendi (anonim) sayfaları. Yerleşik bellek
+        // (RSS) paylaşılan kitaplıkları ve ekran sürücüsünün eşlenmiş dosyalarını da sayıyordu.
+        let s = std::fs::read_to_string("/proc/self/status").ok()?;
+        let kb: u64 = s.lines().find_map(|l| l.strip_prefix("RssAnon:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+        Some(kb * 1024)
     }
     #[cfg(windows)]
     {

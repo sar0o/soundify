@@ -49,14 +49,21 @@ impl MemProfile {
     ///
     /// Windows'ta ölçü Görev Yöneticisi'nin "Bellek" sütunu (özel çalışma kümesi): pencere
     /// yüzeyleri onda yok, hedef çok daha düşük (0.2.10'daki 50-60 MB).
+    /// macOS'ta ayak izinin ~90 MB'ı pencere yüzeyleri ve ekran kartı sürücüsünün havuzu (her GPU
+    /// ile çizen uygulamada olan, uygulamanın elinde olmayan kısım): hedef onun üstüne konur.
+    /// Linux'ta ölçü sürecin kendi sayfaları (RssAnon; sistem izleyicisindeki "Bellek").
     pub(crate) fn budget_mb(self) -> u64 {
-        match (cfg!(windows), self) {
-            (true, Self::Light) => 50,
-            (true, Self::Balanced) => 70,
-            (true, Self::Full) => 150,
-            (false, Self::Light) => 100,
-            (false, Self::Balanced) => 250,
-            (false, Self::Full) => 400,
+        let os = if cfg!(windows) { 0 } else if cfg!(target_os = "linux") { 1 } else { 2 };
+        match (os, self) {
+            (0, Self::Light) => 40,
+            (0, Self::Balanced) => 55,
+            (0, Self::Full) => 150,
+            (1, Self::Light) => 40,
+            (1, Self::Balanced) => 60,
+            (1, Self::Full) => 200,
+            (_, Self::Light) => 110,
+            (_, Self::Balanced) => 150,
+            (_, Self::Full) => 400,
         }
     }
 

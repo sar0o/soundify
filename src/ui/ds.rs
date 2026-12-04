@@ -644,6 +644,11 @@ pub(crate) fn set_overlay(on: bool) {
 /// Başka ekranda tam ekran uygulama (oyun) var: arkadayken kare daha da kısılır.
 static GAME_ELSEWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Başka ekranda tam ekran oyun açık (Soundify görünür ama arkada).
+pub(crate) fn game_elsewhere() -> bool {
+    GAME_ELSEWHERE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Arkadayken iki kare arası.
 fn bg_frame() -> std::time::Duration {
     if GAME_ELSEWHERE.load(std::sync::atomic::Ordering::Relaxed) { GAME_FRAME } else { UNFOCUSED_FRAME }
