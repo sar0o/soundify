@@ -917,6 +917,12 @@ impl App {
     /// "sistemle aynı" seçiliyken sistem çıkışı değişince (AirPods bağlandı) ona geç; seçili aygıt
     /// ayrılınca varsayılana düş, yeniden bağlanınca ona dön.
     fn follow_output(&mut self) {
+        // Motor çıkış akışının öldüğünü gördü (aygıt kare çekmiyor): aynı aygıtta yeniden aç.
+        if self.audio.is_some() && std::mem::take(&mut self.engine.state.lock().unwrap().output_lost) {
+            let dev = self.audio.as_ref().and_then(|a| a.device.clone());
+            log::warn!("ses çıkışı yeniden açılıyor ({})", dev.as_deref().unwrap_or("varsayılan"));
+            self.switch_output(dev, None);
+        }
         let Some(audio) = &mut self.audio else { return };
         let d = {
             let d = audio.devices.lock().unwrap();
@@ -1417,6 +1423,13 @@ impl App {
             "back" => self.act(ctx, A::Back),
             "sekme" => self.now_tab = val.parse().unwrap_or(0),
             "ara" => self.engine.send(Cmd::Seek((val.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64)),
+            // Çalanı "sıradaki olarak çal" (aynı parçanın art arda kuyruğa girmesi denemesi).
+            "siradaki" => {
+                if let Some(t) = self.now().track {
+                    self.engine.send(Cmd::PlayNext(t));
+                }
+            }
+            "sonraki" => self.engine.send(Cmd::Next),
             "tema" => self.set_theme_pref(ctx, ThemePref::from_kv(Some(val))),
             "zemin" => {
                 let _ = self.engine.db.set("simdi_zemin", val);
@@ -1509,8 +1522,13 @@ impl App {
             macos::traffic_lights_hidden(frame, self.mini.is_some());
             if self.mini.is_none() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                 let z = ctx.zoom_factor() as f64;
-                macos::place_traffic_lights(frame, chrome::LIGHTS_X as f64 * z, chrome::LIGHTS_CY as f64 * z);
+                // Daraltılmış kenar çubuğunda üçlü, simge sütununun ortasında.
+                let mid = self.shell.rail.then(|| self.shell.side.center().x as f64 * z);
+                if let Some(right) = macos::place_traffic_lights(frame, chrome::LIGHTS_X as f64 * z, chrome::LIGHTS_CY as f64 * z, mid) {
+                    chrome::set_lights_right((right / z) as f32);
+                }
             }
+            macos::sync_dock_icon(matches!(&self.theme_pref, ThemePref::Named(id) if id == theme::LIME));
         }
     }
 }

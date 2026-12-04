@@ -41,6 +41,46 @@ pub(crate) fn blob(p: &egui::Painter, c: Pos2, r: Vec2, col: Color32) {
     p.add(egui::Shape::mesh(m));
 }
 
+/// `blob`'un halkalarıyla aynı sönüm: merkezden kenara (0..1) örtücülük.
+fn blob_k(f: f32) -> f32 {
+    const P: [(f32, f32); 6] = [(0.0, 1.0), (0.22, 0.9), (0.45, 0.62), (0.68, 0.3), (0.86, 0.1), (1.0, 0.0)];
+    for w in P.windows(2) {
+        let ((a, x), (b, y)) = (w[0], w[1]);
+        if f <= b {
+            return x + (y - x) * (f - a) / (b - a);
+        }
+    }
+    0.0
+}
+
+/// Lekeler, yuvarlak köşeli kartın içine kırpılmış: renkler ızgara ağının köşelerinde
+/// hesaplanır (sırayla üst üste), ağ köşe yaylarına oturur. Dikdörtgen kırpmayla çizilen
+/// lekeler kartın yuvarlak köşesinin dışına taşıp köşede saydam bir kare bırakıyordu.
+pub(crate) fn blobs_in(p: &egui::Painter, rect: Rect, radius: f32, blobs: &[(Pos2, Vec2, Color32)]) {
+    if blobs.iter().all(|b| b.2.a() == 0) || rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let col = |q: Pos2| {
+        let mut out = [0.0f32; 4];
+        for &(c, r, col) in blobs {
+            let k = blob_k(vec2((q.x - c.x) / r.x.max(1.0), (q.y - c.y) / r.y.max(1.0)).length());
+            if k <= 0.0 {
+                continue;
+            }
+            let s = col.gamma_multiply(k);
+            let keep = 1.0 - s.a() as f32 / 255.0;
+            for (o, v) in out.iter_mut().zip([s.r(), s.g(), s.b(), s.a()]) {
+                *o = v as f32 + *o * keep;
+            }
+        }
+        let [r, g, b, a] = out.map(|v| v.round().clamp(0.0, 255.0) as u8);
+        Color32::from_rgba_premultiplied(r, g, b, a)
+    };
+    let nx = (rect.width() / 48.0).ceil().clamp(8.0, 40.0) as u32;
+    let ny = (rect.height() / 48.0).ceil().clamp(4.0, 28.0) as u32;
+    p.add(egui::Shape::mesh(grid(rect, radius, nx, ny, &col, None)));
+}
+
 /// Yuvarlak köşeli dikdörtgeni kaplayan ızgara ağı: her köşenin rengi `col`, doku verilirse
 /// koordinatı `uv`. Satırlar köşe yaylarının hizasında sıklaşır ve her satır o yükseklikte
 /// yuvarlak dikdörtgenin içine sığacak kadar daralır (afişin üst köşeleri kartla birlikte

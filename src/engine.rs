@@ -274,6 +274,8 @@ pub struct State {
     pub crossfade_secs: u32,
     /// Crossfade sırasında kısılmakta olan eski parçanın kaynağı.
     pub fading_out: Option<Source>,
+    /// Ses çıkış akışı öldü (aygıt kare çekmiyor): arayüz akışı yeniden açar ve bunu indirir.
+    pub output_lost: bool,
     pub toasts: Vec<Toast>,
     toast_seq: u64,
     /// Servisten çekilen sanatçı/albüm sayfaları (oturum boyunca önbellek).
@@ -812,6 +814,22 @@ struct Deck {
     resumed_at: Option<Instant>,
 }
 
+/// Çalma bekçisinin durumu: son görülen sayaçlar ve değiştikleri an.
+#[derive(Default)]
+struct Flow {
+    /// Musluğun kare sayacı ve son arttığı an.
+    tap: u64,
+    tap_at: Option<Instant>,
+    /// Çıkışın yeniden açılması istendi (sayaç yeniden artınca iner).
+    output_asked: bool,
+    /// İzlenen çalma (`Deck::seq`), onun ilerleme ölçüsü ve son ilerlediği an.
+    seq: u64,
+    progress: u64,
+    progress_at: Option<Instant>,
+    /// Bu çalmada yapılan kurtarma denemesi.
+    retries: u32,
+}
+
 /// İndirilmiş SoundCloud verisi (paylaşımlı): çözücü her atlamada bundan yeniden kurulur.
 struct ScBytes(Arc<Vec<u8>>);
 
@@ -947,11 +965,13 @@ pub struct Options {
     pub db: Option<Arc<Db>>,
     /// Ses çıkışının "çalıyor" işareti (bkz. `audio::Output::active`); motor yazar.
     pub audio_active: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Aygıtın musluktan çektiği kare sayacı (bkz. `audio::Output::pulled`); motor okur.
+    pub audio_pulled: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { online: true, db: None, audio_active: None }
+        Self { online: true, db: None, audio_active: None, audio_pulled: None }
     }
 }
 
@@ -1013,6 +1033,9 @@ struct Engine {
     /// Ses çıkışının "çalıyor" işareti ve boşa düştüğü an.
     audio_active: Option<Arc<std::sync::atomic::AtomicBool>>,
     audio_idle_since: Option<Instant>,
+    audio_pulled: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Çalma bekçisi: "çalıyor görünüyor ama ses akmıyor" takılmasını yakalar (bkz. `flow_watch`).
+    flow: Flow,
     /// Dinleme profili (öneriler için; iki dakikada bir tazelenir) ve öneri istek sırası.
     profile: Option<(Instant, Arc<crate::recommend::Profile>)>,
     rec_seq: u64,
@@ -1037,6 +1060,8 @@ struct Engine {
     /// komutu sessizce yutulabiliyor: yanıt gelmezse komut doğrudan yerel oynatıcıya uygulanır.
     spirc_wait: Option<(remote::SpircWait, Instant, u64)>,
     connect_events: u64,
+    /// Connect oynatıcısının "çalmaya başladı" olay sayısı (yükleme bekçisi yalnız buna bakar).
+    connect_started: u64,
     /// Uzak cihaza son komut: iyimser durumu gecikmeli eski cluster iletisi ezmesin.
     remote_cmd_at: Option<Instant>,
     /// Ses en son buradan (çubuk, kısayol) değiştirildiğinde: Connect'in geri yankısı (eski
@@ -1183,6 +1208,7 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         left_here_at: None,
         spirc_wait: None,
         connect_events: 0,
+        connect_started: 0,
         connect_gen: 0,
         connect_retry: None,
         last_cluster: None,
@@ -1206,6 +1232,8 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         profile: None,
         rec_seq: 0,
         audio_active: opts.audio_active.clone(),
+        audio_pulled: opts.audio_pulled.clone(),
+        flow: Flow::default(),
         tick_busy: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         audio_idle_since: None,
         meta: Arc::new(meta),
@@ -2616,6 +2644,10 @@ impl Engine {
                     st.notify(ToastKind::Success, t!("kuyruk_motor.siradaki_eklendi"));
                 }
                 self.start_if_idle(idle);
+                // Sıradaki değişti: önceden indirilen/yüklenen eski "sıradaki" değil bu olsun
+                // (yoksa geçişte soğuk yükleme, Spotify'da gecikmeli başlama).
+                self.after_queue_change();
+                self.preload_next_spotify();
             }
             Cmd::Enqueue(t) => {
                 let idle = self.st().queue.current().is_none();
@@ -2625,6 +2657,8 @@ impl Engine {
                     st.notify(ToastKind::Success, t!("kuyruk_motor.kuyruga_eklendi"));
                 }
                 self.start_if_idle(idle);
+                self.after_queue_change();
+                self.preload_next_spotify();
             }
             Cmd::JumpQueue(item) => {
                 let ok = self.st().queue.jump(item).is_some();
@@ -4629,6 +4663,7 @@ impl Engine {
         }
         let old = self.cur;
         let new = (old + 1) % DECKS;
+        log::info!("çal: {} \"{}\" — {} ({} ms'den, deste {new})", track.source.label(), track.title, track.artist, start_ms);
         // Önceki bir geçişten kalan ses varsa hemen sustur; yeni parça o desteye gelecek.
         self.stop_deck(new);
         if self.decks[old].track.is_some() {
@@ -4708,6 +4743,7 @@ impl Engine {
                             st.playing = true;
                             st.buffering = false;
                             drop(st);
+                            self.log_first_audio();
                             self.fail_streak = 0;
                             self.buffering_since = None;
                         }
@@ -4774,6 +4810,7 @@ impl Engine {
             st.playing = true;
             st.buffering = false;
             drop(st);
+            self.log_first_audio();
             self.fail_streak = 0;
             self.buffering_since = None;
         }
@@ -4912,6 +4949,7 @@ impl Engine {
             st.playing = true;
             st.buffering = false;
             drop(st);
+            self.log_first_audio();
             self.fail_streak = 0;
             self.buffering_since = None;
         }
@@ -4956,6 +4994,140 @@ impl Engine {
                 let _ = tx.send(Ev::Prefetched(next.id, d));
             }
         });
+    }
+
+    /// Çalma isteğinden ilk sese kadar geçen süre (gecikmeli başlamayı izlemek için).
+    fn log_first_audio(&self) {
+        if let Some(t) = self.buffering_since {
+            let ms = t.elapsed().as_millis();
+            if ms > 1500 {
+                log::warn!("ses {ms} ms sonra başladı");
+            } else {
+                log::info!("ses {ms} ms sonra başladı");
+            }
+        }
+    }
+
+    /// Sıradaki Spotify parçasını diğer destenin şeridine önceden yükle (geçişte beklemesin).
+    /// Sıradaki Spotify değilse false.
+    fn preload_next_spotify(&mut self) -> bool {
+        let next = self.st().queue.peek_next().cloned();
+        let Some(t) = next.filter(|t| t.source == Source::Spotify) else { return false };
+        // Şu an çalan bir parça yoksa (boşta) yükleme zaten hemen başlıyor.
+        if self.decks[self.cur].track.is_none() {
+            return true;
+        }
+        if let (Some(sp), Ok(uri)) = (&self.spotify, librespot::core::SpotifyUri::from_uri(&t.id)) {
+            sp.lanes[(self.cur + 1) % DECKS].player.preload(uri);
+        }
+        true
+    }
+
+    /// Çalma bekçisi (her tikte): motor "çalıyor" derken ses gerçekten akıyor mu?
+    ///
+    /// 1. Aygıt musluktan kare çekmiyorsa çıkış akışı ölmüştür (uykudan dönüş, sürücü akışı
+    ///    düşürdü): arayüze akışı yeniden açtırır. Eskiden ses yeniden başlatmaya dek gelmiyordu.
+    /// 2. Çıkış akarken çalan deste ses üretmiyorsa (Spotify şeridi boş kaldı, SoundCloud
+    ///    sesi ilerlemiyor ya da süresini çok aştı) parça kaldığı yerden yeniden yüklenir; iki
+    ///    denemede düzelmezse sıradakine geçilir. Eskiden çalma sessizce takılı kalıyor, sonraki
+    ///    parçalar da çalmıyordu.
+    fn flow_watch(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let now = Instant::now();
+        let (playing, buffering, remote, here, pos) = {
+            let st = self.st();
+            let r = st.connect.remote.as_ref();
+            (st.playing, st.buffering, r.is_some(), r.is_some_and(|r| r.here), st.position_ms())
+        };
+        let cur = self.cur;
+        let d = &self.decks[cur];
+        // Bu bilgisayarın Connect oynatıcısı çalıyorsa onun şeridi izlenir; başka cihazda
+        // çalıyorsa burada ses yok, izlenecek bir şey de yok.
+        let local = !remote && d.track.is_some() && d.sc_seek.is_none() && d.fade_to > 0.0;
+        let watching = playing && !buffering && (local || (here && self.connect.is_some()));
+        if !watching {
+            self.flow.tap_at = None;
+            self.flow.progress_at = None;
+            return;
+        }
+        // 1) Çıkış akışı.
+        if let Some(p) = &self.audio_pulled {
+            let tap = p.load(Relaxed);
+            if tap != self.flow.tap || self.flow.tap_at.is_none() {
+                if self.flow.output_asked && self.flow.tap_at.is_some() {
+                    log::info!("ses çıkışı yeniden akıyor");
+                }
+                self.flow.tap = tap;
+                self.flow.tap_at = Some(now);
+                self.flow.output_asked = false;
+            } else if self.flow.tap_at.is_some_and(|t| now - t > Duration::from_millis(2500)) {
+                if !self.flow.output_asked {
+                    log::warn!("ses çıkışı akmıyor (aygıt 2,5 sn'dir kare çekmiyor): akış yeniden açılıyor");
+                    self.flow.output_asked = true;
+                    self.st().output_lost = true;
+                    (self.repaint)();
+                }
+                // Çıkış yokken destenin ilerlemesine bakılmaz (o da duruyor).
+                self.flow.progress_at = None;
+                return;
+            }
+        }
+        // 2) Connect oynatıcısı (burada): şeridi 5 sn boş kalırsa Connect bırakılır, parça kaldığı
+        //    yerden yerel destede sürer.
+        if here {
+            let fed = self.connect.as_ref().map_or(0, |c| c.lane.bus.fed());
+            let key = u64::MAX - self.connect_started;
+            if key != self.flow.seq || fed != self.flow.progress || self.flow.progress_at.is_none() {
+                self.flow.seq = key;
+                self.flow.progress = fed;
+                self.flow.progress_at = Some(now);
+            } else if self.flow.progress_at.is_some_and(|t| now - t > Duration::from_secs(5)) {
+                self.flow.progress_at = None;
+                log::warn!("Connect oynatıcısı 5 sn'dir ses üretmiyor ({pos} ms): yerel desteye geçiliyor");
+                self.connect_lost("ses akmıyor");
+            }
+            return;
+        }
+        // 3) Çalan destenin ilerlemesi.
+        let (seq, source, dur) = (d.seq, d.source(), d.track.as_ref().map_or(0, |t| t.duration_ms));
+        let progress = match source {
+            Some(Source::Spotify) => self.spotify.as_ref().map_or(0, |sp| sp.lanes[cur].bus.fed()),
+            Some(Source::SoundCloud | Source::Local) => d.sc.as_ref().map_or(0, |s| s.get_pos().as_millis() as u64),
+            None => 0,
+        };
+        // SoundCloud akışı ağ yetişmeyince sessizlik verir; indirme yarıda kalırsa ses hiç
+        // bitmez, parça süresini aşar. Süreyi belirgin aşınca bitmiş say.
+        if source == Some(Source::SoundCloud) && dur > 0 && pos > dur + 8_000 {
+            log::warn!("SoundCloud parçası süresini aştı ({pos} / {dur} ms), sesi bitmedi: sıradakine geçiliyor");
+            self.next(true);
+            return;
+        }
+        if seq != self.flow.seq {
+            self.flow.seq = seq;
+            self.flow.retries = 0;
+            self.flow.progress_at = None;
+        }
+        if progress != self.flow.progress || self.flow.progress_at.is_none() {
+            self.flow.progress = progress;
+            self.flow.progress_at = Some(now);
+            return;
+        }
+        if self.flow.progress_at.is_some_and(|t| now - t < Duration::from_secs(5)) {
+            return;
+        }
+        self.flow.progress_at = Some(now);
+        self.flow.retries += 1;
+        let id = self.decks[cur].track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+        log::warn!("çalan parça 5 sn'dir ses üretmiyor ({:?} {id}, {pos} ms): deneme {}", source, self.flow.retries);
+        if self.flow.retries > 2 {
+            self.skip_failed(t!("motor.zaman_asimi"));
+        } else {
+            let retries = self.flow.retries;
+            // Kaldığı yerden yeni destede yeniden yükle (aynı çalma sayılır: deneme sayacı korunur).
+            self.play_current_with(pos, 0, 0);
+            self.flow.seq = self.decks[self.cur].seq;
+            self.flow.retries = retries;
+        }
     }
 
     /// `auto`: parça kendiliğinden bitti (eski deste zaten sustu, kısma yok).
@@ -5005,6 +5177,7 @@ impl Engine {
 
     /// Parça başlatılamadı (servis yok, oturum düştü): kullanıcıya söyle, çalma durumunu bırak.
     fn unplayable(&mut self, why: &str) {
+        log::warn!("çalınamıyor: {why}");
         let mut st = self.st();
         st.buffering = false;
         st.playing = false;
@@ -5015,6 +5188,7 @@ impl Engine {
 
     /// Çalınamayan parçayı atla; art arda çok olursa dur (tümünü tekrarla'da sonsuz döngü olmasın).
     fn skip_failed(&mut self, why: &str) {
+        log::warn!("çalınamadı, atlanıyor: {why}");
         self.fail_streak += 1;
         self.buffering_since = None;
         if self.fail_streak >= 5 {
@@ -5256,6 +5430,7 @@ impl Engine {
                 st.buffering = false;
                 st.set_position(position_ms as u64);
                 drop(st);
+                self.log_first_audio();
                 self.fail_streak = 0;
                 self.buffering_since = None;
             }
@@ -5271,20 +5446,17 @@ impl Engine {
             {
                 self.st().set_position(position_ms as u64);
             }
-            PlayerEvent::EndOfTrack { track_id, .. } if mine(&track_id) => self.next(true),
+            PlayerEvent::EndOfTrack { track_id, .. } if mine(&track_id) => {
+                log::info!("Spotify parçası bitti (deste {deck})");
+                self.next(true)
+            }
             PlayerEvent::Unavailable { track_id, .. } if mine(&track_id) => {
+                log::warn!("Spotify parçası çalınamıyor: {}", track_id.to_uri().unwrap_or_default());
                 self.skip_failed(t!("motor.spotify_calinamiyor"));
             }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
-                let next = self.st().queue.peek_next().cloned();
-                match next {
-                    // Sıradaki parça diğer destede çalacak: önyüklemeyi oraya yap.
-                    Some(t) if t.source == Source::Spotify => {
-                        if let (Some(sp), Ok(uri)) = (&self.spotify, librespot::core::SpotifyUri::from_uri(&t.id)) {
-                            sp.lanes[(deck + 1) % DECKS].player.preload(uri);
-                        }
-                    }
-                    _ => self.maybe_prefetch(),
+                if !self.preload_next_spotify() {
+                    self.maybe_prefetch();
                 }
             }
             _ => {}
@@ -5494,6 +5666,7 @@ impl Engine {
         }
 
         self.check_seek();
+        self.flow_watch();
 
         // Crossfade: sona `crossfade` kadar kala sıradakini diğer destede başlat.
         let other_busy = self.decks[(cur + 1) % DECKS].track.is_some();

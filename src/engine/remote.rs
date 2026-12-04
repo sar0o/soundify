@@ -248,14 +248,18 @@ impl Engine {
     }
 
     fn spirc_sent(&mut self, w: SpircWait) {
-        self.spirc_wait = Some((w, Instant::now(), self.connect_events));
+        // Yüklemede yalnız "çalmaya başladı" yanıt sayılır: önceki parçanın geç gelen olayları
+        // (bitti, durdu, konum) bekçiyi susturup çalmayı "yükleniyor"da bırakıyordu.
+        let seen = if matches!(w, SpircWait::Load(_)) { self.connect_started } else { self.connect_events };
+        self.spirc_wait = Some((w, Instant::now(), seen));
     }
 
     /// Connect oynatıcısına gönderilen denetim 1,2 sn içinde hiçbir oynatıcı olayı doğurmadıysa
     /// (spirc yuttu) doğrudan yerel Connect oynatıcısına uygula; önceki/sonraki ise yerel kuyrukla.
     pub(super) fn spirc_watchdog(&mut self) {
         let Some((w, at, seen)) = self.spirc_wait else { return };
-        if self.connect_events != seen {
+        let now = if matches!(w, SpircWait::Load(_)) { self.connect_started } else { self.connect_events };
+        if now != seen {
             self.spirc_wait = None;
             return;
         }
@@ -371,6 +375,7 @@ impl Engine {
             (st.connect.remote.as_ref().is_some_and(|r| r.here), st.connect.own_id.clone())
         };
         if !here {
+            log::info!("Connect: bu bilgisayarın Connect oynatıcısı çalmaya başladı");
             self.silence_local();
             let mut st = self.st();
             let volume = st.volume;
@@ -409,6 +414,10 @@ impl Engine {
                 st.set_position(position_ms as u64);
             }
             PlayerEvent::Playing { position_ms, .. } => {
+                self.connect_started += 1;
+                if let Some(t) = self.buffering_since.take() {
+                    log::info!("Connect: ses {} ms sonra başladı", t.elapsed().as_millis());
+                }
                 if !here {
                     // Az önce yerele dönüldüyse bu, susturulan oynatıcının geç olayı.
                     if self.left_here_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
@@ -596,6 +605,9 @@ impl Engine {
             let st = self.st();
             st.connect.remote.is_none().then(|| st.position_ms())
         };
+        if local_pos.is_some() {
+            log::info!("Connect: çalma başka cihazda ({}), yerel desteler susuyor", info.name);
+        }
         if let Some(p) = local_pos {
             // Yerel desteler susar (denetimler artık o cihaza gidiyor; burada ses sürerse duraklat
             // ve sonraki tuşları etkisiz görünüyordu). Kaldığı yer saklanır.
@@ -645,6 +657,7 @@ impl Engine {
 
     /// Uzaktaki çalmayı yansıtmayı bırak; yerel kuyruk kaldığı yerde bekler.
     fn leave_mirror(&mut self) {
+        log::info!("Connect: başka cihazdaki çalma bitti, yerel kuyruğa dönüldü");
         let mut st = self.st();
         st.connect.remote = None;
         st.playing = false;
@@ -844,6 +857,13 @@ impl Engine {
             };
             (cur, run, st.queue.repeat == Repeat::One)
         };
+        // Connect oynatıcısının az önce bitirdiği parça yeniden isteniyor (aynı parça art arda
+        // kuyrukta): spirc aynı parçanın yeniden yüklenmesini yutabiliyor, çalma "yükleniyor"da
+        // kalıyordu. Bu parça yerel destede çalar.
+        if start_ms == 0 && self.connect_track.as_ref().is_some_and(|t| t.id == cur.id) {
+            log::info!("Connect: aynı parça art arda, yerel destede çalınıyor");
+            return false;
+        }
         let mut uris = vec![cur.id.clone()];
         uris.extend(run);
         if let Err(e) = c.load(uris.clone(), 0, start_ms as u32, true, false, if one { Repeat::One } else { Repeat::Off }) {
@@ -855,6 +875,8 @@ impl Engine {
             self.remote_command(&id, json!({ "endpoint": "pause" }));
             self.st().connect.remote = None;
         }
+        log::info!("çal (Connect): \"{}\" — {} ({start_ms} ms'den)", cur.title, cur.artist);
+        self.buffering_since = Some(Instant::now());
         self.connect_run = uris;
         self.left_here_at = None;
         self.silence_local();

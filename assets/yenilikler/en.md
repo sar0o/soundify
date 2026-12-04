@@ -1,5 +1,16 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.9
+- [duzelt] Queueing the same song twice no longer stalls playback: adding a Spotify song twice with "Play next" left the second copy stuck "loading" on the Connect player, with no sound and no way to skip. The same track back to back now plays on the local player.
+- [duzelt] Stalled playback recovers on its own: if the app looks like it is playing but no audio flows (the output dropped, a player got stuck), it notices within seconds, reopens the audio output and reloads the track where it was. No restart needed.
+- [hiz] The next song is ready in advance: a song added with "Play next" or "Add to queue" starts preloading right away, so the switch doesn't wait.
+- [gorunum] Smoother loading ring: the ring on the play button grows and shrinks with a fading tail and fades in and out softly; it no longer flashes when a song starts quickly.
+- [gorunum] A more natural hype ring: strong beats send soft ripples out of the play button; a new beat no longer cuts off the last one, they flow over each other.
+- [gorunum] Traffic lights centred on the collapsed sidebar: on macOS the three buttons sit right in the middle of the narrow column; in Chill the logo lines up with the content card.
+- [gorunum] White logo in light themes: Chill's logo is a white tile with a dark mark on light backgrounds.
+- [gorunum] Lime icon in the Lime theme: with Lime selected, the Dock icon switches to the green icon from the website.
+- [duzelt] The see-through square in the big player's corner is gone: in Chill the player card's colour clouds no longer spill past its rounded corner.
+
 ## 0.5.8
 - [duzelt] Dial covers show up: the narrow dial plates on the home page stayed pitch black with dark covers; the station's first covers now sit at the bottom of each plate.
 - [gorunum] Chill greeting in the cover's colour: the banner at the top of the home page takes the playing cover's own colour instead of a muddy purple on dark covers.

@@ -350,19 +350,22 @@ pub(crate) fn traffic_lights_hidden(frame: &eframe::Frame, hidden: bool) {
     }
 }
 
-pub(crate) fn place_traffic_lights(frame: &eframe::Frame, x: f64, center_y: f64) {
-    let Ok(handle) = frame.window_handle() else { return };
-    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+/// `mid_cx` verilirse ortadaki (sarı) düğmenin ortası oraya gelir (daraltılmış kenar çubuğu:
+/// üçlü simge sütununa ortalanır; düğme boyu ve aralığı sistem sürümüne göre değiştiğinden
+/// sabit bir sol pay simetrik durmuyordu). Dönen değer son düğmenin sağ kenarı (pencere noktası).
+pub(crate) fn place_traffic_lights(frame: &eframe::Frame, x: f64, center_y: f64, mid_cx: Option<f64>) -> Option<f64> {
+    let Ok(handle) = frame.window_handle() else { return None };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return None };
     // SAFETY: AppKit görünümü pencere yaşadıkça geçerli ve bu çağrı ana thread'de (egui karesi).
     let view: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
-    let Some(window) = view.window() else { return };
+    let Some(window) = view.window() else { return None };
     let buttons: Vec<_> = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
         .into_iter()
         .filter_map(|b| window.standardWindowButton(b))
         .collect();
-    let Some(first) = buttons.first() else { return };
-    let Some(title_view) = (unsafe { first.superview() }) else { return };
-    let Some(container) = (unsafe { title_view.superview() }) else { return };
+    let first = buttons.first()?;
+    let title_view = unsafe { first.superview() }?;
+    let container = unsafe { title_view.superview() }?;
     let bh = first.frame().size.height;
     let bar_h = (center_y * 2.0).max(bh);
     let win_h = window.frame().size.height;
@@ -373,6 +376,11 @@ pub(crate) fn place_traffic_lights(frame: &eframe::Frame, x: f64, center_y: f64)
         container.setFrame(cf);
     }
     let gap = buttons.get(1).map_or(20.0, |b| b.frame().origin.x - first.frame().origin.x).max(20.0);
+    let bw = first.frame().size.width;
+    let x = match mid_cx {
+        Some(cx) if buttons.len() == 3 => (cx - gap - bw / 2.0).max(4.0),
+        _ => x,
+    };
     for (i, b) in buttons.iter().enumerate() {
         let want = NSPoint::new(x + gap * i as f64, (bar_h - bh) / 2.0);
         let at = b.frame().origin;
@@ -383,6 +391,38 @@ pub(crate) fn place_traffic_lights(frame: &eframe::Frame, x: f64, center_y: f64)
                 log::debug!("trafik ışığı {i}: pencerede x={:.1} üstten y={:.1}", r.origin.x, win_h - r.origin.y - r.size.height / 2.0);
             }
         }
+    }
+    Some(x + gap * (buttons.len() as f64 - 1.0) + bw)
+}
+
+/// Dock simgesi: Lime temasında sitedeki Lime ikonu, öteki temalarda paketteki asıl ikon.
+/// Yalnız değişince AppKit'e gider.
+pub(crate) fn sync_dock_icon(lime: bool) {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static SHOWN: AtomicU8 = AtomicU8::new(0);
+    let want = if lime { 1 } else { 2 };
+    if SHOWN.swap(want, Ordering::Relaxed) == want {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    if lime {
+        let data = objc2_foundation::NSData::with_bytes(include_bytes!("../../assets/icon-lime-512.png"));
+        let Some(img) = objc2_app_kit::NSImage::initWithData(mtm.alloc::<objc2_app_kit::NSImage>(), &data) else {
+            log::warn!("Lime dock simgesi çözülemedi");
+            return;
+        };
+        log::debug!("dock simgesi: lime {:?}", img.size());
+        #[allow(unused_unsafe)]
+        unsafe {
+            app.setApplicationIconImage(Some(&img))
+        };
+    } else {
+        log::debug!("dock simgesi: asıl");
+        #[allow(unused_unsafe)]
+        unsafe {
+            app.setApplicationIconImage(None)
+        };
     }
 }
 

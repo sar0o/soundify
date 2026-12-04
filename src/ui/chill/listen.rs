@@ -174,7 +174,7 @@ impl App {
         let a = ds::mix(Color32::from_rgb(238, 208, 224), tint, 0.25);
         let b = ds::mix(Color32::from_rgb(226, 206, 232), tint, 0.15);
         kit::round_gradient(ui, card, super::prefs::card_r(), a, b, false);
-        super::cover_fx::blob(ui.painter(), card.right_top() + vec2(-60.0, 30.0), vec2(card.width() * 0.5, card.height() * 0.7), kit::with_alpha(Color32::from_rgb(244, 196, 220), 110));
+        super::cover_fx::blobs_in(ui.painter(), card, super::prefs::card_r(), &[(card.right_top() + vec2(-60.0, 30.0), vec2(card.width() * 0.5, card.height() * 0.7), kit::with_alpha(Color32::from_rgb(244, 196, 220), 110))]);
         let x = card.left() + 32.0;
         let (today_ms, _) = self.today_summary(ui.ctx());
         let title = if today_ms > 0 { t!("tema.bugun", sure = crate::ui::data::fmt_long(today_ms)) } else { t!("tema.bugun_yok").to_string() };

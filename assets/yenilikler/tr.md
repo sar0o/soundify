@@ -2,6 +2,17 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.9
+- [duzelt] Aynı şarkıyı art arda sıraya eklemek çalmayı kilitlemiyor: Bir Spotify şarkısını iki kez "sıradaki olarak çal"a ekleyince ikinci kopya Connect oynatıcısında "yükleniyor"da kalıyor, ses gelmiyor ve şarkı değişmiyordu. Artık aynı parça art arda gelince yerel oynatıcıda çalıyor.
+- [duzelt] Takılan çalma kendini toparlıyor: Uygulama çalıyor görünürken ses akmazsa (ses çıkışı düştü, oynatıcı takıldı) birkaç saniyede fark ediliyor; ses çıkışı yeniden açılıyor, parça kaldığı yerden yeniden yükleniyor. Yeniden başlatmak gerekmiyor.
+- [hiz] Sıradaki şarkı önceden hazır: "Sıradaki olarak çal" ya da "Sıraya ekle" ile eklenen şarkı hemen önceden yükleniyor; geçişte bekleme yok.
+- [gorunum] Daha akıcı yükleniyor halkası: Oynat düğmesindeki halka kuyruğu sönerek uzayıp kısalıyor, yumuşakça belirip kayboluyor; hızlı başlayan şarkıda hiç yanıp sönmüyor.
+- [gorunum] Coşku halkası doğallaştı: Güçlü vuruşlarda oynat düğmesinden su halkası gibi yumuşak halkalar açılıyor; yeni vuruş eskisini kesmiyor, üst üste akıyor.
+- [gorunum] Kenar çubuğu daralınca trafik ışıkları ortada: macOS'ta üç düğme dar sütunun tam ortasında duruyor; Chill'de logo içerik kartının hizasında.
+- [gorunum] Aydınlık temada beyaz logo: Chill'in logosu açık zeminde beyaz kare ve koyu işaretle.
+- [gorunum] Lime temasında Lime simgesi: Lime seçiliyken Dock'taki uygulama simgesi sitedeki yeşil simgeye dönüyor.
+- [duzelt] Büyük oynatıcının köşesindeki saydam kare gitti: Chill'de oynatıcı kartının renk bulutları yuvarlak köşenin dışına taşmıyor.
+
 ## 0.5.8
 - [duzelt] Kadran kapakları görünüyor: Ana sayfadaki dar kadran plakaları koyu kapaklarda simsiyah kalıyordu; artık istasyonun ilk kapakları plakanın altında duruyor.
 - [gorunum] Chill selam bandı kapağın renginde: Ana sayfanın üstündeki bant çalan kapağın kendi rengini alıyor; koyu kapaklarda çıkan bulanık mor ton gitti.

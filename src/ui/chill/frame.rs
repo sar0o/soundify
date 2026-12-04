@@ -146,14 +146,33 @@ impl App {
         use super::spec::{PILL, SEARCH_W, TAB_H, TOP_BTN as D, TOP_BTN_R};
         let cy = crate::ui::chrome::topbar_row_y(bar);
         let lights = crate::ui::chrome::lights().x;
-        let mut x = bar.left() + lights.max(ds::S4) + ds::S4;
-        // Logo: uygulama simgesinin kendisi (koyu kare, renkli dalgalı Soundify işareti).
+        let side = self.shell.side;
+        let mut x = if self.shell.rail {
+            if lights > 0.0 {
+                // Daraltılmışken üçlü ışık kenar sütununun üstünde ortalanır; logo içerik kartının
+                // sol kenarıyla aynı hizada başlar (ışıklara asla binmez).
+                let after = crate::ui::chrome::lights_right().unwrap_or(lights) + ds::S3;
+                (side.right() + GAP).max(after)
+            } else {
+                // Işık yok (Windows/Linux): logo dar sütunun ortasında.
+                side.center().x - D / 2.0
+            }
+        } else {
+            bar.left() + lights.max(ds::S4) + ds::S4
+        };
+        // Logo: uygulama simgesinin kendisi. Aydınlık temada beyaz kare + koyu işaret (koyu kare
+        // beyaz çubukta delik gibi duruyordu), karanlıkta simgenin koyu karesi.
+        let light = ds::is_light();
         let logo = Rect::from_center_size(pos2(x + D / 2.0, cy), Vec2::splat(D));
         let lr = kit::click(ui, logo, "chill-logo", t!("tema.sekme_ana"));
         let lh = ds::anim(ui.ctx(), lr.id.with("h"), lr.hovered(), ds::FAST);
-        kit::shadow(ui, logo.translate(vec2(0.0, 2.0)), TOP_BTN_R, 10, [0, 3], Color32::from_black_alpha(36));
-        ui.painter().rect_filled(logo, TOP_BTN_R, ds::mix(Color32::from_rgb(17, 18, 24), Color32::from_rgb(40, 42, 52), 0.6 * lh));
-        let tex = crate::ui::chrome::mark_texture_for(ui.ctx(), false);
+        kit::shadow(ui, logo.translate(vec2(0.0, 2.0)), TOP_BTN_R, 10, [0, 3], Color32::from_black_alpha(if light { 22 } else { 36 }));
+        let (base, hi) = if light { (Color32::WHITE, Color32::from_rgb(242, 242, 246)) } else { (Color32::from_rgb(17, 18, 24), Color32::from_rgb(40, 42, 52)) };
+        ui.painter().rect_filled(logo, TOP_BTN_R, ds::mix(base, hi, 0.6 * lh));
+        if light {
+            ui.painter().rect_stroke(logo, TOP_BTN_R, egui::Stroke::new(1.0, Color32::from_black_alpha(14)), egui::StrokeKind::Inside);
+        }
+        let tex = crate::ui::chrome::mark_texture_for(ui.ctx(), light);
         let m = Rect::from_center_size(logo.center(), Vec2::splat(D * 0.62));
         ui.painter().image(tex.id(), m, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         if lr.clicked() {

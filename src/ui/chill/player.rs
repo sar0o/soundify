@@ -322,9 +322,8 @@ impl App {
             blob(ui.painter(), c, Vec2::splat((58.0 + 20.0 * lv + 6.0 * hv) * (0.7 + 0.3 * on)), kit::with_alpha(accent, ((130.0 + 90.0 * lv) * on) as u8));
             ui.painter().circle_filled(c, 27.0 + (5.0 + 5.0 * lv) * on, kit::with_alpha(accent, ((46.0 + 50.0 * lv) * on) as u8));
         }
-        let ring_id = resp.id.with("halka");
         if resp.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(ring_id, t_now));
+            crate::ui::kit::states::ripple_push(ui.ctx(), resp.id, t_now, 0.8);
         } else if live && self.audio.is_some() {
             let (beats, strength) = (self.heard.beats, self.heard.strength);
             let seen_id = resp.id.with("vurus");
@@ -332,26 +331,17 @@ impl App {
             if seen != Some(beats) {
                 ui.ctx().data_mut(|d| d.insert_temp(seen_id, beats));
                 if seen.is_some() && strength > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(ring_id, t_now));
+                    crate::ui::kit::states::ripple_push(ui.ctx(), resp.id, t_now, (strength - 0.5) / 0.5);
                 }
             }
         }
-        if let Some(at) = ui.ctx().data(|d| d.get_temp::<f64>(ring_id)) {
-            let k = ((t_now - at) / 0.5) as f32;
-            if (0.0..1.0).contains(&k) {
-                let e = crate::ui::anim::cubic_out(k);
-                ui.painter().circle_stroke(c, 27.0 + 14.0 * e, Stroke::new(2.0 * (1.0 - k), kit::with_alpha(accent, (170.0 * (1.0 - k)) as u8)));
-                ds::tick(ui.ctx());
-            }
-        }
+        crate::ui::kit::states::ripples(ui, resp.id, c, 28.0, 15.0, kit::with_alpha(accent, 200), 3.5, t_now, 0.8);
         let r = 27.0 * (1.0 + 0.04 * hv - 0.05 * pr + 0.02 * lv);
         kit::shadow(ui, Rect::from_center_size(c + vec2(0.0, 3.0), Vec2::splat(r * 2.0)), r, 14, [0, 4], Color32::from_black_alpha(60));
         ui.painter().circle_filled(c, r, ds::mix(super::spec::INK, Color32::from_rgb(44, 44, 52), 0.5 * hv));
         let tp = ds::anim(ui.ctx(), resp.id.with("ikon"), now.playing, 0.26);
         kit::morph::play_pause(ui.painter(), c + vec2(if tp < 0.5 { 1.5 } else { 0.0 }, 0.0), 19.0, tp, Color32::WHITE);
-        if now.buffering {
-            crate::ui::kit::states::arc_spinner(ui, c, 32.0, accent);
-        }
+        crate::ui::kit::states::loading_ring(ui, resp.id, c, 33.0, accent, now.buffering);
         kit::focus_ring(ui, &resp, play, 27.0);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && has {
             self.engine.send(Cmd::TogglePlay);

@@ -1,6 +1,6 @@
 [package]
 name = "soundify"
-version = "0.5.8"
+version = "0.5.9"
 edition = "2024"
 license = "GPL-3.0-or-later"
 default-run = "Soundify"
@@ -114,8 +114,8 @@ egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }
 arboard = { version = "3.7", default-features = false }
 muda = { version = "0.21", default-features = false }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow", "NSRunningApplication"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow", "NSRunningApplication", "NSImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "NSUserDefaults", "NSData"] }
 raw-window-handle = "0.6"
 # Sesten söz eklentisi (whisper.cpp, Metal): yalnız `sesten-soz` özelliğiyle, yardımcı programda.
 whisper-rs = { version = "0.16", features = ["metal"], optional = true }

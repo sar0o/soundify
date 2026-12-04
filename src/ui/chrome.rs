@@ -54,6 +54,23 @@ pub fn lights() -> Vec2 {
     if frame() == Frame::Mac { vec2(LIGHTS_X + 60.0, LIGHTS_CY + 12.0) } else { Vec2::ZERO }
 }
 
+/// Trafik ışıklarının son düğmesinin sağ kenarı (pencere noktası), yerleştirildikten sonra;
+/// daraltılmış kenar çubuğunda üçlü ortalandığında üst çubuktaki öğeler buna göre kayar.
+static LIGHTS_RIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn set_lights_right(x: f32) {
+    LIGHTS_RIGHT.store(x.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bilinmiyorsa (ilk kare, macOS dışı) `None`.
+pub(crate) fn lights_right() -> Option<f32> {
+    if frame() != Frame::Mac {
+        return None;
+    }
+    let x = f32::from_bits(LIGHTS_RIGHT.load(std::sync::atomic::Ordering::Relaxed));
+    (x > 0.0).then_some(x)
+}
+
 /// Windows/Linux'ta pencerenin en üstündeki kendi başlık şeridimizin yüksekliği: solda logo ve
 /// uygulama adı, sağda küçült/büyüt/kapat. Windows'ta başlık çubuğu 32–40 pt'dir; uygulamanın
 /// geri kalanı (kenar çubuğu, üst çubuk) bunun altından başlar — sistem penceresi gibi durur.

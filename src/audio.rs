@@ -42,11 +42,19 @@ pub struct Bus {
     gain: AtomicU32,
     paused: AtomicBool,
     flush_gen: AtomicU64,
+    /// Mikserin bu şeritten çektiği gerçek ses karesi sayısı (sessizlik dolgusu sayılmaz):
+    /// motor "çalıyor ama ses akmıyor" takılmasını buna bakarak yakalar.
+    fed: AtomicU64,
 }
 
 impl Bus {
     fn new() -> Self {
-        Self { gain: AtomicU32::new(1f32.to_bits()), paused: AtomicBool::new(false), flush_gen: AtomicU64::new(0) }
+        Self { gain: AtomicU32::new(1f32.to_bits()), paused: AtomicBool::new(false), flush_gen: AtomicU64::new(0), fed: AtomicU64::new(0) }
+    }
+
+    /// Şimdiye dek çalınan gerçek ses karesi (bkz. `fed`).
+    pub fn fed(&self) -> u64 {
+        self.fed.load(Relaxed)
     }
 
     pub fn set_gain(&self, g: f32) {
@@ -144,6 +152,7 @@ impl Iterator for LaneSource {
             } else {
                 let l = self.cons.try_pop().unwrap_or(0.0);
                 let r = self.cons.try_pop().unwrap_or(0.0);
+                self.bus.fed.fetch_add(1, Relaxed);
                 [l * self.gain, r * self.gain]
             };
         }
@@ -202,6 +211,9 @@ pub struct Output {
     pub active: Arc<AtomicBool>,
     /// Çıkan sesin anlık gücü (coşku modu, sözlerin parıltısı).
     pub meter: Arc<Meter>,
+    /// Aygıtın musluktan çektiği kare sayısı (boştayken de artar). Durursa çıkış akışı ölmüştür
+    /// (aygıt uykudan uyanmadı, sürücü akışı düşürdü): motor bunu görüp akışı yeniden açtırır.
+    pub pulled: Arc<AtomicU64>,
 }
 
 /// Çıkışa giden sesin kısa pencereli gücü: genel RMS ve bas bandının RMS'i (0..1, f32 bitleri),
@@ -386,7 +398,7 @@ impl BeatDetector {
 /// Ana mikseri kurar: motora `Mixer`, çıkışa bağlamak için `Output`.
 pub fn master() -> (rodio::mixer::Mixer, Output) {
     let (mixer, source) = rodio::mixer::mixer(2, MASTER_RATE);
-    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)), dsp: Arc::new(crate::dsp::Dsp::default()), active: Arc::new(AtomicBool::new(true)), meter: Arc::default() })
+    (mixer, Output { slot: Arc::new(std::sync::Mutex::new(source)), generation: Arc::new(AtomicU64::new(0)), dsp: Arc::new(crate::dsp::Dsp::default()), active: Arc::new(AtomicBool::new(true)), meter: Arc::default(), pulled: Arc::default() })
 }
 
 impl Output {
@@ -403,6 +415,7 @@ impl Output {
             state: crate::dsp::State::new(MASTER_RATE),
             active: self.active.clone(),
             meter: self.meter.clone(),
+            pulled: self.pulled.clone(),
             low: 0.0,
             beat: BeatDetector::new(CHUNK_MS),
             beat_hi: BeatDetector::high(CHUNK_MS),
@@ -429,6 +442,7 @@ struct Tap {
     state: crate::dsp::State,
     active: Arc<AtomicBool>,
     meter: Arc<Meter>,
+    pulled: Arc<AtomicU64>,
     /// Bas bandı için tek kutuplu alçak geçiren süzgecin durumu.
     low: f32,
     /// Vuruş yakalayıcılar: bas (güçlü vuruş, patlama) ve bas üstü (trampet, hi-hat: hafif vuruş).
@@ -632,6 +646,7 @@ impl Iterator for Tap {
             }
             self.buf.clear();
             self.pos = 0;
+            self.pulled.fetch_add((TAP_CHUNK / 2) as u64, Relaxed);
             self.measure_lead();
             if !self.active.load(Relaxed) {
                 self.buf.resize(TAP_CHUNK, 0.0);

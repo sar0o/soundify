@@ -144,12 +144,19 @@ impl App {
         let painter = ui.painter().with_clip_rect(stage.intersect(ui.clip_rect()));
         let drift = if live { t_now as f32 } else { 0.0 };
         let (w, h) = (stage.width(), stage.height());
-        blob(&painter, pos2(stage.left() + w * (0.08 + 0.02 * (drift * 0.21).sin()), stage.top() + h * 0.12), vec2(w * 0.42, h * 0.42), kit::with_alpha(pastel(tint, 0.55, 0.95), (190.0 * veil) as u8));
-        blob(&painter, pos2(stage.right() - w * (0.06 + 0.02 * (drift * 0.17).cos()), stage.bottom() - h * 0.08), vec2(w * 0.46, h * 0.44), kit::with_alpha(pastel(accent[1], 0.45, 0.96), (170.0 * veil) as u8));
+        super::cover_fx::blobs_in(
+            &painter,
+            stage,
+            radius,
+            &[
+                (pos2(stage.left() + w * (0.08 + 0.02 * (drift * 0.21).sin()), stage.top() + h * 0.12), vec2(w * 0.42, h * 0.42), kit::with_alpha(pastel(tint, 0.55, 0.95), (190.0 * veil) as u8)),
+                (pos2(stage.right() - w * (0.06 + 0.02 * (drift * 0.17).cos()), stage.bottom() - h * 0.08), vec2(w * 0.46, h * 0.44), kit::with_alpha(pastel(accent[1], 0.45, 0.96), (170.0 * veil) as u8)),
+            ],
+        );
         if dark > 0.0 {
             let deep = ds::mix(tint, Color32::from_rgb(10, 10, 14), 0.55);
             ui.painter().rect_filled(stage, radius, kit::with_alpha(deep, (232.0 * dark) as u8));
-            blob(&painter, stage.center_top() + vec2(0.0, h * 0.1), vec2(w * 0.6, h * 0.5), kit::with_alpha(tint, (70.0 * dark) as u8));
+            super::cover_fx::blobs_in(&painter, stage, radius, &[(stage.center_top() + vec2(0.0, h * 0.1), vec2(w * 0.6, h * 0.5), kit::with_alpha(tint, (70.0 * dark) as u8))]);
         }
         if live {
             ds::tick_hz(&ctx, 30.0);
