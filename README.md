@@ -11,7 +11,7 @@ is how I stopped doing that: both services land in one library and one queue, so
 and a SoundCloud upload play back to back, with a crossfade in between.
 
 It's a real desktop app written in Rust, not a web page in a window. It opens straight away and
-sits at 30–40 MB of memory on Windows, around 200 MB on macOS.
+sits at 30–40 MB of memory on Windows.
 
 This repository is the source. Installers live in
 [sar0o/soundify-releases](https://github.com/sar0o/soundify-releases/releases/latest).
