@@ -226,6 +226,33 @@ jobs:
           $env:SOUNDIFY_KAPAN = "12"
           $p = Start-Process -FilePath app/Soundify.exe -PassThru
           if (-not $p.WaitForExit(40000)) { $p.Kill() }
+      - name: Bellek ölçümü (tam ekran oyun benzetimi)
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          SOUNDIFY_KURULUM: yok
+        run: |
+          # Görev Yöneticisi'nin "Bellek" sütunu özel çalışma kümesidir: uygulama kendi günlüğüne
+          # ("bellek:" satırları) yazar. Önce pencere önde, sonra ekranı kaplayan kenarlıksız bir
+          # pencere (oyun gibi) öne gelir, sonra kapanır.
+          $cfg = Join-Path $env:RUNNER_TEMP "cfg-bellek"
+          $env:SOUNDIFY_CONFIG_DIR = $cfg
+          $env:SOUNDIFY_ROUTE = "home"
+          $env:SOUNDIFY_SIZE = "1400x900"
+          $env:SOUNDIFY_RAPOR_SN = "4"
+          $env:SOUNDIFY_KAPAN = "110"
+          Remove-Item Env:SOUNDIFY_SHOT -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath app/Soundify.exe -PassThru
+          function Mem($tag) { $p.Refresh(); "{0} {1,6:N1} sn  çalışma {2,6:N1} MB  özel bayt {3,6:N1} MB" -f $tag, ((Get-Date) - $p.StartTime).TotalSeconds, ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB) }
+          1..9 | ForEach-Object { Start-Sleep 4; Mem "ön   " }
+          $script = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.TopMost = $true; $f.BackColor = "Black"; $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)'
+          $game = Start-Process powershell -ArgumentList '-NoProfile', '-Command', $script -PassThru
+          1..14 | ForEach-Object { Start-Sleep 4; Mem "oyun " }
+          Stop-Process -Id $game.Id -Force
+          1..6 | ForEach-Object { Start-Sleep 4; Mem "sonra" }
+          if (-not $p.WaitForExit(30000)) { $p.Kill() }
+          Get-Content (Join-Path $cfg "soundify.log") | Select-String "bellek:"
+          Copy-Item (Join-Path $cfg "soundify.log") shots/bellek.log -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
           name: windows-screens

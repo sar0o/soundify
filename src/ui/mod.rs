@@ -989,7 +989,7 @@ impl App {
                 // Dökümün nereye gittiğini ayırmak için: GPU dokuları (Windows'ta ekran sürücüsü
                 // çoğunun bir kopyasını süreç belleğinde tutar) ve bellekteki görsel sayısı.
                 let tex: usize = ctx.tex_manager().read().allocated().map(|(_, m)| m.bytes_used()).sum();
-                log::info!("bellek: {} MB (profil {}, pencere durumu {}, dokular {} MB, görsel {})", fp >> 20, self.mem.key(), ds::background(), tex >> 20, self.images.len());
+                log::info!("bellek: {} MB (profil {}, pencere durumu {}, dokular {} MB, görsel {}) {}", fp >> 20, self.mem.key(), ds::background(), tex >> 20, self.images.len(), crate::memory_detail());
             }
         }
         if t - self.cache_pruned > 60.0 {

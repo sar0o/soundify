@@ -120,6 +120,26 @@ pub fn memory_footprint() -> Option<u64> {
     }
 }
 
+/// Windows: bellek ayrıntısı (MB) günlük için: özel çalışma kümesi (Görev Yöneticisi'nin "Bellek"i),
+/// bütün çalışma kümesi, ayrılmış özel bellek (commit). Neyin RAM'de durduğunu ayırmak için.
+pub fn memory_detail() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2},
+            Threading::GetCurrentProcess,
+        };
+        let mut c: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        // SAFETY: `c` doğru boyutta; EX2 yapısı PROCESS_MEMORY_COUNTERS ile başlar.
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
+        if ok != 0 {
+            return format!("özel çalışma {} MB, çalışma {} MB, ayrılmış {} MB", c.PrivateWorkingSetSize >> 20, c.WorkingSetSize >> 20, c.PrivateUsage >> 20);
+        }
+    }
+    String::new()
+}
+
 /// Bu iş parçacığının ayırıcısındaki boş sayfaları sisteme geri ver (`force`: bütün süreç).
 /// mimalloc yalnız Apple/Linux'ta; Windows'ta sistem yığını (`compact_heap` birleştirir).
 pub fn heap_collect(force: bool) {
