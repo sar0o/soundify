@@ -1,8 +1,11 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.7
+- [gorunum] Lime is green on the home page too: the glow at the top of the home page follows the theme's green instead of the playing cover in Lime, so it no longer looks like Night at first glance.
+
 ## 0.5.6
 - [guncelle] Linux: Soundify now runs on Linux. The AppImage opens without installing and updates itself; there is also a .deb package for Debian, Ubuntu and Mint.
-- [gorunum] Lime theme: the site's green palette in the app. Green-tinted surfaces, a green glow on the home page, lime icons and selected menu, a gradient play button; clearly different from Night now.
+- [gorunum] Lime theme: the site's green palette in the app. Green-tinted surfaces, lime icons and selected menu, a gradient play button; clearly different from Night now.
 - [sihir] The fluid backdrop is back: a silky flow from the cover's three colours that gently breathes with the music. It also runs on the Light profile.
 - [ses] Instrument effects in Hype mode: a melody beam, a bass floor glow, a vocal halo, hi-hat sparkles and a closing light at the end of the song. Intensity setting: Calm, Normal, Intense.
 - [soz] Timing lyrics by hand, rebuilt: your reaction time and the audio delay are subtracted for you; when you finish, the song plays again, you can shift every line earlier or later together, and undo the last tap.

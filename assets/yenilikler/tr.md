@@ -2,9 +2,12 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.7
+- [gorunum] Lime ana sayfada da yeşil: Ana sayfanın üstündeki ışık Lime temasında çalan kapağın rengi yerine temanın yeşiline döner; Lime artık ilk bakışta Gece'den ayrılıyor.
+
 ## 0.5.6
 - [guncelle] Linux sürümü: Soundify artık Linux'ta da çalışıyor. AppImage kurulumsuz açılır ve kendini günceller; Debian, Ubuntu ve Mint için .deb paketi de var.
-- [gorunum] Lime teması: Sitenin yeşil paleti uygulamada. Yeşile çalan yüzeyler, ana sayfada yeşil ışık, lime simgeler ve seçili menü, degradeli oynat düğmesi; Gece temasından artık açıkça ayrı.
+- [gorunum] Lime teması: Sitenin yeşil paleti uygulamada. Yeşile çalan yüzeyler, lime simgeler ve seçili menü, degradeli oynat düğmesi; Gece temasından artık açıkça ayrı.
 - [sihir] Akışkan zemin geri döndü: Kapağın üç renginden ipeksi bir akış, müzikle hafifçe nefes alıyor. Hafif profilde de çalışıyor.
 - [ses] Coşku modunda enstrüman efektleri: Melodi hüzmesi, basla gelen zemin ışığı, vokal halesi, hi-hat parıltıları ve şarkı sonunda kapanış ışığı. Yoğunluk ayarı: Sakin, Normal, Yoğun.
 - [soz] Sözleri elle zamanlama yenilendi: Tepki süresi ve ses gecikmesi kendiliğinden düşülüyor; bitirince şarkı baştan çalar, bütün satırları birlikte erkene ya da geçe kaydırabilir, son dokunuşu geri alabilirsin.
