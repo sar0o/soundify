@@ -469,7 +469,8 @@ pub enum Cmd {
     CheckUpdate(bool),
     InstallUpdate,
     /// Bellek bekçisi: sayfa önbelleklerini boşalt (çalanla ilgili olanlar kalır).
-    TrimCaches,
+    /// Sayfa önbelleklerini boşalt; verilen anahtarların (açık sayfa) sayfaları kalır.
+    TrimCaches(Vec<String>),
     /// Sanatçıyı gizle (bir daha çalınmaz, kuyrukta atlanır) ya da geri al: (anahtar, ad, gizle).
     HideArtist(String, String, bool),
     /// Takip edilen podcast'ler; podcast araması; podcast'i takip et / bırak.
@@ -2176,7 +2177,7 @@ impl Engine {
                     let _ = tx.send(Ev::UpdateDownloaded(r));
                 });
             }
-            Cmd::TrimCaches => {
+            Cmd::TrimCaches(open) => {
                 let (keep, keep_list) = {
                     let s = self.st();
                     let keep = s.now_track().map(|t| t.artist_key());
@@ -2187,9 +2188,9 @@ impl Engine {
                     (keep, keep_list)
                 };
                 let mut st = self.st();
-                st.artist_pages.retain(|k, _| Some(k) == keep.as_ref());
-                st.album_pages.clear();
-                st.discographies.clear();
+                st.artist_pages.retain(|k, _| Some(k) == keep.as_ref() || open.contains(k));
+                st.album_pages.retain(|k, _| open.contains(k));
+                st.discographies.retain(|k, _| open.contains(k));
                 st.browse_pages.clear();
                 st.show_pages.clear();
                 st.artist_photos.clear();

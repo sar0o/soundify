@@ -1,5 +1,9 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.13
+- [duzelt] All your likes really show up now: with a large library most liked songs were never loaded. Their details were requested one song at a time and Spotify stopped answering after a few hundred, so in a library of 6,000+ likes only ~300 had a title; the rest never appeared in searches (only some of an artist's songs showed up). Details now come in batches of 200 per request, and every like loads.
+- [sayfa] The artist page keeps its discography: on Windows the memory saver deleted the page you were looking at every few seconds and never asked for it again, so the discography vanished and only your liked songs were left. The open page is now always kept.
+
 ## 0.5.12
 - [duzelt] Searching Liked Songs finds everything: searching for a song or artist in Liked Songs showed only some of the matches, because only the first ~400 likes were fully loaded. All your likes are loaded now, featured artists count too, and "ş" and "s" are no longer the same letter: "şam" finds only Şam, while "sam" finds both.
 - [soz] Search by lyrics: type a line from a song (three words or more) in search and the song shows up, from your own library first.

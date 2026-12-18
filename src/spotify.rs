@@ -1334,16 +1334,69 @@ impl Spotify {
     }
 
     /// Birden çok parçanın meta verisi, paralel. Başarısız olanlar atlanır.
+    /// Parça metası toplu: tek istekte 200 parça (extended-metadata). Parça parça istemek
+    /// ~300 istekten sonra Spotify'ın sınırına takılıyor, kalan binlerce beğeni hiç
+    /// yüklenmiyordu (aramada görünmüyorlardı).
+    async fn track_meta_batch(&self, uris: &[String]) -> std::collections::HashMap<String, librespot::metadata::Track> {
+        use librespot::metadata::Metadata;
+        use librespot::protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
+        use librespot::protocol::extension_kind::ExtensionKind;
+        use protobuf::{EnumOrUnknown, Message};
+        let mut out = std::collections::HashMap::new();
+        let chunks: Vec<Vec<String>> = uris.iter().filter(|u| u.starts_with("spotify:track:")).cloned()
+            .collect::<Vec<_>>().chunks(200).map(<[String]>::to_vec).collect();
+        let mut pages = stream::iter(chunks).map(|chunk| async move {
+            let req = BatchedEntityRequest {
+                entity_request: chunk.iter().map(|u| EntityRequest {
+                    entity_uri: u.clone(),
+                    query: vec![ExtensionQuery { extension_kind: EnumOrUnknown::new(ExtensionKind::TRACK_V4), ..Default::default() }],
+                    ..Default::default()
+                }).collect(),
+                ..Default::default()
+            };
+            for attempt in 0..3u64 {
+                match self.session.spclient().get_extended_metadata(req.clone()).await {
+                    Ok(r) => return Some(r),
+                    Err(e) => {
+                        log::info!("toplu parça metası ({} parça): {e}; yeniden {}", chunk.len(), attempt + 1);
+                        tokio::time::sleep(std::time::Duration::from_secs(1 + attempt * 2)).await;
+                    }
+                }
+            }
+            None
+        }).buffered(2);
+        while let Some(res) = pages.next().await {
+            let Some(res) = res else { continue };
+            for em in &res.extended_metadata {
+                for d in &em.extension_data {
+                    let uri = d.entity_uri.clone();
+                    let Some(any) = d.extension_data.as_ref() else { continue };
+                    let Ok(msg) = librespot::protocol::metadata::Track::parse_from_bytes(&any.value) else { continue };
+                    let Ok(id) = SpotifyUri::from_uri(&uri) else { continue };
+                    if let Ok(t) = librespot::metadata::Track::parse(&msg, &id) {
+                        out.insert(uri, t);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub async fn tracks_meta(&self, uris: Vec<String>) -> Vec<Track> {
+        let batch = std::sync::Arc::new(if uris.len() > 3 { self.track_meta_batch(&uris).await } else { Default::default() });
         stream::iter(uris)
             .map(|uri| {
                 let s = self.session.clone();
+                let batch = batch.clone();
                 async move {
                     let id = SpotifyUri::from_uri(&uri).ok()?;
-                    let t = tokio::time::timeout(
-                        std::time::Duration::from_secs(8),
-                        librespot::metadata::Track::get(&s, &id),
-                    ).await.ok()?.ok()?;
+                    let t = match batch.get(&uri) {
+                        Some(t) => t.clone(),
+                        None => tokio::time::timeout(
+                            std::time::Duration::from_secs(8),
+                            librespot::metadata::Track::get(&s, &id),
+                        ).await.ok()?.ok()?,
+                    };
                     let covers = &t.album.covers;
                     let cover = covers
                         .iter()

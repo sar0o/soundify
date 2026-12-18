@@ -2786,3 +2786,22 @@ fn filtered_playlist_keeps_rows_while_scrolling() {
     }
     assert!(problems.is_empty(), "süzülmüş liste:\n{}", problems.join("\n"));
 }
+
+/// Bellek boşaltma, ekranda açık olan sanatçının sayfasını (diskografi) silmez; başkalarınınkini siler.
+#[test]
+fn trimming_memory_keeps_the_open_artist_page() {
+    let mut h = app();
+    let open = "spotify:artist:acik".to_string();
+    let other = "spotify:artist:baska".to_string();
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        for k in [&open, &other] {
+            st.artist_pages.insert(k.clone(), crate::model::ArtistPage { key: k.clone(), name: "Şam".into(), ..Default::default() });
+        }
+    }
+    h.state_mut().go(crate::ui::Route::Artist(open.clone()));
+    let ctx = h.ctx.clone();
+    h.state_mut().trim_memory(&ctx);
+    until(&mut h, "diğer sanatçı boşaltılsın", |a| !a.engine.state.lock().unwrap().artist_pages.contains_key(&other));
+    assert!(h.state().engine.state.lock().unwrap().artist_pages.contains_key(&open), "açık sayfa kalmalı");
+}

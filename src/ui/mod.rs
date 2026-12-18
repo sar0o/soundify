@@ -971,7 +971,14 @@ impl App {
     /// Ekranda olmayan görselleri ve sayfa önbelleklerini boşalt, belleği sisteme geri ver.
     pub(crate) fn trim_memory(&mut self, ctx: &egui::Context) {
         self.evict_hidden(ctx);
-        self.engine.send(Cmd::TrimCaches);
+        // Açık olan sanatçı/albüm sayfası boşaltılmaz: Windows'ta bekçi 5 sn'de bir buraya
+        // geliyor, bakılan sanatçının diskografisi siliniyor ve bir daha istenmiyordu.
+        let keep: Vec<String> = match &self.nav.cur {
+            Route::Artist(k) | Route::Album(k) | Route::Discography(k) => vec![k.clone()],
+            _ => Vec::new(),
+        };
+        self.requested_pages.retain(|k| keep.contains(k));
+        self.engine.send(Cmd::TrimCaches(keep));
         mem::release();
     }
 

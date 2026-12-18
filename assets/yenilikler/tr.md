@@ -2,6 +2,10 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.13
+- [duzelt] Bütün beğeniler gerçekten görünüyor: Büyük kütüphanede beğenilerin çoğu hiç yüklenmiyordu. Parça bilgileri tek tek isteniyor, Spotify birkaç yüz istekten sonra cevap vermeyi kesiyordu; 6.000'den fazla beğenide yalnız ~300'ünün adı geliyor, gerisi aramada hiç çıkmıyordu (bir sanatçının şarkılarının yalnız bir kısmı görünüyordu). Artık bilgiler 200'lük topluca isteniyor, bütün beğeniler yükleniyor.
+- [sayfa] Sanatçı sayfasında diskografi kaybolmuyor: Windows'ta bellek tasarrufu birkaç saniyede bir baktığın sayfayı siliyor ve bir daha istemiyordu; diskografi kayboluyor, yalnız beğendiğin parçalar kalıyordu. Açık sayfa artık hep korunuyor.
+
 ## 0.5.12
 - [duzelt] Beğenilerde arama her şeyi buluyor: Beğenilen şarkılarda şarkı ya da sanatçı arayınca eşleşmelerin yalnız bir kısmı çıkıyordu, çünkü yalnız ilk ~400 beğeni tam yükleniyordu. Artık bütün beğeniler yükleniyor, düet/feat sanatçıları da aranıyor ve "ş" ile "s" artık aynı harf sayılmıyor: "şam" yalnız Şam'ı, "sam" ikisini de buluyor.
 - [soz] Sözle arama: Aramaya bir şarkının sözünden bir parça yazınca (üç kelime ya da daha fazla) şarkı çıkıyor, önce kendi kütüphanenden.
