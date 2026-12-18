@@ -32,6 +32,7 @@ pub mod photos;
 pub mod queue;
 pub mod recommend;
 pub mod scstream;
+mod search;
 pub mod soundcloud;
 pub mod spotify;
 pub mod stations;

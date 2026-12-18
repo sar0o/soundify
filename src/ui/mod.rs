@@ -320,6 +320,7 @@ pub struct App {
     pub(crate) rediscover_cache: Option<((usize, usize), Vec<Track>)>,
     /// Albüm önbelleği: (beğenilerdeki yüklü parça sayısı, albümler).
     albums_cache: Option<(usize, std::rc::Rc<Vec<data::AlbumInfo>>)>,
+    artist_tracks_cache: std::cell::RefCell<Option<data::ArtistTracksCache>>,
     /// Geliştirme: `SOUNDIFY_SHOT=yol.png` verilirse açılıştan sonra pencerenin görüntüsünü kaydeder.
     shot: Option<(std::path::PathBuf, std::time::Instant)>,
     /// Geliştirme: `SOUNDIFY_DEMO_PLAY` verilirse beğeniler yüklenince kısık sesle çalmaya başlar.
@@ -606,6 +607,7 @@ impl App {
             forget_images: false,
             seek_drag: None,
             albums_cache: None,
+            artist_tracks_cache: Default::default(),
             rediscover_cache: None,
             stats_cache: None,
             shot: std::env::var_os("SOUNDIFY_SHOT").map(|p| (p.into(), std::time::Instant::now())),
@@ -753,6 +755,7 @@ impl App {
     }
 
     fn reset_page_state(&mut self) {
+        self.artist_tracks_cache.get_mut().take();
         self.filter.clear();
         self.filter_play = false;
         self.sort = None;

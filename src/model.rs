@@ -213,7 +213,8 @@ pub fn fmt_duration(ms: u64) -> String {
 }
 
 /// Sanatçı ya da albüm sayfasındaki bir yayın kartı.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AlbumCard {
     pub source: Source,
     /// Spotify: "spotify:album:…"; SoundCloud: playlist kimliği.
@@ -221,7 +222,8 @@ pub struct AlbumCard {
     pub name: String,
     pub year: Option<i32>,
     /// "Albüm", "Single", "EP", "Playlist"…
-    pub kind: &'static str,
+    #[serde(deserialize_with = "static_kind")]
+    pub kind: Kind,
     pub image: Option<String>,
     /// Arama sonuçlarında sanatçı adı (sanatçı sayfasında boş).
     pub artist: String,
@@ -230,6 +232,35 @@ pub struct AlbumCard {
     /// Yayın tarihi, okunur ("11 Eylül 2026"; yalnız yıl biliniyorsa yıl).
     pub date: String,
     pub tracks: Option<u32>,
+}
+
+/// Takma ad: serde `&'static str` alanını ödünç alma sanıp `'de: 'static` istemesin.
+pub type Kind = &'static str;
+
+/// Diskteki önbellekten okunan yayın türü: bilinen adlar sabit dizgeye döner, bilinmeyen
+/// (az sayıda) tür bir kez sızdırılır.
+fn static_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    let k = String::deserialize(d)?;
+    Ok(match k.as_str() {
+        "" => "",
+        "Albüm" => "Albüm",
+        "Single" => "Single",
+        "EP" => "EP",
+        "Derleme" => "Derleme",
+        "Playlist" => "Playlist",
+        _ => {
+            static EXTRA: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+            let mut extra = EXTRA.lock().unwrap();
+            match extra.iter().find(|e| **e == k) {
+                Some(e) => e,
+                None => {
+                    let e: &'static str = Box::leak(k.into_boxed_str());
+                    extra.push(e);
+                    e
+                }
+            }
+        }
+    })
 }
 
 impl AlbumCard {
@@ -305,8 +336,17 @@ pub struct NewRelease {
     pub artist_image: Option<String>,
 }
 
-/// Servisten çekilen sanatçı sayfası.
-#[derive(Debug, Clone, Default)]
+impl ArtistPage {
+    /// Spotify'ın zengin özeti gelmemiş (yedek meta verisiyle kurulmuş) eksik sayfa:
+    /// aylık dinleyici yok ya da popüler parça/yayın hiç yok.
+    pub fn is_thin(&self) -> bool {
+        self.source == Source::Spotify && (self.monthly.is_none() || self.top.is_empty() && self.albums.is_empty() && self.singles.is_empty())
+    }
+}
+
+/// Servisten çekilen sanatçı sayfası (diskte önbelleklenir: kv `sanatci_sayfa:<anahtar>`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArtistPage {
     pub key: String,
     pub source: Source,

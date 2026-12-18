@@ -94,6 +94,10 @@ impl App {
                 icons::paint_at(ui.painter(), pos2(r.left() + 9.0, r.center().y), 15.0, Icon::Info, ds::text2());
                 kit::text(ui, pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, p, ds::small(), ds::text2(), w);
             }
+            if stale {
+                states::skeleton_rows(ui, 6);
+                return;
+            }
             if let Some(e) = err
                 && nothing
             {
@@ -123,7 +127,7 @@ impl App {
                     let w = ui.available_width();
                     let wide = w > 760.0;
                     // En iyi sonuç: adı aramayla birebir eşleşen sanatçı, yoksa ilk parça.
-                    let top_artist = artists.iter().find(|a| a.name.to_lowercase() == query.to_lowercase()).cloned();
+                    let top_artist = artists.iter().find(|a| crate::search::Query::new(&query).exact(&a.name)).cloned();
                     if wide {
                         let left_w = (w * 0.4).min(420.0);
                         let few: Vec<usize> = shown_tracks.iter().take(4).cloned().collect();

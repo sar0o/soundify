@@ -27,7 +27,11 @@ impl App {
         let q = self.search.trim().to_string();
         let covers: Vec<Option<String>> = {
             let st = self.engine.state.lock().unwrap();
-            st.search.albums.iter().map(|a| a.image.clone()).chain(st.search.artists.iter().map(|a| a.image.clone())).collect()
+            if st.search.query == q {
+                st.search.albums.iter().map(|a| a.image.clone()).chain(st.search.artists.iter().map(|a| a.image.clone())).collect()
+            } else {
+                Vec::new()
+            }
         };
         let (title, meta) = if q.is_empty() { (t!("chill.arama_bos").to_string(), t!("chill.arama_bos_alt").to_string()) } else { (format!("“{q}”"), t!("chill.arama_alt").to_string()) };
         self.chill_wrapped(ui, card, &title, &meta, &covers, |app, ui| app.search_page(ui));

@@ -83,8 +83,8 @@ release, never in the repository.
 ## License
 
 GPL-3.0-or-later ([LICENSE](LICENSE)) — take it, change it, ship it, as long as what you ship
-stays open under the same terms. Vendored code keeps its own license: `vendor/librespot-core`
-and `vendor/sysinfo` are MIT, `vendor/winit` Apache-2.0, `vendor/whisper-rs-sys` Unlicense.
+stays open under the same terms. Vendored code keeps its own license: `vendor/librespot-core`,
+`vendor/librespot-connect` and `vendor/sysinfo` are MIT, `vendor/winit` Apache-2.0, `vendor/whisper-rs-sys` Unlicense.
 Fonts sit under `assets/fonts` with their licenses next to them, and Settings → About lists all
 of it inside the app.
 

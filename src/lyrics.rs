@@ -351,6 +351,30 @@ pub async fn genius(http: &reqwest::Client, artist: &str, title: &str) -> Result
     Ok(Some(Lyrics { synced: false, lines: lines.into_iter().map(|l| (0, l)).collect(), words: Vec::new(), provider: "Genius".into(), color: None, approx: false, span_ms: 0, heard: false }))
 }
 
+/// Söz parçasıyla şarkı bul (Genius'un "lyric" bölümü sözlerin içinde arar):
+/// en fazla `n` adet (başlık, sanatçı), önce söz eşleşmeleri sonra başlık eşleşmeleri.
+pub async fn search_by_lyrics(http: &reqwest::Client, q: &str, n: usize) -> Vec<(String, String)> {
+    let Ok(url) = reqwest::Url::parse_with_params("https://genius.com/api/search/multi", &[("per_page", "5"), ("q", q)]) else {
+        return Vec::new();
+    };
+    let Ok(resp) = http.get(url).header("User-Agent", UA).timeout(Duration::from_secs(8)).send().await else { return Vec::new() };
+    let Ok(v) = resp.json::<Value>().await else { return Vec::new() };
+    let sections = v["response"]["sections"].as_array().cloned().unwrap_or_default();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for kind in ["lyric", "song"] {
+        for h in sections.iter().filter(|s| s["type"] == kind).flat_map(|s| s["hits"].as_array().cloned().unwrap_or_default()) {
+            let r = &h["result"];
+            let (Some(title), Some(artist)) = (r["title"].as_str(), r["primary_artist"]["name"].as_str()) else { continue };
+            let pair = (title.trim().to_string(), artist.trim().to_string());
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+    }
+    out.truncate(n);
+    out
+}
+
 /// Elle yapıştırılan düz metinden sözler ("elle" sağlayıcısı; zamansız, boş satırlar atlanır).
 pub fn from_text(text: &str) -> Lyrics {
     let lines: Vec<(u64, String)> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (0, l.to_string())).collect();

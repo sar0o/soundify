@@ -7,7 +7,10 @@
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
-    System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL},
+    System::Threading::{
+        BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread, NORMAL_PRIORITY_CLASS, SetPriorityClass, SetThreadPriority,
+        THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
+    },
     UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect},
 };
 
@@ -167,13 +170,25 @@ pub(crate) fn spawn_memory_guard() {
         use std::time::{Duration, Instant};
         let mut last = Instant::now();
         let mut over_logged = Instant::now() - Duration::from_secs(600);
+        let mut low = false;
         loop {
             std::thread::sleep(Duration::from_millis(1000));
             let level = super::ds::background();
+            // Oyun (ya da gizli pencere) varken bütün işlem "normalin altı" önceliğe iner:
+            // şarkı başlarken çözme/söz eşleme/kapak işleri oyunun karelerinden çalmasın.
+            // Ses çıkışı iş parçacığı (cpal, TIME_CRITICAL) bu sınıfta da en üstte kalır.
+            let want_low = level >= 2;
+            if want_low != low {
+                low = want_low;
+                unsafe { SetPriorityClass(GetCurrentProcess(), if low { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) };
+                log::info!("işlem önceliği: {}", if low { "normalin altı (oyun/gizli)" } else { "normal" });
+            }
             if level == 0 {
                 continue;
             }
-            let every = Duration::from_secs(if level >= 2 { 2 } else { 6 });
+            // Sık boşaltma, müzik çalarken sayfaları sürekli geri yükletip oyunda takılma yapar:
+            // oyunda 5 sn'de bir yeter (sınır aşılırsa).
+            let every = Duration::from_secs(if level >= 2 { 5 } else { 6 });
             if last.elapsed() < every {
                 continue;
             }

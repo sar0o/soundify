@@ -732,12 +732,15 @@ impl App {
 
     /// Süzgeç ve sıralamaya göre gösterilecek satırlar (`tracks` içine indeksler).
     pub(crate) fn visible_rows(&self, tracks: &[Track]) -> Vec<usize> {
-        let f = search_fold(self.filter.trim());
+        // Global aramayla aynı kural: "şam" yalnız Şam'ı bulur, "sam" ikisini de (önce Sam).
+        let q = crate::search::Query::new(self.filter.trim());
+        let empty = self.filter.trim().is_empty();
         let mut rows: Vec<usize> = (0..tracks.len())
             .filter(|&i| {
-                f.is_empty() || {
+                empty || {
                     let t = &tracks[i];
-                    search_fold(&t.title).contains(&f) || search_fold(&t.artist).contains(&f) || search_fold(&t.album).contains(&f)
+                    q.matches(&t.title) || q.matches(&t.artist) || q.matches(&t.album)
+                        || t.artist_links().iter().any(|&(name, _)| q.matches(name))
                 }
             })
             .collect();
@@ -748,30 +751,7 @@ impl App {
     }
 }
 
-/// Arama için sadeleştirilmiş metin: küçük harf, aksansız, Türkçe harfler Latin karşılığıyla
-/// ("Işık" → "isik", "Beyoncé" → "beyonce"); yazarken ikisi de bulunsun.
-pub(crate) fn search_fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .filter_map(|c| {
-            Some(match c {
-                'ı' | 'í' | 'ì' | 'î' | 'ï' => 'i',
-                '\u{307}' => return None, // "İ".to_lowercase() → i + birleşik nokta
-                'ş' | 'ś' | 'š' => 's',
-                'ç' | 'ć' | 'č' => 'c',
-                'ğ' => 'g',
-                'ö' | 'ó' | 'ò' | 'ô' | 'õ' | 'ø' => 'o',
-                'ü' | 'ú' | 'ù' | 'û' => 'u',
-                'é' | 'è' | 'ê' | 'ë' => 'e',
-                'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-                'ñ' => 'n',
-                'ý' | 'ÿ' => 'y',
-                'ž' | 'ź' | 'ż' => 'z',
-                c => c,
-            })
-        })
-        .collect()
-}
+pub(crate) use crate::search::fold as search_fold;
 
 /// `visible_rows_in` önbelleğinin anahtarı. Parça listesi paylaşımlı ve değişmez (`Arc<Vec<_>>`):
 /// adresi, uzunluğu ve birkaç parçanın kimliği listeyi tanır.

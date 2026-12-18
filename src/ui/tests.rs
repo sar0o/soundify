@@ -2414,6 +2414,159 @@ fn seed_search(h: &mut Harness<'static, App>, q: &str) {
     app.go(Route::Search);
 }
 
+#[test]
+fn changing_query_never_renders_the_previous_tracks() {
+    let mut h = app();
+    seed_search(&mut h, "drake");
+    h.run_steps(8);
+    assert!(visible_texts(&h).0.iter().any(|(s, _)| s.contains("Drake şarkısı")));
+    // Yazı güncellendi ama gecikmeli yeni istek henüz gönderilmedi.
+    h.state_mut().search = "şam".into();
+    h.run_steps(4);
+    assert!(!visible_texts(&h).0.iter().any(|(s, _)| s.contains("Drake şarkısı")));
+}
+
+#[test]
+fn artist_likes_cache_reuses_rows_and_invalidates_equal_length_updates() {
+    let h = app();
+    let key = "spotify:artist:cached";
+    let make_track = |title: &str| {
+        let mut t = Track::stub(Source::Spotify, "spotify:track:cached".into());
+        t.title = title.into();
+        t.artist = "Ana Sanatçı, Konuk Sanatçı".into();
+        t.artist_id = "spotify:artist:primary".into();
+        t.artists = crate::model::encode_artists([("Ana Sanatçı", t.artist_id.as_str()), ("Konuk Sanatçı", key)]);
+        t
+    };
+    let first_source = Arc::new(vec![make_track("Önceki parça")]);
+    let old_source = Arc::downgrade(&first_source);
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        st.lists.entry(ListId::LikedAll).or_default().tracks = first_source;
+    }
+    let first = h.state().artist_tracks_shared(key);
+    assert_eq!(first[0].title, "Önceki parça");
+    assert!(Arc::ptr_eq(&first, &h.state().artist_tracks_shared(key)));
+
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        st.lists.get_mut(&ListId::LikedAll).unwrap().tracks = Arc::new(vec![make_track("Düzeltilen parça")]);
+    }
+    assert!(old_source.upgrade().is_none(), "cache must not retain the old whole library");
+    let updated = h.state().artist_tracks_shared(key);
+    assert_eq!(updated[0].title, "Düzeltilen parça");
+    assert!(!Arc::ptr_eq(&first, &updated));
+}
+
+// BEGIN SOUNDiFY_SEARCH_BENCH
+/// Comparable, offline App fixture: no Spotify account, hardware audio, GPU, or file writes.
+/// Run alone with --ignored --exact --nocapture --test-threads=1.
+#[test]
+#[ignore]
+fn search_artist_performance() {
+    use crate::engine::Cmd;
+    use crate::model::{ArtistRef, SearchResults};
+    use std::time::Instant;
+
+    fn report(stage: &str, samples: &mut [f64], rss: &mut [u64]) {
+        samples.sort_by(f64::total_cmp);
+        rss.sort_unstable();
+        let percentile = |p: usize| samples[(samples.len() - 1) * p / 100];
+        let footprint = rss[rss.len() / 2] as f64 / (1024.0 * 1024.0);
+        println!("BENCH stage={stage} samples={} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} footprint_p50_mib={footprint:.2}",
+                 samples.len(), percentile(50), percentile(95), percentile(99));
+    }
+
+    fn render_samples(h: &mut Harness<'static, App>, stage: &str) {
+        h.run_steps(24);
+        let mut frames = Vec::with_capacity(240);
+        let mut rss = Vec::with_capacity(12);
+        for i in 0..240 {
+            let t = Instant::now();
+            h.step();
+            frames.push(t.elapsed().as_secs_f64() * 1000.0);
+            if i % 20 == 19 {
+                rss.push(crate::memory_footprint().expect("process footprint"));
+            }
+        }
+        report(stage, &mut frames, &mut rss);
+    }
+
+    let artists = ["Işık Erdem", "Çınar Ada", "Gökçe Fırat", "Mélanie Nord", "Atlas Kaya", "Ada Kent", "Nora Sel", "Deniz Dal"];
+    let key = "spotify:artist:fixture0";
+    let all: Vec<Track> = (0..12_000).map(|i| {
+        let mut t = Track::stub(Source::Spotify, format!("spotify:track:fixture{i:015}"));
+        let primary = i % artists.len();
+        t.title = format!("Gece Kaydı {i}");
+        t.artist = artists[primary].into();
+        t.artist_id = format!("spotify:artist:fixture{primary}");
+        t.album = format!("Stüdyo Albümü {}", i / 12);
+        t.duration_ms = 180_000;
+        if i % 9 == 0 && primary != 0 {
+            t.artist.push_str(", Işık Erdem");
+            t.artists = crate::model::encode_artists([(artists[primary], t.artist_id.as_str()), (artists[0], key)]);
+        }
+        t
+    }).collect();
+    let shown: Vec<Track> = all.iter().filter(|t| t.artist_links().iter().any(|(_, id)| *id == key)).take(1024).cloned().collect();
+    assert_eq!(shown.len(), 1024);
+    let all = Arc::new(all);
+    let list = |tracks| engine::ListState { tracks, loading: false, error: None };
+    let mut h = shots::smooth_app(vec2(1440.0, 900.0), 2.0);
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        st.lists.insert(ListId::Liked(Source::Spotify), list(all.clone()));
+        st.lists.insert(ListId::LikedAll, list(all.clone()));
+        st.search = SearchResults {
+            query: artists[0].into(),
+            artists: vec![ArtistRef { key: key.into(), name: artists[0].into(), image: None }],
+            ..Default::default()
+        };
+        st.search_loading = false;
+        st.lists.insert(ListId::Search, list(Arc::new(shown)));
+    }
+    {
+        let app = h.state_mut();
+        app.search = artists[0].into();
+        app.last_search = artists[0].into();
+        app.search_tab = crate::ui::pages::search::Tab::Tracks;
+        app.go(Route::Search);
+    }
+    render_samples(&mut h, "search_headless_frame");
+    h.state_mut().go(Route::Artist(key.into()));
+    render_samples(&mut h, "artist_headless_frame");
+
+    // Time actual engine requests separately. Older builds do not return a library match
+    // when no provider is connected, so their workload and result counts are not equivalent.
+    let mut search = Vec::with_capacity(24);
+    let mut rss = Vec::with_capacity(12);
+    let mut last_count = 0;
+    for i in 0..24 {
+        let q = artists[(i + 1) % artists.len()];
+        let started = Instant::now();
+        h.state().engine.send(Cmd::Search(q.into()));
+        loop {
+            let done = {
+                let st = h.state().engine.state.lock().unwrap();
+                if st.search.query == q && !st.search_loading {
+                    last_count = st.lists.get(&ListId::Search).map_or(0, |l| l.tracks.len());
+                    true
+                } else { false }
+            };
+            if done { break; }
+            assert!(started.elapsed() < Duration::from_secs(5), "offline search for {q} timed out");
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        if i % 2 == 1 {
+            rss.push(crate::memory_footprint().expect("process footprint"));
+        }
+        search.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    report("engine_offline_search", &mut search, &mut rss);
+    println!("BENCH engine_last_matches={last_count} fixture_liked={}", all.len());
+}
+// END SOUNDiFY_SEARCH_BENCH
+
 /// Çubuğun arkasında kalmayan, çizilmiş yazılar (çakışma denetimi için).
 fn visible_texts(h: &Harness<'static, App>) -> (Vec<(String, egui::Rect)>, egui::Rect) {
     let player = h.state().shell.player;

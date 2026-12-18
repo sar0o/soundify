@@ -1064,6 +1064,31 @@ impl Spotify {
             .collect())
     }
 
+    /// Search only needs membership, not playlist row order. If the playlist's edit API
+    /// clips its first page, follow the same context pagination as the liked collection.
+    pub async fn playlist_search_ids(&self, uri: &str) -> Result<Vec<String>> {
+        let pl = Playlist::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
+        let mut ids: std::collections::HashSet<String> = pl.contents.items.iter().filter_map(|i| i.id.to_uri().ok())
+            .filter(|u| u.starts_with("spotify:track:")).collect();
+        if pl.contents.is_truncated && let Ok(ctx) = self.session.spclient().get_context(uri).await {
+            let mut followed = std::collections::HashSet::new();
+            for page in &ctx.pages {
+                ids.extend(page.tracks.iter().map(|t| t.uri().to_string()).filter(|u| u.starts_with("spotify:track:")));
+                let mut next = page.next_page_url.clone();
+                while let Some(url) = next.filter(|u| !u.is_empty() && followed.insert(u.clone())) {
+                    let Ok(bytes) = self.session.spclient().get_next_page(&url).await else { break };
+                    let Ok(json) = std::str::from_utf8(&bytes) else { break };
+                    let Ok(p) = protobuf_json_mapping::parse_from_str::<librespot::protocol::context_page::ContextPage>(json) else { break };
+                    ids.extend(p.tracks.iter().map(|t| t.uri().to_string()).filter(|u| u.starts_with("spotify:track:")));
+                    next = p.next_page_url.clone();
+                }
+            }
+        }
+        let mut ids: Vec<_> = ids.into_iter().collect();
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
     pub async fn search(&self, query: &str) -> Result<Vec<String>> {
         let q: String = query.split_whitespace().collect::<Vec<_>>().join("+");
         let ctx = self.session.spclient().get_context(&format!("spotify:search:{q}")).await?;
@@ -1250,6 +1275,36 @@ impl Spotify {
         Ok((artists, tracks))
     }
 
+    /// Başlık/sanatçı bilgisi henüz gelmemiş beğenileri, yalnız aranan sanatçının
+    /// yayınlarıyla karşılaştır. Albüm metadata'sı tek istekte diskin parça URI'lerini verir.
+    pub async fn liked_in_artist_catalog(&self, artist: &str, missing: &std::collections::HashSet<String>) -> Vec<Track> {
+        use librespot::metadata::{Album, Artist};
+        let Ok(id) = SpotifyUri::from_uri(artist) else { return Vec::new() };
+        let Ok(artist_data) = Artist::get(&self.session, &id).await else { return Vec::new() };
+        let mut seen_albums = std::collections::HashSet::new();
+        let albums: Vec<_> = artist_data.albums_current().chain(artist_data.singles_current())
+            .chain(artist_data.appears_on_albums_current()).chain(artist_data.compilations_current())
+            .filter(|uri| seen_albums.insert((*uri).clone())).take(40).cloned().collect();
+        let mut known = std::collections::HashSet::new();
+        let mut candidates: Vec<_> = artist_data.top_tracks.for_country(&self.session.country())
+            .iter().filter_map(|uri| uri.to_uri().ok())
+            .filter(|uri| missing.contains(uri) && known.insert(uri.clone())).collect();
+        let mut pages = stream::iter(albums).map(|uri| async move { Album::get(&self.session, &uri).await.ok() }).buffered(5);
+        while let Some(page) = pages.next().await {
+            if let Some(album) = page {
+                candidates.extend(album.tracks().filter_map(|uri| uri.to_uri().ok())
+                    .filter(|uri| missing.contains(uri) && known.insert(uri.clone())));
+            }
+            if known.len() == missing.len() {
+                break;
+            }
+        }
+        // Derleme/konuk yayınları başka sanatçıların parçalarını da barındırabilir.
+        self.tracks_meta(candidates).await.into_iter()
+            .filter(|t| t.artist_links().iter().any(|&(_, id)| id == artist))
+            .collect()
+    }
+
     /// Albümün bütün parçaları (disk sırasıyla), künye bilgileriyle.
     pub async fn album_page(&self, uri: &str) -> Result<AlbumPage> {
         let a = librespot::metadata::Album::get(&self.session, &SpotifyUri::from_uri(uri)?).await?;
@@ -1285,7 +1340,10 @@ impl Spotify {
                 let s = self.session.clone();
                 async move {
                     let id = SpotifyUri::from_uri(&uri).ok()?;
-                    let t = librespot::metadata::Track::get(&s, &id).await.ok()?;
+                    let t = tokio::time::timeout(
+                        std::time::Duration::from_secs(8),
+                        librespot::metadata::Track::get(&s, &id),
+                    ).await.ok()?.ok()?;
                     let covers = &t.album.covers;
                     let cover = covers
                         .iter()
@@ -1293,10 +1351,18 @@ impl Spotify {
                         .or_else(|| covers.first())
                         .and_then(|c| c.id.to_base16().ok())
                         .map(|hex| format!("https://i.scdn.co/image/{hex}"));
-                    let artist = t.artists_with_role.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
-                    let artist_id = t.artists_with_role.first().and_then(|a| a.id.to_uri().ok()).unwrap_or_default();
-                    let ids: Vec<String> = t.artists_with_role.iter().map(|a| a.id.to_uri().unwrap_or_default()).collect();
-                    let artists = crate::model::encode_artists(t.artists_with_role.iter().zip(&ids).map(|(a, id)| (a.name.as_str(), id.as_str())));
+                    // Some tracks have only the basic Spotify artist credits, not role data.
+                    let mut credits: Vec<_> = t.artists.iter().filter_map(|a| Some((a.name.as_str(), a.id.to_uri().ok()?))).collect();
+                    for a in t.artists_with_role.iter() {
+                        if let Ok(id) = a.id.to_uri()
+                            && !credits.iter().any(|(_, saved)| *saved == id)
+                        {
+                            credits.push((a.name.as_str(), id));
+                        }
+                    }
+                    let artist = credits.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
+                    let artist_id = credits.first().map(|(_, id)| id.clone()).unwrap_or_default();
+                    let artists = crate::model::encode_artists(credits.iter().map(|(name, id)| (*name, id.as_str())));
                     Some(Track {
                         source: Source::Spotify,
                         id: uri,

@@ -1,6 +1,6 @@
 [package]
 name = "soundify"
-version = "0.5.11"
+version = "0.5.12"
 edition = "2024"
 license = "GPL-3.0-or-later"
 default-run = "Soundify"
@@ -134,6 +134,8 @@ opt-level = 3
 
 # iOS: sysinfo 0.36.1 `proc_pidinfo` ister, libc iOS'ta sunmuyor; yerel kopyada o fonksiyon iOS için boş.
 [patch.crates-io]
+# Telefonun seçtiği parça çözülemeyen arama/beğenilenler bağlamında kaybolmasın.
+librespot-connect = { path = "vendor/librespot-connect" }
 # whisper.cpp: DTW kelime zamanlarında kısa bölüm süreci düşürüyordu (yama: vendor/whisper-rs-sys,
 # kullanılmayan GPU arka uçları çıkarıldı).
 whisper-rs-sys = { path = "vendor/whisper-rs-sys" }

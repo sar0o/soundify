@@ -1,7 +1,7 @@
 //! Arayüzün okuduğu veri: motor durumunun anlık kopyaları ve kütüphaneden türetilenler
 //! (albümler, "senin için"). Kilit kısa tutulur; kopyalar kare başına alınır.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::{Arc, Weak}};
 
 use super::{App, Route};
 use crate::{
@@ -10,6 +10,26 @@ use crate::{
     model::{ArtistInfo, Context, Friend, ListId, PlayContext, PlaylistInfo, Source, Track},
     queue::Repeat,
 };
+
+pub(super) struct ArtistTracksCache {
+    source: Weak<Vec<Track>>,
+    key: String,
+    name: Option<String>,
+    tracks: Arc<Vec<Track>>,
+}
+
+fn match_artist_tracks(source: &[Track], key: &str, name: Option<&str>) -> Vec<Track> {
+    let name = name.map(crate::attribution::norm).filter(|n| !n.is_empty());
+    let alias = key.strip_prefix("ad:");
+    source.iter().filter(|t| {
+        t.is_loaded() && (
+            (!t.artist_id.is_empty() && t.artist_id == key)
+            || (t.artist_id.is_empty() && alias == Some(t.artist.as_str()))
+            || t.uploader().is_some_and(|(_, id)| id == key)
+            || t.artist_links().iter().any(|(n, id)| *id == key || (id.is_empty() && name.as_deref() == Some(crate::attribution::norm(n).as_str())))
+        )
+    }).cloned().collect()
+}
 
 /// Çalan parçanın anlık durumu.
 pub(crate) struct Now {
@@ -369,20 +389,37 @@ impl App {
         rc
     }
 
+    fn artist_track_source(&self, key: &str) -> Option<(Arc<Vec<Track>>, Option<String>)> {
+        let st = self.engine.state.lock().unwrap();
+        let source = st.lists.get(&ListId::LikedAll)?.tracks.clone();
+        let name = key.strip_prefix("ad:").map(str::to_string)
+            .or_else(|| st.artist_pages.get(key).map(|p| p.name.clone()));
+        Some((source, name))
+    }
+
     /// Bir sanatçının kütüphanedeki parçaları (iki servis).
     pub(crate) fn artist_tracks(&self, key: &str) -> Vec<Track> {
-        let st = self.engine.state.lock().unwrap();
-        // Konuk olduğu parçalar da (çok sanatçılı parçanın her sanatçısı). Kimliksiz adlar
-        // (Spotify'da bilinmeden önce SoundCloud başlığından bulunan sanatçılar) adla eşleşir;
-        // SoundCloud hesabının sayfasına o hesabın yüklediği hayran yüklemeleri de girer.
-        let name = key.strip_prefix("ad:").map(str::to_string).or_else(|| st.artist_pages.get(key).map(|p| p.name.clone()));
-        let name = name.map(|n| crate::attribution::norm(&n)).filter(|n| !n.is_empty());
-        let has = |t: &Track| {
-            t.artist_key() == key
-                || t.uploader().is_some_and(|(_, id)| id == key)
-                || t.artist_links().iter().any(|(n, id)| *id == key || (id.is_empty() && name.as_deref() == Some(crate::attribution::norm(n).as_str())))
+        let Some((source, name)) = self.artist_track_source(key) else { return Vec::new() };
+        match_artist_tracks(&source, key, name.as_deref())
+    }
+
+    pub(crate) fn artist_tracks_shared(&self, key: &str) -> Arc<Vec<Track>> {
+        let Some((source, name)) = self.artist_track_source(key) else {
+            self.artist_tracks_cache.replace(None);
+            return Arc::default();
         };
-        st.lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded() && has(t)).cloned().collect()).unwrap_or_default()
+        let identity = Arc::downgrade(&source);
+        if let Some(hit) = self.artist_tracks_cache.borrow().as_ref()
+            && hit.key == key && hit.name == name && Weak::ptr_eq(&hit.source, &identity)
+        {
+            return hit.tracks.clone();
+        }
+        // The cache holds a Weak source identity, not a second whole library snapshot.
+        let tracks = Arc::new(match_artist_tracks(&source, key, name.as_deref()));
+        self.artist_tracks_cache.replace(Some(ArtistTracksCache {
+            source: identity, key: key.into(), name, tracks: tracks.clone(),
+        }));
+        tracks
     }
 
     /// Liste dışı parçaları bağlamıyla çal (albüm, sanatçı, kısayollar).

@@ -1,5 +1,13 @@
 # Soundify release notes. Each version starts with "## version"; items are "- [icon] Title: description".
 
+## 0.5.12
+- [duzelt] Searching Liked Songs finds everything: searching for a song or artist in Liked Songs showed only some of the matches, because only the first ~400 likes were fully loaded. All your likes are loaded now, featured artists count too, and "ş" and "s" are no longer the same letter: "şam" finds only Şam, while "sam" finds both.
+- [soz] Search by lyrics: type a line from a song (three words or more) in search and the song shows up, from your own library first.
+- [duzelt] Better search results: songs by the artist you typed come first, then the ones you liked or saved in playlists; unrelated results are filtered out.
+- [sayfa] Artist pages open instantly: when Spotify was busy, artist pages took a while and sometimes showed only the name. Pages you have opened before now appear right away and refresh in the background; an incomplete page is retried automatically.
+- [telefon] Spotify Connect plays the song you picked: choosing a song from search or Liked Songs on your phone sometimes played a different, random song. Now exactly the song you tapped plays.
+- [hiz] Games keep their frame rate: starting a song while gaming no longer drops the game's FPS. Soundify lowers its own priority while a game is open (the sound itself never stutters) and postpones heavy work like syncing lyrics until you're back.
+
 ## 0.5.11
 - [hiz] At most ~35 MB while you game: on Windows, with a game like League of Legends open, Soundify's memory could still climb to ~100 MB. The app only released memory while drawing a frame, and during a game it hardly draws any, so the growth in between went unnoticed. Now a separate watcher runs independently of the window: when Soundify is in the background or under a game and goes above ~35 MB, memory is released within a few seconds. The target while in front is also below 40 MB now.
 - [gorunum] Title with a collapsed sidebar: when the sidebar was collapsed, "SOUNDIFY" spilled over the edge between the sidebar and the page and sat across two colours. Now the logo slides to the centre of the narrow sidebar and the text fades out softly when it doesn't fit.

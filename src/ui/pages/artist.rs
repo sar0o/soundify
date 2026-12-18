@@ -9,6 +9,8 @@
 //!
 //! Servis sayfası yoksa (yalnız kütüphanede bilinen sanatçı) ya da gelmediyse kütüphanedekiler.
 
+use std::sync::Arc;
+
 use eframe::egui::{self, Align2, Color32, Rect, Vec2, pos2, vec2};
 
 use super::{Cover, Hero, scroll};
@@ -41,13 +43,19 @@ pub(crate) struct ArtistCtx {
     pub name: String,
     pub page: Option<ArtistPage>,
     pub portrait: Option<String>,
-    pub liked: Vec<Track>,
-    pub playable: Vec<Track>,
+    pub liked: Arc<Vec<Track>>,
     pub play: PlayContext,
     pub this_ctx: bool,
     pub playing: bool,
     pub loading: bool,
     pub failed: Option<String>,
+}
+
+impl ArtistCtx {
+    fn playable(&self) -> &[Track] {
+        self.page.as_ref().map(|p| p.top.as_slice()).filter(|tracks| !tracks.is_empty())
+            .unwrap_or(self.liked.as_slice())
+    }
 }
 
 /// SoundCloud sanatçı sayfası sekmeleri.
@@ -72,9 +80,9 @@ impl App {
     /// Sanatçı sayfasının verisi; başka sayfadan "çal" ile gelindiyse parçalar hazır olunca çalar.
     pub(crate) fn artist_view(&mut self, key: &str) -> ArtistCtx {
         let c = self.artist_ctx(key);
-        if self.autoplay.as_deref() == Some(key) && !c.playable.is_empty() {
+        if self.autoplay.as_deref() == Some(key) && !c.playable().is_empty() {
             self.autoplay = None;
-            self.play_tracks(c.playable.clone(), 0, c.play.clone());
+            self.play_tracks(c.playable().to_vec(), 0, c.play.clone());
         }
         c
     }
@@ -85,7 +93,7 @@ impl App {
             (st.artist_pages.get(key).cloned(), st.pages_loading.contains(key), st.pages_failed.get(key).cloned())
         };
         let info = self.top_artists().into_iter().find(|a| a.key == key);
-        let liked = self.artist_tracks(key);
+        let liked = self.artist_tracks_shared(key);
         let name = page
             .as_ref()
             .map(|p| p.name.clone())
@@ -94,11 +102,9 @@ impl App {
             .or_else(|| liked.first().and_then(|t| t.artist_links().into_iter().find(|(_, id)| *id == key).map(|(n, _)| n.to_string())))
             .unwrap_or_default();
         let portrait = page.as_ref().and_then(|p| p.image.clone()).or_else(|| info.as_ref().and_then(|a| a.image.clone()));
-        let top = page.as_ref().map(|p| p.top.clone()).unwrap_or_default();
-        let playable = if top.is_empty() { liked.clone() } else { top };
         let play = PlayContext::new(Context::Artist(key.to_string()), name.clone());
         let this_ctx = self.is_context(&play.ctx);
-        ArtistCtx { key: key.to_string(), name, page, portrait, liked, playable, playing: this_ctx && self.now().playing, this_ctx, play, loading, failed }
+        ArtistCtx { key: key.to_string(), name, page, portrait, liked, playing: this_ctx && self.now().playing, this_ctx, play, loading, failed }
     }
 
     // ---------------------------------------------------------------- Spotify düzeni
@@ -427,23 +433,23 @@ impl App {
 
     /// Sahne eylemleri ve "⋯" menüsü (iki tema).
     pub(crate) fn apply_artist_hero(&mut self, ctx: &egui::Context, c: &ArtistCtx, out: &super::HeroOut) {
-        let p = c.page.clone();
+        let p = c.page.as_ref();
         let source = if c.key.starts_with("sc-user:") { Source::SoundCloud } else { Source::Spotify };
         if out.play {
-            if c.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(c.playable.clone(), 0, c.play.clone()) }
+            if c.this_ctx { self.engine.send(Cmd::TogglePlay) } else { self.play_tracks(c.playable().to_vec(), 0, c.play.clone()) }
         }
-        if out.shuffle && !c.playable.is_empty() {
+        if out.shuffle && !c.playable().is_empty() {
             self.engine.send(Cmd::SetShuffle(true));
-            let start = rand::random_range(0..c.playable.len());
-            self.play_tracks(c.playable.clone(), start, c.play.clone());
+            let start = rand::random_range(0..c.playable().len());
+            self.play_tracks(c.playable().to_vec(), start, c.play.clone());
         }
         if out.radio
-            && let Some(seed) = c.playable.first()
+            && let Some(seed) = c.playable().first()
         {
             self.engine.send(Cmd::StartRadio(seed.clone()));
         }
         if out.pill
-            && let Some(p) = &p
+            && let Some(p) = p
         {
             match (source, p.following, &p.url) {
                 (Source::Spotify, Some(f), _) => self.engine.send(Cmd::FollowArtist(c.key.clone(), !f)),
@@ -459,13 +465,13 @@ impl App {
                 self.go(Route::Discography(c.key.clone()));
                 ui.close();
             }
-            if !c.playable.is_empty() && menu::item(ui, Icon::List, t!("sanatci.populerleri_kuyruga")).clicked() {
-                for t in c.playable.iter().take(10) {
+            if !c.playable().is_empty() && menu::item(ui, Icon::List, t!("sanatci.populerleri_kuyruga")).clicked() {
+                for t in c.playable().iter().take(10) {
                     self.engine.send(Cmd::Enqueue(t.clone()));
                 }
                 ui.close();
             }
-            if let Some(url) = p.as_ref().and_then(|p| p.url.clone()) {
+            if let Some(url) = p.and_then(|p| p.url.as_ref()) {
                 if menu::item(ui, Icon::Link, t!("sayfalar.baglanti_kopyala")).clicked() {
                     ui.ctx().copy_text(url.clone());
                     self.engine.notify(ToastKind::Success, t!("sayfalar.baglanti_kopyalandi"));
@@ -867,9 +873,9 @@ pub(crate) fn artist_hero_spec(c: &ArtistCtx) -> Hero<'_> {
         verified: p.is_some_and(|p| p.verified),
         chips,
         playing: c.playing,
-        playable: !c.playable.is_empty(),
+        playable: !c.playable().is_empty(),
         pill,
-        radio: !c.playable.is_empty(),
+        radio: !c.playable().is_empty(),
         ..Hero::new(&c.key, t!("sayfalar.sanatci"), &c.name, Cover::Round(c.portrait.as_deref()))
     }
 }

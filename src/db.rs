@@ -1179,6 +1179,18 @@ impl Db {
 
     // ---------- anahtar/değer ----------
 
+    /// Kayıtlı sözlerde geçen ifade: (parça kimliği, söz JSON'u) adayları. `like` küçük harfli,
+    /// ASCII bir kelimedir (SQLite LIKE yalnız ASCII'de büyük/küçük ayırmaz); kesin eşleşme çağıranda.
+    pub fn lyric_candidates(&self, like: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare("SELECT key, value FROM kv WHERE key LIKE 'soz_onbellek:%' AND value LIKE ?1 LIMIT ?2")?;
+        let rows = st.query_map(params![format!("%{like}%"), limit as i64], |r| {
+            let k: String = r.get(0)?;
+            Ok((k.trim_start_matches("soz_onbellek:").to_string(), r.get::<_, String>(1)?))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     pub fn get(&self, key: &str) -> Result<Option<String>> {
         if let Some(v) = self.kv_cache.lock().unwrap().get(key) {
             return Ok(v.clone());

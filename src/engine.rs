@@ -669,6 +669,7 @@ enum Ev {
     Playlists(Vec<PlaylistInfo>),
     List(ListId, anyhow::Result<Vec<Track>>),
     Meta(Vec<Track>),
+    MetaBatch(Vec<String>, Vec<Track>),
     /// İlk ses parçası indi: akıştan çalmaya hazır kaynak (ya da hata).
     AudioStream { deck: usize, seq: u64, id: String, at: u64, src: Result<crate::scstream::Streamed, String> },
     /// İndirme sürerken atlandı: o andan çalan yeni akış.
@@ -720,6 +721,13 @@ enum Ev {
     FollowedArtists(std::result::Result<Vec<ArtistRef>, String>),
     AlbumPage(String, std::result::Result<AlbumPage, String>),
     Search(u64, SearchResults, Vec<Track>),
+    SearchLiked(u64, Vec<Track>),
+    SearchLibrary(u64, Vec<Track>),
+    SearchRerank,
+    /// Eksik gelen sanatçı sayfasını yeniden iste.
+    RetryArtist(String),
+    /// Söz parçasıyla bulunan parçalar (Genius söz araması → kütüphane/Spotify).
+    SearchLyrics(u64, Vec<Track>),
     Browse(std::result::Result<Vec<BrowseCategory>, String>, Vec<Shelf>),
     BrowsePage(String, std::result::Result<Vec<Shelf>, String>),
     Followed(String, bool, std::result::Result<(), String>),
@@ -1012,6 +1020,15 @@ struct Engine {
     resume_ms: Option<u64>,
     /// Arama isteklerinin sırası: geç gelen eski sonuç yenisini ezmesin.
     search_seq: u64,
+    search_task: Option<tokio::task::AbortHandle>,
+    search_saved: Vec<Track>,
+    search_catalog: Vec<Track>,
+    search_rerank_pending: bool,
+    search_lyrics: Vec<Track>,
+    artist_retry: HashSet<String>,
+    align_deferred: bool,
+    pl_search_cache: Arc<std::sync::Mutex<HashMap<String, (Instant, Vec<String>)>>>,
+    lyric_search_task: Option<tokio::task::AbortHandle>,
     /// Art arda çalınamayan parça sayısı: "tümünü tekrarla"da sonsuz atlamayı keser.
     fail_streak: u32,
     /// Yükleme başladığında; uzun sürerse parça atlanır.
@@ -1190,6 +1207,15 @@ pub fn start_with(rt: &tokio::runtime::Runtime, mixer: Mixer, repaint: Box<dyn F
         pending_play: None,
         resume_ms: None,
         search_seq: 0,
+        search_task: None,
+        search_saved: Vec::new(),
+        search_catalog: Vec::new(),
+        search_rerank_pending: false,
+        search_lyrics: Vec::new(),
+        artist_retry: HashSet::new(),
+        align_deferred: false,
+        pl_search_cache: Default::default(),
+        lyric_search_task: None,
         fail_streak: 0,
         buffering_since: None,
         sleep_gain: 1.0,
@@ -1569,13 +1595,13 @@ impl Engine {
                 if liked_list {
                     self.rebuild_liked();
                     if id == ListId::Liked(Source::Spotify) {
-                        // İlk ~400 beğeninin meta verisini arka planda ısıt (Top Artists için).
+                        // Bütün beğenileri 60'lık partilerle tamamla; arama ve sanatçı
+                        // sayfası listenin ilk 400 satırına bağlı kalmasın.
                         let st = self.st();
                         let missing: Vec<String> = st.lists[&id]
                             .tracks
                             .iter()
-                            .take(400)
-                            .filter(|t| !t.is_loaded())
+                            .filter(|t| !t.is_loaded() || t.artist_id.is_empty() || (t.artists.is_empty() && t.artist.contains(", ")))
                             .map(|t| t.id.clone())
                             .collect();
                         drop(st);
@@ -1585,6 +1611,7 @@ impl Engine {
                         self.warm = missing.into_iter().chain(rest).collect();
                     }
                     self.compute_top_artists();
+                    self.schedule_search_rerank();
                 }
                 // Yüklenmesi beklenen listeden çalma isteği vardı.
                 let waiting = self.pending_play.as_ref().is_some_and(|(p, _)| *p == id || (*p == ListId::LikedAll && liked_list));
@@ -1601,6 +1628,19 @@ impl Engine {
             Ev::Meta(tracks) => {
                 self.apply_meta(tracks);
                 self.refresh_remote_track();
+                self.schedule_search_rerank();
+            }
+            Ev::MetaBatch(requested, tracks) => {
+                // Unavailable tracks are omitted by Spotify; they must not block later batches.
+                for uri in requested {
+                    self.meta_inflight.remove(&uri);
+                }
+                self.apply_meta(tracks);
+                self.refresh_remote_track();
+                self.schedule_search_rerank();
+                if self.warm.is_empty() && self.meta_inflight.is_empty() {
+                    self.compute_top_artists();
+                }
             }
             Ev::Sp(deck, ev) => self.spotify_event(deck, ev),
             Ev::ConnectReady(r) => self.connect_ready(r),
@@ -1726,10 +1766,34 @@ impl Engine {
                 }
             }
             Ev::ArtistPage(key, r) => {
+                let known = r.as_ref().ok().filter(|p| p.source == Source::Spotify)
+                    .map(|p| p.top.iter().filter(|t| t.is_loaded() && !t.artist_id.is_empty()
+                        && self.meta.get(&t.id).is_none_or(|old| old.artist_id.is_empty() || old.artists.is_empty() && !t.artists.is_empty()))
+                        .cloned().collect()).unwrap_or_default();
+                self.apply_meta(known);
                 let mut st = self.state.lock().unwrap();
                 st.pages_loading.remove(&key);
                 match r {
+                    Ok(p) if p.is_thin() && st.artist_pages.get(&key).is_some_and(|old| !old.is_thin()) => {
+                        // Yedekten gelen eksik sayfa, önbellekteki dolu sayfayı ezmesin.
+                        log::info!("sanatçı sayfası {key}: özet gelmedi, önbellekteki sayfa kalıyor");
+                    }
                     Ok(p) => {
+                        if p.is_thin() {
+                            // Spotify'ın özeti yoğunluktan gelmedi: bir kez birkaç saniye sonra yeniden.
+                            if self.artist_retry.insert(key.clone()) {
+                                let (tx, k) = (self.tx.clone(), key.clone());
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_secs(6)).await;
+                                    let _ = tx.send(Ev::RetryArtist(k));
+                                });
+                            }
+                        } else {
+                            self.artist_retry.remove(&key);
+                            if let Ok(j) = serde_json::to_string(&p) {
+                                let _ = self.db.set(&format!("sanatci_sayfa:{key}"), &j);
+                            }
+                        }
                         st.know(&p.playlists);
                         if p.source == Source::Spotify {
                             let mut names: Vec<(&str, &str)> = vec![(p.name.as_str(), key.as_str())];
@@ -1857,21 +1921,56 @@ impl Engine {
                     }
                 }
             }
-            Ev::Search(seq, results, tracks) => {
+            Ev::Search(seq, mut results, tracks) => {
                 if seq != self.search_seq {
                     return;
                 }
-                let _ = self.db.upsert_tracks(&tracks);
-                for t in tracks.iter().filter(|t| t.source == Source::Spotify) {
-                    Arc::make_mut(&mut self.meta).insert(t.id.clone(), t.clone());
-                }
+                // Sonuçlarda gelen meta, o ana kadar yalnız URI'si bilinen beğenileri de doldurur.
+                let (spotify, other): (Vec<_>, Vec<_>) = tracks.iter().cloned().partition(|t| t.source == Source::Spotify);
+                let _ = self.db.upsert_tracks(&other);
+                self.apply_meta(spotify);
+                let query = crate::search::Query::new(&results.query);
+                query.prune(&mut results);
+                let ranked = self.rank_search(&query, &tracks, &results.artists);
+                self.search_catalog = tracks;
                 let mut st = self.st();
                 st.know(&results.playlists);
                 st.search = results;
                 st.search_loading = false;
                 let l = st.lists.entry(ListId::Search).or_default();
                 l.loading = false;
-                l.tracks = Arc::new(tracks);
+                l.tracks = Arc::new(ranked);
+            }
+            Ev::SearchLiked(seq, tracks) => {
+                if seq != self.search_seq || tracks.is_empty() {
+                    return;
+                }
+                self.apply_meta(tracks);
+                self.schedule_search_rerank();
+            }
+            Ev::SearchLibrary(seq, tracks) => {
+                if seq != self.search_seq {
+                    return;
+                }
+                let mut seen: HashSet<_> = self.warm.iter().chain(self.meta_inflight.iter()).cloned().collect();
+                self.warm.extend(tracks.iter().filter(|t| t.source == Source::Spotify
+                    && self.meta.get(&t.id).is_none_or(|m| !m.is_loaded())
+                    && seen.insert(t.id.clone())).map(|t| t.id.clone()));
+                let mut keys: HashSet<_> = self.search_saved.iter().map(|t| (t.source, t.id.clone())).collect();
+                self.search_saved.extend(tracks.into_iter().filter(|t| keys.insert((t.source, t.id.clone()))));
+                self.schedule_search_rerank();
+            }
+            Ev::SearchLyrics(seq, tracks) => {
+                if seq != self.search_seq || tracks.is_empty() {
+                    return;
+                }
+                self.search_lyrics = tracks;
+                self.rerank_search();
+            }
+            Ev::RetryArtist(key) => self.load_artist(key, true),
+            Ev::SearchRerank => {
+                self.search_rerank_pending = false;
+                self.rerank_search();
             }
             Ev::Browse(cats, shelves) => {
                 let mut st = self.st();
@@ -2032,6 +2131,11 @@ impl Engine {
     }
 
     fn command(&mut self, cmd: Cmd) {
+        // Oyun sırasında ertelenen söz eşlemesi: arayüz yeniden görününce (komut gelmeye başlayınca).
+        if self.align_deferred && crate::ui::ds::background() < 2 {
+            self.align_deferred = false;
+            self.align_lyrics_auto();
+        }
         if let Cmd::Seek(ms) = &cmd {
             self.seek_check = Some((*ms, Instant::now(), false));
         }
@@ -2103,6 +2207,14 @@ impl Engine {
                     )
                 });
                 drop(st);
+                if !self.st().lists.contains_key(&ListId::Search) {
+                    if let Some(task) = self.search_task.take() {
+                        task.abort();
+                    }
+                    self.search_seq += 1;
+                    self.search_saved = Vec::new();
+                    self.search_catalog = Vec::new();
+                }
                 self.prefetch = None;
                 self.lyrics_cache.truncate(2);
                 crate::ui::mem::release();
@@ -3350,16 +3462,30 @@ impl Engine {
             self.deferred.push(Cmd::RetryPage(key));
             return;
         }
+        // Daha önce açılmış sanatçı: diskteki sayfa hemen gösterilir, arkada tazelenir
+        // (Spotify yoğunken sayfa saniyelerce boş/yarım kalıyordu).
+        let mut refreshing = false;
+        if !self.st().artist_pages.contains_key(&key)
+            && let Some(p) = self.db.get(&format!("sanatci_sayfa:{key}")).ok().flatten().and_then(|j| serde_json::from_str::<ArtistPage>(&j).ok())
+            && !p.name.is_empty()
         {
             let mut st = self.st();
-            if st.artist_pages.contains_key(&key) || st.pages_loading.contains(&key) {
+            st.know(&p.playlists);
+            st.artist_pages.insert(key.clone(), p);
+            refreshing = true;
+        }
+        {
+            let mut st = self.st();
+            if (!refreshing && !force && st.artist_pages.contains_key(&key)) || st.pages_loading.contains(&key) {
                 return;
             }
             // Başarısız olan kısa süre içinde tekrar istenmez (her karede istek yağmasın).
             if !force && self.page_failed_at.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
                 return;
             }
-            st.pages_loading.insert(key.clone());
+            if !refreshing {
+                st.pages_loading.insert(key.clone());
+            }
             st.pages_failed.remove(&key);
         }
         let tx = self.tx.clone();
@@ -3574,6 +3700,12 @@ impl Engine {
     /// Çalan SoundCloud parçasının zamanlı sözleri ve sesi hazırsa sözleri sese eşle (sonuç
     /// sözlerin parmak iziyle kaydedilir; aynı sözler için bir kez).
     fn align_lyrics_auto(&mut self) {
+        // Pencere görünmüyorken (tam ekran oyun) bütün şarkıyı çözüp sese eşlemek işlemciyi
+        // yoruyor ve oyunda kare düşürüyordu; sözler zaten görünmüyor: görününce yapılır.
+        if crate::ui::ds::background() >= 2 {
+            self.align_deferred = true;
+            return;
+        }
         self.listen_auto();
         let id = match self.st().lyrics.as_ref() {
             Some((id, Ok(Some(l)))) if l.synced => id.clone(),
@@ -4379,8 +4511,53 @@ impl Engine {
         l.error = Some(t!("motor.servis_henuz_baglanmadi").into());
     }
 
-    /// İki serviste aynı anda arar: parçalar sırayla harmanlanır (S, SC, S, SC, …); sanatçı,
-    /// albüm ve playlist'ler de iki servisten. Geç gelen eski arama yenisini ezmez.
+    fn rank_search(&self, query: &crate::search::Query, catalog: &[Track], artists: &[ArtistRef]) -> Vec<Track> {
+        // The renderer also needs the state mutex. Only snapshot the Arc under the lock.
+        let liked = self.st().lists.get(&ListId::LikedAll).map(|l| l.tracks.clone()).unwrap_or_default();
+        let saved: Vec<_> = self.search_saved.iter().map(|t| {
+            if t.source == Source::Spotify { self.meta.get(&t.id).unwrap_or(t) } else { t }
+        }).collect();
+        let mut ranked = query.ranked_tracks_ref(catalog, liked.as_slice(), &saved, artists);
+        if !self.search_lyrics.is_empty() {
+            // Uzun (cümle gibi) aramada söz eşleşmeleri öne, kısa aramada başlık eşleşmelerinin ardına.
+            let words = self.st().search.query.split_whitespace().count();
+            let have: HashSet<_> = ranked.iter().map(Track::key).collect();
+            let extra: Vec<Track> = self.search_lyrics.iter().filter(|t| !have.contains(&t.key())).cloned().collect();
+            if words >= 4 || ranked.len() < 3 {
+                ranked.splice(0..0, extra);
+            } else {
+                ranked.extend(extra);
+            }
+        }
+        ranked
+    }
+
+    fn rerank_search(&mut self) {
+        let (query, artists) = {
+            let st = self.st();
+            if st.search_loading || st.search.query.is_empty() || !st.lists.contains_key(&ListId::Search) {
+                return;
+            }
+            (st.search.query.clone(), st.search.artists.clone())
+        };
+        let tracks = self.rank_search(&crate::search::Query::new(&query), &self.search_catalog, &artists);
+        self.st().lists.entry(ListId::Search).or_default().tracks = Arc::new(tracks);
+    }
+
+    fn schedule_search_rerank(&mut self) {
+        if self.search_rerank_pending || self.st().search.query.is_empty() {
+            return;
+        }
+        // One publish for a burst of playlist pages / metadata, instead of a full sort per event.
+        self.search_rerank_pending = true;
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            let _ = tx.send(Ev::SearchRerank);
+        });
+    }
+
+    /// İki servis ve beğenilerde aynı anda arar. Geç gelen eski arama yenisini ezmez.
     fn search(&mut self, q: String) {
         let q = q.trim().to_string();
         if q.is_empty() {
@@ -4389,18 +4566,112 @@ impl Engine {
         log::debug!("arama: {q:?}");
         self.search_seq += 1;
         let seq = self.search_seq;
+        self.search_catalog.clear();
+        self.search_lyrics.clear();
         {
             let mut st = self.st();
             st.search_loading = true;
-            st.search.query = q.clone();
+            st.search = SearchResults { query: q.clone(), ..Default::default() };
             let l = st.lists.entry(ListId::Search).or_default();
+            l.tracks = Arc::new(Vec::new());
             l.loading = true;
             l.error = None;
         }
         let (sp, sc, tx) = (self.spotify.clone(), self.soundcloud.clone(), self.tx.clone());
-        tokio::spawn(async move {
+        let (spotify_likes, loaded, unopened, local_ids, spotify_list_known) = {
+            let st = self.st();
+            let spotify_likes = st.lists.get(&ListId::Liked(Source::Spotify)).map(|l| l.tracks.clone());
+            let mut loaded = Vec::new();
+            let mut unopened = Vec::new();
+            for p in &st.playlists {
+                if let Some(l) = st.lists.get(&ListId::Playlist(p.source, p.id.clone()))
+                    && l.error.is_none() && !l.loading
+                {
+                    loaded.push(l.tracks.clone());
+                    if p.source == Source::Spotify && (l.tracks.len() < p.len as usize || p.len == 0 && !l.tracks.is_empty()) {
+                        unopened.push(p.id.clone());
+                    }
+                } else if p.source == Source::Spotify {
+                    unopened.push(p.id.clone());
+                }
+            }
+            let local_ids = st.local_playlists.iter().map(|p| p.id).collect::<Vec<_>>();
+            (spotify_likes, loaded, unopened, local_ids, st.playlists.iter().any(|p| p.source == Source::Spotify))
+        };
+        let mut seen = HashSet::new();
+        self.search_saved = local_ids.into_iter().flat_map(|id| self.db.playlist_tracks(id).unwrap_or_default())
+            .chain(loaded.iter().flat_map(|ts| ts.iter().cloned()))
+            .filter(|t| seen.insert((t.source, t.id.clone()))).collect();
+        let mut search_saved: HashSet<String> = self.search_saved.iter()
+            .filter(|t| !t.is_loaded() && t.source == Source::Spotify && !self.meta.contains_key(&t.id))
+            .map(|t| t.id.clone()).collect();
+        // The playlist worker needs IDs, not a strong reference to the whole metadata cache.
+        let known_ids: HashSet<_> = if unopened.is_empty() && spotify_list_known {
+            HashSet::new()
+        } else {
+            self.meta.keys().cloned().collect()
+        };
+        if let Some(task) = self.search_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.lyric_search_task.take() {
+            task.abort();
+        }
+        if q.split_whitespace().count() >= 3 {
+            let (http, sp, tx, q) = (self.http.clone(), self.spotify.clone(), self.tx.clone(), q.clone());
+            let liked: Vec<Track> = self.st().lists.get(&ListId::LikedAll).map(|l| l.tracks.iter().filter(|t| t.is_loaded()).cloned().collect()).unwrap_or_default();
+            // Önce kendi kütüphanen: daha önce çekilip kaydedilmiş sözlerde ara (ağ gerekmez).
+            let mut local: Vec<Track> = Vec::new();
+            {
+                let query = crate::search::Query::new(&q);
+                let probe = q.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                    .filter(|w| w.is_ascii()).max_by_key(|w| w.len()).unwrap_or("").to_ascii_lowercase();
+                if probe.len() >= 3 {
+                    for (id, json) in self.db.lyric_candidates(&probe, 400).unwrap_or_default() {
+                        let Ok(l) = serde_json::from_str::<crate::model::Lyrics>(&json) else { continue };
+                        let text = l.lines.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" ");
+                        if !query.matches(&text) {
+                            continue;
+                        }
+                        if let Some(t) = liked.iter().find(|t| t.id == id).cloned().or_else(|| self.meta.get(&id).cloned()) {
+                            local.push(t);
+                        }
+                        if local.len() >= 6 {
+                            break;
+                        }
+                    }
+                }
+            }
+            self.lyric_search_task = Some(tokio::spawn(async move {
+                if !local.is_empty() {
+                    let _ = tx.send(Ev::SearchLyrics(seq, local.clone()));
+                }
+                let hits = crate::lyrics::search_by_lyrics(&http, &q, 4).await;
+                let mut out: Vec<Track> = local;
+                for (title, artist) in hits {
+                    let tq = crate::search::Query::new(&crate::lyrics::core_title(&title));
+                    let aq = crate::search::Query::new(&artist);
+                    let same = |t: &Track| tq.matches(&t.title) && (aq.matches(&t.artist) || t.artist_links().iter().any(|&(n, _)| aq.matches(n)));
+                    if let Some(t) = liked.iter().find(|t| same(t)) {
+                        out.push(t.clone());
+                        continue;
+                    }
+                    let Some(sp) = &sp else { continue };
+                    if let Ok((found, ..)) = sp.search_all(&format!("{title} {artist}")).await
+                        && let Some(t) = found.into_iter().find(|t| same(t))
+                    {
+                        out.push(t);
+                    }
+                }
+                let mut keys = HashSet::new();
+                out.retain(|t| keys.insert((t.source, t.id.clone())));
+                let _ = tx.send(Ev::SearchLyrics(seq, out));
+            }).abort_handle());
+        }
+        let pl_cache = self.pl_search_cache.clone();
+        self.search_task = Some(tokio::spawn(async move {
             let sp_fut = async {
-                match sp {
+                match &sp {
                     Some(sp) => match sp.search_all(&q).await {
                         Ok(r) => (r, None),
                         // Pathfinder düştü: yalnız parça araması (spclient), dürüstçe belirtilir.
@@ -4421,6 +4692,7 @@ impl Engine {
                 }
             };
             let (((a, sp_artists, sp_albums, sp_lists), partial), (b, sc_users, sc_albums, sc_lists)) = tokio::join!(sp_fut, sc_fut);
+            let exact_artist = crate::search::Query::new(&q).exact_spotify_artist(&sp_artists, &a).map(str::to_owned);
             let results = SearchResults {
                 query: q,
                 artists: interleave(sp_artists, sc_users),
@@ -4428,8 +4700,62 @@ impl Engine {
                 playlists: interleave(sp_lists, sc_lists),
                 partial,
             };
-            let _ = tx.send(Ev::Search(seq, results, interleave(a, b)));
-        });
+            let tracks = interleave(a, b);
+            let found: HashSet<String> = tracks.iter().filter(|t| t.source == Source::Spotify).map(|t| t.id.clone()).collect();
+            let _ = tx.send(Ev::Search(seq, results, tracks));
+            if let Some(sp) = sp {
+                use futures::StreamExt;
+                let mut unopened = unopened;
+                if !spotify_list_known {
+                    unopened = sp.playlists().await.unwrap_or_default().into_iter().map(|p| p.id).collect();
+                }
+                if !search_saved.is_empty() {
+                    let pending = search_saved.iter().cloned().map(|uri| Track::stub(Source::Spotify, uri)).collect();
+                    let _ = tx.send(Ev::SearchLibrary(seq, pending));
+                }
+                // Her aramada bütün playlist'leri yeniden indirmek Spotify'ı sınırlamaya
+                // itiyordu (sanatçı sayfaları da bu yüzden boş geliyordu): 10 dk önbellek.
+                let mut pages = futures::stream::iter(unopened)
+                    .map(|uri| {
+                        let (sp, cache) = (sp.clone(), pl_cache.clone());
+                        async move {
+                            if let Some((at, ids)) = cache.lock().unwrap().get(&uri)
+                                && at.elapsed() < Duration::from_secs(600)
+                            {
+                                return anyhow::Ok(ids.clone());
+                            }
+                            let ids = sp.playlist_search_ids(&uri).await?;
+                            cache.lock().unwrap().insert(uri, (Instant::now(), ids.clone()));
+                            anyhow::Ok(ids)
+                        }
+                    }).buffered(3);
+                let mut saved_ids = HashSet::new();
+                while let Some(page) = pages.next().await {
+                    let batch = page.unwrap_or_default().into_iter()
+                        .filter(|uri| saved_ids.insert(uri.clone()))
+                        .map(|uri| {
+                            if !known_ids.contains(&uri) {
+                                search_saved.insert(uri.clone());
+                            }
+                            Track::stub(Source::Spotify, uri)
+                        }).collect::<Vec<_>>();
+                    if !batch.is_empty() {
+                        let _ = tx.send(Ev::SearchLibrary(seq, batch));
+                    }
+                }
+                // İsmi kesin eşleşen sanatçının kaydedilmiş ama metası eksik
+                // parçalarını genel kütüphane ısınmasından önce öne çıkar.
+                if let Some(artist) = exact_artist {
+                    let missing: HashSet<String> = spotify_likes.as_deref().into_iter().flatten()
+                        .filter(|t| !t.is_loaded() || t.artist_id.is_empty())
+                        .map(|t| t.id.clone()).chain(search_saved).filter(|id| !found.contains(id)).collect();
+                    if !missing.is_empty() {
+                        let tracks = sp.liked_in_artist_catalog(&artist, &missing).await;
+                        let _ = tx.send(Ev::SearchLiked(seq, tracks));
+                    }
+                }
+            }
+        }).abort_handle());
     }
 
     /// Playlist'e eklenecek parçayı ara (arama sayfasının durumuna dokunmadan).
@@ -4488,8 +4814,8 @@ impl Engine {
         self.meta_inflight.extend(todo.iter().cloned());
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let tracks = sp.tracks_meta(todo).await;
-            let _ = tx.send(Ev::Meta(tracks));
+            let tracks = sp.tracks_meta(todo.clone()).await;
+            let _ = tx.send(Ev::MetaBatch(todo, tracks));
         });
     }
 
@@ -5690,9 +6016,6 @@ impl Engine {
             let n = self.warm.len().min(60);
             let batch: Vec<String> = self.warm.drain(..n).collect();
             self.fetch_meta_with(batch, true);
-            if self.warm.is_empty() {
-                self.compute_top_artists();
-            }
         }
         let expired = {
             let mut st = self.st();

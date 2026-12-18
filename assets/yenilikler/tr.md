@@ -2,6 +2,14 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.12
+- [duzelt] Beğenilerde arama her şeyi buluyor: Beğenilen şarkılarda şarkı ya da sanatçı arayınca eşleşmelerin yalnız bir kısmı çıkıyordu, çünkü yalnız ilk ~400 beğeni tam yükleniyordu. Artık bütün beğeniler yükleniyor, düet/feat sanatçıları da aranıyor ve "ş" ile "s" artık aynı harf sayılmıyor: "şam" yalnız Şam'ı, "sam" ikisini de buluyor.
+- [soz] Sözle arama: Aramaya bir şarkının sözünden bir parça yazınca (üç kelime ya da daha fazla) şarkı çıkıyor, önce kendi kütüphanenden.
+- [duzelt] Daha isabetli arama: Yazdığın sanatçının şarkıları önde, sonra beğendiklerin ve playlist'lerindekiler; alakasız sonuçlar ayıklanıyor.
+- [sayfa] Sanatçı sayfası anında açılıyor: Spotify yoğunken sanatçı sayfası geç açılıyor, bazen yalnız ismi görünüyordu. Daha önce açtığın sayfalar artık hemen geliyor ve arkada tazeleniyor; eksik gelen sayfa kendiliğinden yeniden isteniyor.
+- [telefon] Spotify Connect seçtiğin şarkıyı çalıyor: Telefondan arama ya da beğenilerden şarkı seçince bazen bambaşka, rastgele bir şarkı çalıyordu. Artık tam dokunduğun şarkı çalıyor.
+- [hiz] Oyunda FPS düşmüyor: Oyun oynarken şarkı başlatınca oyunun FPS'i düşüyordu. Oyun açıkken Soundify kendi önceliğini düşürüyor (ses hiç takılmaz), söz eşleme gibi ağır işleri pencereye dönene kadar erteliyor.
+
 ## 0.5.11
 - [hiz] Oyun açıkken en çok ~35 MB: Windows'ta League of Legends gibi bir oyun açıkken Soundify'ın belleği yine ~100 MB'a çıkabiliyordu; arayüzün boşaltması yalnız kare çizilirken çalışıyor, oyun sürerken kare neredeyse hiç çizilmediği için aradaki büyüme fark edilmiyordu. Artık ayrı bir bekçi pencereden bağımsız çalışıyor: Soundify arkadayken ya da oyunun altındayken bellek ~35 MB'ı geçerse birkaç saniye içinde boşaltılıyor. Öndeyken de hedef 40 MB'ın altına çekildi.
 - [gorunum] Daraltılmış kenar çubuğunda başlık: Kenar çubuğu daraltılınca "SOUNDIFY" yazısı kenar çubuğuyla sayfanın sınırına taşıp iki renk arasında kalıyordu. Artık logo dar kenar çubuğunun tam ortasına kayıyor, yazı sığmayınca yumuşakça sönüyor.
