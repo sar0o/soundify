@@ -2,6 +2,9 @@
 # Simgeler: istatistik, soz, ses, telefon, kilit, hiz, sihir, guvenlik, duzelt, guncelle.
 # Aynı metin GitHub sürüm notlarına da gider (scripts/release.sh).
 
+## 0.5.14
+- [duzelt] Karıştır bütün şarkıları çalıyor: Spotify Connect ile çalarken uygulama sıradaki şarkının yalnız Connect'e verilen listede olup olmadığına bakıyordu, Connect'in çalacağı şarkı olup olmadığına değil. Sıra değişince (şarkı çalarken karıştırmayı açıp kapatınca, listede arayıp karıştırınca) Connect eski sırayla sürüyor, aradaki şarkılar atlanıyordu. Başka cihaza aktarırken zaten karışık olan sıra bir daha karıştırılmıyor.
+
 ## 0.5.13
 - [duzelt] Bütün beğeniler gerçekten görünüyor: Büyük kütüphanede beğenilerin çoğu hiç yüklenmiyordu. Parça bilgileri tek tek isteniyor, Spotify birkaç yüz istekten sonra cevap vermeyi kesiyordu; 6.000'den fazla beğenide yalnız ~300'ünün adı geliyor, gerisi aramada hiç çıkmıyordu (bir sanatçının şarkılarının yalnız bir kısmı görünüyordu). Artık bilgiler 200'lük topluca isteniyor, bütün beğeniler yükleniyor.
 - [sayfa] Sanatçı sayfasında diskografi kaybolmuyor: Windows'ta bellek tasarrufu birkaç saniyede bir baktığın sayfayı siliyor ve bir daha istemiyordu; diskografi kayboluyor, yalnız beğendiğin parçalar kalıyordu. Açık sayfa artık hep korunuyor.

@@ -2805,3 +2805,29 @@ fn trimming_memory_keeps_the_open_artist_page() {
     until(&mut h, "diğer sanatçı boşaltılsın", |a| !a.engine.state.lock().unwrap().artist_pages.contains_key(&other));
     assert!(h.state().engine.state.lock().unwrap().artist_pages.contains_key(&open), "açık sayfa kalmalı");
 }
+
+/// Beğenilerde "şam" diye süzüp karıştırınca kuyruk, süzülen bütün Şam parçalarıdır.
+#[test]
+fn shuffling_a_filtered_liked_list_queues_every_match() {
+    let mut h = app();
+    let mut tracks: Vec<Track> = (0..200).map(track).collect();
+    for (n, t) in tracks.iter_mut().enumerate().filter(|(i, _)| i % 5 == 0) {
+        t.artist = if n % 2 == 0 { "Şam".into() } else { "D3, Şam".into() };
+    }
+    let want = tracks.iter().filter(|t| t.artist.contains("Şam")).count();
+    {
+        let mut st = h.state().engine.state.lock().unwrap();
+        let l = st.lists.entry(ListId::LikedAll).or_default();
+        l.tracks = Arc::new(tracks);
+        l.loading = false;
+    }
+    h.state_mut().go(crate::ui::Route::List(ListId::LikedAll));
+    h.run_steps(3);
+    h.state_mut().filter = "şam".into();
+    h.run_steps(3);
+    click(&mut h, "Karıştırarak çal");
+    until(&mut h, "kuyruk kurulsun", |a| a.engine.state.lock().unwrap().queue.context_len() > 0);
+    let st = h.state().engine.state.lock().unwrap();
+    assert!(st.queue.shuffle, "karıştırma açık");
+    assert_eq!(st.queue.context_len(), want, "kuyruk süzülen parçaların hepsi");
+}

@@ -37,6 +37,14 @@ const LOAD_WINDOW: usize = 500;
 /// "sıradakiler" olarak görünür; ötesini motor sürdürür).
 const RUN: usize = 50;
 
+/// Connect, biten parçadan sonra kendi listesinde (`run`) sıradakini çalar. Motorun sıradakisi
+/// tam o parça değilse (karıştırma açılıp kapandı, sıra değişti, liste bitti) sırayı motor
+/// sürmeli: yalnız "listede var mı" bakılınca Connect eski sırayla sürüyor, aradakiler atlanıyordu.
+fn connect_continues(run: &[String], cur: Option<&str>, next: Option<&str>) -> bool {
+    let (Some(cur), Some(next)) = (cur, next) else { return false };
+    run.iter().position(|u| u == cur).and_then(|p| run.get(p + 1)).is_some_and(|u| u == next)
+}
+
 impl Engine {
     /// Spotify bağlanınca Connect cihazını kaydet (ayarlardan kapatılabilir).
     pub(super) fn start_connect(&mut self) {
@@ -475,8 +483,9 @@ impl Engine {
             PlayerEvent::EndOfTrack { .. } if here && !self.st().connect.remote.as_ref().is_some_and(|r| r.foreign) => {
                 let takeover = {
                     let st = self.st();
-                    let next = st.queue.peek_next();
-                    st.queue.manual_len() > 0 || next.is_none_or(|t| t.source != Source::Spotify || !self.connect_run.contains(&t.id))
+                    let cur = st.queue.current().map(|t| t.id.as_str());
+                    let next = st.queue.peek_next().filter(|t| t.source == Source::Spotify).map(|t| t.id.as_str());
+                    st.queue.manual_len() > 0 || !connect_continues(&self.connect_run, cur, next)
                 };
                 if takeover {
                     self.next(true);
@@ -943,17 +952,16 @@ impl Engine {
         }
         let mut uris = vec![cur.id.clone()];
         uris.extend(upcoming.into_iter().map(|t| t.id));
-        let (shuffle, repeat) = {
-            let st = self.st();
-            (st.queue.shuffle, st.queue.repeat)
-        };
+        let repeat = self.st().queue.repeat;
         self.silence_local();
         // Sessizce çalmaya başlatılır: oynatıcı "Playing" deyince (burada kipine geçilmiş olur)
         // Spotify'ın kendi aktarmasıyla hedef cihaza taşınır. Duraklatılmış yükleme bu olayı
         // hiç üretmediği için aktarma eskiden hiç gerçekleşmiyordu.
         self.pending_transfer = Some(to);
         c.lane.bus.set_gain(0.0);
-        if let Err(e) = c.load(uris, 0, pos as u32, true, shuffle, repeat) {
+        // Sıra zaten motorun (karıştırılmışsa karışık) sırası: Spotify bir daha karıştırmasın,
+        // yoksa telefonda çalan sıra kuyruktan kopar ve parçalar atlanır.
+        if let Err(e) = c.load(uris, 0, pos as u32, true, false, repeat) {
             self.pending_transfer = None;
             self.apply_connect_gain();
             return self.st().error(t!("connect.aktarilamadi", e = format!("{e:#}")));
@@ -989,4 +997,20 @@ fn track_from_item(a: &librespot::metadata::audio::AudioItem) -> Track {
         t.album = album.clone();
     }
     t
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::connect_continues;
+
+    #[test]
+    fn connect_keeps_going_only_when_its_next_track_is_the_queues_next() {
+        let run: Vec<String> = ["a", "b", "c"].map(String::from).into();
+        assert!(connect_continues(&run, Some("a"), Some("b")));
+        // Karıştırma sonradan açıldı: motorun sıradakisi listede ama Connect'in sıradakisi değil.
+        assert!(!connect_continues(&run, Some("a"), Some("c")));
+        assert!(!connect_continues(&run, Some("c"), Some("a")), "liste bitti");
+        assert!(!connect_continues(&run, Some("x"), Some("b")), "çalan listede değil");
+        assert!(!connect_continues(&run, Some("a"), None));
+    }
 }
